@@ -1,0 +1,52 @@
+status 0
+line 4: cd: -z: invalid option
+cd: usage: cd [-L|[-P [-e]]] [-@] [dir]
+status 2
+line 4: read: --: invalid option
+read: usage: read [-Eers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]
+status 2
+line 4: exec: -z: invalid option
+exec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]
+status 2
+line 4: export: -z: invalid option
+export: usage: export [-fn] [name[=value] ...] or export -p [-f]
+status 2
+line 4: local: -z: invalid option
+local: usage: local [option] name[=value] ...
+status 2
+line 4: declare: +z: invalid option
+declare: usage: declare [-aAfFgiIlnrtux] [name[=value] ...] or declare -p [-aAfFilnrtux] [name ...]
+status 2
+line 4: unset: -z: invalid option
+unset: usage: unset [-f] [-v] [-n] [name ...]
+status 2
+line 4: pwd: -z: invalid option
+pwd: usage: pwd [-LP]
+status 2
+line 4: read: -p: option requires an argument
+read: usage: read [-Eers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]
+status 2
+line 4: type: -z: invalid option
+type: usage: type [-afptP] name [name ...]
+status 2
+line 4: eval: -z: invalid option
+eval: usage: eval [arg ...]
+status 2
+cd: cd [-L|[-P [-e]]] [-@] [dir]
+    Change the shell working directory.
+    
+status 2
+exit: exit [n]
+    Exit the shell.
+read - Read a line from the standard input and split it into fields.
+type - Display information about command type.
+cd: cd [-L|[-P [-e]]] [-@] [dir]
+times: times
+    Display process times.
+    
+    Prints the accumulated user and system times for the shell and all of its
+    child processes.
+    
+    Exit Status:
+    Always succeeds.
+--help

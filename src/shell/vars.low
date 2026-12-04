@@ -216,6 +216,10 @@ fn store_element(sh: *Shell, name: str, target: *Var, ix: syntax.Word, value: st
 
 /// `declare`, `typeset`, `local`, `export` and `readonly`.
 pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
+    match sh.check_options(argv) {
+        some(status) => return status
+        none => {}
+    }
     let command = argv[0]
     var on = ""
     var off = ""

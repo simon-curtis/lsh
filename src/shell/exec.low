@@ -1403,7 +1403,7 @@ fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assig
     }
     if sh.disabled[name] == none {
         match builtin(name) {
-            some(b) => return b(sh, argv)
+            some(b) => return sh.check_options(argv) ?? b(sh, argv)
             none => {}
         }
     }
