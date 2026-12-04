@@ -374,18 +374,18 @@ fn int_arg(f: *Formatter) -> i64 {
 }
 
 fn to_int(f: *Formatter, a: str) -> i64 {
-    let t = text.trim(a)
-    if t.len == 0 {
-        f.status = 1
-        return 0
-    }
-    if t.len >= 2 && (t[0] == '\'' || t[0] == '"') {
+    if a.len >= 1 && (a[0] == '\'' || a[0] == '"') {
         var v: i64 = 0
-        for _, ch in t[1..] {
+        for _, ch in a[1..] {
             v = i64(ch)
             break
         }
         return v
+    }
+    let t = text.trim(a)
+    if t.len == 0 {
+        f.status = 1
+        return 0
     }
     var neg = false
     var body = t
