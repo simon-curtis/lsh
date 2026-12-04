@@ -10,11 +10,20 @@ fn usage() {
     os.exit(2)
 }
 
+/// Catches SIGPIPE, so a write to a closed pipe fails with an error the shell handles; Windows has no SIGPIPE.
 fn main() {
+    if host.windows {
+        run()
+        return
+    }
     using _pipe = signals.notify([signals.Signal.Pipe]) or {
         os.exit(1)
         return
     }
+    run()
+}
+
+fn run() {
     let args = os.args()
     let self = os.executable() or args[0]
     let raw_cwd = os.getcwd() or "/"
