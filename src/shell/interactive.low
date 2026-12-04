@@ -2,7 +2,9 @@ import host
 import std/os
 import std/sys
 import std/text
+import std/time
 import syntax
+import utils
 
 /// Which startup files a shell reads.
 pub struct Startup {
@@ -201,6 +203,15 @@ fn decode_prompt(sh: *Shell, ps: str, number: i64) -> str {
             out += str([u8(code & 0xFF)])
             continue
         }
+        if d == 'D' && i < ps.len && ps[i] == '{' {
+            let close = i + text.index_byte(ps[i..], '}')
+            if close > i {
+                let format = ps[i + 1..close]
+                out += protect(sh.clock(format when format.len > 0 else "%X"))
+                i = close + 1
+                continue
+            }
+        }
         match d {
             '[' => {
                 out += "\x01"
@@ -253,12 +264,21 @@ fn prompt_escape(sh: *Shell, d: u8, number: i64) -> str? {
         's' => some("lsh")
         'v' => some("5.3")
         'V' => some("5.3.0")
+        't' => some(sh.clock("%H:%M:%S"))
+        'T' => some(sh.clock("%I:%M:%S"))
+        '@' => some(sh.clock("%I:%M %p"))
+        'A' => some(sh.clock("%H:%M"))
+        'd' => some(sh.clock("%a %b %d"))
         'j' => some("{sh.jobs.len}")
         'l' => some("tty")
         '!' => some("{sh.history.len + 1}")
         '#' => some("{number}")
         _ => none
     }
+}
+
+fn clock(sh: *Shell, format: str) -> str {
+    utils.format_time(sh.io(), format, time.now())
 }
 
 /// Backslash-quotes the characters expansion would act on, so a directory or user name is shown as it is.
