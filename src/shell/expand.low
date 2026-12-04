@@ -697,6 +697,10 @@ fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
                 sh.emit(b, sh.attributes(p.name), quoted)
                 return
             }
+            if (op == 'K' || op == 'k') && got.multi {
+                sh.key_values(b, p.name, op == 'K', quoted)
+                return
+            }
             sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { transform(sh, p.name, v, op) }), quoted)
         }
         Names(at) => {
@@ -1052,9 +1056,45 @@ pub fn shell_quote(s: str) -> str {
     "'" + text.replace(s, "'", "'\\''") + "'"
 }
 
+/// `${a[@]@K}` as one word of keys and double-quoted values, and `${a[@]@k}` as the keys and values as separate words.
+fn key_values(sh: *Shell, b: *Builder, name: str, one_word: bool, quoted: bool) {
+    let v = sh.lookup(name) ?? return
+    let ks = keys(v)
+    let vs = values(v)
+    var words: str[] = []
+    var pairs: str[] = []
+    for i, k in ks {
+        words.push(k)
+        words.push(vs[i])
+        pairs.push("{k} \"{double_quote_escape(vs[i])}\"")
+    }
+    if !one_word {
+        sh.emit_list(b, Got { vals: words, multi: true, star: false, isset: true }, quoted)
+        return
+    }
+    let assoc = match v.value {
+        Assoc(_) => true
+        _ => false
+    }
+    sh.emit(b, text.join(pairs, " ") + (" " when assoc && pairs.len > 0 else ""), quoted)
+}
+
+fn double_quote_escape(s: str) -> str {
+    var out: u8[] = []
+    for c in bytes(s) {
+        if c == '"' || c == '\\' || c == '$' || c == '`' {
+            out.push('\\')
+        }
+        out.push(c)
+    }
+    str(out)
+}
+
 fn transform(sh: *Shell, name: str, v: str, op: u8) -> str {
     match op {
         'Q' => shell_quote(v)
+        'K' => shell_quote(v)
+        'k' => shell_quote(v)
         'E' => {
             var out: u8[] = []
             var i = 0

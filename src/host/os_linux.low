@@ -1,1 +1,16 @@
+import std/file
+import std/text
+
 pub const windows = false
+
+/// The user and system CPU seconds of this process and the children it has waited for, from `/proc/self/stat`.
+pub fn cpu_seconds() -> f64[] {
+    let stat = file.read_text("/proc/self/stat") or return [0.0, 0.0]
+    let close = text.last_index_byte(stat, ')')
+    let fields = text.fields(stat[close + 1..])
+    if fields.len < 15 {
+        return [0.0, 0.0]
+    }
+    let ticks = fn(i: i64) -> f64 { f64(text.parse_int(fields[i]) or 0) / 100.0 }
+    [ticks(11) + ticks(13), ticks(12) + ticks(14)]
+}

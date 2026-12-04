@@ -6,6 +6,7 @@ import signals = std/os/signal
 import std/slices
 import std/sys
 import std/text
+import std/time
 import syntax
 import utils
 
@@ -186,6 +187,98 @@ pub fn syntax_error(sh: *Shell, e: syntax.Problem) {
 }
 
 fn run_pipeline(sh: *Shell, p: syntax.Pipeline) -> i64 {
+    if !p.timed {
+        return sh.run_untimed(p)
+    }
+    let start = time.monotonic()
+    let cpu = host.cpu_seconds()
+    let status = sh.run_untimed(p)
+    let after = host.cpu_seconds()
+    let real = f64(time.monotonic() - start) / 1000000000.0
+    let format = "real %2R\nuser %2U\nsys %2S" when p.posix_time else sh.get("TIMEFORMAT") ?? "\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS"
+    let report = time_report(format, real, after[0] - cpu[0], after[1] - cpu[1])
+    if report.len > 0 || sh.get("TIMEFORMAT") == none {
+        sys.write_all(sh.fd(2), bytes(report + "\n")) or {}
+    }
+    status
+}
+
+/// Formats `TIMEFORMAT`: `%R`, `%U` and `%S` with an optional precision digit and `l` for minutes, `%P` for the CPU share and `%%`.
+fn time_report(format: str, real: f64, user: f64, system: f64) -> str {
+    var out = ""
+    var i = 0
+    for i < format.len {
+        if format[i] != '%' || i + 1 >= format.len {
+            out += format[i..i + 1]
+            i += 1
+            continue
+        }
+        i += 1
+        var digits: i64 = 3
+        if format[i] >= '0' && format[i] <= '9' {
+            digits = i64(format[i] - '0')
+            if digits > 3 {
+                digits = 3
+            }
+            i += 1
+        }
+        var long = false
+        if i < format.len && format[i] == 'l' {
+            long = true
+            i += 1
+        }
+        if i >= format.len {
+            break
+        }
+        let c = format[i]
+        i += 1
+        match c {
+            '%' => {
+                out += "%"
+            }
+            'R' => {
+                out += seconds_text(real, digits, long)
+            }
+            'U' => {
+                out += seconds_text(user, digits, long)
+            }
+            'S' => {
+                out += seconds_text(system, digits, long)
+            }
+            'P' => {
+                let share = (user + system) * 100.0 / real when real > 0.0 else 0.0
+                out += fixed(share, 2)
+            }
+            _ => {
+                out += "%" + format[i - 1..i]
+            }
+        }
+    }
+    out
+}
+
+fn seconds_text(v: f64, digits: i64, long: bool) -> str {
+    if !long {
+        return fixed(v, digits)
+    }
+    let minutes = i64(v / 60.0)
+    "{minutes}m" + fixed(v - f64(minutes) * 60.0, digits) + "s"
+}
+
+fn fixed(v: f64, digits: i64) -> str {
+    var scale: i64 = 1
+    for _ in 0..digits {
+        scale *= 10
+    }
+    let n = i64(v * f64(scale) + 0.5)
+    if digits == 0 {
+        return "{n}"
+    }
+    let frac = "{n % scale}"
+    "{n / scale}." + text.repeat("0", digits - frac.len) + frac
+}
+
+fn run_untimed(sh: *Shell, p: syntax.Pipeline) -> i64 {
     var status = 0
     if p.commands.len == 1 {
         if p.negate {
@@ -238,7 +331,11 @@ fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
         writes.push(pair.second)
     }
     var dones: chan[i64][] = []
+    let last_here = sh.opts.lastpipe && !sh.opts.interactive
     for i, c in p.commands {
+        if last_here && i == n - 1 {
+            break
+        }
         let child = sh.fork_state()
         var ends: i64[] = []
         if i > 0 {
@@ -256,9 +353,25 @@ fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
         dones.push(done)
         spawn run_stage(Stage { sh: child, command: c, ends }, done)
     }
+    var last = 0
+    if last_here {
+        let saved = sh.fds[0]
+        sh.fds[0] = reads[n - 2]
+        last = sh.run_command(p.commands[n - 1])
+        match saved {
+            some(fd) => {
+                sh.fds[0] = fd
+            }
+            none => sh.fds.delete(0)
+        }
+        sys.close_on(sys.wrap(reads[n - 2]))
+    }
     var statuses: i64[] = []
     for d in dones {
         statuses.push((<-d) ?? 1)
+    }
+    if last_here {
+        statuses.push(last)
     }
     sh.set_pipestatus(statuses)
     var status = statuses[n - 1]
@@ -1254,9 +1367,11 @@ fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assig
         some(f) => return sh.call_function(f, argv)
         none => {}
     }
-    match builtin(name) {
-        some(b) => return b(sh, argv)
-        none => {}
+    if sh.disabled[name] == none {
+        match builtin(name) {
+            some(b) => return b(sh, argv)
+            none => {}
+        }
     }
     sh.run_program(argv, extra)
 }

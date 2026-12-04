@@ -179,6 +179,8 @@ pub enum Command {
 pub struct Pipeline {
     pub negate: bool
     pub timed: bool
+    /// `time -p`: the POSIX format in place of `TIMEFORMAT`.
+    pub posix_time: bool = false
     pub commands: Command[]
     /// Whether link `i`, between command `i` and `i + 1`, is `|&`.
     pub both: bool[]

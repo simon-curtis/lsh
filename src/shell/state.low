@@ -130,6 +130,8 @@ pub struct Shell {
     /// The temporary files of process substitutions on Windows, handled when the command that made them ends.
     pub deferred: Deferred[] = []
     pub next_temp: i64 = 0
+    /// The builtins `enable -n` turned off.
+    pub disabled: [str: bool] = [:]
     /// The `shopt` options set that lsh remembers without acting on.
     pub shopts: [str: bool] = [:]
     /// Started as a login shell.
