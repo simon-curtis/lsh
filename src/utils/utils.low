@@ -3,6 +3,7 @@ import std/slices
 
 fn table() -> [str: fn(host.Io, str[]) -> i64] {
     [
+        "awk": awk_main
         "basename": basename_main
         "cat": cat_main
         "chmod": chmod_main
@@ -16,6 +17,7 @@ fn table() -> [str: fn(host.Io, str[]) -> i64] {
         "env": env_main
         "expr": expr_main
         "find": find_main
+        "gawk": awk_main
         "grep": grep_main
         "head": head_main
         "ln": ln_main
