@@ -692,6 +692,29 @@ fn ak_builtin(a: *Awk, id: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
         }
         Asort => a.ak_asort(args, false)
         Asorti => a.ak_asort(args, true)
+        Typeof => {
+            match args[0] {
+                Var(v) => {
+                    let c = match v {
+                        Global(slot) => a.globals[slot]
+                        Local(slot) => a.frame[slot]
+                    }
+                    if c.kind == 0 {
+                        return awk_str("array" when c.arr != none else "untyped")
+                    }
+                }
+                Field(index) => {
+                    let k = a.ak_field_index(*index)
+                    a.ak_ensure_split()
+                    if k > a.nf {
+                        return awk_str("unassigned")
+                    }
+                    return awk_str(awk_type_name(a.ak_field(k)))
+                }
+                _ => {}
+            }
+            awk_str(awk_type_name(a.ak_eval(args[0])))
+        }
         Isarray => {
             match args[0] {
                 Var(v) => {
@@ -704,6 +727,15 @@ fn ak_builtin(a: *Awk, id: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
                 _ => return awk_num(0.0)
             }
         }
+    }
+}
+
+fn awk_type_name(c: AwkCell) -> str {
+    match c.kind {
+        0 => "unassigned"
+        1 => "number"
+        2 => "string"
+        _ => "strnum" when awk_looks_numeric(c.s) else "string"
     }
 }
 
@@ -812,7 +844,12 @@ fn awk_separators(s: str, sp: AwkSplitter) -> str[] {
 fn ak_split_builtin(a: *Awk, args: AwkExpr[]) -> AwkCell {
     let s = a.ak_arg_text(args, 0)
     let arr = a.ak_array_arg(args[1]) ?? return awk_num(0.0)
-    let chosen = a.ak_splitter_of(args[2]) when args.len >= 3 else a.ak_splitter_for(a.fs, false)
+    var chosen = a.ak_splitter_for(a.fs, false)
+    if args.len >= 3 {
+        chosen = a.ak_splitter_of(args[2])
+    } else if a.csv {
+        chosen = AwkSplitter { mode: 'v', byte: 0, re: none }
+    }
     let sp = chosen ?? return awk_num(0.0)
     var pieces: str[] = []
     a.ak_split_text(s, mut pieces, sp)
@@ -1105,10 +1142,10 @@ fn awk_main(x: host.Io, args: str[]) -> i64 {
     let name = base_name(args[0])
     let t = tool(x, name)
     let spec = Spec {
-        shorts: "F:v:f:e:E:bcCdD?hi:l:L?MnNo?OpPrsStVY"
+        shorts: "F:v:f:e:E:bcCdD?hi:kl:L?MnNo?OpPrsStVY"
         longs: [
             "field-separator=/F", "assign=/v", "file=/f", "source=/e", "exec=/E", "characters-as-bytes/b", "traditional/c",
-            "copyright/C", "dump-variables?/d", "debug?/D", "help/h", "include=/i", "load=/l", "lint?/L", "bignum/M",
+            "copyright/C", "dump-variables?/d", "debug?/D", "help/h", "include=/i", "csv/k", "load=/l", "lint?/L", "bignum/M",
             "non-decimal-data/n", "use-lc-numeric/N", "pretty-print?/o", "optimize/O", "profile?/p", "posix/P",
             "re-interval/r", "no-optimize/s", "sandbox/S", "lint-old/t", "version/V"
         ]
@@ -1119,6 +1156,7 @@ fn awk_main(x: host.Io, args: str[]) -> i64 {
     var texts: str[] = []
     var sources: AwkSource[] = []
     var assigns: str[] = []
+    var csv = false
     for opt in parsed.list {
         match opt.key {
             "F" => assigns.push("FS=" + opt.value)
@@ -1144,6 +1182,9 @@ fn awk_main(x: host.Io, args: str[]) -> i64 {
             "V" => {
                 t.o.line("GNU Awk 5.4.1 (lsh in-process awk)")
                 return t.finish()
+            }
+            "k" => {
+                csv = true
             }
             "b" => {}
             "N" => {}
@@ -1172,6 +1213,10 @@ fn awk_main(x: host.Io, args: str[]) -> i64 {
     }
     let a = awk_new(t, prog)
     a.ak_set_args(name, operands)
+    if csv {
+        a.csv = true
+        a.splitter = AwkSplitter { mode: 'v', byte: 0, re: none }
+    }
     for s in assigns {
         if !a.ak_assign_operand(s) {
             host.complain(x, name, "fatal: `{s}' is not a legal variable name")

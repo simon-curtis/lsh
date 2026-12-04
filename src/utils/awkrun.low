@@ -22,7 +22,9 @@ const awk_argv = 15
 const awk_rt = 16
 const awk_ignorecase = 17
 const awk_procinfo = 18
-const awk_special_count = 19
+const awk_fpat = 19
+const awk_fieldwidths = 20
+const awk_special_count = 21
 const awk_max_depth = 20000
 const awk_thread_depth = 100
 
@@ -45,11 +47,12 @@ enum AwkPlace {
     Item(arr: *AwkArray, key: str)
 }
 
-/// How `FS` splits a record: ` ` on runs of blanks, `c` at one byte, `e` into single bytes, `r` at a regex.
+/// How a record splits into fields: ` ` on runs of blanks, `c` at one byte, `e` into single bytes and `r` at a regex, as `FS` sets; `p` into the matches of `FPAT`; `w` by the `FIELDWIDTHS` in `widths`, a gap and a width for each field with -1 for the rest; `v` as CSV.
 struct AwkSplitter {
     mode: u8
     byte: u8
     re: regex.Regex?
+    widths: i64[] = []
 }
 
 /// A running awk program.
@@ -75,6 +78,8 @@ struct Awk {
     convfmt: str
     ofmt: str
     ignore_case: bool
+    /// Fields come from CSV under `--csv`.
+    csv: bool
     nr: f64
     fnr: f64
     arg_index: i64
@@ -408,7 +413,7 @@ fn awk_new(t: *Tool, prog: AwkProgram) -> *Awk {
     let a = new(Awk {
         t, prog, globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
         splitter: AwkSplitter { mode: ' ', byte: ' ', re: none }, fs: " ", rs: "\n", rs_re: none, ofs: " ", ors: "\n",
-        subsep: "\x1c", convfmt: "%.6g", ofmt: "%.6g", ignore_case: false, nr: 0.0, fnr: 0.0, arg_index: 1, used_file: false,
+        subsep: "\x1c", convfmt: "%.6g", ofmt: "%.6g", ignore_case: false, csv: false, nr: 0.0, fnr: 0.0, arg_index: 1, used_file: false,
         main: none, main_name: "", flow: 0, ret: AwkCell {}, exit_code: 0, outs: [:], ins: [:], stdout_stream: std_out,
         stderr_stream: std_err, dynamic: [:], folded: [:], seed: 0.0, rand_state: 0, range_on: [], formats: [:]
     })
@@ -552,6 +557,15 @@ fn ak_special_changed(a: *Awk, slot: i64) {
         awk_ignorecase => {
             a.ignore_case = awk_true(c)
         }
+        awk_fpat => {
+            a.ak_ensure_split()
+            let re = a.ak_compile_dynamic(a.ak_text(c)) ?? return
+            a.splitter = AwkSplitter { mode: 'p', byte: 0, re }
+        }
+        awk_fieldwidths => {
+            a.ak_ensure_split()
+            a.splitter = AwkSplitter { mode: 'w', byte: 0, re: none, widths: awk_widths(a.ak_text(c)) }
+        }
         _ => {}
     }
 }
@@ -571,7 +585,64 @@ fn awk_to_int(n: f64) -> i64 {
 }
 
 fn ak_update_splitter(a: *Awk) {
+    if a.csv {
+        return
+    }
     a.splitter = a.ak_splitter_for(a.fs, a.rs.len == 0) ?? a.splitter
+}
+
+/// The gap and width of each field `FIELDWIDTHS` lists, as `width` or `gap:width`, with `*` last for the rest of the record.
+fn awk_widths(spec: str) -> i64[] {
+    var out: i64[] = []
+    for word in text.fields(spec) {
+        let colon = text.index_byte(word, ':')
+        let gap = text.parse_int(word[..colon]) or 0 when colon >= 0 else 0
+        let width_text = word[colon + 1..]
+        out.push(gap)
+        out.push(-1 when width_text == "*" else text.parse_int(width_text) or 0)
+    }
+    out
+}
+
+/// The fields of one CSV record: commas separate them, and a quoted field keeps commas and newlines, with `""` for a quote.
+fn awk_csv_fields(s: str, mut out: str[]) {
+    var i = 0
+    for {
+        if i < s.len && s[i] == '"' {
+            var field: u8[] = []
+            i += 1
+            for i < s.len {
+                if s[i] == '"' {
+                    if i + 1 < s.len && s[i + 1] == '"' {
+                        field.push('"')
+                        i += 2
+                        continue
+                    }
+                    i += 1
+                    break
+                }
+                field.push(s[i])
+                i += 1
+            }
+            for i < s.len && s[i] != ',' {
+                field.push(s[i])
+                i += 1
+            }
+            out.push(str(field))
+        } else {
+            let k = text.index_byte(s[i..], ',')
+            if k < 0 {
+                out.push(s[i..])
+                return
+            }
+            out.push(s[i..i + k])
+            i += k
+        }
+        if i >= s.len {
+            return
+        }
+        i += 1
+    }
 }
 
 /// The splitter for a field separator. In paragraph mode a newline also separates fields.
@@ -640,6 +711,36 @@ fn ak_split_text(a: *Awk, s: str, mut out: str[], sp: AwkSplitter) {
         'e' => {
             for i in 0..s.len {
                 out.push(s[i..i + 1])
+            }
+        }
+        'v' => awk_csv_fields(s, mut out)
+        'w' => {
+            var at = 0
+            var k = 0
+            for k + 1 < sp.widths.len && at < s.len {
+                at += sp.widths[k]
+                if at >= s.len {
+                    return
+                }
+                let width = sp.widths[k + 1]
+                let end = s.len when width < 0 || at + width > s.len else at + width
+                out.push(s[at..end])
+                at = end
+                k += 2
+            }
+        }
+        'p' => {
+            let re = sp.re ?? return
+            var last_end = -1
+            var last_empty = true
+            for m in regex.find_all(re, s) {
+                let empty = regex.start(m) == regex.end(m)
+                if empty && regex.start(m) == last_end && !last_empty {
+                    continue
+                }
+                out.push(regex.text(m))
+                last_end = regex.end(m)
+                last_empty = empty
             }
         }
         _ => {

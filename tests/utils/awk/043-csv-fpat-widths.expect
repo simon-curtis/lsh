@@ -1,0 +1,25 @@
+status 0
+3
+[a][b,c][d]
+3
+[x "q"][][z]
+b,c
+
+1: b
+c
+b|
+d|
+2 q,r
+3 "b,c"
+4
+[a]["b][c"][d]
+3
+["x ""q"""][][z]
+3
+2
+3 ab cde fghij
+3 ab def gh
+ab def gh
+2 ab c
+number string array untyped number
+strnum string unassigned
