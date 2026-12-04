@@ -1,0 +1,8 @@
+status 0
+'plain'
+'a b'
+'it'\''s'
+''
+'$HOME `x` "q"'
+$'nl\nhere'
+[]

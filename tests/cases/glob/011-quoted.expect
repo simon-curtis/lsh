@@ -1,0 +1,6 @@
+status 0
+*.c *.c *.c
+a.c
+*.c
+a.c b.c
+./a.c ./b.c

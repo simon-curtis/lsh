@@ -1,0 +1,6 @@
+status 0
+outer
+$x
+quoted  outer
+nested
+a\b

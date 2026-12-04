@@ -1,0 +1,5 @@
+status 0
+run compiler
+run docs
+run site
+README.md compiler docs site

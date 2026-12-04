@@ -1,0 +1,11 @@
+status 0
+ran 001.job: 1
+rejected 002.job
+ran 003 x.job: 3
+left=0
+done:
+001.job
+003 x.job
+
+failed:
+002.job.err

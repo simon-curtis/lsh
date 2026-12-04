@@ -1,0 +1,5 @@
+status 0
+name: app-1.2
+path: /opt/a/b
+amp: x&y
+again: app {{missing}}

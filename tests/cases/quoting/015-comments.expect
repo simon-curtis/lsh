@@ -1,0 +1,5 @@
+status 0
+a#b
+q # no d # no # yes
+[#notcomment] 11
+end

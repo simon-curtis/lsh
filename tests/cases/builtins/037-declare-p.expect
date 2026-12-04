@@ -1,0 +1,8 @@
+status 0
+declare -- s="a \"q\" \$d"
+declare -i n="5"
+declare -x e="1"
+declare -r r="2"
+1
+declare -- empty=""
+declare -- declared_only

@@ -1,0 +1,8 @@
+status 2
+a 3
+b 5
+c 0
+ok a
+changed b
+missing c
+bad=2

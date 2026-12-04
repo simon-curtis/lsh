@@ -1,0 +1,5 @@
+status 0
+arg=hi 3
+[out]
+out
+err

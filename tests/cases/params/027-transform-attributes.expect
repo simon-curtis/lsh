@@ -1,0 +1,5 @@
+status 0
+x='v w'
+[i] declare -i n='5'
+[r]
+[a] [A] [x] []

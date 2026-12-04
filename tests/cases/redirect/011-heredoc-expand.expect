@@ -1,0 +1,6 @@
+status 0
+hello world WORLD
+sum 3 sub back
+"quotes" 'stay' $literal \ ` \"
+~ * {a,b}
+joined line

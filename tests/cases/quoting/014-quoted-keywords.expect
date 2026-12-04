@@ -1,0 +1,6 @@
+status 0
+if then else fi do done case esac while { } !
+done for in
+127
+quoted-name
+escaped-name

@@ -1,0 +1,16 @@
+status 0
+a
+b
+c
+a
+--
+ 2 a
+ 1 b
+ 3 c
+ 1 a
+--
+a
+c
+--
+b
+a

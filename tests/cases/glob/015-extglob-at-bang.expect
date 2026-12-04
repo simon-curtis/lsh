@@ -1,0 +1,5 @@
+status 0
+a.c a.h b.c
+a.c a.h b.c readme
+a.o readme
+a.c b.c

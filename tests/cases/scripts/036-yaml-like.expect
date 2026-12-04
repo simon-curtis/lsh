@@ -1,0 +1,5 @@
+status 0
+name=demo
+steps step: make
+steps step: make test
+env.CI=true

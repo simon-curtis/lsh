@@ -1,0 +1,4 @@
+status 1
+src/space.sh: trailing whitespace
+src/todo.sh: TODO
+notes.md: skipped

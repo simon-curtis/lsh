@@ -1,0 +1,6 @@
+status 0
+args=1 keep
+4
+libfn loaded
+args=2 a b
+keep

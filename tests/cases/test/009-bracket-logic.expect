@@ -1,0 +1,8 @@
+status 0
+not
+and
+or
+grouped
+not-empty-string
+bang-equals
+op-as-operand

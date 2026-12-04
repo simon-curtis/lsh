@@ -1,0 +1,6 @@
+status 0
+10 20 30
+[info] n=1
+[info] n=2
+[info] n=3
+quiet-ok

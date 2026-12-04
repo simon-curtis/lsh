@@ -1,0 +1,10 @@
+status 0
+zz_a zz_b zz_c
+<zz_a>
+<zz_b>
+<zz_c>
+zz_a,zz_b,zz_c
+[]
+zz_a=1
+zz_b=2
+zz_c=3

@@ -1,0 +1,7 @@
+status 0
+in-child
+child-exit
+between
+no-trap-here
+end
+parent-exit

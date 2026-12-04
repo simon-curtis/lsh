@@ -1,0 +1,11 @@
+status 0
+no-newline.
+a	b
+c
+a\tb
+default\tliteral
+x
+y	z
+-
+-- -n
+-x -n

@@ -1,0 +1,19 @@
+status 0
+b
+e
+nodelim
+--
+a:c
+d:f
+nodelim
+--
+b:c
+e:f
+--
+a:b
+d:e
+nod
+--
+b:c
+e:f
+delim

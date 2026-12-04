@@ -1,0 +1,4 @@
+status 0
+fresh out/a.o
+built out/b.o
+built out/c.o

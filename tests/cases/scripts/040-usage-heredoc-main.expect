@@ -1,0 +1,11 @@
+status 64
+Usage: tool [command]
+  greet NAME
+  sum N...
+hello world
+hello big world
+6
+tool: unknown frob
+Usage: tool [command]
+  greet NAME
+  sum N...

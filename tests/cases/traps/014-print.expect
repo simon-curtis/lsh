@@ -1,0 +1,4 @@
+status 0
+trap -- 'echo "it'\''s done"' EXIT
+captured
+it's done

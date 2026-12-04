@@ -1,0 +1,9 @@
+status 0
+h1 Title
+block 1 lang=sh
+  | echo one
+  | # not a heading
+h2 Two
+block 2 lang=
+  | x
+2 blocks

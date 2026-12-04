@@ -1,0 +1,9 @@
+status 0
+a/b/c/w.c
+a/b/z.c
+a/y.c
+x.c
+--
+a/ a/b/ a/b/c/
+--
+a/ a/b a/b/c a/b/c/w.c a/b/z.c a/y.c
