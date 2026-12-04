@@ -606,15 +606,19 @@ pub fn restore(sh: *Shell, s: Saved) {
 }
 
 pub fn close_owned(sh: *Shell) {
-    sh.close_owned_from(0)
-}
-
-/// Closes the descriptors that process substitutions opened after the first `mark`.
-fn close_owned_from(sh: *Shell, mark: i64) {
-    for fd in sh.owned[mark..] {
+    for fd in sh.owned {
         sys.close_on(sys.wrap(fd))
     }
-    sh.owned.truncate(mark)
+    sh.owned = []
+    sh.close_substituted(0)
+}
+
+/// Closes the process substitution descriptors opened after the first `mark`.
+fn close_substituted(sh: *Shell, mark: i64) {
+    for fd in sh.substituted[mark..] {
+        sys.close_on(sys.wrap(fd))
+    }
+    sh.substituted.truncate(mark)
 }
 
 fn open_path(sh: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
@@ -841,15 +845,15 @@ pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str
     child.fds[1 when !output else 0] = theirs
     let done = chan[i64](1)
     spawn run_capture(child, body, theirs, done)
-    sh.owned.push(mine)
+    sh.substituted.push(mine)
     "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
 }
 
 fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
-    let mark = sh.owned.len
+    let mark = sh.substituted.len
     let status = sh.run_simple_command(s)
-    if sh.owned.len > mark {
-        sh.close_owned_from(mark)
+    if sh.substituted.len > mark {
+        sh.close_substituted(mark)
     }
     status
 }
