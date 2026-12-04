@@ -409,6 +409,7 @@ fn pipeline(p: *Parser) -> Pipeline ! Problem {
     p.skip_blanks()
     var negate = false
     var timed = false
+    var posix_time = false
     for {
         match p.reserved() {
             "!" => {
@@ -421,6 +422,7 @@ fn pipeline(p: *Parser) -> Pipeline ! Problem {
                 p.skip_blanks()
                 if p.looking_at("-p") && (p.pos + 2 >= p.src.len || is_meta(p.src[p.pos + 2])) {
                     p.pos += 2
+                    posix_time = true
                 }
             }
             _ => break
@@ -441,7 +443,7 @@ fn pipeline(p: *Parser) -> Pipeline ! Problem {
             break
         }
     }
-    Pipeline { negate, timed, commands, both }
+    Pipeline { negate, timed, posix_time, commands, both }
 }
 
 fn command(p: *Parser) -> Command ! Problem {

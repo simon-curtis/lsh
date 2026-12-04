@@ -1,0 +1,14 @@
+status 0
+cd: cd [-L|[-P [-e]]] [-@] [dir]
+echo - Write arguments to the standard output.
+printf - Formats and prints ARGUMENTS under control of the FORMAT.
+status 1
+file
+enable -n echo
+builtin
+line 9: enable: test_missing: not a shell builtin
+status 1
+line 10: fg: no job control
+status 1
+line 11: logout: not login shell: use `exit'
+status 1

@@ -1,0 +1,6 @@
+status 0
+real N
+user N
+sys N
+%took
+r=0 u=0

@@ -1,0 +1,247 @@
+import std/slices
+import std/text
+
+/// What `help` shows for a builtin, in bash's words.
+struct BuiltinHelp {
+    synopsis: str
+    summary: str
+}
+
+fn builtin_help(name: str) -> BuiltinHelp? {
+    match name {
+        "." => some(BuiltinHelp { synopsis: ". [-p path] filename [arguments]", summary: "Execute commands from a file in the current shell." })
+        ":" => some(BuiltinHelp { synopsis: ":", summary: "Null command." })
+        "[" => some(BuiltinHelp { synopsis: "[ arg... ]", summary: "Evaluate conditional expression." })
+        "alias" => some(BuiltinHelp { synopsis: "alias [-p] [name[=value] ... ]", summary: "Define or display aliases." })
+        "break" => some(BuiltinHelp { synopsis: "break [n]", summary: "Exit for, while, or until loops." })
+        "builtin" => some(BuiltinHelp { synopsis: "builtin [shell-builtin [arg ...]]", summary: "Execute shell builtins." })
+        "caller" => some(BuiltinHelp { synopsis: "caller [expr]", summary: "Return the context of the current subroutine call." })
+        "cd" => some(BuiltinHelp { synopsis: "cd [-L|[-P [-e]]] [-@] [dir]", summary: "Change the shell working directory." })
+        "command" => some(BuiltinHelp { synopsis: "command [-pVv] command [arg ...]", summary: "Execute a simple command or display information about commands." })
+        "compgen" => some(BuiltinHelp { synopsis: "compgen [-V varname] [-abcdefgjksuv] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [word]", summary: "Display possible completions depending on the options." })
+        "complete" => some(BuiltinHelp { synopsis: "complete [-abcdefgjksuv] [-pr] [-DEI] [-o option] [-A action] [-G globpat] [-W wordlist] [-F function] [-C command] [-X filterpat] [-P prefix] [-S suffix] [name ...]", summary: "Specify how arguments are to be completed by Readline." })
+        "compopt" => some(BuiltinHelp { synopsis: "compopt [-o|+o option] [-DEI] [name ...]", summary: "Modify or display completion options." })
+        "continue" => some(BuiltinHelp { synopsis: "continue [n]", summary: "Resume for, while, or until loops." })
+        "declare" => some(BuiltinHelp { synopsis: "declare [-aAfFgiIlnrtux] [name[=value] ...] or declare -p [-aAfFilnrtux] [name ...]", summary: "Set variable values and attributes." })
+        "dirs" => some(BuiltinHelp { synopsis: "dirs [-clpv] [+N] [-N]", summary: "Display directory stack." })
+        "disown" => some(BuiltinHelp { synopsis: "disown [-h] [-ar] [jobspec ... | pid ...]", summary: "Remove jobs from current shell." })
+        "echo" => some(BuiltinHelp { synopsis: "echo [-neE] [arg ...]", summary: "Write arguments to the standard output." })
+        "eval" => some(BuiltinHelp { synopsis: "eval [arg ...]", summary: "Execute arguments as a shell command." })
+        "exec" => some(BuiltinHelp { synopsis: "exec [-cl] [-a name] [command [argument ...]] [redirection ...]", summary: "Replace the shell with the given command." })
+        "exit" => some(BuiltinHelp { synopsis: "exit [n]", summary: "Exit the shell." })
+        "export" => some(BuiltinHelp { synopsis: "export [-fn] [name[=value] ...] or export -p [-f]", summary: "Set export attribute for shell variables." })
+        "false" => some(BuiltinHelp { synopsis: "false", summary: "Return an unsuccessful result." })
+        "getopts" => some(BuiltinHelp { synopsis: "getopts optstring name [arg ...]", summary: "Parse option arguments." })
+        "hash" => some(BuiltinHelp { synopsis: "hash [-lr] [-p pathname] [-dt] [name ...]", summary: "Remember or display program locations." })
+        "history" => some(BuiltinHelp { synopsis: "history [-c] [-d offset] [n] or history -anrw [filename] or history -ps arg [arg...]", summary: "Display or manipulate the history list." })
+        "jobs" => some(BuiltinHelp { synopsis: "jobs [-lnprs] [jobspec ...] or jobs -x command [args]", summary: "Display status of jobs." })
+        "kill" => some(BuiltinHelp { synopsis: "kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]", summary: "Send a signal to a job." })
+        "let" => some(BuiltinHelp { synopsis: "let arg [arg ...]", summary: "Evaluate arithmetic expressions." })
+        "local" => some(BuiltinHelp { synopsis: "local [option] name[=value] ...", summary: "Define local variables." })
+        "mapfile" => some(BuiltinHelp { synopsis: "mapfile [-d delim] [-n count] [-O origin] [-s count] [-t] [-u fd] [-C callback] [-c quantum] [array]", summary: "Read lines from the standard input into an indexed array variable." })
+        "popd" => some(BuiltinHelp { synopsis: "popd [-n] [+N | -N]", summary: "Remove directories from stack." })
+        "printf" => some(BuiltinHelp { synopsis: "printf [-v var] format [arguments]", summary: "Formats and prints ARGUMENTS under control of the FORMAT." })
+        "pushd" => some(BuiltinHelp { synopsis: "pushd [-n] [+N | -N | dir]", summary: "Add directories to stack." })
+        "pwd" => some(BuiltinHelp { synopsis: "pwd [-LP]", summary: "Print the name of the current working directory." })
+        "read" => some(BuiltinHelp { synopsis: "read [-Eers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]", summary: "Read a line from the standard input and split it into fields." })
+        "readarray" => some(BuiltinHelp { synopsis: "readarray [-d delim] [-n count] [-O origin] [-s count] [-t] [-u fd] [-C callback] [-c quantum] [array]", summary: "Read lines from a file into an array variable." })
+        "readonly" => some(BuiltinHelp { synopsis: "readonly [-aAf] [name[=value] ...] or readonly -p", summary: "Mark shell variables as unchangeable." })
+        "return" => some(BuiltinHelp { synopsis: "return [n]", summary: "Return from a shell function." })
+        "set" => some(BuiltinHelp { synopsis: "set [-abefhkmnptuvxBCEHPT] [-o option-name] [--] [-] [arg ...]", summary: "Set or unset values of shell options and positional parameters." })
+        "shift" => some(BuiltinHelp { synopsis: "shift [n]", summary: "Shift positional parameters." })
+        "shopt" => some(BuiltinHelp { synopsis: "shopt [-pqsu] [-o] [optname ...]", summary: "Set and unset shell options." })
+        "source" => some(BuiltinHelp { synopsis: "source [-p path] filename [arguments]", summary: "Execute commands from a file in the current shell." })
+        "test" => some(BuiltinHelp { synopsis: "test [expr]", summary: "Evaluate conditional expression." })
+        "times" => some(BuiltinHelp { synopsis: "times", summary: "Display process times." })
+        "trap" => some(BuiltinHelp { synopsis: "trap [-Plp] [[action] signal_spec ...]", summary: "Trap signals and other events." })
+        "true" => some(BuiltinHelp { synopsis: "true", summary: "Return a successful result." })
+        "type" => some(BuiltinHelp { synopsis: "type [-afptP] name [name ...]", summary: "Display information about command type." })
+        "typeset" => some(BuiltinHelp { synopsis: "typeset [-aAfFgiIlnrtux] name[=value] ... or typeset -p [-aAfFilnrtux] [name ...]", summary: "Set variable values and attributes." })
+        "ulimit" => some(BuiltinHelp { synopsis: "ulimit [-SHabcdefiklmnpqrstuvxPRT] [limit]", summary: "Modify shell resource limits." })
+        "umask" => some(BuiltinHelp { synopsis: "umask [-p] [-S] [mode]", summary: "Display or set file mode mask." })
+        "unalias" => some(BuiltinHelp { synopsis: "unalias [-a] name [name ...]", summary: "Remove each NAME from the list of defined aliases." })
+        "unset" => some(BuiltinHelp { synopsis: "unset [-f] [-v] [-n] [name ...]", summary: "Unset values and attributes of shell variables and functions." })
+        "wait" => some(BuiltinHelp { synopsis: "wait [-fn] [-p var] [id ...]", summary: "Wait for job completion and return exit status." })
+        "enable" => some(BuiltinHelp { synopsis: "enable [-a] [-dnps] [-f filename] [name ...]", summary: "Enable and disable shell builtins." })
+        "help" => some(BuiltinHelp { synopsis: "help [-dms] [pattern ...]", summary: "Display information about builtin commands." })
+        "fc" => some(BuiltinHelp { synopsis: "fc [-e ename] [-lnr] [first] [last] or fc -s [pat=rep] [command]", summary: "Display or execute commands from the history list." })
+        _ => none
+    }
+}
+
+/// `help`: the synopsis of every builtin, or of those matching the patterns; `-s` gives synopses, `-d` one-line summaries.
+fn help(sh: *Shell, argv: str[]) -> i64 {
+    var i = 1
+    var mode: u8 = 0
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        mode = argv[i][1]
+        i += 1
+    }
+    var names = builtin_names()
+    sort_strs(mut names)
+    if i >= argv.len {
+        var s = "lsh, a bash-compatible shell. These shell commands are defined internally.\n\n"
+        for name in names {
+            match builtin_help(name) {
+                some(h) => {
+                    s += "{name}: {h.synopsis}\n"
+                }
+                none => {}
+            }
+        }
+        return sh.out(s)
+    }
+    var s = ""
+    var status = 0
+    for pattern in argv[i..] {
+        var found = false
+        for name in names {
+            if !matches(pattern, name, false, false) {
+                continue
+            }
+            let h = builtin_help(name) ?? continue
+            found = true
+            match mode {
+                'd' => {
+                    s += "{name} - {h.summary}\n"
+                }
+                's' => {
+                    s += "{name}: {h.synopsis}\n"
+                }
+                _ => {
+                    s += "{name}: {h.synopsis}\n    {h.summary}\n"
+                }
+            }
+        }
+        if !found {
+            sh.error("help: no help topics match `{pattern}'.  Try `help help' or `man -k {pattern}' or `info {pattern}'.")
+            status = 1
+        }
+    }
+    let _ = sh.out(s)
+    status
+}
+
+/// `enable`: lists the enabled builtins, or with `-n` disables the named ones so a program of that name runs instead, and enables them again without it.
+fn enable(sh: *Shell, argv: str[]) -> i64 {
+    var i = 1
+    var disable = false
+    var all = false
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        disable = disable || text.index_byte(argv[i], 'n') >= 0
+        all = all || text.index_byte(argv[i], 'a') >= 0
+        i += 1
+    }
+    if i >= argv.len {
+        var names = builtin_names()
+        sort_strs(mut names)
+        var s = ""
+        for name in names {
+            let off = sh.disabled[name] != none
+            if all || off == disable {
+                s += "enable {"-n " when off else ""}{name}\n"
+            }
+        }
+        return sh.out(s)
+    }
+    var status = 0
+    for name in argv[i..] {
+        if builtin(name) == none {
+            sh.error("enable: {name}: not a shell builtin")
+            status = 1
+        } else if disable {
+            sh.disabled[name] = true
+        } else {
+            sh.disabled.delete(name)
+        }
+    }
+    status
+}
+
+/// `fc -l`: lists the history, the last 16 entries by default, with `-n` leaving out the numbers and `-r` reversing the order.
+fn fc(sh: *Shell, argv: str[]) -> i64 {
+    var list = false
+    var numbers = true
+    var reverse = false
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' && argv[i][1] >= 'a' {
+        list = list || text.index_byte(argv[i], 'l') >= 0
+        numbers = numbers && text.index_byte(argv[i], 'n') < 0
+        reverse = reverse || text.index_byte(argv[i], 'r') >= 0
+        i += 1
+    }
+    if !list {
+        sh.error("fc: only listing with -l is supported")
+        return 1
+    }
+    if sh.history.len == 0 {
+        return 0
+    }
+    let last = sh.history.len
+    var from = last - 15 when last > 16 else 1
+    var to = last
+    if i < argv.len {
+        from = sh.history_index(argv[i], last)
+        to = sh.history_index(argv[i + 1], last) when i + 1 < argv.len else last
+    }
+    var order: i64[] = []
+    var k = from
+    for k <= to {
+        order.push(k)
+        k += 1
+    }
+    if reverse {
+        slices.reverse(mut order)
+    }
+    var s = ""
+    for n in order {
+        if n >= 1 && n <= last {
+            s += "{n}\t {sh.history[n - 1]}\n" when numbers else "\t {sh.history[n - 1]}\n"
+        }
+    }
+    sh.out(s)
+}
+
+/// The history number `spec` names: a number, a negative offset from the end, or the latest command starting with it.
+fn history_index(sh: *Shell, spec: str, last: i64) -> i64 {
+    let v = text.parse_int(spec) or return sh.history_prefix(spec, last)
+    last + v + 1 when v < 0 else v
+}
+
+fn history_prefix(sh: *Shell, spec: str, last: i64) -> i64 {
+    var k = last
+    for k >= 1 {
+        if text.starts_with(sh.history[k - 1], spec) {
+            return k
+        }
+        k -= 1
+    }
+    last
+}
+
+/// `fg` and `bg`: lsh runs background jobs on threads, so there is no job to bring forward.
+fn no_job_control(sh: *Shell, argv: str[]) -> i64 {
+    sh.error("{argv[0]}: no job control")
+    1
+}
+
+fn suspend(sh: *Shell, argv: str[]) -> i64 {
+    sh.error("suspend: cannot suspend: no job control")
+    1
+}
+
+fn logout(sh: *Shell, argv: str[]) -> i64 {
+    if !sh.login {
+        sh.error("logout: not login shell: use `exit'")
+        return 1
+    }
+    exit_builtin(sh, argv)
+}
+
+/// `bind`: lsh's line editor takes no readline settings, so the bindings are accepted and ignored.
+fn bind(sh: *Shell, argv: str[]) -> i64 {
+    if !sh.opts.interactive {
+        sh.error("bind: warning: line editing not enabled")
+    }
+    0
+}

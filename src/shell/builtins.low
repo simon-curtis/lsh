@@ -57,13 +57,21 @@ pub fn builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
         "complete" => complete
         "compgen" => compgen
         "compopt" => compopt
+        "help" => help
+        "enable" => enable
+        "fc" => fc
+        "fg" => no_job_control
+        "bg" => no_job_control
+        "suspend" => suspend
+        "logout" => logout
+        "bind" => bind
         _ => none
     }
 }
 
 /// The names `builtin` resolves, with the declaration builtins, for completion.
 fn builtin_names() -> str[] {
-    [":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue", "shift", "set", "shopt", "unset", "let", "eval", "source", ".", "read", "mapfile", "readarray", "getopts", "trap", "wait", "kill", "exec", "command", "type", "hash", "alias", "unalias", "builtin", "test", "[", "pushd", "popd", "dirs", "umask", "times", "jobs", "disown", "ulimit", "caller", "history", "complete", "compgen", "compopt", "declare", "typeset", "local", "export", "readonly"]
+    [":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue", "shift", "set", "shopt", "unset", "let", "eval", "source", ".", "read", "mapfile", "readarray", "getopts", "trap", "wait", "kill", "exec", "command", "type", "hash", "alias", "unalias", "builtin", "test", "[", "pushd", "popd", "dirs", "umask", "times", "jobs", "disown", "ulimit", "caller", "history", "complete", "compgen", "compopt", "help", "enable", "fc", "fg", "bg", "suspend", "logout", "bind", "declare", "typeset", "local", "export", "readonly"]
 }
 
 fn history(sh: *Shell, argv: str[]) -> i64 {
@@ -1843,6 +1851,41 @@ fn getopts_end(sh: *Shell, name: str, ind: i64) -> i64 {
 }
 
 /// The trap name of a signal given by name or number.
+/// The Linux signal names by number, from 1, without `SIG`.
+fn signals() -> str[] {
+    ["HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"]
+}
+
+/// The name of signal `n` as `kill -l` spells it, real-time signals included, or empty for no signal.
+fn signal_of_number(n: i64) -> str {
+    if n >= 1 && n <= 31 {
+        return signals()[n - 1]
+    }
+    if n >= 34 && n <= 49 {
+        return "RTMIN" when n == 34 else "RTMIN+{n - 34}"
+    }
+    if n >= 50 && n <= 64 {
+        return "RTMAX" when n == 64 else "RTMAX-{64 - n}"
+    }
+    ""
+}
+
+/// The table `kill -l` and `trap -l` print, five signals to a line as bash lays it out.
+fn signal_table() -> str {
+    var s = ""
+    var count = 0
+    for n in 1..65 {
+        let name = signal_of_number(n)
+        if name.len == 0 {
+            continue
+        }
+        count += 1
+        s += "{n,2}) SIG{name}" + ("\n" when count % 5 == 0 else "\t")
+    }
+    s + ("" when count % 5 == 0 else "\n")
+}
+
+/// The trap name for a signal given by number, name or `SIG` name, or one of `EXIT`, `ERR`, `DEBUG` and `RETURN`.
 pub fn signal_name(s: str) -> str? {
     var upper = text.upper(s)
     if text.starts_with(upper, "SIG") {
@@ -1851,51 +1894,73 @@ pub fn signal_name(s: str) -> str? {
     let number: i64? = text.parse_int(upper) or none
     match number {
         some(n) => {
-            return match n {
-                0 => "EXIT"
-                1 => "HUP"
-                2 => "INT"
-                3 => "QUIT"
-                6 => "ABRT"
-                9 => "KILL"
-                10 => "USR1"
-                12 => "USR2"
-                13 => "PIPE"
-                14 => "ALRM"
-                15 => "TERM"
-                17 => "CHLD"
-                _ => none
+            if n == 0 {
+                return "EXIT"
             }
+            let name = signal_of_number(n)
+            if name.len == 0 {
+                return none
+            }
+            return name
         }
         none => {}
     }
-    for known in ["EXIT", "ERR", "DEBUG", "RETURN", "HUP", "INT", "QUIT", "ABRT", "KILL", "USR1", "USR2", "PIPE", "ALRM", "TERM", "CHLD", "CONT", "STOP", "TSTP", "WINCH"] {
-        if known == upper {
-            return known
-        }
+    if syntax.one_of(upper, ["EXIT", "ERR", "DEBUG", "RETURN"]) {
+        return upper
+    }
+    if signal_number(upper) > 0 {
+        return upper
     }
     none
 }
 
 pub fn signal_number(name: str) -> i64 {
-    match name {
-        "HUP" => 1
-        "INT" => 2
-        "QUIT" => 3
-        "ABRT" => 6
-        "KILL" => 9
-        "USR1" => 10
-        "USR2" => 12
-        "PIPE" => 13
-        "ALRM" => 14
-        "TERM" => 15
-        "CHLD" => 17
-        "CONT" => 18
-        "STOP" => 19
-        "TSTP" => 20
-        "WINCH" => 28
-        _ => 0
+    for i, known in signals() {
+        if known == name {
+            return i + 1
+        }
     }
+    for n in 34..65 {
+        if signal_of_number(n) == name {
+            return n
+        }
+    }
+    0
+}
+
+/// `kill -l`: the table, or for each argument the name of a signal number or exit status, or the number of a name.
+fn list_signals(sh: *Shell, args: str[]) -> i64 {
+    if args.len == 0 {
+        return sh.out(signal_table())
+    }
+    var s = ""
+    var status = 0
+    for a in args {
+        let number: i64? = text.parse_int(a) or none
+        match number {
+            some(n) => {
+                let name = signal_of_number(n - 128 when n > 128 else n)
+                if name.len == 0 {
+                    sh.error("kill: {a}: invalid signal specification")
+                    status = 1
+                } else {
+                    s += name + "\n"
+                }
+            }
+            none => {
+                let name = signal_name(a) ?? ""
+                let n = signal_number(name)
+                if n == 0 {
+                    sh.error("kill: {a}: invalid signal specification")
+                    status = 1
+                } else {
+                    s += "{n}\n"
+                }
+            }
+        }
+    }
+    let _ = sh.out(s)
+    status
 }
 
 fn trap(sh: *Shell, argv: str[]) -> i64 {
@@ -1921,7 +1986,7 @@ fn trap(sh: *Shell, argv: str[]) -> i64 {
         return sh.out(s)
     }
     if args[0] == "-l" {
-        return sh.out(" 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 6) SIGABRT\t 9) SIGKILL\n10) SIGUSR1\t12) SIGUSR2\t13) SIGPIPE\t14) SIGALRM\t15) SIGTERM\n")
+        return sh.out(signal_table())
     }
     var action = args[0]
     var names = args[1..]
@@ -2024,8 +2089,8 @@ fn finish_job(sh: *Shell, k: i64) -> i64 {
 fn kill(sh: *Shell, argv: str[]) -> i64 {
     var sig = "TERM"
     var i = 1
-    if i < argv.len && argv[i] == "-l" {
-        return sh.out("HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM\n")
+    if i < argv.len && (argv[i] == "-l" || argv[i] == "-L") {
+        return sh.list_signals(argv[i + 1..])
     }
     if i < argv.len && (argv[i] == "-s" || argv[i] == "-n") {
         sig = signal_name(argv[i + 1] when i + 1 < argv.len else "") ?? "TERM"
@@ -2155,7 +2220,7 @@ fn describe(sh: *Shell, name: str) -> Kind {
     if sh.functions[name] != none {
         return Kind { kind: "function", path: "" }
     }
-    if builtin(name) != none || syntax.is_declaration(name) {
+    if (builtin(name) != none && sh.disabled[name] == none) || syntax.is_declaration(name) {
         return Kind { kind: "builtin", path: "" }
     }
     match sh.find_program(name) {
