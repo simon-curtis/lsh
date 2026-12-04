@@ -1,112 +1,275 @@
 import host
-import std/io
 import std/os
 import std/sys
+import std/text
 import syntax
 
-/// Reads commands from the terminal on standard input and runs each complete one, until end of input or `exit`.
-pub fn interactive(sh: *Shell) {
-    var buffer = ""
-    let one = io.buffer(1)
-    for {
-        let prompt = sh.prompt(buffer.len == 0)
-        sys.write_all(sh.fd(2), bytes(prompt)) or {}
-        var line: u8[] = []
-        var ended = false
-        for {
-            let n = sys.read(0, one) or 0
-            if n == 0 {
-                ended = true
+/// Which startup files a shell reads.
+pub struct Startup {
+    pub login: bool
+    pub profile: bool
+    pub rc: bool
+    /// The file `--rcfile` names in place of `~/.bashrc`.
+    pub rcfile: str
+}
+
+/// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, `~/.bashrc` for an interactive one and `BASH_ENV` for any other.
+pub fn startup(sh: *Shell, s: *Startup) {
+    if sh.opts.interactive {
+        sh.opts.expand_aliases = true
+    }
+    let home = sh.get_or("HOME", "")
+    if s.login && s.profile {
+        sh.source_existing("/etc/profile")
+        for name in [".bash_profile", ".bash_login", ".profile"] {
+            if sh.source_existing(home + "/" + name) {
                 break
             }
-            if one[0] == '\n' {
-                break
-            }
-            line.push(one[0])
         }
-        if ended && line.len == 0 && buffer.len == 0 {
-            sys.write_all(sh.fd(2), bytes("exit\n")) or {}
-            break
+        return
+    }
+    if sh.opts.interactive {
+        if s.rc {
+            sh.source_existing(s.rcfile when s.rcfile.len > 0 else home + "/.bashrc")
         }
-        buffer += str(line) + "\n"
-        let complete = syntax.parse(buffer) catch {
-            Incomplete(_) => {
-                if ended {
-                    sh.error("syntax error: unexpected end of file")
-                    buffer = ""
-                }
-                continue
-            }
-            _ => syntax.empty_list()
-        }
-        let _ = complete
-        let _ = sh.run_source(buffer)
-        buffer = ""
-        if sh.flow == Flow.Exit {
-            break
-        }
+        return
+    }
+    let env = sh.get_or("BASH_ENV", "")
+    if env.len > 0 {
+        sh.source_existing(env)
+    }
+}
+
+fn source_existing(sh: *Shell, path: str) -> bool {
+    let st = sys.stat(host.native(sh.io_quick(), path), true) or return false
+    if st.kind == sys.Kind.Dir {
+        return false
+    }
+    let _ = sh.source([".", path])
+    if sh.flow != Flow.Exit {
         sh.flow = Flow.Normal
-        if ended {
-            break
+    }
+    true
+}
+
+/// Reads commands from the terminal and runs each complete one, until end of input or `exit`.
+pub fn interactive(sh: *Shell) {
+    let _ = sys.enable_ansi(2)
+    sh.load_history()
+    sh.watch_signal("INT")
+    var buffer = ""
+    var number = 1
+    for {
+        if buffer.len == 0 {
+            sh.prompt_command()
+            if sh.flow == Flow.Exit {
+                break
+            }
+        }
+        let prompt = sh.prompt(buffer.len == 0, number)
+        match sh.edit_line(prompt) {
+            End => {
+                if buffer.len > 0 {
+                    sh.error("syntax error: unexpected end of file")
+                }
+                sys.write_all(sh.fd(2), bytes("exit\n")) or {}
+                break
+            }
+            Cancelled => {
+                buffer = ""
+                sh.status = 130
+            }
+            Line(line) => {
+                buffer += line + "\n"
+                if sh.incomplete(buffer) {
+                    continue
+                }
+                sh.add_history(history_entry(buffer))
+                sh.drop_pending()
+                let _ = sh.run_text(buffer)
+                buffer = ""
+                number += 1
+                if sh.flow == Flow.Exit {
+                    break
+                }
+                if sh.flow == Flow.Interrupt {
+                    sh.status = 130
+                    sys.write_all(sh.fd(2), bytes("\n")) or {}
+                }
+                sh.flow = Flow.Normal
+            }
         }
     }
     sh.flow = Flow.Normal
     sh.run_exit_trap()
 }
 
-fn prompt(sh: *Shell, first: bool) -> str {
-    if !first {
-        return sh.get("PS2") ?? "> "
+/// Joins the lines of a multi-line command into one history line.
+fn history_entry(buffer: str) -> str {
+    var entry = ""
+    for line in text.split(text.trim_end(buffer), '\n') {
+        if entry.len == 0 {
+            entry = line
+        } else if joins_next(entry) {
+            entry += " " + text.trim(line)
+        } else {
+            entry += "; " + text.trim(line)
+        }
     }
-    let ps1 = sh.get("PS1") ?? "\\s-\\v\\$ "
+    entry
+}
+
+fn joins_next(line: str) -> bool {
+    let t = text.trim_end(line)
+    for end in ["|", "&&", "||", "(", "{{", ";", "then", "do", "else", "in"] {
+        if text.ends_with(t, end) {
+            return true
+        }
+    }
+    false
+}
+
+fn incomplete(sh: *Shell, src: str) -> bool {
+    let _ = syntax.parse(src) catch {
+        Incomplete(_) => return true
+        _ => return false
+    }
+    false
+}
+
+/// Discards signals that arrived while the prompt waited, so a stale Ctrl+C does not stop the next command.
+fn drop_pending(sh: *Shell) {
+    for {
+        let more = select {
+            _ = <-sh.pending => true
+            else => false
+        }
+        if !more {
+            return
+        }
+    }
+}
+
+/// Runs `PROMPT_COMMAND` before the primary prompt, keeping `$?`.
+fn prompt_command(sh: *Shell) {
+    let saved = sh.status
+    match sh.lookup("PROMPT_COMMAND") {
+        some(v) => {
+            for command in v.values() {
+                if command.len > 0 {
+                    let _ = sh.run_text(command)
+                }
+            }
+        }
+        none => {}
+    }
+    if sh.flow != Flow.Exit {
+        sh.flow = Flow.Normal
+        sh.status = saved
+    }
+}
+
+/// The prompt from `PS1`, or `PS2` while a command is incomplete, with its backslash escapes decoded and then expanded as bash's `promptvars` does. Text inside `\[` and `\]` is wrapped in `\x01` and `\x02` so it does not count towards the prompt's width.
+fn prompt(sh: *Shell, first: bool, number: i64) -> str {
+    let template = sh.get("PS1") ?? "\\s-\\v\\$ " when first else sh.get("PS2") ?? "> "
+    let decoded = sh.decode_prompt(template, number)
+    let word = syntax.expandable(decoded) or return decoded
+    sh.expand_one(word) or decoded
+}
+
+fn decode_prompt(sh: *Shell, ps: str, number: i64) -> str {
     var out = ""
     var i = 0
-    for i < ps1.len {
-        let c = ps1[i]
-        if c != '\\' || i + 1 >= ps1.len {
-            out += ps1[i..i + 1]
+    for i < ps.len {
+        let c = ps[i]
+        if c != '\\' || i + 1 >= ps.len {
+            out += ps[i..i + 1]
             i += 1
             continue
         }
-        let d = ps1[i + 1]
+        let d = ps[i + 1]
         i += 2
+        if d >= '0' && d <= '7' {
+            var code = 0
+            var n = 0
+            i -= 1
+            for n < 3 && i < ps.len && ps[i] >= '0' && ps[i] <= '7' {
+                code = code * 8 + i64(ps[i] - '0')
+                i += 1
+                n += 1
+            }
+            out += str([u8(code & 0xFF)])
+            continue
+        }
         match d {
-            'w' => {
-                out += sh.tilde_path(sh.cwd)
+            '[' => {
+                out += "\x01"
             }
-            'W' => {
-                let slash = last_slash(sh.cwd)
-                out += sh.cwd[slash + 1..] when slash >= 0 && sh.cwd.len > 1 else sh.cwd
-            }
-            '$' => {
-                out += "#" when os.euid() == 0 && !host.windows else "$"
-            }
-            'u' => {
-                out += sh.get("USER") ?? sh.get("USERNAME") ?? "user"
-            }
-            'h' => {
-                let full = os.hostname() or "localhost"
-                let dot = index_dot(full)
-                out += full[..dot] when dot >= 0 else full
-            }
-            's' => {
-                out += "lsh"
-            }
-            'v' => {
-                out += "5.3"
+            ']' => {
+                out += "\x02"
             }
             'n' => {
                 out += "\n"
             }
-            '[' => {}
-            ']' => {}
+            'r' => {
+                out += "\r"
+            }
+            'a' => {
+                out += "\x07"
+            }
             'e' => {
                 out += "\x1b"
             }
+            '\\' => {
+                out += "\\\\"
+            }
             _ => {
-                out += "\\" + ps1[i - 1..i]
+                out += protect(sh.prompt_escape(d, number) ?? "\\" + ps[i - 1..i])
             }
         }
+    }
+    out
+}
+
+/// The text of a prompt escape that names shell state, or none for an unknown one.
+fn prompt_escape(sh: *Shell, d: u8, number: i64) -> str? {
+    match d {
+        'w' => some(sh.tilde_path(sh.cwd))
+        'W' => {
+            if sh.cwd == sh.get_or("HOME", "") {
+                return some("~")
+            }
+            let slash = last_slash(sh.cwd)
+            some(sh.cwd[slash + 1..] when slash >= 0 && sh.cwd.len > 1 else sh.cwd)
+        }
+        '$' => some("#" when os.euid() == 0 && !host.windows else "$")
+        'u' => some(sh.get("USER") ?? sh.get("USERNAME") ?? "user")
+        'h' => {
+            let full = os.hostname() or "localhost"
+            let dot = index_dot(full)
+            some(full[..dot] when dot >= 0 else full)
+        }
+        'H' => some(os.hostname() or "localhost")
+        's' => some("lsh")
+        'v' => some("5.3")
+        'V' => some("5.3.0")
+        'j' => some("{sh.jobs.len}")
+        'l' => some("tty")
+        '!' => some("{sh.history.len + 1}")
+        '#' => some("{number}")
+        _ => none
+    }
+}
+
+/// Backslash-quotes the characters expansion would act on, so a directory or user name is shown as it is.
+fn protect(s: str) -> str {
+    var out = ""
+    for i in 0..s.len {
+        let c = s[i]
+        if c == '$' || c == '`' || c == '\\' {
+            out += "\\"
+        }
+        out += s[i..i + 1]
     }
     out
 }

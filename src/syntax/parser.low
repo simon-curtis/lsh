@@ -262,6 +262,11 @@ fn read_heredoc(p: *Parser, h: *Heredoc) ! Problem {
     h.body = Word { parts: sub.heredoc_parts()? }
 }
 
+/// Parses `src` as the body of an unquoted here-document: `$` and backquote expansions with backslash escapes for `$`, backquote and backslash.
+pub fn expandable(src: str) -> Word ! Problem {
+    Word { parts: parser(src).heredoc_parts()? }
+}
+
 fn heredoc_parts(p: *Parser) -> Part[] ! Problem {
     var parts: Part[] = []
     var lit: u8[] = []

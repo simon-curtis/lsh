@@ -707,7 +707,12 @@ pub fn poll_signals(sh: *Shell) {
                     sh.run_trap(action)
                 }
             }
-            none => {}
+            none => {
+                if name == "INT" && sh.opts.interactive {
+                    sh.status = 130
+                    sh.flow = Flow.Interrupt
+                }
+            }
         }
     }
 }

@@ -1,0 +1,506 @@
+import host
+import std/file
+import std/sys
+import std/term
+import std/text
+import utils
+
+/// The line being edited at the prompt.
+struct Editor {
+    sh: *Shell
+    /// The lines of the prompt before its last, written once.
+    lead: str
+    /// The last line of the prompt, redrawn with the line.
+    prompt: str
+    prompt_width: i64
+    columns: i64
+    /// The screen row of the cursor, counted from the row the prompt's last line starts on.
+    row: i64
+    line: u8[]
+    cursor: i64
+    /// The history entry shown, `history.len` for the line being typed.
+    shown: i64
+    draft: str
+}
+
+/// What reading a line ended with.
+pub enum Read {
+    Line(text: str)
+    /// Ctrl+C dropped the line.
+    Cancelled
+    End
+}
+
+/// Reads one line from the terminal with editing, history and completion. A descriptor that is not a terminal is read plainly.
+pub fn edit_line(sh: *Shell, prompt: str) -> Read {
+    using _raw = term.enter_raw(0) or {
+        return sh.read_plain(prompt)
+    }
+    let split = last_index(prompt, '\n') + 1
+    let size = term.size(2) or term.Size { columns: 80, rows: 24 }
+    let tail = prompt[split..]
+    let e = new(Editor { sh, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: sh.history.len, draft: "" })
+    e.show(e.lead)
+    e.redraw()
+    for {
+        let key = term.read_key(0) or {
+            e.newline()
+            return Read.End
+        }
+        match key {
+            Enter => {
+                e.newline()
+                return Read.Line(str(e.line))
+            }
+            Ctrl(c) => {
+                match c {
+                    'd' => {
+                        if e.line.len == 0 {
+                            e.newline()
+                            return Read.End
+                        }
+                        e.delete_forward()
+                    }
+                    'c' => {
+                        e.to_end()
+                        e.show("^C\r\n")
+                        return Read.Cancelled
+                    }
+                    _ => e.control(c)
+                }
+            }
+            Char(c) => {
+                if e.cursor < e.line.len {
+                    e.insert(text.from_char(c))
+                    e.redraw()
+                    continue
+                }
+                let typed = text.from_char(c)
+                e.insert(typed)
+                let end = e.end_column()
+                e.show(typed + "\r\n" when end % e.columns == 0 else typed)
+                e.row = end / e.columns
+                continue
+            }
+            _ => e.key(key)
+        }
+        e.redraw()
+    }
+}
+
+fn key(e: *Editor, k: term.Key) {
+    match k {
+        Alt(c) => {
+            if c == 'b' {
+                e.cursor = e.word_start()
+            } else if c == 'f' {
+                e.cursor = e.word_end()
+            }
+        }
+        Tab => e.complete()
+        Backspace => e.delete_back()
+        Delete => e.delete_forward()
+        Left => {
+            e.cursor = e.previous_char(e.cursor)
+        }
+        Right => {
+            e.cursor = e.next_char(e.cursor)
+        }
+        Home => {
+            e.cursor = 0
+        }
+        End => {
+            e.cursor = e.line.len
+        }
+        Up => e.browse(-1)
+        Down => e.browse(1)
+        _ => {}
+    }
+}
+
+fn control(e: *Editor, c: u32) {
+    match c {
+        'a' => {
+            e.cursor = 0
+        }
+        'e' => {
+            e.cursor = e.line.len
+        }
+        'b' => {
+            e.cursor = e.previous_char(e.cursor)
+        }
+        'f' => {
+            e.cursor = e.next_char(e.cursor)
+        }
+        'h' => e.delete_back()
+        'k' => e.line.truncate(e.cursor)
+        'u' => {
+            e.set_line(str(e.line[e.cursor..]))
+            e.cursor = 0
+        }
+        'w' => {
+            let start = e.word_start()
+            e.set_line(str(e.line[..start]) + str(e.line[e.cursor..]))
+            e.cursor = start
+        }
+        'l' => {
+            e.show("\x1b[H\x1b[2J" + e.lead)
+            e.row = 0
+        }
+        'p' => e.browse(-1)
+        'n' => e.browse(1)
+        _ => {}
+    }
+}
+
+fn show(e: *Editor, s: str) {
+    sys.write_all(e.sh.fd(2), bytes(s)) or {}
+}
+
+/// Moves the cursor past the end of the line and onto a new row.
+fn newline(e: *Editor) {
+    e.to_end()
+    e.show("\r\n")
+}
+
+fn to_end(e: *Editor) {
+    let down = e.end_column() / e.columns - e.row
+    if down > 0 {
+        e.show("\x1b[{down}B")
+    }
+    e.row += down
+}
+
+/// The screen column, counted across wrapped rows, just past the end of the line.
+fn end_column(e: *Editor) -> i64 {
+    e.prompt_width + text.char_count(str(e.line))
+}
+
+/// Draws the prompt's last line and the line, which may wrap over several rows, and puts the cursor in place.
+fn redraw(e: *Editor) {
+    var s = "\x1b[{e.row}A" when e.row > 0 else ""
+    s += "\r" + e.prompt + str(e.line) + "\x1b[J"
+    let end = e.end_column()
+    if end > 0 && end % e.columns == 0 {
+        s += "\r\n"
+    }
+    let at = e.prompt_width + text.char_count(str(e.line[..e.cursor]))
+    let up = end / e.columns - at / e.columns
+    if up > 0 {
+        s += "\x1b[{up}A"
+    }
+    s += "\r"
+    if at % e.columns > 0 {
+        s += "\x1b[{at % e.columns}C"
+    }
+    e.row = at / e.columns
+    e.show(s)
+}
+
+/// The prompt as written to the terminal, without the `\x01` and `\x02` markers of non-printing text.
+fn visible(prompt: str) -> str {
+    var out: u8[] = []
+    for b in bytes(prompt) {
+        if b != 1 && b != 2 {
+            out.push(b)
+        }
+    }
+    str(out)
+}
+
+/// The columns `prompt` takes, leaving out text between `\x01` and `\x02` and escape sequences.
+fn prompt_width(prompt: str) -> i64 {
+    var out: u8[] = []
+    var hidden = false
+    for b in bytes(prompt) {
+        if b == 1 {
+            hidden = true
+        } else if b == 2 {
+            hidden = false
+        } else if !hidden {
+            out.push(b)
+        }
+    }
+    term.visible_width(str(out))
+}
+
+fn set_line(e: *Editor, s: str) {
+    e.line = []
+    for b in bytes(s) {
+        e.line.push(b)
+    }
+}
+
+fn insert(e: *Editor, s: str) {
+    e.set_line(str(e.line[..e.cursor]) + s + str(e.line[e.cursor..]))
+    e.cursor += s.len
+}
+
+fn delete_back(e: *Editor) {
+    if e.cursor == 0 {
+        return
+    }
+    let start = e.previous_char(e.cursor)
+    e.set_line(str(e.line[..start]) + str(e.line[e.cursor..]))
+    e.cursor = start
+}
+
+fn delete_forward(e: *Editor) {
+    if e.cursor >= e.line.len {
+        return
+    }
+    let end = e.next_char(e.cursor)
+    e.set_line(str(e.line[..e.cursor]) + str(e.line[end..]))
+}
+
+/// The byte offset of the character before `at`, stepping over UTF-8 continuation bytes.
+fn previous_char(e: *Editor, at: i64) -> i64 {
+    var i = at - 1
+    for i > 0 && (e.line[i] & 0xC0) == 0x80 {
+        i -= 1
+    }
+    0 when i < 0 else i
+}
+
+fn next_char(e: *Editor, at: i64) -> i64 {
+    if at >= e.line.len {
+        return at
+    }
+    var i = at + 1
+    for i < e.line.len && (e.line[i] & 0xC0) == 0x80 {
+        i += 1
+    }
+    i
+}
+
+fn word_start(e: *Editor) -> i64 {
+    var i = e.cursor
+    for i > 0 && e.line[i - 1] == ' ' {
+        i -= 1
+    }
+    for i > 0 && e.line[i - 1] != ' ' {
+        i -= 1
+    }
+    i
+}
+
+fn word_end(e: *Editor) -> i64 {
+    var i = e.cursor
+    for i < e.line.len && e.line[i] == ' ' {
+        i += 1
+    }
+    for i < e.line.len && e.line[i] != ' ' {
+        i += 1
+    }
+    i
+}
+
+/// Moves through the history by `step`, keeping the typed line to come back to.
+fn browse(e: *Editor, step: i64) {
+    let target = e.shown + step
+    if target < 0 || target > e.sh.history.len {
+        return
+    }
+    if e.shown == e.sh.history.len {
+        e.draft = str(e.line)
+    }
+    e.shown = target
+    e.set_line(e.sh.history[target] when target < e.sh.history.len else e.draft)
+    e.cursor = e.line.len
+}
+
+/// Completes the word before the cursor: a command name in command position, a path otherwise.
+fn complete(e: *Editor) {
+    var start = e.cursor
+    for start > 0 && !is_break(e.line[start - 1]) {
+        start -= 1
+    }
+    let word = str(e.line[start..e.cursor])
+    var before = start
+    for before > 0 && e.line[before - 1] == ' ' {
+        before -= 1
+    }
+    let command = before == 0 || is_separator(e.line[before - 1])
+    let found = e.sh.command_names(word) when command && text.index_byte(word, '/') < 0 else e.sh.path_names(word)
+    if found.len == 0 {
+        return
+    }
+    let common = common_prefix(found)
+    if common.len > word.len {
+        e.insert(common[word.len..])
+        if found.len == 1 && common[common.len - 1] != '/' {
+            e.insert(" ")
+        }
+        return
+    }
+    if found.len == 1 {
+        if common[common.len - 1] != '/' {
+            e.insert(" ")
+        }
+        return
+    }
+    e.newline()
+    var shown: str[] = []
+    for f in found {
+        let slash = last_index(f[..f.len - 1], '/')
+        shown.push(f[slash + 1..])
+    }
+    e.show(text.join(shown, "  ") + "\r\n" + e.lead)
+    e.row = 0
+}
+
+fn is_break(c: u8) -> bool {
+    c == ' ' || c == '\t' || is_separator(c) || c == '<' || c == '>' || c == '(' || c == '"' || c == '\''
+}
+
+fn is_separator(c: u8) -> bool {
+    c == ';' || c == '|' || c == '&'
+}
+
+fn last_index(s: str, c: u8) -> i64 {
+    var i = s.len - 1
+    for i >= 0 && s[i] != c {
+        i -= 1
+    }
+    i
+}
+
+fn common_prefix(xs: str[]) -> str {
+    var p = xs[0]
+    for x in xs[1..] {
+        var n = 0
+        for n < p.len && n < x.len && p[n] == x[n] {
+            n += 1
+        }
+        p = p[..n]
+    }
+    p
+}
+
+/// The builtins, functions, aliases and programs on `PATH` whose names start with `prefix`, sorted.
+fn command_names(sh: *Shell, prefix: str) -> str[] {
+    var names: str[] = []
+    var seen: [str: bool] = [:]
+    let add = fn(n: str) {
+        if text.starts_with(n, prefix) && seen[n] == none {
+            seen[n] = true
+            names.push(n)
+        }
+    }
+    for n in builtin_names() {
+        add(n)
+    }
+    for n in sh.functions {
+        add(n)
+    }
+    for n in sh.aliases {
+        add(n)
+    }
+    for n in utils.names() {
+        add(n)
+    }
+    for dir in path_entries(sh.get_or("PATH", "")) {
+        for entry in file.list(host_path(sh, dir)) or [] {
+            add(program_name(entry))
+        }
+    }
+    sort_strs(mut names)
+    names
+}
+
+/// The name a program file is run by, without a Windows executable extension.
+fn program_name(entry: str) -> str {
+    let lower = text.lower(entry)
+    for ext in [".exe", ".bat", ".cmd", ".com"] {
+        if text.ends_with(lower, ext) {
+            return entry[..entry.len - ext.len]
+        }
+    }
+    entry
+}
+
+/// The paths that start with `prefix`, a directory ending in `/`, sorted.
+fn path_names(sh: *Shell, prefix: str) -> str[] {
+    let slash = last_index(prefix, '/')
+    let dir = prefix[..slash + 1]
+    let start = prefix[slash + 1..]
+    var listed = dir
+    if dir.len == 0 {
+        listed = "."
+    } else if dir.len > 1 {
+        listed = dir[..dir.len - 1]
+    }
+    var names: str[] = []
+    for entry in file.list(host_path(sh, sh.expand_tilde(listed))) or [] {
+        if !text.starts_with(entry, start) || (entry[0] == '.' && (start.len == 0 || start[0] != '.')) {
+            continue
+        }
+        let path = dir + entry
+        names.push(path + "/" when sh.is_directory(sh.expand_tilde(path)) else path)
+    }
+    sort_strs(mut names)
+    names
+}
+
+fn host_path(sh: *Shell, path: str) -> str {
+    host.native(sh.io_quick(), path)
+}
+
+fn expand_tilde(sh: *Shell, path: str) -> str {
+    if path == "~" || text.starts_with(path, "~/") {
+        return sh.get_or("HOME", "") + path[1..]
+    }
+    path
+}
+
+/// Reads a line without editing, for input that is not a terminal.
+fn read_plain(sh: *Shell, prompt: str) -> Read {
+    sys.write_all(sh.fd(2), bytes(prompt)) or {}
+    let one: u8[] = [0]
+    var line: u8[] = []
+    for {
+        let n = sys.read(0, one) or 0
+        if n == 0 {
+            return Read.End when line.len == 0 else Read.Line(str(line))
+        }
+        if one[0] == '\n' {
+            return Read.Line(str(line))
+        }
+        line.push(one[0])
+    }
+}
+
+/// Loads the history file named by `HISTFILE`, or `~/.bash_history`, keeping the last `HISTSIZE` lines.
+pub fn load_history(sh: *Shell) {
+    let data = file.read_file(host_path(sh, sh.history_file())) or return
+    for line in text.split(str(data), '\n') {
+        if line.len > 0 {
+            sh.history.push(line)
+        }
+    }
+    sh.trim_history()
+}
+
+/// Adds `line` to the history and appends it to the history file, skipping blank lines and repeats.
+pub fn add_history(sh: *Shell, line: str) {
+    let t = text.trim(line)
+    if t.len == 0 || (sh.history.len > 0 && sh.history[sh.history.len - 1] == line) {
+        return
+    }
+    sh.history.push(line)
+    sh.trim_history()
+    let h = sys.open(host_path(sh, sh.history_file()), sys.Open.Append, 0o600) or return
+    sys.write_all(h.fd, bytes(line + "\n")) or {}
+    sys.close_on(h)
+}
+
+fn history_file(sh: *Shell) -> str {
+    sh.get("HISTFILE") ?? sh.get_or("HOME", ".") + "/.bash_history"
+}
+
+fn trim_history(sh: *Shell) {
+    let size: i64 = text.parse_int(sh.get_or("HISTSIZE", "500")) or 500
+    if sh.history.len > size {
+        sh.history = sh.history[sh.history.len - size..]
+    }
+}
