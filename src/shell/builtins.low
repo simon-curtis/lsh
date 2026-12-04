@@ -1328,7 +1328,7 @@ fn source(sh: *Shell, argv: str[]) -> i64 {
     }
     sh.sources += 1
     sh.files.push(name)
-    sh.run_source(src)
+    sh.run_text(src)
     sh.files.truncate(sh.files.len - 1)
     sh.sources -= 1
     if argv.len > 2 {
@@ -1833,10 +1833,10 @@ fn wait(sh: *Shell, argv: str[]) -> i64 {
         }
         return 0
     }
+    if argv[1] == "-n" {
+        return sh.wait_next()
+    }
     for a in argv[1..] {
-        if a == "-n" {
-            continue
-        }
         let id = text.parse_int(text.trim_prefix(a, "%")) or {
             sh.error("wait: `{a}': not a pid or valid job spec")
             status = 1
@@ -1854,6 +1854,36 @@ fn wait(sh: *Shell, argv: str[]) -> i64 {
         }
     }
     status
+}
+
+/// Waits for whichever unreported job finishes next, as `wait -n` does.
+fn wait_next(sh: *Shell) -> i64 {
+    for {
+        var pending = false
+        for job in sh.jobs {
+            if job.status != none {
+                continue
+            }
+            pending = true
+            let got: i64? = select {
+                v = <-job.done => some(v ?? 0)
+                else => none
+            }
+            match got {
+                some(s) => {
+                    job.status = some(s)
+                    return s
+                }
+                none => {}
+            }
+        }
+        if !pending {
+            return 127
+        }
+        select {
+            after(1) => {}
+        }
+    }
 }
 
 fn finish_job(sh: *Shell, k: i64) -> i64 {
@@ -1930,6 +1960,7 @@ fn exec(sh: *Shell, argv: str[]) -> i64 {
     if args.len == 0 {
         return 0
     }
+    sh.traps.delete("EXIT")
     let status = sh.run_program(args, [:])
     sh.status = status
     sh.flow = Flow.Exit

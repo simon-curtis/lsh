@@ -529,7 +529,7 @@ fn run_case(sh: *Shell, subject: syntax.Word, arms: syntax.Arm[]) -> i64 {
             i += 1
             continue
         }
-        status = sh.run_list(arm.body)
+        status = 0 when arm.body.items.len == 0 else sh.run_list(arm.body)
         if sh.flow != Flow.Normal {
             break
         }
@@ -655,7 +655,7 @@ fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
         DupOut => sh.duplicate(r, n, mut s)?
         _ => {
             let target = sh.redirect_target(r.target)?
-            if r.op == syntax.RedirOp.Out && sh.opts.noclobber {
+            if (r.op == syntax.RedirOp.Out || r.op == syntax.RedirOp.Both) && sh.opts.noclobber {
                 let st: sys.Stat? = sys.stat(host.native(sh.io_quick(), target), true) or none
                 match st {
                     some(info) => {
@@ -800,6 +800,7 @@ pub fn capture(sh: *Shell, body: *syntax.List) -> str ! Fault {
         e => fail fault("pipe: {host.reason(e)}")
     }
     let child = sh.fork_state()
+    child.opts.errexit = sh.opts.errexit && sh.opts.inherit_errexit
     child.fds[1] = pair.second
     let done = chan[i64](1)
     spawn run_capture(child, body, pair.second, done)
@@ -1233,6 +1234,14 @@ fn file_text(path: str) -> str? {
 
 /// Parses `src` one command line at a time and runs each, so aliases and options set by one line apply to the next.
 pub fn run_source(sh: *Shell, src: str) -> i64 {
+    if !sh.run_text(src) {
+        sh.flow = Flow.Exit
+    }
+    sh.status
+}
+
+/// Runs `src` as `run_source` does, returning false at a syntax error, which leaves the status 2.
+pub fn run_text(sh: *Shell, src: str) -> bool {
     let p = syntax.parser(src)
     for {
         p.aliases = sh.aliases
@@ -1241,8 +1250,7 @@ pub fn run_source(sh: *Shell, src: str) -> i64 {
             e => {
                 sh.syntax_error(e)
                 sh.status = 2
-                sh.flow = Flow.Exit
-                return 2
+                return false
             }
         }
         match l {
@@ -1257,7 +1265,7 @@ pub fn run_source(sh: *Shell, src: str) -> i64 {
             none => break
         }
     }
-    sh.status
+    true
 }
 
 fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i64 {

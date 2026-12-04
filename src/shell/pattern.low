@@ -16,7 +16,7 @@ pub fn has_glob(p: str) -> bool {
             i += 2
             continue
         }
-        if c == '*' || c == '?' || c == '[' {
+        if c == '*' || c == '?' || (c == '[' && text.index_byte(p[i + 1..], ']') >= 0) {
             return true
         }
         if (c == '@' || c == '+' || c == '!') && i + 1 < p.len && p[i + 1] == '(' {
@@ -334,8 +334,9 @@ pub fn expand_paths(x: host.Io, pattern: str, o: GlobOptions) -> str[] {
     if pattern.len > 0 && pattern[0] == '/' {
         bases = ["/"]
     }
+    let trailing = pattern.len > 0 && pattern[pattern.len - 1] == '/'
     for ci, part in parts {
-        let last = ci == parts.len - 1
+        let last = ci == parts.len - 1 && !trailing
         var next: str[] = []
         if !has_glob(part) {
             let name = unescape(part)
@@ -349,17 +350,21 @@ pub fn expand_paths(x: host.Io, pattern: str, o: GlobOptions) -> str[] {
             }
         } else if o.globstar && part == "**" {
             for b in bases {
-                next.push(b)
+                if !last {
+                    next.push(b)
+                } else if b.len > 0 {
+                    next.push(join(b, ""))
+                }
                 descend(x, b, o, mut next)
             }
-            if last {
-                var files: str[] = []
+            if !last {
+                var dirs: str[] = []
                 for n in next {
-                    if n.len > 0 {
-                        files.push(n)
+                    if n.len == 0 || is_dir(x, n) {
+                        dirs.push(n)
                     }
                 }
-                next = files
+                next = dirs
             }
         } else {
             for b in bases {
@@ -383,10 +388,12 @@ pub fn expand_paths(x: host.Io, pattern: str, o: GlobOptions) -> str[] {
             break
         }
     }
-    if pattern.len > 0 && pattern[pattern.len - 1] == '/' {
+    if trailing {
         var dirs: str[] = []
         for b in bases {
-            dirs.push(b + "/")
+            if b.len > 0 {
+                dirs.push(join(b, ""))
+            }
         }
         bases = dirs
     }

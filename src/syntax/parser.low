@@ -460,7 +460,7 @@ fn command(p: *Parser) -> Command ! Problem {
             }
         }
         p.pos += 1
-        let body = p.list_until(")")?
+        let body = p.filled(p.list_until(")")?)?
         p.skip_lines()?
         if p.peek() != ')' {
             p.fail_here("expected `)`")?
@@ -471,7 +471,7 @@ fn command(p: *Parser) -> Command ! Problem {
     match p.reserved() {
         "{{" => {
             p.pos += 1
-            let body = p.list_until("}}")?
+            let body = p.filled(p.list_until("}}")?)?
             p.expect_word("}}")?
             return p.compound(Compound.Brace(body))
         }
@@ -515,14 +515,23 @@ fn arith_command(p: *Parser) -> Word ! Problem {
     Word { parts }
 }
 
+/// Fails on an empty list where the grammar needs at least one command, as in `if then fi`.
+fn filled(p: *Parser, l: *List) -> *List ! Problem {
+    if l.items.len == 0 {
+        p.skip_lines()?
+        p.fail_here("syntax error near unexpected token `{p.describe()}`")?
+    }
+    l
+}
+
 fn if_clause(p: *Parser) -> Command ! Problem {
     p.pos += 2
     var clauses: Clause[] = []
     var otherwise: *List? = none
     for {
-        let cond = p.list_until("then")?
+        let cond = p.filled(p.list_until("then")?)?
         p.expect_word("then")?
-        let body = p.list_until("fi")?
+        let body = p.filled(p.list_until("fi")?)?
         clauses.push(Clause { cond, body })
         p.skip_lines()?
         let w = p.reserved()
@@ -532,7 +541,7 @@ fn if_clause(p: *Parser) -> Command ! Problem {
         }
         if w == "else" {
             p.pos += 4
-            otherwise = p.list_until("fi")?
+            otherwise = p.filled(p.list_until("fi")?)?
         }
         p.expect_word("fi")?
         break
@@ -542,7 +551,7 @@ fn if_clause(p: *Parser) -> Command ! Problem {
 
 fn while_clause(p: *Parser, until: bool) -> Command ! Problem {
     p.pos += 5
-    let cond = p.list_until("do")?
+    let cond = p.filled(p.list_until("do")?)?
     let body = p.do_group()?
     p.compound(Compound.While(cond, body, until))
 }
@@ -551,12 +560,12 @@ fn do_group(p: *Parser) -> *List ! Problem {
     p.skip_lines()?
     if p.reserved() == "{{" {
         p.pos += 1
-        let body = p.list_until("}}")?
+        let body = p.filled(p.list_until("}}")?)?
         p.expect_word("}}")?
         return body
     }
     p.expect_word("do")?
-    let body = p.list_until("done")?
+    let body = p.filled(p.list_until("done")?)?
     p.expect_word("done")?
     body
 }

@@ -153,7 +153,8 @@ fn expand_into(sh: *Shell, w: syntax.Word, mut out: str[]) ! Fault {
             out.push(f.text)
             continue
         }
-        let found = expand_paths(sh.io_quick(), f.pat, GlobOptions { dotglob: sh.opts.dotglob, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob })
+        let ignore = sh.get_or("GLOBIGNORE", "")
+        let found = sh.glob_ignore(ignore, expand_paths(sh.io_quick(), f.pat, GlobOptions { dotglob: sh.opts.dotglob || ignore.len > 0, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob }))
         if found.len > 0 {
             for path in found {
                 out.push(path)
@@ -167,6 +168,27 @@ fn expand_into(sh: *Shell, w: syntax.Word, mut out: str[]) ! Fault {
             out.push(f.text)
         }
     }
+}
+
+/// Drops the paths that match a pattern of `GLOBIGNORE`.
+fn glob_ignore(sh: *Shell, ignore: str, paths: str[]) -> str[] {
+    if ignore.len == 0 {
+        return paths
+    }
+    let patterns = text.split(ignore, ':')
+    var kept: str[] = []
+    for path in paths {
+        var hit = false
+        for pat in patterns {
+            if pat.len > 0 && matches(pat, path, sh.opts.extglob, false) {
+                hit = true
+            }
+        }
+        if !hit {
+            kept.push(path)
+        }
+    }
+    kept
 }
 
 /// Expands `w` to one string with no splitting or globbing, as for an assignment or a redirection.
@@ -245,7 +267,7 @@ fn tilde(sh: *Shell, parts: syntax.Part[], assignment: bool) -> syntax.Part[] {
                     match sh.tilde_home(t[1..end]) {
                         some(home) => {
                             out.push(syntax.Part.Quoted(home))
-                            out.push(syntax.Part.Lit(t[end..]))
+                            out.push(syntax.Part.Lit(assignment_tildes(sh, t[end..]) when assignment else t[end..]))
                             continue
                         }
                         none => {}
