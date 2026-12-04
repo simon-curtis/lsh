@@ -284,8 +284,21 @@ fn run_stage(st: Stage, done: chan[i64]) {
     done <- st.sh.status
 }
 
-/// Runs one command in the current shell.
+/// Runs one command in the current shell, then ends the process substitutions it made.
 pub fn run_command(sh: *Shell, c: syntax.Command) -> i64 {
+    let mark = sh.substituted.len
+    let files = sh.deferred.len
+    let status = sh.run_command_body(c)
+    if sh.substituted.len > mark {
+        sh.close_substituted(mark)
+    }
+    if sh.deferred.len > files {
+        sh.finish_deferred(files)
+    }
+    status
+}
+
+fn run_command_body(sh: *Shell, c: syntax.Command) -> i64 {
     match c {
         Simple(s) => sh.run_simple(s)
         Compound(body, redirs) => sh.run_compound(body, redirs)
@@ -834,7 +847,7 @@ fn run_capture(sh: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
 /// Starts `body` with a pipe on its standard output or input and returns a path that opens the other end.
 pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
     if host.windows {
-        fail fault("process substitution is not supported on Windows")
+        return sh.file_substitution(body, output)
     }
     let pair = sys.pipe(false) catch {
         e => fail fault("pipe: {host.reason(e)}")
@@ -849,16 +862,52 @@ pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str
     "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
 }
 
-fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
-    let mark = sh.substituted.len
-    let status = sh.run_simple_command(s)
-    if sh.substituted.len > mark {
-        sh.close_substituted(mark)
+
+/// Process substitution through a temporary file, for Windows, where a pipe end has no path: `<(...)` runs to the end into the file first, and `>(...)` reads the file once the command ends.
+fn file_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
+    sh.next_temp += 1
+    let path = "/tmp/lsh-{os.pid()}-{sh.next_temp}"
+    let h = sys.open(host.native(sh.io_quick(), path), sys.Open.Truncate, 0o600) catch {
+        e => fail fault("{path}: {host.reason(e)}")
     }
-    status
+    if output {
+        sys.close_on(h)
+        sh.deferred.push(Deferred { path, body: some(body) })
+        return path
+    }
+    sh.run_substitution(body, 1, h.fd)
+    sh.deferred.push(Deferred { path, body: none })
+    path
 }
 
-fn run_simple_command(sh: *Shell, s: *syntax.Simple) -> i64 {
+/// Runs `body` in a subshell whose descriptor `n` is `fd`, which it closes at the end.
+fn run_substitution(sh: *Shell, body: *syntax.List, n: i64, fd: i64) {
+    let child = sh.fork_state()
+    child.fds[n] = fd
+    let done = chan[i64](1)
+    run_capture(child, body, fd, done)
+    let _ = <-done
+}
+
+fn finish_deferred(sh: *Shell, mark: i64) {
+    for d in sh.deferred[mark..] {
+        let native = host.native(sh.io_quick(), d.path)
+        match d.body {
+            some(body) => {
+                let h = sys.open(native, sys.Open.Read, 0) or {
+                    sys.unlink(native) or {}
+                    continue
+                }
+                sh.run_substitution(body, 0, h.fd)
+            }
+            none => {}
+        }
+        sys.unlink(native) or {}
+    }
+    sh.deferred.truncate(mark)
+}
+
+fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
     sh.lineno = s.line
     let substitutions = sh.substitutions
     let argv = if s.words.len > 0 {
@@ -1371,6 +1420,8 @@ fn windows_environment(env: [str: str]) -> [str: str] {
                 dirs.push(host.to_windows(d, env) when d.len > 0 && d[0] == '/' else d)
             }
             out[k] = text.join(dirs, ";")
+        } else if k == "HOME" && v.len > 0 && v[0] == '/' {
+            out[k] = host.to_windows(v, env)
         } else {
             out[k] = v
         }

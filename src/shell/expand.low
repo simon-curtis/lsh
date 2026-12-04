@@ -191,8 +191,29 @@ fn glob_ignore(sh: *Shell, ignore: str, paths: str[]) -> str[] {
     kept
 }
 
+/// The text of a word that expansion leaves as it is: one literal without a tilde, or one quoted part.
+fn plain_text(w: syntax.Word) -> str? {
+    if w.parts.len != 1 {
+        return none
+    }
+    match w.parts[0] {
+        Lit(t) => {
+            if text.index_byte(t, '~') >= 0 {
+                return none
+            }
+            some(t)
+        }
+        Quoted(t) => some(t)
+        _ => none
+    }
+}
+
 /// Expands `w` to one string with no splitting or globbing, as for an assignment or a redirection.
 pub fn expand_one(sh: *Shell, w: syntax.Word) -> str ! Fault {
+    match plain_text(w) {
+        some(t) => return t
+        none => {}
+    }
     let b = builder(sh, false)
     sh.parts_into(b, tilde(sh, w.parts, false), false)?
     join_fields(b.finish())
@@ -200,6 +221,10 @@ pub fn expand_one(sh: *Shell, w: syntax.Word) -> str ! Fault {
 
 /// Expands the value of an assignment, where a tilde after `:` also expands.
 pub fn expand_value(sh: *Shell, w: syntax.Word) -> str ! Fault {
+    match plain_text(w) {
+        some(t) => return t
+        none => {}
+    }
     let b = builder(sh, false)
     sh.parts_into(b, tilde(sh, w.parts, true), false)?
     join_fields(b.finish())

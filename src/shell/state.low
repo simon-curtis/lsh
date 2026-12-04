@@ -55,6 +55,12 @@ pub struct Options {
     pub interactive: bool = false
 }
 
+/// A process substitution held in a file: `>(...)` keeps its body to run on the file once the command ends.
+pub struct Deferred {
+    pub path: str
+    pub body: *syntax.List?
+}
+
 pub struct Job {
     pub id: i64
     pub done: chan[i64]
@@ -107,6 +113,9 @@ pub struct Shell {
     pub owned: i64[]
     /// The shell's ends of process substitution pipes, closed when the command that made them ends.
     pub substituted: i64[] = []
+    /// The temporary files of process substitutions on Windows, handled when the command that made them ends.
+    pub deferred: Deferred[] = []
+    pub next_temp: i64 = 0
     pub optind: i64
     pub seed: i64
     pub started: i64
@@ -173,6 +182,7 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.dirstack = copy_strs(sh.dirstack)
     child.owned = []
     child.substituted = []
+    child.deferred = []
     child.exiting = false
     if !sh.opts.inherit_errexit && sh.quiet_errexit > 0 {
         child.quiet_errexit = sh.quiet_errexit

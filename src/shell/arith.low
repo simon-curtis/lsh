@@ -229,7 +229,7 @@ fn assign_level(a: *Arith, ev: bool) -> i64 ! Fault {
 }
 
 fn ternary(a: *Arith, ev: bool) -> i64 ! Fault {
-    let cond = a.logical_or(ev)?
+    let cond = a.binary_level(1, ev)?
     if !a.take("?", []) {
         return cond
     }
@@ -241,118 +241,91 @@ fn ternary(a: *Arith, ev: bool) -> i64 ! Fault {
     yes when cond != 0 else no
 }
 
-fn logical_or(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.logical_and(ev)?
-    for a.take("||", []) {
-        let r = a.logical_and(ev && v == 0)?
-        v = 1 when v != 0 || r != 0 else 0
-    }
-    v
-}
-
-fn logical_and(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.bit_or(ev)?
-    for a.take("&&", []) {
-        let r = a.bit_or(ev && v != 0)?
-        v = 1 when v != 0 && r != 0 else 0
-    }
-    v
-}
-
-fn bit_or(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.bit_xor(ev)?
-    for a.take("|", ["||", "|="]) {
-        v = v | a.bit_xor(ev)?
-    }
-    v
-}
-
-fn bit_xor(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.bit_and(ev)?
-    for a.take("^", ["^="]) {
-        v = v ^ a.bit_and(ev)?
-    }
-    v
-}
-
-fn bit_and(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.equality(ev)?
-    for a.take("&", ["&&", "&="]) {
-        v = v & a.equality(ev)?
-    }
-    v
-}
-
-fn equality(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.relational(ev)?
-    for {
-        if a.take("==", []) {
-            v = 1 when v == a.relational(ev)? else 0
-        } else if a.take("!=", []) {
-            v = 1 when v != a.relational(ev)? else 0
-        } else {
-            return v
-        }
-    }
-}
-
-fn relational(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.shift_level(ev)?
-    for {
-        if a.take("<=", []) {
-            v = 1 when v <= a.shift_level(ev)? else 0
-        } else if a.take(">=", []) {
-            v = 1 when v >= a.shift_level(ev)? else 0
-        } else if a.take("<", ["<<"]) {
-            v = 1 when v < a.shift_level(ev)? else 0
-        } else if a.take(">", [">>"]) {
-            v = 1 when v > a.shift_level(ev)? else 0
-        } else {
-            return v
-        }
-    }
-}
-
-fn shift_level(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.additive(ev)?
-    for {
-        if a.take("<<", ["<<="]) {
-            v = v << (a.additive(ev)? & 63)
-        } else if a.take(">>", [">>="]) {
-            v = v >> (a.additive(ev)? & 63)
-        } else {
-            return v
-        }
-    }
-}
-
-fn additive(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.multiplicative(ev)?
-    for {
-        if a.take("+", ["++", "+="]) {
-            v = v + a.multiplicative(ev)?
-        } else if a.take("-", ["--", "-="]) {
-            v = v - a.multiplicative(ev)?
-        } else {
-            return v
-        }
-    }
-}
-
-fn multiplicative(a: *Arith, ev: bool) -> i64 ! Fault {
+/// Reads binary operators of precedence `min` and above by precedence climbing.
+fn binary_level(a: *Arith, min: i64, ev: bool) -> i64 ! Fault {
     var v = a.power(ev)?
     for {
-        if a.take("*", ["**", "*="]) {
-            v = v * a.power(ev)?
-        } else if a.take("/", ["/="]) {
-            let d = a.power(ev)?
-            v = divide(v, d, ev)?
-        } else if a.take("%", ["%="]) {
-            let d = a.power(ev)?
-            v = modulo(v, d, ev)?
-        } else {
+        let op = a.binary_op()
+        let p = precedence(op)
+        if p < min {
             return v
         }
+        a.pos += op.len
+        if op == "||" {
+            let r = a.binary_level(p + 1, ev && v == 0)?
+            v = 1 when v != 0 || r != 0 else 0
+        } else if op == "&&" {
+            let r = a.binary_level(p + 1, ev && v != 0)?
+            v = 1 when v != 0 && r != 0 else 0
+        } else {
+            let r = a.binary_level(p + 1, ev)?
+            v = combine(op, v, r, ev)?
+        }
+    }
+}
+
+/// The binary operator that comes next, or the empty string when the next token is not one.
+fn binary_op(a: *Arith) -> str {
+    a.skip()
+    let i = a.pos
+    if i >= a.s.len {
+        return ""
+    }
+    let c = a.s[i]
+    let d = a.s[i + 1] when i + 1 < a.s.len else 0
+    let e = a.s[i + 2] when i + 2 < a.s.len else 0
+    match c {
+        '|' => "||" when d == '|' else ("" when d == '=' else "|")
+        '&' => "&&" when d == '&' else ("" when d == '=' else "&")
+        '^' => "" when d == '=' else "^"
+        '=' => "==" when d == '=' else ""
+        '!' => "!=" when d == '=' else ""
+        '<' => "<=" when d == '=' else ("<" when d != '<' else ("" when e == '=' else "<<"))
+        '>' => ">=" when d == '=' else (">" when d != '>' else ("" when e == '=' else ">>"))
+        '+' => "" when d == '+' || d == '=' else "+"
+        '-' => "" when d == '-' || d == '=' else "-"
+        '*' => "" when d == '*' || d == '=' else "*"
+        '/' => "" when d == '=' else "/"
+        '%' => "" when d == '=' else "%"
+        _ => ""
+    }
+}
+
+fn precedence(op: str) -> i64 {
+    match op {
+        "||" => 1
+        "&&" => 2
+        "|" => 3
+        "^" => 4
+        "&" => 5
+        "==" => 6
+        "!=" => 6
+        "<" => 7
+        "<=" => 7
+        ">" => 7
+        ">=" => 7
+        "<<" => 8
+        ">>" => 8
+        "+" => 9
+        "-" => 9
+        "*" => 10
+        "/" => 10
+        "%" => 10
+        _ => 0
+    }
+}
+
+fn combine(op: str, x: i64, y: i64, ev: bool) -> i64 ! Fault {
+    match op {
+        "==" => 1 when x == y else 0
+        "!=" => 1 when x != y else 0
+        "<" => 1 when x < y else 0
+        "<=" => 1 when x <= y else 0
+        ">" => 1 when x > y else 0
+        ">=" => 1 when x >= y else 0
+        "/" => divide(x, y, ev)?
+        "%" => modulo(x, y, ev)?
+        _ => apply(op, x, y)?
     }
 }
 
