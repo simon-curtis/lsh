@@ -40,6 +40,13 @@ fn git_root(self: str) -> str? {
     none
 }
 
+/// The name the shell was started as, without its directory or a Windows `.exe`, for `$0` under `-c`.
+fn program_name(arg: str) -> str {
+    let slash = text.last_index_byte(text.replace(arg, "\\", "/"), '/')
+    let base = arg[slash + 1..]
+    text.trim_suffix(text.trim_suffix(base, ".exe"), ".EXE")
+}
+
 fn run() {
     let args = os.args()
     let self = os.executable() or args[0]
@@ -139,8 +146,9 @@ fn run() {
                 sh.arg0 = args[i]
                 sh.top_positional = args[i + 1..]
             } else {
-                sh.arg0 = "lsh"
+                sh.arg0 = program_name(args[0])
             }
+            sh.reading = 'c'
         }
         none => {
             if i < args.len && !read_stdin {
@@ -167,6 +175,7 @@ fn run() {
                     shell.interactive(sh)
                     os.exit(sh.status)
                 }
+                sh.reading = 's'
                 src = str(host.read_all(0) or [])
             }
         }

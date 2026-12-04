@@ -1,0 +1,14 @@
+status 0
+complete -o nospace -W 'alpha beta' foo
+apple
+apricot
+<a>
+<b>
+ba
+bb
+dd/f1
+dd/sub
+dd/sub
+while
+compopt=1
+removed=1

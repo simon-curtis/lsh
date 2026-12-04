@@ -74,6 +74,12 @@ pub struct Frame {
     pub vars: [str: *Var]
     pub positional: str[]
     pub name: str
+    /// The line the function was called from.
+    pub line: i64 = 0
+    /// The script the function was defined in.
+    pub file: str = ""
+    /// The options `local -` saved, restored when the function returns.
+    pub options: Options? = none
 }
 
 pub struct Shell {
@@ -95,6 +101,8 @@ pub struct Shell {
     pub parent_traps: [str: str] = [:]
     pub own_traps: bool = true
     pub subshell: i64
+    /// `c` when the commands came from `-c`, `s` when they come from standard input, else 0.
+    pub reading: u8 = 0
     /// The command substitutions this shell runs inside, which `PS4` shows by repeating its first character.
     pub captures: i64 = 0
     pub jobs: *Job[]
@@ -156,7 +164,7 @@ pub fn fork_state(sh: *Shell) -> *Shell {
         for k, v in f.vars {
             vars[k] = copy_var(v)
         }
-        frames.push(Frame { vars, positional: f.positional, name: f.name })
+        frames.push(Frame { vars, positional: f.positional, name: f.name, line: f.line, file: f.file, options: f.options })
     }
     let functions: [str: *syntax.Function] = [:]
     for k, v in sh.functions {

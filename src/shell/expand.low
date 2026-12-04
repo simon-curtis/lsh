@@ -574,6 +574,12 @@ fn flags(sh: *Shell) -> str {
     if sh.opts.noclobber {
         out += "C"
     }
+    if sh.opts.interactive {
+        out += "i"
+    }
+    if sh.reading != 0 {
+        out += text.from_char(u32(sh.reading))
+    }
     out
 }
 

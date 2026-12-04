@@ -153,6 +153,10 @@ pub enum Compound {
     If(clauses: Clause[], otherwise: *List?)
     While(cond: *List, body: *List, until: bool)
     For(name: str, words: Word[]?, body: *List)
+    /// `select name in words; do body; done`: a numbered menu on standard error, a choice read from standard input.
+    Select(name: str, words: Word[]?, body: *List)
+    /// `coproc name command`: the command runs in the background with pipes to its standard input and output.
+    Coproc(name: str, body: *Command)
     ArithFor(init: Word, test: Word, step: Word, body: *List)
     Case(subject: Word, arms: Arm[])
     Arith(expr: Word)
@@ -162,6 +166,8 @@ pub enum Compound {
 pub struct Function {
     pub name: str
     pub body: *Command
+    /// The script the definition ran in, which `BASH_SOURCE` reports for calls of the function.
+    pub file: str = ""
 }
 
 pub enum Command {

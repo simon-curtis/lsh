@@ -2412,11 +2412,27 @@ fn ulimit(sh: *Shell, argv: str[]) -> i64 {
     sh.out("unlimited\n")
 }
 
+/// Prints the line and script of the current call, or with a frame number the line, function and script of that call, as bash's `caller` does.
 fn caller(sh: *Shell, argv: str[]) -> i64 {
     if sh.frames.len == 0 {
         return 1
     }
-    sh.out("0 main\n")
+    let n: i64 = text.parse_int(argv[1]) or -1 when argv.len > 1 else -1
+    let level = 0 when n < 0 else n
+    if level >= sh.frames.len {
+        return 1
+    }
+    let at = sh.frames.len - 1 - level
+    if at == 0 && n >= 0 && sh.files.len == 0 && level > 0 {
+        return 1
+    }
+    let frame = sh.frames[at]
+    let outer = "main" when at == 0 else sh.frames[at - 1].name
+    let file = sh.frames[at - 1].file when at > 0 else (sh.files[0] when sh.files.len > 0 else sh.arg0)
+    if n < 0 {
+        return sh.out("{frame.line} {file when file.len > 0 else sh.arg0}\n")
+    }
+    sh.out("{frame.line} {outer} {file when file.len > 0 else sh.arg0}\n")
 }
 
 

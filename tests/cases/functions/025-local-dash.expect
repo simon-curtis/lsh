@@ -1,0 +1,5 @@
+status 0
+in: ehB
+out: hB
+errexit        	off
+pipefail       	off
