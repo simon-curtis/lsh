@@ -1264,6 +1264,12 @@ fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assig
 /// Runs a program or in-process utility, skipping functions and builtins, as `command` does.
 pub fn run_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
+    if host.windows && sh.utils_enabled() {
+        match utils.find(system_tool(name)) {
+            some(u) => return sh.run_util(u, argv)
+            none => {}
+        }
+    }
     if text.index_byte(name, '/') < 0 && (!host.windows || text.index_byte(name, '\\') < 0) && sh.utils_enabled() {
         match utils.find(name) {
             some(u) => return sh.run_util(u, argv)
@@ -1271,6 +1277,16 @@ pub fn run_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
         }
     }
     sh.run_external(argv, extra)
+}
+
+/// The name of a Git for Windows tool given by its path in `/usr/bin` or `/bin`, which lsh runs in process, or empty for any other path.
+fn system_tool(name: str) -> str {
+    for dir in ["/usr/bin/", "/bin/"] {
+        if text.starts_with(name, dir) && text.index_byte(name[dir.len..], '/') < 0 {
+            return text.trim_suffix(name[dir.len..], ".exe")
+        }
+    }
+    ""
 }
 
 fn utils_enabled(sh: *Shell) -> bool {
@@ -1623,7 +1639,7 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
         args.push(native_argument(a) when host.windows else a)
     }
     if host.windows {
-        env = windows_environment(env)
+        env = windows_environment(env, sh.mounts)
     }
     var cmd = process.command(program, args)
     cmd.arg0 = argv[0]
@@ -1669,17 +1685,17 @@ fn is_letter(c: u8) -> bool {
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-fn windows_environment(env: [str: str]) -> [str: str] {
+fn windows_environment(env: [str: str], mounts: [str: str]) -> [str: str] {
     let out: [str: str] = [:]
     for k, v in env {
         if k == "PATH" {
             var dirs: str[] = []
             for d in path_entries(v) {
-                dirs.push(host.to_windows(d, env) when d.len > 0 && d[0] == '/' else d)
+                dirs.push(host.to_windows(d, mounts) when d.len > 0 && d[0] == '/' else d)
             }
             out[k] = text.join(dirs, ";")
         } else if k == "HOME" && v.len > 0 && v[0] == '/' {
-            out[k] = host.to_windows(v, env)
+            out[k] = host.to_windows(v, mounts)
         } else {
             out[k] = v
         }

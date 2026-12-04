@@ -1,0 +1,97 @@
+import host
+import std/os
+import std/text
+
+/// The utilities Git for Windows ships that only make sense there, so a script that probes for them on Linux finds none.
+fn msys_table() -> [str: fn(host.Io, str[]) -> i64] {
+    [
+        "cygpath": cygpath_main
+        "hostname": hostname_main
+        "locale": locale_main
+    ]
+}
+
+/// Converts paths between the shell's spelling and Windows': `-u` gives `/c/x`, `-w` gives `C:\x`, `-m` gives `C:/x`, `-a` makes them absolute and `-p` converts a list.
+fn cygpath_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "cygpath")
+    let parsed = options(t, args[1..], Spec { shorts: "uwmap", longs: ["unix/u", "windows/w", "mixed/m", "absolute/a", "path/p"] }) ?? return bad_usage(t, 1)
+    var form: u8 = 'u'
+    var absolute = false
+    var list = false
+    for opt in parsed.list {
+        match opt.key {
+            "a" => {
+                absolute = true
+            }
+            "p" => {
+                list = true
+            }
+            _ => {
+                form = opt.key[0]
+            }
+        }
+    }
+    for operand in parsed.operands {
+        if !list {
+            t.o.line(convert_path(x, operand, form, absolute))
+            continue
+        }
+        let separator: u8 = ':' when form == 'u' else ';'
+        var parts: str[] = []
+        for p in text.split(operand, ';' when text.index_byte(operand, ';') >= 0 || form == 'u' else ':') {
+            parts.push(convert_path(x, p, form, absolute))
+        }
+        t.o.line(text.join(parts, text.from_char(u32(separator))))
+    }
+    t.finish()
+}
+
+fn convert_path(x: host.Io, path: str, form: u8, absolute: bool) -> str {
+    if path.len == 0 {
+        return path
+    }
+    let windows_form = path.len >= 2 && path[1] == ':'
+    if form == 'u' {
+        if windows_form || text.index_byte(path, '\\') >= 0 {
+            return host.shell_path(path, x.mounts)
+        }
+        return host.absolute(x, path) when absolute else path
+    }
+    var mixed = path
+    if absolute || host.is_absolute(path) {
+        mixed = host.to_windows(host.absolute(x, host.shell_path(path, x.mounts) when windows_form else path), x.mounts)
+    }
+    mixed = text.replace(mixed, "\\", "/")
+    text.replace(mixed, "/", "\\") when form == 'w' else mixed
+}
+
+fn hostname_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "hostname")
+    t.o.line(os.hostname() or "localhost")
+    t.finish()
+}
+
+/// Prints the locale settings, or with `-u` the user's locale and `-U` its UTF-8 form, as MSYS's `locale -uU` does for `LANG`.
+fn locale_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "locale")
+    let parsed = options(t, args[1..], Spec { shorts: "uUsfnaAmv", longs: ["user/u", "utf/U", "system/s", "all-locales/a"] }) ?? return bad_usage(t, 1)
+    var user = false
+    var utf8 = false
+    for opt in parsed.list {
+        user = user || opt.key == "u" || opt.key == "s" || opt.key == "f" || opt.key == "n"
+        utf8 = utf8 || opt.key == "U"
+    }
+    if user {
+        let name = text.replace(user_locale(), "-", "_")
+        t.o.line(name + ".UTF-8" when utf8 else name)
+        return t.finish()
+    }
+    let lang = x.env["LANG"] ?? ""
+    t.o.line("LANG={lang}")
+    for category in ["LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES"] {
+        let value = x.env["LC_ALL"] ?? x.env[category] ?? lang
+        t.o.line("{category}=\"{value}\"")
+    }
+    t.o.line("LC_ALL={x.env["LC_ALL"] ?? ""}")
+    t.finish()
+}
