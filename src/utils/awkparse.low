@@ -52,6 +52,7 @@ enum AwkBuiltin {
     Asort
     Asorti
     Isarray
+    Typeof
 }
 
 enum AwkExpr {
@@ -176,7 +177,7 @@ struct AwkParser {
 fn awk_specials() -> str[] {
     [
         "NF", "NR", "FNR", "FS", "OFS", "ORS", "RS", "SUBSEP", "CONVFMT", "OFMT", "RSTART", "RLENGTH", "FILENAME",
-        "ENVIRON", "ARGC", "ARGV", "RT", "IGNORECASE", "PROCINFO"
+        "ENVIRON", "ARGC", "ARGV", "RT", "IGNORECASE", "PROCINFO", "FPAT", "FIELDWIDTHS"
     ]
 }
 
@@ -249,6 +250,7 @@ fn awk_builtin_id(w: str) -> AwkBuiltin? {
         "asort" => AwkBuiltin.Asort
         "asorti" => AwkBuiltin.Asorti
         "isarray" => AwkBuiltin.Isarray
+        "typeof" => AwkBuiltin.Typeof
         _ => none
     }
 }

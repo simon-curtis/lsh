@@ -62,8 +62,20 @@ fn ak_set_rt(a: *Awk, s: str) {
     a.globals[awk_rt] = awk_str(s)
 }
 
-/// The next record of `r` as `RS` delimits it.
+/// The next record of `r` as `RS` delimits it. Under `--csv` a record goes on past a newline inside quotes, and a carriage return before a newline is dropped.
 fn ak_read_record(a: *Awk, r: *AwkReader) -> str? {
+    if !a.csv {
+        return a.ak_read_delimited(r)
+    }
+    var rec = a.ak_read_delimited(r) ?? return none
+    for text.count(rec, "\"") % 2 == 1 {
+        let more = a.ak_read_delimited(r) ?? break
+        rec = rec + "\n" + more
+    }
+    text.trim_suffix(rec, "\r")
+}
+
+fn ak_read_delimited(a: *Awk, r: *AwkReader) -> str? {
     match a.rs.len {
         0 => a.ak_read_paragraph(r)
         1 => a.ak_read_until(r, a.rs[0])
@@ -228,6 +240,10 @@ fn ak_temp_name(a: *Awk) -> str {
 /// Runs `cmd` through `sh -c` with the given standard input and output, after flushing every output.
 fn ak_shell(a: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
     a.ak_flush_all()
+    a.ak_command(cmd, stdin, stdout)
+}
+
+fn ak_command(a: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
     var child = a.t.x
     child.stdin = stdin
     child.stdout = stdout
@@ -244,6 +260,12 @@ fn ak_flush_all(a: *Awk) {
 
 /// Closes an output and returns the status `close` gives: the command's exit status for a pipe.
 fn ak_close_stream(a: *Awk, st: *AwkStream) -> i64 {
+    a.ak_flush_all()
+    a.ak_finish_stream(st)
+}
+
+/// Closes an output without flushing the others first, as gawk does for every output at exit before it flushes standard output.
+fn ak_finish_stream(a: *Awk, st: *AwkStream) -> i64 {
     st.o.flush()
     let h = st.handle ?? return 0
     sys.close_on(h)
@@ -254,7 +276,7 @@ fn ak_close_stream(a: *Awk, st: *AwkStream) -> i64 {
     let input = sys.open(st.temp, sys.Open.Read, 0) catch {
         _ => return -1
     }
-    let status = a.ak_shell(st.cmd, input.fd, a.t.x.stdout)
+    let status = a.ak_command(st.cmd, input.fd, a.t.x.stdout)
     sys.close_on(input)
     sys.unlink(st.temp) or {}
     status
@@ -351,9 +373,8 @@ fn ak_close_name(a: *Awk, name: str) -> i64 {
 }
 
 fn ak_close_all(a: *Awk) {
-    a.t.o.flush()
     for _, st in a.outs {
-        let _ = a.ak_close_stream(st)
+        let _ = a.ak_finish_stream(st)
     }
     a.outs = [:]
     for _, r in a.ins {
@@ -364,5 +385,6 @@ fn ak_close_all(a: *Awk) {
         some(r) => r.ar_close()
         none => {}
     }
+    a.t.o.flush()
     a.stderr_stream.o.flush()
 }
