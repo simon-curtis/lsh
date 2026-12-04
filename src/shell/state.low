@@ -107,6 +107,10 @@ pub struct Shell {
     pub frames: Frame[]
     pub top_positional: str[]
     pub functions: [str: *syntax.Function]
+    /// The functions `export -f` marks, passed to programs as `BASH_FUNC_name%%`.
+    pub exported_functions: [str: bool] = [:]
+    /// Environment entries whose names are not shell names, as `ProgramFiles(x86)`, passed on to programs unchanged.
+    pub inherited: [str: str] = [:]
     pub aliases: [str: str]
     pub opts: Options
     pub arg0: str
@@ -218,6 +222,11 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.globals = globals
     child.frames = frames
     child.functions = functions
+    let exported_functions: [str: bool] = [:]
+    for k, v in sh.exported_functions {
+        exported_functions[k] = v
+    }
+    child.exported_functions = exported_functions
     child.aliases = aliases
     child.fds = fds
     child.traps = traps
@@ -611,6 +620,17 @@ pub fn keys(v: *Var) -> str[] {
 /// The environment exported to a child: every exported variable with a value.
 pub fn environment(sh: *Shell) -> [str: str] {
     let env: [str: str] = [:]
+    for k, v in sh.inherited {
+        env[k] = v
+    }
+    for name in sh.exported_functions {
+        match sh.functions[name] {
+            some(f) => {
+                env["BASH_FUNC_{name}%%"] = exported_definition(f)
+            }
+            none => {}
+        }
+    }
     for k, v in sh.globals {
         if v.exported && !v.unset {
             env[k] = values(v)[0] when values(v).len > 0 else ""
@@ -624,6 +644,12 @@ pub fn environment(sh: *Shell) -> [str: str] {
         }
     }
     env
+}
+
+/// The value bash exports a function as: its definition without the name.
+fn exported_definition(f: *syntax.Function) -> str {
+    let printed = syntax.function_text(f)
+    "() " + printed[text.index_byte(printed, '{')..]
 }
 
 /// The operating system descriptor behind shell descriptor `n`, or -1 when it is closed.

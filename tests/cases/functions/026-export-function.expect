@@ -1,0 +1,16 @@
+status 0
+f is a function
+f () 
+{ 
+    echo a;
+    if true; then
+        echo b;
+    fi
+}
+declare -fx f
+declare -f g
+1
+a
+b
+declare -fx f
+A(b)=1

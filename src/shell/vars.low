@@ -259,7 +259,7 @@ pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         names = rest
     }
     if has('f') || has('F') {
-        return sh.declare_functions(names, has('F'))
+        return sh.declare_functions(command, names, has('F'), on, off)
     }
     if has('p') || (names.len == 0 && decls.len == 0) {
         return sh.print_declarations(names, on, command)
@@ -403,30 +403,75 @@ fn apply_attributes(sh: *Shell, v: *Var, on: str, off: str) {
     }
 }
 
-fn declare_functions(sh: *Shell, names: str[], only_names: bool) -> i64 {
+/// `declare -f` and `-F`, and `export -f`: marks the named functions exported with `x` in `on` and not with it in `off`, or prints them, or every function, as bash does.
+fn declare_functions(sh: *Shell, command: str, names: str[], only_names: bool, on: str, off: str) -> i64 {
+    let export = command == "export" || text.index_byte(on, 'x') >= 0
+    let unexport = text.index_byte(off, 'x') >= 0 || (command == "export" && text.index_byte(on, 'n') >= 0)
     if names.len == 0 {
         var all: str[] = []
         for k in sh.functions {
-            all.push(k)
+            if !export || sh.exported_functions[k] != none {
+                all.push(k)
+            }
         }
         sort_strs(mut all)
         var s = ""
         for k in all {
-            s += "declare -f {k}\n"
+            let flags = "fx" when sh.exported_functions[k] != none else "f"
+            if !only_names {
+                s += syntax.function_text(sh.functions[k] ?? continue) + "\n"
+                if flags == "f" {
+                    continue
+                }
+            }
+            s += "declare -{flags} {k}\n"
         }
         return sh.out(s)
     }
     var status = 0
+    var s = ""
     for n in names {
-        if sh.functions[n] == none {
+        let f = sh.functions[n] ?? {
+            if export || unexport {
+                sh.error("{command}: {n}: not a function")
+            }
             status = 1
             continue
         }
-        if only_names {
-            sh.out("{n}\n")
+        if unexport {
+            sh.exported_functions.delete(n)
+        } else if export {
+            sh.exported_functions[n] = true
+        } else if only_names {
+            s += "{n}\n"
+        } else {
+            s += syntax.function_text(f) + "\n"
         }
     }
+    let _ = sh.out(s)
     status
+}
+
+/// Defines the functions a parent shell exported as `BASH_FUNC_name%%=() {...}`, and keeps the other entries of `inherited` to pass on.
+fn import_functions(sh: *Shell, inherited: [str: str]) {
+    for k, v in inherited {
+        if !(text.starts_with(k, "BASH_FUNC_") && text.ends_with(k, "%%") && text.starts_with(v, "() {{")) {
+            sh.inherited[k] = v
+            continue
+        }
+        let name = k[10..k.len - 2]
+        let tree = syntax.parse("{name} {v}") or continue
+        if tree.items.len != 1 || tree.items[0].body.first.commands.len != 1 {
+            continue
+        }
+        match tree.items[0].body.first.commands[0] {
+            Define(f) => {
+                sh.functions[name] = f
+                sh.exported_functions[name] = true
+            }
+            _ => {}
+        }
+    }
 }
 
 fn flag_text(v: *Var) -> str {
@@ -624,8 +669,12 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
 /// Makes a shell whose variables come from `env`, all exported, working in `cwd`.
 pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     let globals: [str: *Var] = [:]
+    let inherited: [str: str] = [:]
     for k, v in env {
-        if !syntax.is_name(k) || k == "_" {
+        if !syntax.is_name(k) {
+            if k != "_" {
+                inherited[k] = v
+            }
             continue
         }
         let x = scalar(v)
@@ -639,6 +688,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [],
         seed: time.now_nanos(), started: time.now(), pending: chan[str](16), watched: [], killed: false,
     })
+    sh.import_functions(inherited)
     let _ = sh.set("PWD", cwd)
     sh.export_name("PWD")
     let _ = sh.set("OPTIND", "1")
