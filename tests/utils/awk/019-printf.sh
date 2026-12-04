@@ -12,3 +12,5 @@ awk 'BEGIN{printf "%d %d\n", "12abc", "abc"}'
 awk 'BEGIN{printf "no newline"}'; echo
 awk 'BEGIN{printf "%.0f %.0f %.0f\n", 0.5, 1.5, 2.5}'
 awk 'BEGIN{printf "%d\n", 2^53}'
+awk 'BEGIN{printf "%x %o %u %5x|%-8X|%x\n", 2^64, 1e300, 2^70, 2^65, 2^66, -2^70}'
+awk 'BEGIN{printf "%x %u %x\n", 2^63, -3, -1}'

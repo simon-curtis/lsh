@@ -27,6 +27,7 @@ const awk_fieldwidths = 20
 const awk_special_count = 21
 const awk_max_depth = 20000
 const awk_thread_depth = 100
+const awk_max_fields = 10000000
 
 /// A value: uninitialised (`kind` 0), a number (1), a string (2), or a string read from input that compares as a number when it looks like one (3). `arr` is set on a variable that holds an array.
 struct AwkCell {
@@ -518,6 +519,10 @@ fn ak_special_changed(a: *Awk, slot: i64) {
                 a.ak_fatal("NF set to negative value")
                 return
             }
+            if n > awk_max_fields {
+                a.ak_fatal("NF set to {n}, more fields than awk can hold")
+                return
+            }
             a.ak_set_nf(n)
         }
         awk_nr => {
@@ -564,7 +569,8 @@ fn ak_special_changed(a: *Awk, slot: i64) {
         }
         awk_fieldwidths => {
             a.ak_ensure_split()
-            a.splitter = AwkSplitter { mode: 'w', byte: 0, re: none, widths: awk_widths(a.ak_text(c)) }
+            let widths = a.ak_widths(a.ak_text(c)) ?? return
+            a.splitter = AwkSplitter { mode: 'w', byte: 0, re: none, widths }
         }
         _ => {}
     }
@@ -592,14 +598,32 @@ fn ak_update_splitter(a: *Awk) {
 }
 
 /// The gap and width of each field `FIELDWIDTHS` lists, as `width` or `gap:width`, with `*` last for the rest of the record.
-fn awk_widths(spec: str) -> i64[] {
+/// The gaps and widths of `FIELDWIDTHS`, each entry `[gap:]width` with a final width of `*` for the rest, or none after a fatal error.
+fn ak_widths(a: *Awk, spec: str) -> i64[]? {
     var out: i64[] = []
+    var at = 0
+    var field = 0
     for word in text.fields(spec) {
+        field += 1
+        at += text.index(spec[at..], word)
         let colon = text.index_byte(word, ':')
-        let gap = text.parse_int(word[..colon]) or 0 when colon >= 0 else 0
+        let gap = (text.parse_int(word[..colon]) or -1) when colon >= 0 else 0
         let width_text = word[colon + 1..]
+        if width_text == "*" && field < text.fields(spec).len {
+            a.ak_fatal("`*' must be the last designator in FIELDWIDTHS")
+            return none
+        }
+        let parsed = text.parse_int(width_text) or -2
+        let width = -1 when width_text == "*" else (parsed when parsed > 0 else -2)
+        let bad_gap = colon >= 0 && gap <= 0
+        if bad_gap || width < -1 {
+            let near = spec[at..] when bad_gap else spec[at + colon + 1..]
+            a.ak_fatal("invalid FIELDWIDTHS value, for field {field}, near `{near}'")
+            return none
+        }
         out.push(gap)
-        out.push(-1 when width_text == "*" else text.parse_int(width_text) or 0)
+        out.push(width)
+        at += word.len
     }
     out
 }
@@ -800,7 +824,7 @@ fn ak_set_field(a: *Awk, k: i64, s: str) {
         a.ak_set_record(s)
         return
     }
-    if k < 0 {
+    if k < 0 || k > awk_max_fields {
         a.ak_fatal("attempt to access field {k}")
         return
     }

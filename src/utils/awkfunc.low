@@ -223,7 +223,10 @@ fn ak_convert(a: *Awk, p: AwkPiece, v: AwkCell) -> str {
         }
         none => {}
     }
-    match p.verb {
+    let integral = p.verb == 'o' || p.verb == 'u' || p.verb == 'x' || p.verb == 'X'
+    let wide = integral && (n >= 18446744073709551615.0 || n < -9223372036854775808.0)
+    let verb: u8 = 'g' when wide else p.verb
+    match verb {
         'd' => return a.ak_decimal(p, n)
         'i' => return a.ak_decimal(p, n)
         'o' => return awk_unsigned(p, n, 8)
@@ -235,7 +238,7 @@ fn ak_convert(a: *Awk, p: AwkPiece, v: AwkCell) -> str {
     if p.verb == 'a' || p.verb == 'A' {
         return awk_pad(awk_hex_float(n, p), p)
     }
-    c_format(Conversion { left: p.left, plus: p.plus, space: p.space, zero: p.zero, alternate: p.alternate, width: p.width, precision: p.precision, verb: p.verb }, n)
+    c_format(Conversion { left: p.left, plus: p.plus, space: p.space, zero: p.zero, alternate: p.alternate, width: p.width, precision: p.precision, verb }, n)
 }
 
 /// `n` in C's `%a` form: a hexadecimal mantissa and a binary exponent, with trailing zero digits dropped.
@@ -300,8 +303,6 @@ fn awk_unsigned(p: AwkPiece, n: f64, base: i64) -> str {
     var u: u64 = 0
     if whole < 0.0 {
         u = u64(awk_to_int(whole))
-    } else if whole >= 18446744073709551615.0 {
-        u = 18446744073709551615
     } else if whole >= 9.0e18 {
         u = u64(awk_to_int(whole / 2.0)) * 2
     } else {
@@ -439,10 +440,26 @@ struct AwkQuadrant {
 }
 
 fn awk_reduce(x: f64) -> AwkQuadrant {
+    if x > 1.0e15 || x < -1.0e15 {
+        return awk_reduce(awk_fmod(x, 6.283185307179586))
+    }
     let k = floor(x * 0.6366197723675814 + 0.5)
-    let r = x - k * 1.5707963267341256 - k * 6.077100506506192e-11
+    let p1 = k * 1.5707963267948966
+    let p2 = k * 6.123233995736766e-17
+    let r = x - p1 - awk_product_error(k, 1.5707963267948966, p1) - p2 - awk_product_error(k, 6.123233995736766e-17, p2) + k * 1.4973849048591698e-33
     let q = awk_fmod(k, 4.0)
     AwkQuadrant { r, q: i64(q) + 4 when q < 0.0 else i64(q) }
+}
+
+/// The rounding error of the product `p` of `a` and `b`, found by splitting each into halves of 26 bits.
+fn awk_product_error(a: f64, b: f64, p: f64) -> f64 {
+    let ca = 134217729.0 * a
+    let ah = ca - (ca - a)
+    let al = a - ah
+    let cb = 134217729.0 * b
+    let bh = cb - (cb - b)
+    let bl = b - bh
+    ((ah * bh - p) + ah * bl + al * bh) + al * bl
 }
 
 fn awk_sin_kernel(r: f64) -> f64 {
@@ -677,12 +694,12 @@ fn ak_builtin(a: *Awk, id: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
         Systime => awk_num(f64(time.now()))
         Strftime => a.ak_strftime(args)
         Mktime => a.ak_mktime(args)
-        And => a.ak_bits(args, '&')
-        Or => a.ak_bits(args, '|')
-        Xor => a.ak_bits(args, '^')
-        Lshift => awk_num(f64(awk_bits_of(a.ak_arg_num(args, 0)) << awk_bits_of(a.ak_arg_num(args, 1))))
-        Rshift => awk_num(f64(awk_bits_of(a.ak_arg_num(args, 0)) >> awk_bits_of(a.ak_arg_num(args, 1))))
-        Compl => awk_num(f64(~awk_bits_of(a.ak_arg_num(args, 0)) & 0x1fffffffffffff))
+        And => a.ak_bits("and", args)
+        Or => a.ak_bits("or", args)
+        Xor => a.ak_bits("xor", args)
+        Lshift => a.ak_bits("lshift", args)
+        Rshift => a.ak_bits("rshift", args)
+        Compl => a.ak_bits("compl", args)
         Strtonum => {
             let c = a.ak_eval(args[0])
             if c.kind == 1 {
@@ -739,25 +756,53 @@ fn awk_type_name(c: AwkCell) -> str {
     }
 }
 
-fn awk_bits_of(n: f64) -> u64 {
-    let w = awk_trunc(n)
-    if w < 0.0 {
-        return 0
+/// The bit operation `name` on its arguments, which must not be negative.
+fn ak_bits(a: *Awk, name: str, args: AwkExpr[]) -> AwkCell {
+    let v = a.ak_bit_args(name, args) ?? return awk_num(0.0)
+    let wide: u64 = 64
+    match name {
+        "lshift" => return awk_num(f64(v[0] << v[1] when v[1] < wide else 0))
+        "rshift" => return awk_num(f64(v[0] >> v[1] when v[1] < wide else 0))
+        "compl" => return awk_num(f64(~v[0] & 0x1fffffffffffff))
+        _ => {}
     }
-    u64(awk_to_int(w))
-}
-
-fn ak_bits(a: *Awk, args: AwkExpr[], op: u8) -> AwkCell {
-    var acc = awk_bits_of(a.ak_arg_num(args, 0))
-    for k in 1..args.len {
-        let v = awk_bits_of(a.ak_arg_num(args, k))
-        acc = match op {
-            '&' => acc & v
-            '|' => acc | v
-            _ => acc ^ v
+    var acc = v[0]
+    for k in 1..v.len {
+        acc = match name {
+            "and" => acc & v[k]
+            "or" => acc | v[k]
+            _ => acc ^ v[k]
         }
     }
     awk_num(f64(acc))
+}
+
+fn ak_bit_args(a: *Awk, name: str, args: AwkExpr[]) -> u64[]? {
+    var values: f64[] = []
+    for k in 0..args.len {
+        values.push(awk_trunc(a.ak_arg_num(args, k)))
+    }
+    var out: u64[] = []
+    for k in 0..values.len {
+        if values[k] < 0.0 {
+            a.ak_fatal(a.ak_negative_bits(name, values, k))
+            return none
+        }
+        out.push(u64(awk_to_int(values[k])))
+    }
+    out
+}
+
+fn ak_negative_bits(a: *Awk, name: str, values: f64[], k: i64) -> str {
+    if name == "and" || name == "or" || name == "xor" {
+        return "{name}: argument {k + 1} negative value {a.ak_text(awk_num(values[k]))} is not allowed"
+    }
+    var shown: str[] = []
+    for v in values {
+        shown.push(text.fixed(v, 6))
+    }
+    let noun = "value is" when values.len == 1 else "values are"
+    "{name}({text.join(shown, ", ")}): negative {noun} not allowed"
 }
 
 /// A string as gawk's `strtonum` reads it: `0x` hexadecimal, a leading `0` octal, otherwise decimal.
@@ -916,8 +961,9 @@ fn ak_substitute(a: *Awk, args: AwkExpr[], global: bool) -> AwkCell {
     let pattern = a.ak_pattern_of(args[0]) ?? return awk_num(0.0)
     let repl = a.ak_arg_text(args, 1)
     let target = args[2] when args.len == 3 else AwkExpr.Field(new(AwkExpr.Num(0.0)))
-    let place = a.ak_place(target)
-    let s = a.ak_text(a.ak_load(place))
+    let changeable = awk_is_lvalue(target)
+    let place = a.ak_place(target) when changeable else AwkPlace.FieldAt(0)
+    let s = a.ak_text(a.ak_load(place) when changeable else a.ak_eval(target))
     var out: u8[] = []
     var at = 0
     var count = 0
@@ -934,7 +980,7 @@ fn ak_substitute(a: *Awk, args: AwkExpr[], global: bool) -> AwkCell {
         return awk_num(0.0)
     }
     text.append(mut out, s[at..])
-    if awk_is_lvalue(target) {
+    if changeable {
         a.ak_store(place, awk_str(str(out)))
     }
     awk_num(f64(count))
