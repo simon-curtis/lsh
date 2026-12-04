@@ -25,7 +25,8 @@ fn binary_cond(sh: *Shell, op: str, l: syntax.Word, r: syntax.Word) -> bool ! Fa
     }
     if op == "=~" {
         let source = sh.expand_regex(r)?
-        let pattern = "(?i)" + source when sh.opts.nocasematch else source
+        let translated = posix_brackets(source)
+        let pattern = "(?i)" + translated when sh.opts.nocasematch else translated
         let re = regex.compile(pattern) catch {
             _ => fail Fault.Error("invalid regular expression `{source}'", 2, false)
         }
@@ -62,7 +63,11 @@ fn stat(sh: *Shell, path: str, follow: bool) -> sys.Stat? {
     if path.len == 0 {
         return none
     }
-    sys.stat(host.native(sh.io_quick(), path), follow) or none
+    let st = sys.stat(host.native(sh.io_quick(), path), follow) or return none
+    if path[path.len - 1] == '/' && st.kind != sys.Kind.Dir {
+        return none
+    }
+    st
 }
 
 fn file_compare(sh: *Shell, op: str, left: str, right: str) -> bool {
@@ -357,5 +362,73 @@ fn binary(t: *Tester, l: str, op: str, r: str) -> bool ! Fault {
         "-gt" => integer(l)? > integer(r)?
         "-ge" => integer(l)? >= integer(r)?
         _ => t.sh.file_compare(op, l, r)
+    }
+}
+
+/// Rewrites the bracket expressions of a POSIX regular expression for `std/regex`: classes such as `[:space:]` become ranges, and a backslash or a leading `]` is literal.
+fn posix_brackets(re: str) -> str {
+    var out = ""
+    var i = 0
+    for i < re.len {
+        let c = re[i]
+        if c == '\\' && i + 1 < re.len {
+            out += re[i..i + 2]
+            i += 2
+            continue
+        }
+        if c != '[' {
+            out += re[i..i + 1]
+            i += 1
+            continue
+        }
+        out += "["
+        i += 1
+        if i < re.len && re[i] == '^' {
+            out += "^"
+            i += 1
+        }
+        if i < re.len && re[i] == ']' {
+            out += "\\]"
+            i += 1
+        }
+        for i < re.len && re[i] != ']' {
+            if re[i] == '[' && i + 1 < re.len && re[i + 1] == ':' {
+                let close = text.index(re[i + 2..], ":]")
+                if close >= 0 {
+                    out += class_ranges(re[i + 2..i + 2 + close])
+                    i += close + 4
+                    continue
+                }
+            }
+            if re[i] == '\\' || re[i] == '[' {
+                out += "\\"
+            }
+            out += re[i..i + 1]
+            i += 1
+        }
+        if i < re.len {
+            out += "]"
+            i += 1
+        }
+    }
+    out
+}
+
+fn class_ranges(name: str) -> str {
+    match name {
+        "alpha" => "a-zA-Z"
+        "digit" => "0-9"
+        "alnum" => "a-zA-Z0-9"
+        "upper" => "A-Z"
+        "lower" => "a-z"
+        "space" => " \\t\\n\\r\\f\\v"
+        "blank" => " \\t"
+        "punct" => "!-/:-@\\[-`{{-~"
+        "xdigit" => "0-9A-Fa-f"
+        "cntrl" => "\\x00-\\x1f\\x7f"
+        "print" => " -~"
+        "graph" => "!-~"
+        "word" => "a-zA-Z0-9_"
+        _ => ""
     }
 }
