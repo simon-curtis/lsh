@@ -138,10 +138,13 @@ pub fn absolute(x: Io, path: str) -> str {
     clean("{x.cwd}/{path}")
 }
 
-/// The path the operating system opens for the shell path `path`, relative to the working directory.
+/// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does.
 pub fn native(x: Io, path: str) -> str {
     if !windows {
-        return path when is_absolute(path) || x.cwd.len == 0 else absolute(x, path)
+        if is_absolute(path) || x.cwd.len == 0 {
+            return path
+        }
+        return x.cwd when path.len == 0 else "{x.cwd}/{path}"
     }
     to_windows(absolute(x, path), x.env)
 }
