@@ -286,7 +286,7 @@ fn tilde(sh: *Shell, parts: syntax.Part[], assignment: bool) -> syntax.Part[] {
 }
 
 fn assignment_tildes(sh: *Shell, t: str) -> str {
-    var pieces = text.split(t, ':')
+    let pieces = text.split(t, ':')
     for i in 1..pieces.len {
         let p = pieces[i]
         if p.len > 0 && p[0] == '~' {

@@ -123,37 +123,37 @@ pub fn scalar(s: str) -> *Var {
 
 /// Copies `sh` for a subshell. Variables, functions and descriptors are copied so changes stay inside it.
 pub fn fork_state(sh: *Shell) -> *Shell {
-    var globals: [str: *Var] = [:]
+    let globals: [str: *Var] = [:]
     for k, v in sh.globals {
         globals[k] = copy_var(v)
     }
     var frames: Frame[] = []
     for f in sh.frames {
-        var vars: [str: *Var] = [:]
+        let vars: [str: *Var] = [:]
         for k, v in f.vars {
             vars[k] = copy_var(v)
         }
         frames.push(Frame { vars, positional: f.positional, name: f.name })
     }
-    var functions: [str: *syntax.Function] = [:]
+    let functions: [str: *syntax.Function] = [:]
     for k, v in sh.functions {
         functions[k] = v
     }
-    var aliases: [str: str] = [:]
+    let aliases: [str: str] = [:]
     for k, v in sh.aliases {
         aliases[k] = v
     }
-    var fds: [i64: i64] = [:]
+    let fds: [i64: i64] = [:]
     for k, v in sh.fds {
         fds[k] = v
     }
-    var traps: [str: str] = [:]
+    let traps: [str: str] = [:]
     for k, v in sh.traps {
         if k != "EXIT" && v.len == 0 {
             traps[k] = v
         }
     }
-    var hash: [str: str] = [:]
+    let hash: [str: str] = [:]
     for k, v in sh.hash {
         hash[k] = v
     }
@@ -192,14 +192,14 @@ fn copy_var(v: *Var) -> *Var {
     let c = new(*v)
     match v.value {
         Indexed(items) => {
-            var m: [i64: str] = [:]
+            let m: [i64: str] = [:]
             for k, x in items {
                 m[k] = x
             }
             c.value = Value.Indexed(m)
         }
         Assoc(items) => {
-            var m: [str: str] = [:]
+            let m: [str: str] = [:]
             for k, x in items {
                 m[k] = x
             }
@@ -550,7 +550,7 @@ pub fn keys(v: *Var) -> str[] {
 
 /// The environment exported to a child: every exported variable with a value.
 pub fn environment(sh: *Shell) -> [str: str] {
-    var env: [str: str] = [:]
+    let env: [str: str] = [:]
     for k, v in sh.globals {
         if v.exported && !v.unset {
             env[k] = values(v)[0] when values(v).len > 0 else ""

@@ -40,7 +40,7 @@ pub fn interactive(sh: *Shell) {
             _ => syntax.empty_list()
         }
         let _ = complete
-        sh.run_source(buffer)
+        let _ = sh.run_source(buffer)
         buffer = ""
         if sh.flow == Flow.Exit {
             break

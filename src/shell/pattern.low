@@ -329,7 +329,7 @@ pub struct GlobOptions {
 
 /// The paths that `pattern` names, sorted, spelled as the shell spells them. Relative paths are resolved against `x.cwd`.
 pub fn expand_paths(x: host.Io, pattern: str, o: GlobOptions) -> str[] {
-    var parts = split_components(pattern)
+    let parts = split_components(pattern)
     var bases: str[] = [""]
     if pattern.len > 0 && pattern[0] == '/' {
         bases = ["/"]

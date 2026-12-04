@@ -314,19 +314,23 @@ fn spec(f: *Formatter, format: str, start: i64) -> i64 {
     var i = start
     var sp = Spec { left: false, zero: false, plus: false, space: false, alt: false, width: 0, precision: -1 }
     for i < format.len {
-        let c = format[i]
-        if c == '-' {
-            sp.left = true
-        } else if c == '0' {
-            sp.zero = true
-        } else if c == '+' {
-            sp.plus = true
-        } else if c == ' ' {
-            sp.space = true
-        } else if c == '#' {
-            sp.alt = true
-        } else {
-            break
+        match format[i] {
+            '-' => {
+                sp.left = true
+            }
+            '0' => {
+                sp.zero = true
+            }
+            '+' => {
+                sp.plus = true
+            }
+            ' ' => {
+                sp.space = true
+            }
+            '#' => {
+                sp.alt = true
+            }
+            _ => break
         }
         i += 1
     }
@@ -724,7 +728,7 @@ fn assign_target(sh: *Shell, target: str, value: str) -> bool {
     if open > 0 && target[target.len - 1] == ']' {
         sh.assign_element(target[..open], syntax.lit(target[open + 1..target.len - 1]), value) catch {
             f => {
-                sh.fault_status(f)
+                let _ = sh.fault_status(f)
                 return false
             }
         }
@@ -808,7 +812,7 @@ fn is_directory(sh: *Shell, path: str) -> bool {
 }
 
 fn change_directory(sh: *Shell, target: str) {
-    sh.set("OLDPWD", sh.cwd)
+    let _ = sh.set("OLDPWD", sh.cwd)
     sh.cwd = target
     sh.set("PWD", target)
 }
@@ -1214,7 +1218,7 @@ fn shopt(sh: *Shell, argv: str[]) -> i64 {
             }
         }
     }
-    sh.out(s)
+    let _ = sh.out(s)
     status
 }
 
@@ -1265,7 +1269,7 @@ fn unset_builtin(sh: *Shell, argv: str[]) -> i64 {
 fn unset_element(sh: *Shell, name: str, key: str) {
     let v = sh.lookup(name) ?? return
     if key == "@" || key == "*" {
-        sh.unset(name)
+        let _ = sh.unset(name)
         return
     }
     match v.value {
@@ -1342,7 +1346,7 @@ fn source(sh: *Shell, argv: str[]) -> i64 {
     }
     sh.sources += 1
     sh.files.push(name)
-    sh.run_text(src)
+    let _ = sh.run_text(src)
     sh.files.truncate(sh.files.len - 1)
     sh.sources -= 1
     if argv.len > 2 {
@@ -1431,11 +1435,11 @@ fn read(sh: *Shell, argv: str[]) -> i64 {
         sys.write_all(sh.fd(2), bytes(o.prompt)) or {}
     }
     let line = read_line(fd, o)
-    var chars = line.chars
+    let chars = line.chars
     let escaped = line.escaped
     if o.array.len > 0 {
         let fields = split_read(sh, str(chars), escaped, -1)
-        var items: [i64: str] = [:]
+        let items: [i64: str] = [:]
         for k, f in fields {
             items[k] = f
         }
@@ -1449,7 +1453,7 @@ fn read(sh: *Shell, argv: str[]) -> i64 {
         return 0 when line.complete else 1
     }
     if names.len == 0 {
-        sh.set("REPLY", str(chars))
+        let _ = sh.set("REPLY", str(chars))
         return 0 when line.complete else 1
     }
     let fields = split_read(sh, str(chars), escaped, names.len)
@@ -1682,7 +1686,7 @@ fn getopts(sh: *Shell, argv: str[]) -> i64 {
             sh.optchar = 0
         }
         sh.set_optind(ind)
-        sh.set(name, "?")
+        let _ = sh.set(name, "?")
         return 0
     }
     let wants = at + 1 < spec.len && spec[at + 1] == ':'
@@ -1691,34 +1695,34 @@ fn getopts(sh: *Shell, argv: str[]) -> i64 {
             ind += 1
             sh.optchar = 0
         }
-        sh.unset("OPTARG")
+        let _ = sh.unset("OPTARG")
         sh.set_optind(ind)
-        sh.set(name, letter)
+        let _ = sh.set(name, letter)
         return 0
     }
     if sh.optchar < arg.len {
-        sh.set("OPTARG", arg[sh.optchar..])
+        let _ = sh.set("OPTARG", arg[sh.optchar..])
         ind += 1
     } else if ind < args.len {
-        sh.set("OPTARG", args[ind])
+        let _ = sh.set("OPTARG", args[ind])
         ind += 2
     } else {
         ind += 1
         sh.optchar = 0
         sh.set_optind(ind)
         if silent {
-            sh.set(name, ":")
+            let _ = sh.set(name, ":")
             sh.set("OPTARG", letter)
         } else {
             sh.error("option requires an argument -- {letter}")
-            sh.set(name, "?")
+            let _ = sh.set(name, "?")
             sh.unset("OPTARG")
         }
         return 0
     }
     sh.optchar = 0
     sh.set_optind(ind)
-    sh.set(name, letter)
+    let _ = sh.set(name, letter)
     0
 }
 
@@ -1730,7 +1734,7 @@ fn set_optind(sh: *Shell, ind: i64) {
 fn getopts_end(sh: *Shell, name: str, ind: i64) -> i64 {
     sh.optchar = 0
     sh.set_optind(ind)
-    sh.set(name, "?")
+    let _ = sh.set(name, "?")
     1
 }
 

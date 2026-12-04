@@ -114,7 +114,7 @@ fn main() {
             }
         }
     }
-    sh.run_source(src)
+    let _ = sh.run_source(src)
     sh.flow = shell.Flow.Normal
     sh.run_exit_trap()
     os.exit(sh.status)
