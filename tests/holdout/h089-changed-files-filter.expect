@@ -1,0 +1,8 @@
+status 0
+unmatched: scripts/release.sh
+jobs: all,build,docs,unit,web
+workflow changed: full pipeline
+top dirs: .github docs scripts src web
+run-ci
+skip-ci
+go=2 md=2 sh=1 yml=1 rs=0 

@@ -1,0 +1,19 @@
+status 1
+continued inside if
+if: true branch
+continued inside or
+continued inside and
+and: ran
+continued inside while-not
+continued inside negated
+after negation 1
+continued inside subshell
+cmdsub keeps going
+assignment status 1
+local masks: 0
+chain recovered
+survived false &&
+g returned 1
+standalone status 1
+case ok
+loop done

@@ -1,0 +1,24 @@
+status 0
+a	b
+c\d'e
+len=9
+a_b_c\d'e
+Hi AB
+no\tescape
+one
+two	three
+no newline; raw\n
+- -- -x
+x	y
+q	r|q\tr
+100%
+a b c 
+b a c
+3 a
+6
+double "quoted" $var \ \a
+single "quoted" $var \
+mixedandjoined up
+tilde is HOME
+[~]
+[a~b]

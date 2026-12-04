@@ -1,0 +1,32 @@
+status 0
+3 args: 1 2 3
+3 args: 4 5 6
+1 args: 7
+item 1
+item 2
+item 3
+item 4
+1 args: a
+1 args: b
+1 args: c
+1 args: d
+1 args: [a b]
+1 args: [c d]
+1+2+3+4+5+6
+sum=21
+first file
+second
+third
+3 args: x y z
+1 args: quoted arg
+1 args: plain escaped
+1 args: ran-once
+1 ok
+1 two words
+status=123
+status=123
+status=127
+status=124
+5 args: line 1 2 3 4
+5 args: line 5 6 7 8
+3 args: line 9 10

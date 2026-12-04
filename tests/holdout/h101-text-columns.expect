@@ -1,0 +1,34 @@
+status 0
+AB123
+CD456
+EF789
+Berlin/Oslo/Reykjavik
+42
+7
+1200
+Berlin:123:42
+Oslo:456:7
+Reykjavik:789:1200
+AB-123
+CD-456
+EF-789
+AB,123,AB123 Berlin    0042
+1:2
+3:4
+5:
+0042
+0007
+1200
+EF789 Reykjavik 1200
+v1
+v2
+v=3
+b
+nodelim
+a,c
+AB123 Berli
+1200
+21
+ 1: AB123 Berlin 0042
+ 2: CD456 Oslo 0007
+ 3: EF789 Reykjavik 1200

@@ -1,0 +1,17 @@
+status 1
+no pipefail: 0 / 3 0
+statuses 3 0
+pipefail: 3
+rightmost: 5
+clean: 0
+negated: 0
+else: 1
+cmdsub: 6 DATA
+cmdsub off: 0 DATA
+exit in pipe: 0 still here
+last element: 7
+0
+check: 1
+n=0
+1
+0

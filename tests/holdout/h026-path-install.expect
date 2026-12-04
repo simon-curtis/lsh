@@ -1,0 +1,10 @@
+status 0
+dup /bin
+dup /usr/bin
+/opt/tool/bin:/usr/bin:/bin:/c/Program Files/Git/bin
+/opt/tool/bin:/usr/bin:/c/Program Files/Git/bin
+3: /opt/tool/bin
+0=/opt/tool/bin
+1=/usr/bin
+2=/c/Program Files/Git/bin
+/c/Program Files/Git/bin;/opt/tool/bin;/usr/bin

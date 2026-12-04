@@ -1,0 +1,9 @@
+status 0
+dos.txt: 3/3 crlf
+  converted, now 0 crlf, 17 bytes
+mixed.txt: 2/3 mixed
+  converted, now 0 crlf, 16 bytes
+unix.txt: 0/2 lf
+len before=6 after=value:6
+clean len=5
+alpha,beta,gamma

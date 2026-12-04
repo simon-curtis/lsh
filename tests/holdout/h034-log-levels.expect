@@ -1,0 +1,11 @@
+status 0
+DEBUG   1 #
+ERROR   3 ###
+INFO    2 ##
+WARN    1 #
+unparsed=2
+errors in net: 1
+errors in store: 2
+3
+28: write failed
+110: timeout

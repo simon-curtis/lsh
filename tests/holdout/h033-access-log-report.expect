@@ -1,0 +1,17 @@
+status 0
+# requests per client
+4 10.0.0.1
+2 10.0.0.3
+2 10.0.0.2
+1 10.0.0.4
+# status codes
+200=4 302=1 304=1 404=2 500=1 
+# errors: 3
+bytes=1745 gets=8
+# top path
+ 4 /index.html
+ 2 /missing
+# unique paths: 5
+/missing 404
+/boom 500
+/index.html 304

@@ -1,0 +1,15 @@
+status 0
+line 3 (open ann 5): exists
+line 5 (wd bo 80): funds
+line 7 (xfer bo 1 zed): noaccount
+line 8 (xfer bo 500 ann): funds
+line 9 (wd ann -5): badamount
+line 10 (burn ann 1): badop
+line 11 (dep carl 1): noaccount
+ann: 65
+bo: 0
+applied: open open dep xfer wd
+1 dep
+2 open
+1 wd
+1 xfer

@@ -1,0 +1,10 @@
+status 0
+status sum=6
+p1-1 p1-2 p2-1 p2-2 p2-3 p3-1 p3-2 p3-3 p3-4
+4
+done
+wait all: 0
+failed job: 1
+wait -n: 0
+bg-group
+second

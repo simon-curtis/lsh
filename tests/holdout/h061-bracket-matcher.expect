@@ -1,0 +1,11 @@
+status 0
+1 a(b[c]{d})       balanced
+2 ((()             unclosed '(('
+   (rc=2)
+3 )(               bad ')' at 0
+   (rc=1)
+4 {[(])}           bad ']' at 3
+   (rc=1)
+5 no brackets      balanced
+6 ${x[$((1))]}     balanced
+4

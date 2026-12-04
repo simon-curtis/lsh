@@ -1,0 +1,11 @@
+status 0
+name=@scope/thing version=4.5.6-rc.2 private=true
+scope=@scope short=thing
+major=4 minor=5 patch=6 pre=rc.2
+scripts:
+  build  tsc -p .
+  test   node --test
+bin
+dist
+no such field
+release candidate 2

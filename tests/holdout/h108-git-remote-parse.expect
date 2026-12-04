@@ -1,0 +1,9 @@
+status 1
+origin   host=git.test owner=acme repo=widgets
+upstream host=git.test owner=acme repo=widgets
+mirror   host=mirror.test owner=group/sub repo=widgets
+token    host=git.test owner=acme repo=tools
+backup   local widgets
+weird    unrecognised
+bare     host=git.test owner=- repo=solo
+bad=1

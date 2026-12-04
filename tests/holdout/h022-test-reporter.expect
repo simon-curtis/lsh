@@ -1,0 +1,12 @@
+status 3
+PASS addition
+    expected 9 got 3
+FAIL array (1)
+PASS concat
+FAIL exit (3)
+PASS pipestatus
+PASS status
+    expected a\ b got a\ \ b
+FAIL wrong (1)
+passed=4 failed=3
+failures: array,exit,wrong

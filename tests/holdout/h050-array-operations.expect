@@ -1,0 +1,19 @@
+status 0
+6 zero five 5
+two three four
+four five
+four five
+count=4 keys=0 2 4 5
+keys=0 2 4 5 6 7
+last=twenty at6=six missing=[]
+compacted keys=0 1 2 3 4 5 6
+pre-zero pre-two pre-four
+zero two four fiv six seven twenty
+zer0 tw0 f0ur five six seven twenty
+five four seven six twenty two zero
+twenty seven six five four two zero
+has-four
+no-one
+a b c / 1 2 3
+declare -a c=([1]="a" [2]="b" [3]="c" [4]="d")
+2 more scalar

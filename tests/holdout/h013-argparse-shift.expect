@@ -1,0 +1,21 @@
+status 0
+env=prod dry=true retries=5
+positional: deploy web
+(nothing executed)
+rc=0
+flag: x
+flag: y
+flag: z
+disabled: cache
+env=stage two dry=false retries=3
+positional: <none>
+extra: <--env=ignored>
+extra: <a b>
+extra: <>
+rc=0
+error: --env needs a value
+rc=64
+error: unknown --bogus
+rc=64
+env=dev dry=false retries=3
+positional: <none>

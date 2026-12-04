@@ -1,0 +1,14 @@
+status 0
+### BREAKING
+- **core**: new config format (0a9)
+### Features
+- **ui**: dark mode (a1f)
+- export csv (d4c)
+- **core**: new config format (0a9)
+### Fixes
+- **core**: null deref (b2e)
+- **ui**: button align (e5b)
+### Other
+- random commit message (1b8)
+lines: 11
+types: chore docs feat fix other 

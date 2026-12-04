@@ -1,0 +1,14 @@
+status 0
+C:\Users\dev\file.txt => /c/Users/dev/file.txt => C:\Users\dev\file.txt
+D:\Program Files\App\ => /d/Program Files/App/ => D:\Program Files\App\
+e: => /e => E:\
+relative\path\here => relative/path/here => relative\path\here
+\\server\share\f => //server/share/f => \\server\share\f
+C:/already/forward => /c/already/forward => C:\already\forward
+a\tb\nc
+a\tb\nc
+a	b
+c
+a	b
+c
+7

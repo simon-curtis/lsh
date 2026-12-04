@@ -1,0 +1,19 @@
+status 0
+item <one>
+item <two words>
+a=first part
+b=abcd
+c=ab|cde
+3:alpha beta gamma
+1|2|3,4,5
+1||
+1|2|, 3
+5
+<><a><b><><c>
+[  spaced reply  ]
+status=1 p=partial
+status=1 p=
+q=answer
+dev(1000)
+qa(1001)
+accounts: 2

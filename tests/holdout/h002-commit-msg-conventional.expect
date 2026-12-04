@@ -1,0 +1,13 @@
+status 2
+ok type=feat scope=parser breaking= desc=<add heredocs>
+m1 -> 0
+ok type=fix scope=none breaking=yes desc=<crash on empty input>
+m2 -> 0
+passthrough: Merge branch main into dev
+m3 -> 0
+bad: 'updated stuff'
+m4 -> 1
+too long (71): docs(a,b): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+m5 -> 2
+bad: 'chore(): empty scope'
+m6 -> 1

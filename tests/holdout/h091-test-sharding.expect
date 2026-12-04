@@ -1,0 +1,13 @@
+status 2
+shard 0 (4): test_01 test_04 test_07 test_10
+shard 1 (4): test_02 test_05 test_08 test_11
+shard 2 (3): test_03 test_06 test_09
+no tests lost
+shard.0 failures=0
+  test_08 FAIL
+shard.1 failures=1
+  test_03 FAIL
+shard.2 failures=1
+5 4 3 2 1
+2 5 8 11 14
+1,2,3,4

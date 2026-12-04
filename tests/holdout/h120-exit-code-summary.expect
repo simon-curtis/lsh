@@ -1,0 +1,15 @@
+status 130
+lint       0 ok
+test       1 failed
+package    9 error
+publish  130 signal
+wraps: 2
+chain 6
+fallback 1
+negated 0
+group 0
+else sees 3
+last assignment 0
+
+echo status 0
+worst=130

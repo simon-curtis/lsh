@@ -1,0 +1,10 @@
+status 0
+{
+  "count": 3,
+  "name": "tool \"beta\"",
+  "note": "line1\nline2\tend",
+  "path": "C:\\tools\\bin"
+}
+[1,-2,"007",true,null,"a,b","","yes"]
+[]
+4

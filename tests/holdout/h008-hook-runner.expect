@@ -1,0 +1,24 @@
+status 3
+formatting 2 files
+ - a b.txt
+ - c*.txt
+[10-format] passed
+warning only from warn
+[20-warn] warned
+checking: a b.txt c*.txt
+[30-fail] passed
+should not run
+[40-never] passed
+warnings=1
+first run: 0
+HOOK_NAME after: unset
+formatting 3 files
+ - one
+ - two
+ - three
+[10-format] passed
+warning only from warn
+[20-warn] warned
+checking: one two three
+[30-fail] failed with 1
+second run: 1

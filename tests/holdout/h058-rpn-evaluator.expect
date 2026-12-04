@@ -1,0 +1,12 @@
+status 0
+3 4 + 5 *          stack: 35
+10 2 / 3 -         stack: 2
+5 dup * dup *      stack: 625
+1 2 swap -         stack: 1
+9 8 7 drop -       stack: 1
+1 2 3 4 5 sum      stack: 15
+-3 4 %             stack: -3
++                  underflow
+2 foo              unknown token foo
+100 7 % 100 7 /    stack: 2 14
+status total 3

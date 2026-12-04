@@ -1,0 +1,14 @@
+status 0
+L<both  > R<  both> T<both>
+L<tab and newline > R<	 tab and newline> T<tab and newline>
+L<none> R<none> T<none>
+L<> R<> T<>
+L<> R<> T<>
+L<inner   spaces  kept > R<  inner   spaces  kept> T<inner   spaces  kept>
+L<* ? [a] > R< * ? [a]> T<* ? [a]>
+a/b
+xhelloxx xhelloxx xxhelloxx xxhellox loxx oxx xxhel xxhe
+helloxx xxhello
+123 123
+quoted
+[x]rest|rest

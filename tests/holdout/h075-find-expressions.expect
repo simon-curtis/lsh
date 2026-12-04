@@ -1,0 +1,36 @@
+status 0
+# all js outside node_modules
+proj/.cache/tmp.js
+proj/build/app.js
+proj/src/app.js
+proj/src/app.test.js
+proj/src/util.js
+# tests or json
+proj/src/app.test.js
+proj/src/data.json
+proj/src/empty.json
+# non-empty
+proj/src/data.json
+# case-insensitive
+proj/notes.TXT
+# not under build or hidden
+proj/notes.TXT
+proj/src/app.js
+proj/src/app.test.js
+proj/src/data.json
+proj/src/empty.json
+proj/src/util.js
+# exec
+data
+empty
+app.js
+app.test.js
+# delete
+build removed
+proj
+proj/.cache
+proj/node_modules
+proj/node_modules/pkg
+proj/src
+status=0
+status=1

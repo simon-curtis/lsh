@@ -1,0 +1,16 @@
+status 0
+#1 ok   <started>
+#2 fail <bad  thing>
+#3 ok   <  padded  >
+#4 fail <last without newline>
+rows=4 fails=2 4
+newlines: 4
+default IFS: <id;level;msg>
+default IFS: <1;ok;started>
+default IFS: <2;fail;bad  thing>
+default IFS: <3;ok;  padded  >
+-r: <indented \t text  \>
+IFS=: <  indented \t text  \>
+plain: <indented t text    continued>
+<a><b><><c><>
+x=one y=two three four

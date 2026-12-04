@@ -1,0 +1,16 @@
+status 0
+2.9.9 -> 2.9.10
+2.9.10 -> 2.10.0
+2.10.0 -> 3.0.0
+3.0.0 -> 3.0.1
+rejected (1)
+--- package.json
+{
+  "name": "demo",
+  "version": "3.0.1",
+  "deps": { "other": "2.9.9" }
+}
+--- setup.cfg
+name = demo
+version = 3.0.1
+--- VERSION 3.0.1

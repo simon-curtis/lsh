@@ -1,0 +1,23 @@
+status 0
+10 of 10 match
+<$dollar>
+<(paren)>
+<-dash>
+<am&p>
+<plain>
+<semi;colon>
+<single'quote>
+<star[1]>
+<two  spaces>
+<with space>
+two  spaces
+with space
+star[1]
+star[1]
+unquoted differs
+quoted matches
+9
+./semi;colon
+./star[1]
+with space with space.bak
+w*

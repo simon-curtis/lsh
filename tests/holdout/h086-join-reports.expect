@@ -1,0 +1,13 @@
+status 0
+unknown user u9 on tue
+Ada Lovelace     admin 1 mon
+Alan Turing      dev   3 mon tue wed
+Grace Hopper     dev   1 wed
+Edsger Dijkstra  ops   0 
+--- by role
+dev:2
+admin:1
+ops:1
+--- busiest day
+ 2 wed
+Dijkstra;Hopper;Lovelace;Turing;
