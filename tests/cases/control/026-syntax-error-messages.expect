@@ -1,0 +1,21 @@
+status 0
+eval: line 3: syntax error near unexpected token `)'
+eval: line 3: `echo )'
+eval: line 5: syntax error near unexpected token `)'
+eval: line 5: `echo ) ; y'
+eval: line 7: syntax error: unexpected end of file from `if' command on line 6
+eval: line 9: syntax error: unexpected end of file from `case' command on line 8
+eval: line 9: unexpected EOF while looking for matching `"'
+eval: line 10: unexpected EOF while looking for matching `''
+eval: line 11: unexpected EOF while looking for matching `)'
+eval: line 12: syntax error near unexpected token `newline'
+eval: line 12: `echo >'
+eval: line 14: syntax error: unexpected end of file from `{' command on line 13
+eval: line 15: unexpected EOF while looking for matching `)'
+eval: line 15: syntax error near unexpected token `;'
+eval: line 15: `for x in; do; done'
+eval: line 16: syntax error near unexpected token `;'
+eval: line 16: `case ; esac'
+eval: line 18: syntax error: unexpected end of file
+exit trap: line 1: syntax error near unexpected token `)'
+exit trap: line 1: `echo )'

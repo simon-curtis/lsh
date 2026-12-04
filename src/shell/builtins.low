@@ -1424,7 +1424,7 @@ fn let_builtin(sh: *Shell, argv: str[]) -> i64 {
 }
 
 fn eval(sh: *Shell, argv: str[]) -> i64 {
-    sh.eval_text(text.join(argv[1..], " "))
+    sh.eval_text(text.join(argv[1..], " "), "eval")
 }
 
 /// Finds a file named `name` in a `PATH` directory, readable or not executable, as `source` does.

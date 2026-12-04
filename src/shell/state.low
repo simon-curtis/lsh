@@ -617,10 +617,14 @@ pub fn error(sh: *Shell, message: str) {
         host.complain(sh.io_quick(), sh.arg0, message)
         return
     }
-    host.complain(sh.io_quick(), sh.arg0, "line {sh.lineno}: {message}")
+    host.complain(sh.io_quick(), sh.error_name(), "line {sh.lineno}: {message}")
 }
 
-/// An `Io` with the streams and directory but without building the environment, for messages.
+/// The name errors start with: the file being sourced, or `$0`.
+pub fn error_name(sh: *Shell) -> str {
+    sh.files[sh.files.len - 1] when sh.files.len > 0 else sh.arg0
+}
+
 /// The streams and working directory without the exported environment, for opening a path.
 pub fn io_quick(sh: *Shell) -> host.Io {
     host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: [:], mounts: sh.mounts, run: fn(_x: host.Io, _argv: str[]) -> i64 { 127 } }

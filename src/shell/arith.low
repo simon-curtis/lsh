@@ -15,6 +15,8 @@ struct Arith {
     s: str
     pos: i64
     depth: i64
+    /// Where the token read last starts, which bash's errors quote from.
+    last: i64
 }
 
 /// Evaluates the arithmetic expression `expr`, assigning variables as it goes.
@@ -26,7 +28,7 @@ fn arith_depth(sh: *Shell, expr: str, depth: i64) -> i64 ! Fault {
     if depth > 64 {
         fail Fault.Error("{expr}: expression recursion level exceeded", 1, false)
     }
-    let a = new(Arith { sh, s: expr, pos: 0, depth })
+    let a = new(Arith { sh, s: expr, pos: 0, depth, last: 0 })
     a.skip()
     if a.pos >= a.s.len {
         return 0
@@ -40,8 +42,22 @@ fn arith_depth(sh: *Shell, expr: str, depth: i64) -> i64 ! Fault {
 }
 
 fn syntax_fault(a: *Arith) -> Fault {
-    let token = text.trim(a.s[a.pos..])
-    Fault.Error("{text.trim(a.s)}: syntax error in expression (error token is \"{token}\")", 1, false)
+    a.fault_at("arithmetic syntax error in expression", a.token_start())
+}
+
+/// An error as bash words it: the expression, `message`, and the text from `from` on.
+fn fault_at(a: *Arith, message: str, from: i64) -> Fault {
+    var lead = 0
+    for lead < a.s.len && (a.s[lead] == ' ' || a.s[lead] == '\t' || a.s[lead] == '\n') {
+        lead += 1
+    }
+    Fault.Error("{a.s[lead..]}: {message} (error token is \"{a.s[from..]}\")", 1, false)
+}
+
+/// Where the next token starts, or the last one read at the end of the expression.
+fn token_start(a: *Arith) -> i64 {
+    a.skip()
+    a.pos when a.pos < a.s.len else a.last
 }
 
 fn skip(a: *Arith) {
@@ -65,6 +81,7 @@ fn take(a: *Arith, op: str, longer: str[]) -> bool {
             return false
         }
     }
+    a.last = a.pos
     a.pos += op.len
     true
 }
@@ -95,7 +112,7 @@ fn lvalue(a: *Arith) -> Place? ! Fault {
     if a.pos < a.s.len && a.s[a.pos] == '[' {
         let close = matching_bracket(a.s, a.pos)
         if close < 0 {
-            fail Fault.Error("{a.s}: bad array subscript", 1, false)
+            fail a.fault_at("bad array subscript", start)
         }
         let index = a.s[a.pos + 1..close]
         a.pos = close + 1
@@ -207,7 +224,10 @@ fn assign_level(a: *Arith, ev: bool) -> i64 ! Fault {
             a.skip()
             for op in ["=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="] {
                 if a.at(op) && !(op == "=" && a.at("==")) {
+                    a.last = a.pos
                     a.pos += op.len
+                    a.skip()
+                    let from = a.pos
                     let rhs = a.assign_level(ev)?
                     if !ev {
                         return rhs
@@ -215,7 +235,7 @@ fn assign_level(a: *Arith, ev: bool) -> i64 ! Fault {
                     var v = rhs
                     if op != "=" {
                         let old = a.read_place(p)?
-                        v = apply(op[..op.len - 1], old, rhs)?
+                        v = a.apply(op[..op.len - 1], old, rhs, from)?
                     }
                     a.write_place(p, v)?
                     return v
@@ -233,9 +253,12 @@ fn ternary(a: *Arith, ev: bool) -> i64 ! Fault {
     if !a.take("?", []) {
         return cond
     }
+    if a.at(":") {
+        fail a.fault_at("expression expected", a.pos)
+    }
     let yes = a.assign_level(ev && cond != 0)?
     if !a.take(":", []) {
-        fail Fault.Error("{a.s}: `:' expected for conditional expression", 1, false)
+        fail a.fault_at("`:' expected for conditional expression", a.token_start())
     }
     let no = a.assign_level(ev && cond == 0)?
     yes when cond != 0 else no
@@ -250,7 +273,10 @@ fn binary_level(a: *Arith, min: i64, ev: bool) -> i64 ! Fault {
         if p < min {
             return v
         }
+        a.last = a.pos
         a.pos += op.len
+        a.skip()
+        let from = a.pos
         if op == "||" {
             let r = a.binary_level(p + 1, ev && v == 0)?
             v = 1 when v != 0 || r != 0 else 0
@@ -259,7 +285,7 @@ fn binary_level(a: *Arith, min: i64, ev: bool) -> i64 ! Fault {
             v = 1 when v != 0 && r != 0 else 0
         } else {
             let r = a.binary_level(p + 1, ev)?
-            v = combine(op, v, r, ev)?
+            v = a.combine(op, v, r, ev, from)?
         }
     }
 }
@@ -315,7 +341,7 @@ fn precedence(op: str) -> i64 {
     }
 }
 
-fn combine(op: str, x: i64, y: i64, ev: bool) -> i64 ! Fault {
+fn combine(a: *Arith, op: str, x: i64, y: i64, ev: bool, from: i64) -> i64 ! Fault {
     match op {
         "==" => 1 when x == y else 0
         "!=" => 1 when x != y else 0
@@ -323,18 +349,18 @@ fn combine(op: str, x: i64, y: i64, ev: bool) -> i64 ! Fault {
         "<=" => 1 when x <= y else 0
         ">" => 1 when x > y else 0
         ">=" => 1 when x >= y else 0
-        "/" => divide(x, y, ev)?
-        "%" => modulo(x, y, ev)?
-        _ => apply(op, x, y)?
+        "/" => a.divide(x, y, ev, from)?
+        "%" => a.modulo(x, y, ev, from)?
+        _ => a.apply(op, x, y, from)?
     }
 }
 
-fn divide(v: i64, d: i64, ev: bool) -> i64 ! Fault {
+fn divide(a: *Arith, v: i64, d: i64, ev: bool, from: i64) -> i64 ! Fault {
     if !ev {
         return 0
     }
     if d == 0 {
-        fail Fault.Error("division by 0 (error token is \"{d}\")", 1, false)
+        fail a.fault_at("division by 0", from)
     }
     if d == -1 {
         return -v
@@ -342,12 +368,12 @@ fn divide(v: i64, d: i64, ev: bool) -> i64 ! Fault {
     v / d
 }
 
-fn modulo(v: i64, d: i64, ev: bool) -> i64 ! Fault {
+fn modulo(a: *Arith, v: i64, d: i64, ev: bool, from: i64) -> i64 ! Fault {
     if !ev {
         return 0
     }
     if d == 0 {
-        fail Fault.Error("division by 0 (error token is \"{d}\")", 1, false)
+        fail a.fault_at("division by 0", from)
     }
     if d == -1 {
         return 0
@@ -363,7 +389,7 @@ fn power(a: *Arith, ev: bool) -> i64 ! Fault {
             if !ev {
                 return 0
             }
-            fail Fault.Error("exponent less than 0", 1, false)
+            fail a.fault_at("exponent less than 0", a.last)
         }
         var r: i64 = 1
         for _ in 0..e {
@@ -377,8 +403,9 @@ fn power(a: *Arith, ev: bool) -> i64 ! Fault {
 fn unary(a: *Arith, ev: bool) -> i64 ! Fault {
     if a.at("++") || a.at("--") {
         let up = a.at("++")
+        a.last = a.pos + 1
         a.pos += 2
-        let p = a.lvalue()? ?? fail Fault.Error("{a.s}: syntax error: operand expected", 1, false)
+        let p = a.lvalue()? ?? fail a.fault_at("arithmetic syntax error: operand expected", a.token_start())
         if !ev {
             return 0
         }
@@ -437,21 +464,22 @@ fn postfix(a: *Arith, ev: bool) -> i64 ! Fault {
         end += 1
     }
     if end == a.pos {
-        fail Fault.Error("{text.trim(a.s)}: syntax error: operand expected (error token is \"{text.trim(a.s[a.pos..])}\")", 1, false)
+        fail a.fault_at("arithmetic syntax error: operand expected", a.token_start())
     }
     let token = a.s[a.pos..end]
-    let n = parse_number(token) ?? fail Fault.Error("{text.trim(a.s)}: value too great for base (error token is \"{token}\")", 1, false)
+    a.last = a.pos
+    let n = parse_number(token) ?? fail Fault.Error("{token}: value too great for base (error token is \"{token}\")", 1, false)
     a.pos = end
     n
 }
 
-fn apply(op: str, x: i64, y: i64) -> i64 ! Fault {
+fn apply(a: *Arith, op: str, x: i64, y: i64, from: i64) -> i64 ! Fault {
     match op {
         "+" => x + y
         "-" => x - y
         "*" => x * y
-        "/" => divide(x, y, true)?
-        "%" => modulo(x, y, true)?
+        "/" => a.divide(x, y, true, from)?
+        "%" => a.modulo(x, y, true, from)?
         "<<" => x << (y & 63)
         ">>" => x >> (y & 63)
         "&" => x & y

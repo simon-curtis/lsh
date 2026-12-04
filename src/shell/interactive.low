@@ -134,7 +134,7 @@ fn joins_next(line: str) -> bool {
 
 fn incomplete(sh: *Shell, src: str) -> bool {
     let _ = syntax.parse(src) catch {
-        Incomplete(_) => return true
+        Incomplete(_, _) => return true
         _ => return false
     }
     false
