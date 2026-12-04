@@ -1,0 +1,18 @@
+import std/file
+import std/os
+import std/text
+
+fn kernel_field(name: str) -> str {
+    text.trim(file.read_text("/proc/sys/kernel/" + name) or "unknown")
+}
+
+fn system_identity() -> Identity {
+    Identity {
+        kernel: kernel_field("ostype")
+        node: os.hostname() or kernel_field("hostname")
+        release: kernel_field("osrelease")
+        version: kernel_field("version")
+        machine: "x86_64"
+        system: "GNU/Linux"
+    }
+}

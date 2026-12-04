@@ -1,0 +1,6 @@
+TZ=UTC date -d @1700000000 '+%H %Z %z'
+TZ=Europe/London date -d @1700000000 '+%H %Z %z'
+TZ=Europe/London date -d @1690000000 '+%H %Z %:z'
+TZ=America/New_York date -d @1700000000 '+%H %Z %z'
+TZ=Asia/Kolkata date -d @1700000000 '+%H:%M %Z %z'
+date -u -d @1700000000 '+%Z'

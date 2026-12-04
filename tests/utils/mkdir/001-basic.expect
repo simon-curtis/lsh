@@ -1,0 +1,13 @@
+status 0
+rc=1
+a:
+b
+
+a/b:
+c
+
+a/b/c:
+rc=0
+rc=1
+mkdir: created directory 'v1'
+mkdir: created directory 'v2'

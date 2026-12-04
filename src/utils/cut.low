@@ -25,30 +25,42 @@ struct CutConfig {
 const unbounded = 9223372036854775807
 
 /// The 1-based inclusive ranges of a cut list such as `1,3-5,7-`, merged and sorted.
-fn cut_list(list: str) -> Range[]? {
+/// The ranges of a `-b`, `-c` or `-f` list, or the message GNU cut gives for it.
+struct CutList {
+    ranges: Range[]
+    problem: str
+}
+
+fn cut_problem(message: str) -> CutList {
+    CutList { ranges: [], problem: message }
+}
+
+fn cut_list(list: str, fields: bool) -> CutList {
+    let from_one = "fields are numbered from 1" when fields else "byte/character positions are numbered from 1"
     var ranges: Range[] = []
     for part in text.split(text.replace(list, " ", ","), ',') {
-        if part.len == 0 {
-            return none
-        }
         let dash = text.index_byte(part, '-')
-        if dash < 0 {
-            let n = text.parse_int(part) or return none
-            if n < 1 {
-                return none
+        let lo_text = part when dash < 0 else part[..dash]
+        let hi_text = lo_text when dash < 0 else part[dash + 1..]
+        if dash >= 0 && lo_text.len == 0 && hi_text.len == 0 {
+            return cut_problem("invalid range with no endpoint: -")
+        }
+        if part.len == 0 {
+            return cut_problem(from_one)
+        }
+        for bound in [lo_text, hi_text] {
+            if bound.len > 0 && !text.is_digits(bound) {
+                let kind = "field value" when fields else "byte/character position"
+                return cut_problem("invalid {kind} {shell_quote_always(bound)}")
             }
-            ranges.push(Range { lo: n, hi: n })
-            continue
         }
-        let lo_text = part[..dash]
-        let hi_text = part[dash + 1..]
-        if lo_text.len == 0 && hi_text.len == 0 {
-            return none
+        let lo = 1 when lo_text.len == 0 else text.parse_int(lo_text) or 0
+        let hi = unbounded when hi_text.len == 0 else text.parse_int(hi_text) or 0
+        if lo < 1 {
+            return cut_problem(from_one)
         }
-        let lo = 1 when lo_text.len == 0 else text.parse_int(lo_text) or return none
-        let hi = unbounded when hi_text.len == 0 else text.parse_int(hi_text) or return none
-        if lo < 1 || hi < lo {
-            return none
+        if hi < lo {
+            return cut_problem("invalid decreasing range")
         }
         ranges.push(Range { lo, hi })
     }
@@ -71,7 +83,7 @@ fn cut_list(list: str) -> Range[]? {
             merged.push(r)
         }
     }
-    merged
+    CutList { ranges: merged, problem: "" }
 }
 
 fn complement_ranges(ranges: Range[]) -> Range[] {
@@ -161,10 +173,12 @@ fn cut_select(mut c: CutConfig, t: *Tool, mode: CutMode, list: str) -> bool {
         return false
     }
     c.mode = mode
-    c.ranges = cut_list(list) ?? {
-        t.warn("invalid field range" when text.contains(list, "-") else "invalid byte/character position '{list}'")
+    let parsed = cut_list(list, mode == Fields)
+    if parsed.problem.len > 0 {
+        t.warn(parsed.problem)
         return false
     }
+    c.ranges = parsed.ranges
     true
 }
 

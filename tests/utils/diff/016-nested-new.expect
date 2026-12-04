@@ -1,0 +1,7 @@
+status 0
+Only in a: sub
+rc=1
+diff -rN a/sub/f b/sub/f
+1d0
+< x
+rc=1

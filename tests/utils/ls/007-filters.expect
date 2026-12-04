@@ -1,0 +1,18 @@
+status 0
+a.txt
+b.log
+c.txt
+.
+..
+.hidden
+a.txt
+b.log
+c.txt
+.hidden
+a.txt
+b.log
+c.txt
+b.log
+a.txt
+c.txt
+.

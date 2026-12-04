@@ -1,0 +1,10 @@
+status 0
+700 d
+700 d/f
+700 d/e
+700 d/e/g
+755 d
+755 d/f
+755 d/e
+755 d/e/g
+mode of 'd/f' changed from 0755 (rwxr-xr-x) to 0600 (rw-------)

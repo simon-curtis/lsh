@@ -19,8 +19,27 @@ fn program_name(path: str) -> str {
     text.trim_suffix(p, ".exe")
 }
 
+/// The program `name` runs, searched in the `PATH` of the environment it will run with, as `execvp` does.
+fn program_path(x: host.Io, name: str) -> str? {
+    if host.windows || text.index_byte(name, '/') >= 0 {
+        return name
+    }
+    for dir in text.split(x.env["PATH"] ?? "/bin:/usr/bin", ':') {
+        let candidate = host.absolute(x, (dir when dir.len > 0 else ".") + "/" + name)
+        let st = sys.stat(candidate, true) or continue
+        if st.kind == sys.Kind.Regular && st.mode & 0o111 != 0 {
+            return candidate
+        }
+    }
+    none
+}
+
 fn launch(x: host.Io, argv: str[]) -> i64 {
-    var cmd = process.command(argv[0], argv[1..])
+    let program = program_path(x, argv[0]) ?? {
+        host.complain(x, argv[0], "command not found")
+        return 127
+    }
+    var cmd = process.command(program, argv[1..])
     cmd.env = some(x.env)
     cmd.dir = host.native(x, x.cwd)
     cmd.stdin = process.Stdio.Descriptor(x.stdin)

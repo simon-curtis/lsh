@@ -5,23 +5,52 @@ fn table() -> [str: fn(host.Io, str[]) -> i64] {
     [
         "basename": basename_main
         "cat": cat_main
+        "chmod": chmod_main
+        "cmp": cmp_main
         "comm": comm_main
+        "cp": cp_main
         "cut": cut_main
+        "date": date_main
+        "diff": diff_main
         "dirname": dirname_main
+        "env": env_main
+        "expr": expr_main
+        "find": find_main
         "grep": grep_main
         "head": head_main
+        "ln": ln_main
+        "ls": ls_main
+        "md5sum": digest_main
+        "mkdir": mkdir_main
+        "mktemp": mktemp_main
+        "mv": mv_main
         "nl": nl_main
         "paste": paste_main
+        "printenv": printenv_main
+        "readlink": readlink_main
+        "realpath": realpath_main
         "rev": rev_main
+        "rm": rm_main
+        "rmdir": rmdir_main
         "sed": sed_main
         "seq": seq_main
+        "sha1sum": digest_main
+        "sha224sum": digest_main
+        "sha256sum": digest_main
+        "sha384sum": digest_main
+        "sha512sum": digest_main
+        "sleep": sleep_main
         "sort": sort_main
         "tac": tac_main
         "tail": tail_main
         "tee": tee_main
+        "touch": touch_main
         "tr": tr_main
+        "uname": uname_main
         "uniq": uniq_main
         "wc": wc_main
+        "which": which_main
+        "xargs": xargs_main
         "yes": yes_main
     ]
 }

@@ -1,0 +1,26 @@
+status 0
+a
+a
+
+c
+c
+c
+
+a
+a
+
+c
+c
+c
+a
+a
+c
+c
+c
+uniq: invalid argument 'bad' for '--all-repeated'
+Valid arguments are:
+  - 'none'
+  - 'prepend'
+  - 'separate'
+Try 'uniq --help' for more information.
+rc=1

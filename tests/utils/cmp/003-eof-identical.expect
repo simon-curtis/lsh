@@ -1,0 +1,6 @@
+status 0
+cmp: EOF on 'a' after byte 3, in line 1
+rc=1
+rc=1
+cmp: EOF on 'a' after byte 3, in line 1
+rc=0

@@ -1,0 +1,6 @@
+status 0
+rmdir: removing directory, 'a/b/c'
+rmdir: removing directory, 'a/b'
+rmdir: removing directory, 'a'
+rc=1
+z

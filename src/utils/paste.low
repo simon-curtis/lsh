@@ -106,7 +106,7 @@ fn comm_main(x: host.Io, args: str[]) -> i64 {
         longs: ["check-order", "nocheck-order", "output-delimiter=", "total", "zero-terminated/z"]
     }
     let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
-    var show = [true, true, true]
+    let show = [true, true, true]
     var delim = "\t"
     var total = false
     var check = 0
@@ -157,10 +157,10 @@ fn comm_main(x: host.Io, args: str[]) -> i64 {
         delim when show[0] else "",
         (delim when show[0] else "") + (delim when show[1] else "")
     ]
-    var counts = [0, 0, 0]
+    let counts = [0, 0, 0]
     var i = 0
     var j = 0
-    var disorder = false
+    let disorder = [false, false]
     for i < a.len || j < b.len {
         var column = 2
         if j >= b.len || i < a.len && a[i] < b[j] {
@@ -169,12 +169,15 @@ fn comm_main(x: host.Io, args: str[]) -> i64 {
             column = 1
         }
         let line = b[j] when column == 1 else a[i]
-        if check >= 0 && column != 2 && !disorder {
+        if check >= 0 && column != 2 && !disorder[column] {
             let side = a when column == 0 else b
             let at = i when column == 0 else j
             if at > 0 && side[at - 1] > side[at] {
-                disorder = true
-                host.complain(x, "comm", "file {column + 1} is not in sorted order")
+                disorder[column] = true
+                t.warn("file {column + 1} is not in sorted order")
+                if check > 0 {
+                    return t.finish()
+                }
             }
         }
         if column != 1 {
@@ -193,9 +196,8 @@ fn comm_main(x: host.Io, args: str[]) -> i64 {
         t.o.put("{counts[0]}{delim}{counts[1]}{delim}{counts[2]}{delim}total")
         t.o.put_bytes([end])
     }
-    if disorder {
-        t.o.flush()
-        return 1
+    if disorder[0] || disorder[1] {
+        t.warn("input is not in sorted order")
     }
     t.finish()
 }

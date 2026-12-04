@@ -12,6 +12,8 @@ struct UniqConfig {
     skip_chars: i64 = 0
     width: i64 = -1
     delim: u8 = '\n'
+    all_method: str = "none"
+    grouping: str = ""
 }
 
 fn uniq_main(x: host.Io, args: str[]) -> i64 {
@@ -32,6 +34,10 @@ fn uniq_main(x: host.Io, args: str[]) -> i64 {
             }
             "D" => {
                 c.all_repeated = true
+                c.all_method = uniq_method(t, opt.value, "none", ["none", "prepend", "separate"], "--all-repeated") ?? return bad_usage(t, 1)
+            }
+            "group" => {
+                c.grouping = uniq_method(t, opt.value, "separate", ["separate", "prepend", "append", "both"], "--group") ?? return bad_usage(t, 1)
             }
             "u" => {
                 c.unique = true
@@ -61,6 +67,10 @@ fn uniq_main(x: host.Io, args: str[]) -> i64 {
             }
         }
     }
+    if c.grouping.len > 0 && (c.count || c.repeated || c.all_repeated || c.unique) {
+        t.warn("--group is mutually exclusive with -c/-d/-D/-u")
+        return bad_usage(t, 1)
+    }
     let ops = parsed.operands
     if ops.len > 2 {
         t.warn("extra operand '{ops[2]}'")
@@ -84,6 +94,19 @@ fn uniq_main(x: host.Io, args: str[]) -> i64 {
     }
     close_source(src)
     t.finish()
+}
+
+fn uniq_method(t: *Tool, value: str, fallback: str, choices: str[], flag: str) -> str? {
+    if value.len == 0 {
+        return fallback
+    }
+    for choice in choices {
+        if choice == value {
+            return value
+        }
+    }
+    t.bad_choice(value, flag, choices)
+    none
 }
 
 fn uniq_key(c: UniqConfig, line: str) -> str {
@@ -111,6 +134,7 @@ fn uniq_run(t: *Tool, c: UniqConfig, path: str, fd: i64) {
     let r = reader(fd, c.delim)
     var group: str[] = []
     var key = ""
+    var shown = 0
     for !t.o.failed {
         let l = r.next_line() ?? break
         let k = uniq_key(c, l.text)
@@ -118,32 +142,50 @@ fn uniq_run(t: *Tool, c: UniqConfig, path: str, fd: i64) {
             group.push(l.text)
             continue
         }
-        uniq_group(t, c, group)
+        shown += uniq_group(t, c, group, shown)
         group = [l.text]
         key = k
     }
-    uniq_group(t, c, group)
+    shown += uniq_group(t, c, group, shown)
+    if shown > 0 && (c.grouping == "append" || c.grouping == "both") {
+        t.o.put(str([c.delim]))
+    }
     report_failure(t, path, r)
 }
 
-fn uniq_group(t: *Tool, c: UniqConfig, group: str[]) {
+/// Prints one group of equal lines as the options ask and returns how many groups it printed, 0 or 1. `shown` counts the groups printed before it.
+fn uniq_group(t: *Tool, c: UniqConfig, group: str[], shown: i64) -> i64 {
     if group.len == 0 {
-        return
+        return 0
     }
     let dup = group.len > 1
-    if c.all_repeated {
-        if dup {
-            for line in group {
-                t.put_record(line, c.delim)
-            }
+    if c.grouping.len > 0 {
+        if shown > 0 || c.grouping == "prepend" || c.grouping == "both" {
+            t.o.put(str([c.delim]))
         }
-        return
+        for line in group {
+            t.put_record(line, c.delim)
+        }
+        return 1
+    }
+    if c.all_repeated {
+        if !dup {
+            return 0
+        }
+        if shown > 0 && c.all_method == "separate" || c.all_method == "prepend" {
+            t.o.put(str([c.delim]))
+        }
+        for line in group {
+            t.put_record(line, c.delim)
+        }
+        return 1
     }
     if c.repeated && !dup || c.unique && dup {
-        return
+        return 0
     }
     if c.count {
         t.o.put("{group.len,7} ")
     }
     t.put_record(group[0], c.delim)
+    1
 }

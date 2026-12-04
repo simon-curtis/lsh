@@ -1,0 +1,12 @@
+status 0
+PWD/a/b/f
+PWD/link/f
+PWD/a/b
+PWD/missing
+rc=1
+PWD/missing/y
+rc=1
+b/f
+..
+/
+/

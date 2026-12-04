@@ -1,0 +1,398 @@
+import host
+import std/io
+import std/sys
+import std/text
+
+struct CopyOptions {
+    recursive: bool = false
+    preserve: bool = false
+    force: bool = false
+    no_clobber: bool = false
+    follow: bool = false
+    keep_links: bool = false
+    update: bool = false
+    verbose: bool = false
+    target_dir: str = ""
+    no_target_dir: bool = false
+    follow_top: bool = false
+    hard_link: bool = false
+    symbolic: bool = false
+    remove_first: bool = false
+    no_copy: bool = false
+}
+
+/// The destination of each source: inside the target directory, or the target itself.
+fn destinations(t: *Tool, o: CopyOptions, operands: str[]) -> str[][]? {
+    var sources = operands
+    var target = o.target_dir
+    if target.len == 0 {
+        if operands.len < 2 {
+            t.warn("missing file operand" when operands.len == 0 else "missing destination file operand after {shell_quote_always(operands[0])}")
+            return none
+        }
+        target = operands[operands.len - 1]
+        sources = operands[..operands.len - 1]
+    }
+    let into = o.target_dir.len > 0 || !o.no_target_dir && is_directory(t, target)
+    if !into && sources.len > 1 {
+        t.warn("target {shell_quote_always(target)} is not a directory")
+        return none
+    }
+    var pairs: str[][] = []
+    for src in sources {
+        pairs.push([src, join_path(target, base_name(src)) when into else target])
+    }
+    pairs
+}
+
+fn cp_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "cp")
+    let spec = Spec {
+        shorts: "adfHilLnPpRrst:Tuv"
+        longs: [
+            "archive/a", "force/f", "interactive/i", "link/l", "dereference/L", "no-clobber/n", "no-dereference/P",
+            "preserve?", "recursive/R", "symbolic-link/s", "target-directory=/t", "no-target-directory/T", "update?/u",
+            "verbose/v", "parents", "remove-destination", "sparse=", "reflink?", "attributes-only", "one-file-system", "strip-trailing-slashes"
+        ]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var o = CopyOptions {}
+    var deref_set = false
+    for opt in parsed.list {
+        match opt.key {
+            "a" => {
+                o.recursive = true
+                o.preserve = true
+                o.keep_links = true
+                deref_set = true
+            }
+            "d" => {
+                o.keep_links = true
+                deref_set = true
+            }
+            "P" => {
+                o.keep_links = true
+                deref_set = true
+            }
+            "L" => {
+                o.keep_links = false
+                deref_set = true
+            }
+            "f" => {
+                o.force = true
+            }
+            "n" => {
+                o.no_clobber = true
+            }
+            "p" => {
+                o.preserve = true
+            }
+            "preserve" => {
+                o.preserve = true
+            }
+            "r" => {
+                o.recursive = true
+            }
+            "R" => {
+                o.recursive = true
+            }
+            "t" => {
+                o.target_dir = opt.value
+            }
+            "T" => {
+                o.no_target_dir = true
+            }
+            "u" => {
+                o.update = true
+            }
+            "v" => {
+                o.verbose = true
+            }
+            "H" => {
+                o.follow_top = true
+            }
+            "l" => {
+                o.hard_link = true
+            }
+            "s" => {
+                o.symbolic = true
+            }
+            "remove-destination" => {
+                o.remove_first = true
+            }
+            "i" => return unsupported(t, opt.key, 1)
+            "parents" => return unsupported(t, opt.key, 1)
+            "attributes-only" => return unsupported(t, opt.key, 1)
+            _ => {}
+        }
+    }
+    if !deref_set {
+        o.keep_links = o.recursive
+    }
+    let pairs = destinations(t, o, parsed.operands) ?? return bad_usage(t, 1)
+    for pair in pairs {
+        copy_entry(t, o, pair[0], pair[1], true)
+    }
+    t.finish()
+}
+
+fn inside(t: *Tool, child: str, parent: str) -> bool {
+    let c = host.absolute(t.x, child)
+    let p = host.absolute(t.x, parent)
+    c == p || text.starts_with(c, p + "/")
+}
+
+fn copy_entry(t: *Tool, o: CopyOptions, src: str, dst: str, top: bool) {
+    let st = stat_with(t, src, !o.keep_links || top && o.follow_top) catch {
+        e => {
+            t.warn("cannot stat {shell_quote_always(src)}: {host.reason(e)}")
+            return
+        }
+    }
+    let existing: sys.Stat? = stat_of(t, dst) or none
+    if st.kind == sys.Kind.Dir {
+        copy_directory(t, o, src, dst, st, existing, top)
+        return
+    }
+    match existing {
+        some(d) => {
+            if d.device == st.device && d.inode == st.inode && st.kind != sys.Kind.Symlink {
+                t.warn("{shell_quote_always(src)} and {shell_quote_always(dst)} are the same file")
+                return
+            }
+            if o.no_clobber || o.update && d.modified >= st.modified {
+                return
+            }
+            if d.kind == sys.Kind.Dir {
+                t.warn("cannot overwrite directory {shell_quote_always(dst)} with non-directory")
+                return
+            }
+        }
+        none => {}
+    }
+    if st.kind == sys.Kind.Symlink {
+        let target = sys.readlink(host.native(t.x, src)) catch {
+            e => {
+                t.warn("cannot read symbolic link {shell_quote_always(src)}: {host.reason(e)}")
+                return
+            }
+        }
+        if exists(t, dst) {
+            sys.unlink(host.native(t.x, dst)) or {}
+        }
+        sys.symlink(target, host.native(t.x, dst)) catch {
+            e => {
+                t.warn("cannot create symbolic link {shell_quote_always(dst)}: {host.reason(e)}")
+                return
+            }
+        }
+        copy_report(t, o, src, dst)
+        return
+    }
+    copy_file(t, o, src, dst, st)
+}
+
+fn copy_report(t: *Tool, o: CopyOptions, src: str, dst: str) {
+    if o.verbose {
+        t.o.line("{shell_quote_always(src)} -> {shell_quote_always(dst)}")
+    }
+}
+
+fn copy_file(t: *Tool, o: CopyOptions, src: str, dst: str, st: sys.Stat) {
+    if o.remove_first || o.hard_link || o.symbolic {
+        sys.unlink(host.native(t.x, dst)) or {}
+    }
+    if o.hard_link || o.symbolic {
+        copy_link(t, o, src, dst)
+        return
+    }
+    copy_bytes(t, src, dst, st.mode) catch {
+        e => {
+            if !(o.force && e == Denied) {
+                t.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(e)}")
+                return
+            }
+            sys.unlink(host.native(t.x, dst)) or {}
+            copy_bytes(t, src, dst, st.mode) catch {
+                again => {
+                    t.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(again)}")
+                    return
+                }
+            }
+        }
+    }
+    if o.preserve {
+        copy_attributes(t, dst, st)
+    }
+    copy_report(t, o, src, dst)
+}
+
+fn copy_link_made(t: *Tool, o: CopyOptions, src: str, dst: str) ! io.Error {
+    if o.symbolic {
+        sys.symlink(src, host.native(t.x, dst))?
+    } else {
+        sys.link(host.native(t.x, src), host.native(t.x, dst))?
+    }
+}
+
+fn copy_link(t: *Tool, o: CopyOptions, src: str, dst: str) {
+    copy_link_made(t, o, src, dst) catch {
+        e => {
+            let kind = "symbolic link" when o.symbolic else "hard link"
+            t.warn("cannot create {kind} {shell_quote_always(dst)} to {shell_quote_always(src)}: {host.reason(e)}")
+            return
+        }
+    }
+    copy_report(t, o, src, dst)
+}
+
+fn copy_attributes(t: *Tool, dst: str, st: sys.Stat) {
+    let native = host.native(t.x, dst)
+    sys.chmod(native, st.mode) or {}
+    sys.set_times(native, st.accessed, st.modified, true) or {}
+}
+
+fn copy_directory(t: *Tool, o: CopyOptions, src: str, dst: str, st: sys.Stat, existing: sys.Stat?, top: bool) {
+    if !o.recursive {
+        t.warn("-r not specified; omitting directory {shell_quote_always(src)}")
+        return
+    }
+    if top && inside(t, dst, src) {
+        t.warn("cannot copy a directory, {shell_quote_always(src)}, into itself, {shell_quote_always(dst)}")
+        return
+    }
+    match existing {
+        some(d) => {
+            if d.kind != sys.Kind.Dir {
+                t.warn("cannot overwrite non-directory {shell_quote_always(dst)} with directory {shell_quote_always(src)}")
+                return
+            }
+        }
+        none => {
+            sys.mkdir(host.native(t.x, dst), st.mode | 0o700) catch {
+                e => {
+                    t.warn("cannot create directory {shell_quote_always(dst)}: {host.reason(e)}")
+                    return
+                }
+            }
+            copy_report(t, o, src, dst)
+        }
+    }
+    let names = child_names(t, src) catch {
+        e => {
+            t.warn("cannot access {shell_quote_always(src)}: {host.reason(e)}")
+            return
+        }
+    }
+    for name in names {
+        copy_entry(t, o, join_path(src, name), join_path(dst, name), false)
+    }
+    if o.preserve {
+        copy_attributes(t, dst, st)
+    } else if existing == none {
+        sys.chmod(host.native(t.x, dst), st.mode & ~current_umask()) or {}
+    }
+}
+
+fn mv_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "mv")
+    let spec = Spec {
+        shorts: "bfinS:t:Tuv"
+        longs: ["backup?", "force/f", "interactive/i", "no-clobber/n", "suffix=/S", "target-directory=/t", "no-target-directory/T", "update?/u", "verbose/v", "strip-trailing-slashes", "exchange", "no-copy"]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var o = CopyOptions { recursive: true, preserve: true, keep_links: true }
+    for opt in parsed.list {
+        match opt.key {
+            "f" => {
+                o.no_clobber = false
+            }
+            "n" => {
+                o.no_clobber = true
+            }
+            "t" => {
+                o.target_dir = opt.value
+            }
+            "T" => {
+                o.no_target_dir = true
+            }
+            "u" => {
+                o.update = true
+            }
+            "v" => {
+                o.verbose = true
+            }
+            "no-copy" => {
+                o.no_copy = true
+            }
+            "i" => return unsupported(t, opt.key, 1)
+            "b" => return unsupported(t, opt.key, 1)
+            "backup" => return unsupported(t, opt.key, 1)
+            "S" => return unsupported(t, opt.key, 1)
+            "exchange" => return unsupported(t, opt.key, 1)
+            _ => {}
+        }
+    }
+    let pairs = destinations(t, o, parsed.operands) ?? return bad_usage(t, 1)
+    for pair in pairs {
+        move_entry(t, o, pair[0], pair[1])
+    }
+    t.finish()
+}
+
+fn move_entry(t: *Tool, o: CopyOptions, src: str, dst: str) {
+    let st = lstat_of(t, src) catch {
+        e => {
+            t.warn("cannot stat {shell_quote_always(src)}: {host.reason(e)}")
+            return
+        }
+    }
+    let existing: sys.Stat? = lstat_of(t, dst) or none
+    match existing {
+        some(d) => {
+            if d.device == st.device && d.inode == st.inode {
+                t.warn("{shell_quote_always(src)} and {shell_quote_always(dst)} are the same file")
+                return
+            }
+            if o.no_clobber || o.update && d.modified >= st.modified {
+                return
+            }
+            if d.kind == sys.Kind.Dir && st.kind != sys.Kind.Dir {
+                t.warn("cannot overwrite directory {shell_quote_always(dst)} with non-directory")
+                return
+            }
+            if d.kind != sys.Kind.Dir && st.kind == sys.Kind.Dir {
+                t.warn("cannot overwrite non-directory {shell_quote_always(dst)} with directory {shell_quote_always(src)}")
+                return
+            }
+        }
+        none => {}
+    }
+    if st.kind == sys.Kind.Dir && inside(t, dst, src) {
+        t.warn("cannot move {shell_quote_always(src)} to a subdirectory of itself, {shell_quote_always(dst)}")
+        return
+    }
+    sys.rename(host.native(t.x, src), host.native(t.x, dst)) catch {
+        e => {
+            if o.no_copy || !move_across(e) {
+                t.warn("cannot move {shell_quote_always(src)} to {shell_quote_always(dst)}: {host.reason(e)}")
+                return
+            }
+            let quiet = CopyOptions { recursive: true, preserve: true, keep_links: true }
+            copy_entry(t, quiet, src, dst, true)
+            if t.status == 0 {
+                let _ = remove_tree(t, src, false)
+            }
+        }
+    }
+    if o.verbose {
+        t.o.line("renamed {shell_quote_always(src)} -> {shell_quote_always(dst)}")
+    }
+}
+
+fn move_across(e: io.Error) -> bool {
+    match e {
+        Os(_) => true
+        _ => false
+    }
+}

@@ -1,0 +1,18 @@
+status 0
+	Apple
+apple
+		banana
+cherry
+	date
+	fig
+apple
+	banana
+cherry
+Apple
+date
+fig
+|Apple
+apple
+cherry
+|date
+|fig

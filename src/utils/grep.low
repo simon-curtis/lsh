@@ -34,6 +34,7 @@ struct GrepConfig {
     end: u8 = '\n'
     null_names: bool = false
     label: str = "(standard input)"
+    binary_files: str = "binary"
     includes: str[] = []
     excludes: str[] = []
     exclude_dirs: str[] = []
@@ -174,6 +175,19 @@ fn grep_main(x: host.Io, args: str[]) -> i64 {
             "label" => {
                 c.label = opt.value
             }
+            "a" => {
+                c.binary_files = "text"
+            }
+            "I" => {
+                c.binary_files = "without-match"
+            }
+            "binary-files" => {
+                if opt.value != "binary" && opt.value != "text" && opt.value != "without-match" {
+                    t.warn("invalid argument {shell_quote_always(opt.value)} for '--binary-files'")
+                    return bad_usage(t, 2)
+                }
+                c.binary_files = opt.value
+            }
             "include" => {
                 c.includes.push(opt.value)
             }
@@ -235,15 +249,15 @@ fn grep_main(x: host.Io, args: str[]) -> i64 {
         } else {
             grep_file(run, path, path)
         }
-        if run.matched && c.quiet {
+        if run.matched && c.quiet || t.o.failed {
             break
         }
     }
     t.o.flush()
-    if run.errors && !(c.quiet && run.matched) {
-        return 2
-    }
     if t.o.failed {
+        return t.write_failure(1)
+    }
+    if run.errors && !(c.quiet && run.matched) {
         return 2
     }
     0 when run.matched else 1
@@ -325,6 +339,9 @@ fn grep_selects(run: *GrepRun, line: str) -> bool {
 }
 
 fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
+    if run.t.o.failed {
+        return
+    }
     let st = sys.stat(host.native(run.t.x, path), top || run.c.follow) catch {
         e => {
             grep_problem(run, "{path}: {host.reason(e)}")
@@ -384,7 +401,7 @@ fn glob_any(globs: str[], name: str) -> bool {
 fn grep_problem(run: *GrepRun, message: str) {
     run.errors = true
     if !run.c.silent {
-        host.complain(run.t.x, "grep", message)
+        run.t.note(message)
     }
 }
 
@@ -440,7 +457,10 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
         number += 1
         let line_offset = offset
         offset += l.text.len + 1
-        if !binary && text.index_byte(l.text, 0) >= 0 && c.end != 0 {
+        if !binary && c.binary_files != "text" && c.end != 0 && text.index_byte(l.text, 0) >= 0 {
+            if c.binary_files == "without-match" {
+                break
+            }
             binary = true
         }
         let limited = c.max >= 0 && f.count >= c.max
@@ -511,7 +531,7 @@ fn grep_finish_file(run: *GrepRun, f: *GrepFile, binary: bool) {
     }
     if binary && f.count > 0 && !c.files_with && !c.files_without {
         t.o.flush()
-        host.complain(t.x, "grep", "{f.name}: binary file matches")
+        t.note("{f.name}: binary file matches")
     }
 }
 

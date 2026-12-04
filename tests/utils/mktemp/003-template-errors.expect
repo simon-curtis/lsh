@@ -1,0 +1,6 @@
+status 0
+mktemp: too few X's in template 'abc'
+rc=1
+mktemp: failed to create file via template 'a/b/c.T
+rc=1
+t-flag

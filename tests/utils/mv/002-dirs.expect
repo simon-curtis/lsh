@@ -1,0 +1,11 @@
+status 0
+b
+b/a
+b/a/x
+b/a/x/f
+f
+file
+b
+c
+g
+renamed 'g' -> 'h'

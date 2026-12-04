@@ -1,0 +1,11 @@
+status 0
+a/1
+b/2
+b/2
+a/1
+a
+a/1
+find: 'nope': No such file or directory
+b
+b/2
+rc=1

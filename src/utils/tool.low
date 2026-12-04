@@ -15,9 +15,16 @@ fn tool(x: host.Io, name: str) -> *Tool {
     new(Tool { x, name, o: host.out(x.stdout), status: 0 })
 }
 
+/// Reports `message` as `name: message`, after the output written so far, and marks the run as failed.
 fn warn(t: *Tool, message: str) {
-    host.complain(t.x, t.name, message)
+    t.note(message)
     t.status = 1
+}
+
+/// Reports `message` as `name: message` after the output written so far, leaving the status alone.
+fn note(t: *Tool, message: str) {
+    t.o.flush()
+    host.complain(t.x, t.name, message)
 }
 
 fn give_up(t: *Tool, status: i64) -> i64 {
@@ -28,9 +35,14 @@ fn give_up(t: *Tool, status: i64) -> i64 {
 fn finish(t: *Tool) -> i64 {
     t.o.flush()
     if t.o.failed && t.status == 0 {
-        return 1
+        return t.write_failure(1)
     }
     t.status
+}
+
+/// The status for output that could not be written: 141 for a pipe whose reader has gone, as SIGPIPE gives a process, and `status` for any other failure.
+fn write_failure(t: *Tool, status: i64) -> i64 {
+    141 when t.o.broken else status
 }
 
 struct Opt {
@@ -186,8 +198,24 @@ fn options(t: *Tool, args: str[], spec: Spec) -> Opts? {
     o
 }
 
+/// Reports a value outside `choices` for `flag` with the list of valid ones, as GNU argmatch does.
+fn bad_choice(t: *Tool, value: str, flag: str, choices: str[]) {
+    var message = "invalid argument {shell_quote_always(value)} for {shell_quote_always(flag)}\nValid arguments are:"
+    for choice in choices {
+        message += "\n  - {shell_quote_always(choice)}"
+    }
+    t.warn(message)
+}
+
+/// Refuses an option GNU has and this utility does not carry out, so a script stops with an error rather than getting a different result.
+fn unsupported(t: *Tool, key: str, status: i64) -> i64 {
+    let flag = "-" + key when key.len == 1 else "--" + key
+    t.warn("option '{flag}' is not supported")
+    t.give_up(status)
+}
+
 fn bad_usage(t: *Tool, status: i64) -> i64 {
-    host.complain(t.x, "Try '{t.name} --help' for more", "information.")
+    sys.write_all(t.x.stderr, bytes("Try '{t.name} --help' for more information.\n")) or {}
     t.o.flush()
     status
 }
@@ -202,6 +230,11 @@ fn open_source(t: *Tool, path: str) -> Source? {
     if path == "-" {
         return Source { fd: t.x.stdin, handle: none }
     }
+    open_file(t, path)
+}
+
+/// Opens the file `path`, taking `-` as a file name too.
+fn open_file(t: *Tool, path: str) -> Source? {
     let h = sys.open(host.native(t.x, path), sys.Open.Read, 0) catch {
         e => {
             t.warn("{path}: {host.reason(e)}")
@@ -292,13 +325,13 @@ fn next_line(r: *Reader) -> Line? {
 fn refill(r: *Reader) {
     if r.start > 0 {
         let kept = r.end - r.start
-        io.copy(r.buf, r.buf[r.start..r.end])
+        let _ = io.copy(r.buf, r.buf[r.start..r.end])
         r.start = 0
         r.end = kept
     }
     if r.end == r.buf.len {
-        var grown = io.buffer(r.buf.len * 2)
-        io.copy(grown, r.buf)
+        let grown = io.buffer(r.buf.len * 2)
+        let _ = io.copy(grown, r.buf)
         r.buf = grown
     }
     let n = sys.read(r.fd, r.buf[r.end..]) catch {
@@ -327,14 +360,6 @@ fn report_failure(t: *Tool, path: str, r: *Reader) {
     match r.failure {
         some(e) => t.warn("{path}: {host.reason(e)}")
         none => {}
-    }
-}
-
-/// Writes `l` with its terminator, adding `delim` only when the input had one.
-fn put_line(t: *Tool, l: Line, delim: u8) {
-    t.o.put(l.text)
-    if l.ended {
-        t.o.put_bytes([delim])
     }
 }
 

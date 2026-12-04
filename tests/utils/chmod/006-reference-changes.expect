@@ -1,0 +1,4 @@
+status 0
+600
+mode of 'b' changed from 0600 (rw-------) to 0640 (rw-r-----)
+rc=1

@@ -1,0 +1,5 @@
+status 0
+b
+rc=1
+PWD/a
+rc=0

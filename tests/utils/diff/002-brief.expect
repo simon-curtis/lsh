@@ -1,0 +1,6 @@
+status 1
+Files f1 and f2 differ
+rc=1
+rc=0
+Files f1 and f1 are identical
+Files f1 and f2 differ

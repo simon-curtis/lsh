@@ -1,0 +1,9 @@
+status 0
+../a/b/c
+../..
+b/c
+.
+PWD/x
+PWD/a
+PWD/x
+rc=1

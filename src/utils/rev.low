@@ -5,9 +5,11 @@ fn rev_main(x: host.Io, args: str[]) -> i64 {
     let t = tool(x, "rev")
     let parsed = options(t, args[1..], Spec {}) ?? return bad_usage(t, 1)
     let utf8 = utf8_locale(x)
-    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    let from_stdin = parsed.operands.len == 0
+    let files = ["-"] when from_stdin else parsed.operands
     for path in files {
-        let src = open_source(t, path) ?? continue
+        let opened = open_source(t, path) when from_stdin else open_file(t, path)
+        let src = opened ?? continue
         let r = reader(src.fd, '\n')
         for !t.o.failed {
             let l = r.next_line() ?? break
@@ -23,7 +25,7 @@ fn rev_main(x: host.Io, args: str[]) -> i64 {
 }
 
 fn reverse_bytes(s: str) -> str {
-    var out = bytes(s)
+    let out = bytes(s)
     let n = out.len
     for i in 0..n / 2 {
         let c = out[i]
@@ -45,7 +47,7 @@ fn tac_main(x: host.Io, args: str[]) -> i64 {
                 before = true
             }
             "s" => {
-                separator = opt.value
+                separator = opt.value when opt.value.len > 0 else "\0"
             }
             _ => {}
         }

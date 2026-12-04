@@ -1,0 +1,14 @@
+status 0
+1c1
+< Hello  World
+---
+> hello world 
+rc=1
+1c1
+< Hello  World
+---
+> hello world 
+rc=1
+rc=0
+rc=0
+rc=0

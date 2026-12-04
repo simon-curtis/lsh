@@ -1,4 +1,5 @@
 import host
+import std/math
 import std/slices
 import std/sys
 import std/text
@@ -110,7 +111,7 @@ fn parse_key(spec: str) -> SortKey? {
         k.start_char = c - 1
         i = j
     }
-    var comma = text.index_byte(spec[i..], ',')
+    let comma = text.index_byte(spec[i..], ',')
     let first_letters = spec[i..i + comma] when comma >= 0 else spec[i..]
     var blank = false
     if !key_letters(mut k, first_letters, mut blank) {
@@ -196,6 +197,8 @@ fn sort_main(x: host.Io, args: str[]) -> i64 {
             "u" => {
                 config.unique = true
             }
+            "R" => return unsupported(t, opt.key, 2)
+            "files0-from" => return unsupported(t, opt.key, 2)
             "z" => {
                 config.delim = 0
             }
@@ -325,7 +328,7 @@ fn sort_check(t: *Tool, config: SortConfig, files: str[], quiet: bool) -> i64 {
         let c = sort_compare(config, sort_entry(config, lines[i - 1]), sort_entry(config, lines[i]))
         if c > 0 || config.unique && c == 0 {
             if !quiet {
-                host.complain(t.x, t.name, "{files[0]}:{i + 1}: disorder: {lines[i]}")
+                t.note("{files[0]}:{i + 1}: disorder: {lines[i]}")
             }
             t.o.flush()
             return 1
@@ -427,7 +430,7 @@ fn sort_compare(config: SortConfig, a: SortEntry, b: SortEntry) -> i64 {
     if diff != 0 || config.unique || config.stable {
         return diff
     }
-    let last = byte_compare(a.line, b.line)
+    let last = math.compare(a.line, b.line)
     -last when config.reverse else last
 }
 
@@ -441,15 +444,6 @@ fn sort_keys_compare(config: SortConfig, a: SortEntry, b: SortEntry) -> i64 {
     0
 }
 
-fn byte_compare(a: str, b: str) -> i64 {
-    if a < b {
-        return -1
-    }
-    if a > b {
-        return 1
-    }
-    0
-}
 
 fn key_compare(k: SortKey, a: str, b: str) -> i64 {
     match k.order {
@@ -462,7 +456,7 @@ fn key_compare(k: SortKey, a: str, b: str) -> i64 {
             if k.fold || k.dictionary || k.printable {
                 filtered_compare(k, a, b)
             } else {
-                byte_compare(a, b)
+                math.compare(a, b)
             }
         }
     }
@@ -541,10 +535,10 @@ fn numeric_compare(a: str, b: str) -> i64 {
     }
     var diff = x.whole.len - y.whole.len
     if diff == 0 {
-        diff = byte_compare(x.whole, y.whole)
+        diff = math.compare(x.whole, y.whole)
     }
     if diff == 0 {
-        diff = byte_compare(x.fraction, y.fraction)
+        diff = math.compare(x.fraction, y.fraction)
     }
     -diff when x.negative else diff
 }

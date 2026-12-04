@@ -1,0 +1,24 @@
+status 0
+b
+e
+nodelim
+a:c
+d:f
+nodelim
+b:c
+e:f
+nodelim
+a:b
+d:e
+nodelim
+a
+d
+a:c
+d:f
+nodelim
+a:c
+d:f
+nodelim
+a | c
+d | f
+nodelim

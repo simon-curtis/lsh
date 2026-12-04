@@ -1,0 +1,9 @@
+status 0
+0 t
+1 t/a
+2 t/a/f
+
+a
+a/f
+t|a
+t|a/f

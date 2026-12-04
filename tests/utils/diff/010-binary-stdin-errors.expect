@@ -1,0 +1,16 @@
+status 0
+Binary files b1 and b2 differ
+rc=1
+rc=0
+1c1
+< x
+---
+> y
+diff: nope: No such file or directory
+rc=2
+diff: missing operand after 'f1'
+diff: Try 'diff --help' for more information.
+rc=2
+diff: extra operand 'f1'
+diff: Try 'diff --help' for more information.
+rc=2

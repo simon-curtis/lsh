@@ -1,0 +1,16 @@
+status 0
+     1	apple
+       berry
+     2	avocado
+       cherry
+       apple
+     1	berry
+       avocado
+     2	cherry
+     1	apple
+       berry
+       avocado
+       cherry
+nl: invalid body numbering style: 'x'
+Try 'nl --help' for more information.
+rc=1

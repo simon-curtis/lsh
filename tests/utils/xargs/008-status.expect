@@ -1,0 +1,8 @@
+status 0
+rc=123
+xargs: sh: exited with status 255; aborting
+rc=124
+rc=127
+xargs: value 0 for -n option should be >= 1
+Try 'xargs --help' for more information.
+rc=1

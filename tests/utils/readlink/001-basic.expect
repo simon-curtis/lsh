@@ -1,0 +1,11 @@
+status 0
+l1
+PWD/a/b/f
+PWD/a/b/f
+rc=1
+PWD/a/b/f
+PWD/a/missing
+rc=1
+PWD/a/missing/deeper
+rc=1
+a/b/f

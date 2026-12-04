@@ -1,0 +1,154 @@
+import host
+import std/regex
+import std/text
+
+/// Which lines of a section `nl` numbers: all, non-empty, none, or those matching a pattern.
+struct NlStyle {
+    kind: u8
+    re: regex.Regex?
+}
+
+fn nl_style(t: *Tool, value: str, section: str) -> NlStyle? {
+    if value == "a" || value == "t" || value == "n" {
+        return NlStyle { kind: value[0], re: none }
+    }
+    if value.len > 0 && value[0] == 'p' {
+        let tr = translate(value[1..], Dialect {})
+        if tr.problem.len > 0 {
+            t.warn(tr.problem)
+            return none
+        }
+        let re = compile_pattern(tr.pattern, false, false) catch {
+            Invalid(_, message) => {
+                t.warn(message)
+                return none
+            }
+        }
+        return NlStyle { kind: 'p', re }
+    }
+    t.warn("invalid {section} numbering style: {shell_quote_always(value)}")
+    none
+}
+
+fn nl_numbered(s: NlStyle, line: str) -> bool {
+    match s.kind {
+        'a' => true
+        't' => line.len > 0
+        'p' => regex.is_match(s.re ?? return false, line)
+        _ => false
+    }
+}
+
+fn nl_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "nl")
+    let spec = Spec {
+        shorts: "b:d:f:h:i:l:n:ps:v:w:"
+        longs: [
+            "body-numbering=/b", "section-delimiter=/d", "footer-numbering=/f", "header-numbering=/h", "line-increment=/i",
+            "join-blank-lines=/l", "number-format=/n", "no-renumber/p", "number-separator=/s", "starting-line-number=/v", "number-width=/w"
+        ]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let styles = [NlStyle { kind: 'n', re: none }, NlStyle { kind: 't', re: none }, NlStyle { kind: 'n', re: none }]
+    var format = "rn"
+    var width = 6
+    var separator = "\t"
+    var start = 1
+    var step = 1
+    var renumber = true
+    var delims = "\\:"
+    var join = 1
+    for opt in parsed.list {
+        match opt.key {
+            "b" => {
+                styles[1] = nl_style(t, opt.value, "body") ?? return bad_usage(t, 1)
+            }
+            "h" => {
+                styles[0] = nl_style(t, opt.value, "header") ?? return bad_usage(t, 1)
+            }
+            "f" => {
+                styles[2] = nl_style(t, opt.value, "footer") ?? return bad_usage(t, 1)
+            }
+            "n" => {
+                format = opt.value
+            }
+            "s" => {
+                separator = opt.value
+            }
+            "p" => {
+                renumber = false
+            }
+            "d" => {
+                delims = opt.value + ":" when opt.value.len == 1 else opt.value
+            }
+            "w" => {
+                width = integer(opt.value) ?? 6
+            }
+            "v" => {
+                start = integer(opt.value) ?? 1
+            }
+            "i" => {
+                step = integer(opt.value) ?? 1
+            }
+            "l" => {
+                join = integer(opt.value) ?? 1
+            }
+            _ => {}
+        }
+    }
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    var number = start
+    var section = 1
+    let blank = text.repeat(" ", width + separator.len)
+    var empties = 0
+    for path in files {
+        let src = open_source(t, path) ?? continue
+        let r = reader(src.fd, '\n')
+        for !t.o.failed {
+            let l = r.next_line() ?? break
+            let marker = nl_section(l.text, delims)
+            if marker >= 0 {
+                section = marker
+                if renumber {
+                    number = start
+                }
+                t.o.put("\n")
+                continue
+            }
+            var numbered = nl_numbered(styles[section], l.text)
+            if numbered && join > 1 && styles[section].kind == 'a' {
+                empties = empties + 1 when l.text.len == 0 else 0
+                numbered = l.text.len > 0 || empties == join
+                if empties == join {
+                    empties = 0
+                }
+            }
+            if numbered {
+                t.o.put(nl_number(number, format, width) + separator + l.text + "\n")
+                number += step
+            } else {
+                t.o.put(blank + l.text + "\n")
+            }
+        }
+        report_failure(t, path, r)
+        close_source(src)
+    }
+    t.finish()
+}
+
+fn nl_section(line: str, delims: str) -> i64 {
+    for k in 0..3 {
+        if line == text.repeat(delims, 3 - k) {
+            return k
+        }
+    }
+    -1
+}
+
+fn nl_number(n: i64, format: str, width: i64) -> str {
+    match format {
+        "ln" => text.pad_right("{n}", width, ' ')
+        "rz" => zero_pad("{n}", width)
+        _ => text.pad_left("{n}", width, ' ')
+    }
+}

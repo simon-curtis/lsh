@@ -1,0 +1,14 @@
+status 0
+expr: division by zero
+rc=2
+expr: non-integer argument
+rc=2
+expr: syntax error: missing argument after '+'
+rc=2
+expr: syntax error: expecting ')' after '1'
+rc=2
+expr: syntax error: unexpected argument '2'
+rc=2
+expr: missing operand
+Try 'expr --help' for more information.
+rc=2
