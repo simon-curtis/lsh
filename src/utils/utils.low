@@ -10,8 +10,10 @@ fn table() -> [str: fn(host.Io, str[]) -> i64] {
         "dirname": dirname_main
         "grep": grep_main
         "head": head_main
+        "nl": nl_main
         "paste": paste_main
         "rev": rev_main
+        "sed": sed_main
         "seq": seq_main
         "sort": sort_main
         "tac": tac_main

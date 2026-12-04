@@ -75,6 +75,8 @@ pub struct Shell {
     pub cwd: str
     pub fds: [i64: i64]
     pub status: i64
+    /// Counts command substitutions, so a command of only assignments can take the status of the last one.
+    pub substitutions: i64 = 0
     pub flow: Flow
     pub traps: [str: str]
     pub subshell: i64

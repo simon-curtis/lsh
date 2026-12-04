@@ -770,6 +770,7 @@ pub fn capture(sh: *Shell, body: *syntax.List) -> str ! Fault {
     let data = host.read_all(pair.first) or []
     sys.close_on(sys.wrap(pair.first))
     sh.status = (<-done) ?? 1
+    sh.substitutions += 1
     str(data)
 }
 
@@ -803,7 +804,7 @@ pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str
 }
 
 fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
-    sh.status = 0
+    let substitutions = sh.substitutions
     let argv = if s.words.len > 0 {
         sh.expand_words(s.words) catch {
             f => return sh.fault_status(f)
@@ -812,7 +813,6 @@ fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
         []
     }
     if argv.len == 0 {
-        let sub_status = sh.status
         for a in s.assigns {
             sh.assign(a, false) catch {
                 f => return sh.fault_status(f)
@@ -822,8 +822,9 @@ fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
             f => return sh.fault_status(f)
         }
         sh.restore(saved)
-        sh.status = sub_status
-        return sub_status
+        let status = sh.status when sh.substitutions != substitutions else 0
+        sh.status = status
+        return status
     }
     if sh.opts.xtrace {
         sh.trace(argv)
