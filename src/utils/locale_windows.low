@@ -1,0 +1,18 @@
+import std/io
+
+extern "kernel32" {
+    fn GetUserDefaultLocaleName(name: ptr, size: i32) -> i32
+}
+
+/// The user's locale name as Windows spells it, such as `en-GB`.
+fn user_locale() -> str {
+    let buf = io.buffer(170)
+    let at = pin(buf)
+    let n = GetUserDefaultLocaleName(at, 85)
+    unpin(at)
+    var out: u8[] = []
+    for i in 0..n - 1 {
+        out.push(buf[i * 2])
+    }
+    "C" when out.len == 0 else str(out)
+}

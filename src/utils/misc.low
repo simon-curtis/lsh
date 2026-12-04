@@ -220,8 +220,9 @@ fn executables(x: host.Io, name: str, all: bool) -> str[] {
         for suffix in suffixes {
             let candidate = name + suffix when dir.len == 0 && text.index_byte(name, '/') >= 0 else join_path(dir when dir.len > 0 else ".", name + suffix)
             if runnable(x, candidate) {
-                let shown = candidate when host.is_absolute(candidate) else host.absolute(x, candidate)
-                found.push(host.shell_path(shown, x.env))
+                let named = candidate[..candidate.len - suffix.len] when suffix == ".exe" else candidate
+                let shown = named when host.is_absolute(named) else host.absolute(x, named)
+                found.push(host.shell_path(shown, x.mounts))
                 if !all {
                     return found
                 }

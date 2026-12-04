@@ -91,6 +91,7 @@ fn main() {
         stderr: 2
         cwd: host.from_windows(cwd) when host.windows else cwd
         env: os.environment()
+        mounts: host.mounts_of(os.environment())
         run: launch
     }
     os.chdir("/") or {}

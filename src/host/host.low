@@ -11,6 +11,8 @@ pub struct Io {
     pub stderr: i64
     pub cwd: str
     pub env: [str: str]
+    /// The variables Windows paths map through, `TEMP`, `TMP` and `LSH_ROOT`, as the shell started with them, so a command that changes them still opens the same files.
+    pub mounts: [str: str] = [:]
     /// Runs a command line as the shell would, with these streams, and returns its status. `env` and `xargs` start their commands through it.
     pub run: fn(Io, str[]) -> i64
 }
@@ -146,7 +148,7 @@ pub fn native(x: Io, path: str) -> str {
         }
         return x.cwd when path.len == 0 else "{x.cwd}/{path}"
     }
-    to_windows(absolute(x, path), x.env)
+    to_windows(absolute(x, path), x.mounts)
 }
 
 /// Removes `.` segments, folds `..` segments and repeated separators, and keeps a leading `/` or drive.
@@ -185,6 +187,20 @@ pub fn clean(path: str) -> str {
         return prefix + "."
     }
     prefix + joined
+}
+
+/// The variables of `env` that Windows paths map through.
+pub fn mounts_of(env: [str: str]) -> [str: str] {
+    let out: [str: str] = [:]
+    for k in ["TEMP", "TMP", "LSH_ROOT"] {
+        match env[k] {
+            some(v) => {
+                out[k] = v
+            }
+            none => {}
+        }
+    }
+    out
 }
 
 /// The Windows spelling of a shell path: `/c/x` is `C:/x`, `/tmp/x` is under `TEMP`, and `/dev/null` is `NUL`.

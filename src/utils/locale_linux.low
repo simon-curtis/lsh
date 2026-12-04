@@ -1,0 +1,4 @@
+/// The user's locale name, which Linux keeps in the environment rather than the system.
+fn user_locale() -> str {
+    "C"
+}

@@ -57,7 +57,14 @@ fn table() -> [str: fn(host.Io, str[]) -> i64] {
 
 /// The utility called `name`, which takes its arguments with the name first.
 pub fn find(name: str) -> (fn(host.Io, str[]) -> i64)? {
-    table()[name]
+    match table()[name] {
+        some(u) => return u
+        none => {}
+    }
+    if !host.windows {
+        return none
+    }
+    msys_table()[name]
 }
 
 /// Every utility name, sorted.
@@ -65,6 +72,11 @@ pub fn names() -> str[] {
     var out: str[] = []
     for name in table() {
         out.push(name)
+    }
+    if host.windows {
+        for name in msys_table() {
+            out.push(name)
+        }
     }
     slices.sort(mut out)
     out
