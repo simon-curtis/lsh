@@ -235,6 +235,10 @@ fn open_source(t: *Tool, path: str) -> Source? {
 
 /// Opens the file `path`, taking `-` as a file name too.
 fn open_file(t: *Tool, path: str) -> Source? {
+    match host.open_device(path) {
+        some(fd) => return Source { fd, handle: some(sys.wrap(fd)) }
+        none => {}
+    }
     let h = sys.open(host.native(t.x, path), sys.Open.Read, 0) catch {
         e => {
             t.warn("{path}: {host.reason(e)}")

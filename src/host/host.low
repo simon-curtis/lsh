@@ -198,14 +198,57 @@ pub fn to_windows(path: str, env: [str: str]) -> str {
         return "{drive}:/{tail}"
     }
     if path == "/tmp" || text.starts_with(path, "/tmp/") {
-        let temp = env["TEMP"] ?? env["TMP"] ?? "C:/Windows/Temp"
-        return text.replace(temp, "\\", "/") + path[4..]
+        return temp_dir(env) + path[4..]
     }
     if path.len > 0 && path[0] == '/' {
-        let root = env["LSH_ROOT"] ?? "C:/Program Files/Git"
-        return text.replace(root, "\\", "/") + path
+        return root(env) + path
     }
     path
+}
+
+/// The directory `/` names on Windows: `LSH_ROOT`, else the Git for Windows installation.
+pub fn root(env: [str: str]) -> str {
+    text.replace(env["LSH_ROOT"] ?? "C:/Program Files/Git", "\\", "/")
+}
+
+fn temp_dir(env: [str: str]) -> str {
+    text.replace(env["TEMP"] ?? env["TMP"] ?? "C:/Windows/Temp", "\\", "/")
+}
+
+/// The shell spelling of a Windows path as Git Bash shows it: a path under `TEMP` is under `/tmp`, one under the root is under `/`, and `C:\x` is `/c/x`. Other systems keep the path.
+pub fn shell_path(path: str, env: [str: str]) -> str {
+    if !windows {
+        return path
+    }
+    let slashed = text.replace(path, "\\", "/")
+    let lower = text.lower(slashed)
+    for mount in [[temp_dir(env), "/tmp"], [root(env), ""]] {
+        let base = text.trim_suffix(mount[0], "/")
+        if text.starts_with(lower, text.lower(base)) && (slashed.len == base.len || slashed[base.len] == '/') {
+            let shown = mount[1] + slashed[base.len..]
+            return shown when shown.len > 0 else "/"
+        }
+    }
+    from_windows(slashed)
+}
+
+/// A descriptor that reads the endless bytes of `/dev/zero` or `/dev/urandom` on Windows, which has no file for them, or none for any other path.
+pub fn open_device(path: str) -> i64? {
+    if !windows || (path != "/dev/zero" && path != "/dev/urandom" && path != "/dev/random") {
+        return none
+    }
+    let pair = sys.pipe(false) or return none
+    spawn fill_device(pair.second, path == "/dev/zero")
+    some(pair.first)
+}
+
+fn fill_device(fd: i64, zero: bool) {
+    let zeros = io.buffer(65536)
+    for {
+        let block = zeros when zero else sys.random_bytes(65536) or zeros
+        sys.write_all(fd, block) or break
+    }
+    sys.close_on(sys.wrap(fd))
 }
 
 /// The shell spelling of a Windows path: `C:\x` is `/c/x`.

@@ -1,5 +1,6 @@
 import host
 import std/file
+import std/slices
 import std/sys
 import std/term
 import std/text
@@ -97,7 +98,7 @@ fn key(e: *Editor, k: term.Key) {
                 e.cursor = e.word_end()
             }
         }
-        Tab => e.complete()
+        Tab => e.complete_word()
         Backspace => e.delete_back()
         Delete => e.delete_forward()
         Left => {
@@ -309,52 +310,175 @@ fn browse(e: *Editor, step: i64) {
     e.cursor = e.line.len
 }
 
-/// Completes the word before the cursor: a command name in command position, a path otherwise.
-fn complete(e: *Editor) {
-    var start = e.cursor
-    for start > 0 && !is_break(e.line[start - 1]) {
-        start -= 1
+/// Completes the word before the cursor: a command name in command position, else through the `complete` specification of the command, else a path.
+fn complete_word(e: *Editor) {
+    let sh = e.sh
+    let line = str(e.line)
+    let tokens = comp_tokens(line[..e.cursor], sh.get("COMP_WORDBREAKS") ?? "\"'><=;|&(:")
+    var start = 0
+    for i, t in tokens {
+        if i < tokens.len - 1 && t.len > 0 && text.index_byte(";|&(", t[0]) >= 0 {
+            start = i + 1
+        }
     }
-    let word = str(e.line[start..e.cursor])
-    var before = start
-    for before > 0 && e.line[before - 1] == ' ' {
-        before -= 1
-    }
-    let command = before == 0 || is_separator(e.line[before - 1])
-    let found = e.sh.command_names(word) when command && text.index_byte(word, '/') < 0 else e.sh.path_names(word)
-    if found.len == 0 {
+    let words = tokens[start..]
+    let cword = words.len - 1
+    let word = words[cword]
+    let plain = dequote(word)
+    if cword == 0 {
+        let path = text.index_byte(plain, '/') >= 0
+        e.offer(word, sh.file_names(plain, false) when path else sh.command_names(plain), false, path)
         return
     }
-    let common = common_prefix(found)
-    if common.len > word.len {
-        e.insert(common[word.len..])
-        if found.len == 1 && common[common.len - 1] != '/' {
+    let spec = sh.completions[words[0]] ?? sh.completions[words[0][last_index(words[0], '/') + 1..]] ?? sh.completions["-D"] ?? {
+        e.offer(word, sh.file_names(plain, false), false, true)
+        return
+    }
+    let running = new(*spec)
+    running.options = copy_strs(spec.options)
+    sh.completing = some(running)
+    var found = sh.generate(running, word, some(CompLine { words, cword, line, point: e.cursor }))
+    sh.completing = none
+    var filenames = running.options.contains("filenames")
+    if found.len == 0 && (running.options.contains("default") || running.options.contains("bashdefault")) {
+        found = sh.file_names(plain, false)
+        filenames = true
+    }
+    e.offer(word, found, running.options.contains("nospace"), filenames)
+}
+
+/// Replaces `word` before the cursor with the one completion, or the longest prefix all completions share, or else lists them.
+fn offer(e: *Editor, word: str, found: str[], nospace: bool, filenames: bool) {
+    var unique: str[] = []
+    let seen: [str: bool] = [:]
+    for f in found {
+        if seen[f] == none {
+            seen[f] = true
+            unique.push(f)
+        }
+    }
+    if unique.len == 0 {
+        return
+    }
+    if unique.len == 1 {
+        var w = unique[0]
+        let dir = filenames && e.sh.is_directory(e.sh.expand_tilde(w))
+        if dir && !text.ends_with(w, "/") {
+            w += "/"
+        }
+        e.replace_word(word, quote_name(w) when filenames else w)
+        if !nospace && !dir {
             e.insert(" ")
         }
         return
     }
-    if found.len == 1 {
-        if common[common.len - 1] != '/' {
-            e.insert(" ")
-        }
+    sort_strs(mut unique)
+    let common = common_prefix(unique)
+    if common.len > dequote(word).len {
+        e.replace_word(word, quote_name(common) when filenames else common)
         return
     }
     e.newline()
     var shown: str[] = []
-    for f in found {
-        let slash = last_index(f[..f.len - 1], '/')
-        shown.push(f[slash + 1..])
+    for f in unique {
+        if !filenames {
+            shown.push(f)
+            continue
+        }
+        let name = f[last_index(f[..f.len - 1], '/') + 1..]
+        shown.push(name + "/" when e.sh.is_directory(e.sh.expand_tilde(f)) && !text.ends_with(name, "/") else name)
     }
     e.show(text.join(shown, "  ") + "\r\n" + e.lead)
     e.row = 0
 }
 
-fn is_break(c: u8) -> bool {
-    c == ' ' || c == '\t' || is_separator(c) || c == '<' || c == '>' || c == '(' || c == '"' || c == '\''
+fn replace_word(e: *Editor, word: str, with: str) {
+    let start = e.cursor - word.len
+    e.set_line(str(e.line[..start]) + with + str(e.line[e.cursor..]))
+    e.cursor = start + with.len
 }
 
-fn is_separator(c: u8) -> bool {
-    c == ';' || c == '|' || c == '&'
+/// Splits the line before the cursor into the words a completion function sees: blanks separate words, and each run of `COMP_WORDBREAKS` characters is a word of its own. The last word is the one being completed, empty after a separator.
+fn comp_tokens(s: str, breaks: str) -> str[] {
+    var out: str[] = []
+    var word: u8[] = []
+    var quote: u8 = 0
+    var i = 0
+    for i < s.len {
+        let c = s[i]
+        if quote != 0 {
+            word.push(c)
+            if c == quote {
+                quote = 0
+            }
+            i += 1
+        } else if c == '\\' && i + 1 < s.len {
+            word.push(c)
+            word.push(s[i + 1])
+            i += 2
+        } else if c == '"' || c == '\'' {
+            quote = c
+            word.push(c)
+            i += 1
+        } else if c == ' ' || c == '\t' || c == '\n' {
+            flush_word(mut out, mut word)
+            i += 1
+        } else if text.index_byte(breaks, c) >= 0 {
+            flush_word(mut out, mut word)
+            var j = i
+            for j < s.len && text.index_byte(breaks, s[j]) >= 0 && s[j] != '"' && s[j] != '\'' {
+                j += 1
+            }
+            out.push(s[i..j])
+            i = j
+        } else {
+            word.push(c)
+            i += 1
+        }
+    }
+    out.push(str(word))
+    out
+}
+
+fn flush_word(mut out: str[], mut word: u8[]) {
+    if word.len > 0 {
+        out.push(str(word))
+        word.truncate(0)
+    }
+}
+
+/// The word with its quotes and backslashes removed, as a file name lookup needs it.
+fn dequote(word: str) -> str {
+    var out: u8[] = []
+    var quote: u8 = 0
+    var i = 0
+    for i < word.len {
+        let c = word[i]
+        if quote != 0 && c == quote {
+            quote = 0
+        } else if quote == 0 && (c == '"' || c == '\'') {
+            quote = c
+        } else if quote != '\'' && c == '\\' && i + 1 < word.len {
+            i += 1
+            out.push(word[i])
+        } else {
+            out.push(c)
+        }
+        i += 1
+    }
+    str(out)
+}
+
+/// Backslash-escapes the characters the shell would split or expand in a file name.
+fn quote_name(name: str) -> str {
+    var out: u8[] = []
+    for b in bytes(name) {
+        if text.index_byte(" \t\n\"'\\()&;|<>$`!*?[]{{}}#", b) >= 0 {
+            out.push('\\')
+        }
+        out.push(b)
+    }
+    str(out)
 }
 
 fn last_index(s: str, c: u8) -> i64 {
@@ -417,29 +541,6 @@ fn program_name(entry: str) -> str {
         }
     }
     entry
-}
-
-/// The paths that start with `prefix`, a directory ending in `/`, sorted.
-fn path_names(sh: *Shell, prefix: str) -> str[] {
-    let slash = last_index(prefix, '/')
-    let dir = prefix[..slash + 1]
-    let start = prefix[slash + 1..]
-    var listed = dir
-    if dir.len == 0 {
-        listed = "."
-    } else if dir.len > 1 {
-        listed = dir[..dir.len - 1]
-    }
-    var names: str[] = []
-    for entry in file.list(host_path(sh, sh.expand_tilde(listed))) or [] {
-        if !text.starts_with(entry, start) || (entry[0] == '.' && (start.len == 0 || start[0] != '.')) {
-            continue
-        }
-        let path = dir + entry
-        names.push(path + "/" when sh.is_directory(sh.expand_tilde(path)) else path)
-    }
-    sort_strs(mut names)
-    names
 }
 
 fn host_path(sh: *Shell, path: str) -> str {

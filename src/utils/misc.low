@@ -221,7 +221,7 @@ fn executables(x: host.Io, name: str, all: bool) -> str[] {
             let candidate = name + suffix when dir.len == 0 && text.index_byte(name, '/') >= 0 else join_path(dir when dir.len > 0 else ".", name + suffix)
             if runnable(x, candidate) {
                 let shown = candidate when host.is_absolute(candidate) else host.absolute(x, candidate)
-                found.push(host.from_windows(shown) when host.windows else shown)
+                found.push(host.shell_path(shown, x.env))
                 if !all {
                     return found
                 }

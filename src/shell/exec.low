@@ -638,6 +638,12 @@ fn open_path(sh: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
     if path.len == 0 {
         fail fault("{path}: No such file or directory")
     }
+    if how == sys.Open.Read {
+        match host.open_device(path) {
+            some(fd) => return fd
+            none => {}
+        }
+    }
     let native = host.native(sh.io_quick(), path)
     let h = sys.open(native, how, 0o666) catch {
         e => fail fault("{path}: {host.reason(e)}")
@@ -1191,7 +1197,10 @@ fn is_file(path: str) -> bool {
 
 fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
-    if !host.windows && text.index_byte(name, '/') >= 0 {
+    if host.windows && is_posix_shell(name) {
+        return sh.start_program(host.native(sh.io_quick(), sh.self_path), argv, extra)
+    }
+    if text.index_byte(name, '/') >= 0 || (host.windows && text.index_byte(name, '\\') >= 0) {
         let native = host.native(sh.io_quick(), name)
         let st: sys.Stat? = sys.stat(native, true) or none
         match st {
@@ -1200,14 +1209,16 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
                     sh.error("{name}: Is a directory")
                     return 126
                 }
-                if !sys.access(native, sys.Access.Executable) {
+                if !host.windows && !sys.access(native, sys.Access.Executable) {
                     sh.error("{name}: Permission denied")
                     return 126
                 }
             }
             none => {
-                sh.error("{name}: No such file or directory")
-                return 127
+                if !host.windows {
+                    sh.error("{name}: No such file or directory")
+                    return 127
+                }
             }
         }
     }
@@ -1237,6 +1248,19 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
         none => {}
     }
     sh.start_program(path, argv, extra)
+}
+
+/// Whether `name` runs `sh` or `bash`, which lsh stands in for on Windows, as Git Bash's own `sh.exe` and `bash.exe` would.
+fn is_posix_shell(name: str) -> bool {
+    let lower = text.lower(text.replace(name, "\\", "/"))
+    for dir in ["", "/bin/", "/usr/bin/"] {
+        for shell in ["sh", "bash", "sh.exe", "bash.exe"] {
+            if lower == dir + shell {
+                return true
+            }
+        }
+    }
+    false
 }
 
 struct Interpreter {
