@@ -92,6 +92,7 @@ fn main() {
             if i < args.len && !read_stdin {
                 let script = args[i]
                 sh.arg0 = script
+                sh.files.push(script)
                 sh.top_positional = args[i + 1..]
                 let path = host.native(sh.io_quick(), script)
                 let data = host.read_input(sh.io_quick(), path) catch {

@@ -17,6 +17,8 @@ pub struct Var {
     pub case: i64 = 0
     /// Declared with no value, as `local x` or `declare -a x` leave it.
     pub unset: bool = false
+    /// Declared with `-n`: the value names the variable it stands for.
+    pub nameref: bool = false
 }
 
 pub enum Flow {
@@ -93,6 +95,11 @@ pub struct Shell {
     pub in_trap: bool
     pub pid: i64
     pub sources: i64
+    /// The script and the files being sourced, innermost last.
+    pub files: str[] = []
+    pub lineno: i64 = 0
+    /// The last argument of the previous simple command, `$_`.
+    pub last_arg: str = ""
     pub owned: i64[]
     pub optind: i64
     pub seed: i64
@@ -196,6 +203,32 @@ fn copy_var(v: *Var) -> *Var {
 
 /// Finds the variable `name` in the innermost scope that has it.
 pub fn lookup(sh: *Shell, name: str) -> *Var? {
+    sh.find_var(sh.resolve(name))
+}
+
+/// Follows `name` through name references to the variable it stands for.
+pub fn resolve(sh: *Shell, name: str) -> str {
+    var n = name
+    for _ in 0..8 {
+        let v = sh.find_var(n) ?? return n
+        if !v.nameref || v.unset {
+            return n
+        }
+        match v.value {
+            Scalar(s) => {
+                if s.len == 0 {
+                    return n
+                }
+                n = s
+            }
+            _ => return n
+        }
+    }
+    n
+}
+
+/// Finds `name` itself, without following a name reference.
+pub fn find_var(sh: *Shell, name: str) -> *Var? {
     var i = sh.frames.len - 1
     for i >= 0 {
         match sh.frames[i].vars[name] {
@@ -226,7 +259,8 @@ pub fn get_or(sh: *Shell, name: str, fallback: str) -> str {
 
 /// Sets `name` to `value` in the scope that holds it, or globally. Fails when it is read-only.
 pub fn set(sh: *Shell, name: str, value: str) -> bool {
-    match sh.lookup(name) {
+    let target = sh.resolve(name)
+    match sh.find_var(target) {
         some(v) => {
             if v.readonly {
                 return false
@@ -251,7 +285,7 @@ pub fn set(sh: *Shell, name: str, value: str) -> bool {
         none => {
             let v = scalar(value)
             v.exported = sh.opts.allexport
-            sh.globals[name] = v
+            sh.globals[target] = v
         }
     }
     true
@@ -302,9 +336,11 @@ pub fn global_var(sh: *Shell, name: str) -> *Var {
 
 /// Finds `name` where it lives, or makes it global.
 pub fn var_for(sh: *Shell, name: str) -> *Var {
-    sh.lookup(name) ?? sh.global_var(name)
+    let target = sh.resolve(name)
+    sh.find_var(target) ?? sh.global_var(target)
 }
 
+/// Unsets `name`. A local of the running function stays local, with no value.
 pub fn unset(sh: *Shell, name: str) -> bool {
     var i = sh.frames.len - 1
     for i >= 0 {
@@ -313,7 +349,13 @@ pub fn unset(sh: *Shell, name: str) -> bool {
                 if v.readonly {
                     return false
                 }
-                sh.frames[i].vars.delete(name)
+                if i == sh.frames.len - 1 {
+                    v.value = Value.Scalar("")
+                    v.unset = true
+                    v.nameref = false
+                } else {
+                    sh.frames[i].vars.delete(name)
+                }
                 return true
             }
             none => {}

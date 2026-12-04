@@ -758,8 +758,44 @@ fn feed_pipe(fd: i64, body: str) {
     sys.close_on(sys.wrap(fd))
 }
 
+/// The file of `$(< file)`, a command of one input redirection and nothing else.
+fn read_only_redirect(body: *syntax.List) -> syntax.Word? {
+    if body.items.len != 1 || body.items[0].background || body.items[0].body.rest.len != 0 {
+        return none
+    }
+    let p = body.items[0].body.first
+    if p.negate || p.commands.len != 1 {
+        return none
+    }
+    match p.commands[0] {
+        Simple(s) => {
+            if s.words.len == 0 && s.assigns.len == 0 && s.redirs.len == 1 && s.redirs[0].op == syntax.RedirOp.In && s.redirs[0].fd <= 0 {
+                return some(s.redirs[0].target)
+            }
+            none
+        }
+        _ => none
+    }
+}
+
+fn read_redirect(sh: *Shell, target: syntax.Word) -> str ! Fault {
+    let name = sh.expand_one(target)?
+    sh.substitutions += 1
+    let data = file_text(host.native(sh.io_quick(), name)) ?? {
+        sh.error("{name}: No such file or directory")
+        sh.status = 1
+        return ""
+    }
+    sh.status = 0
+    data
+}
+
 /// Runs `body` in a subshell and returns everything it writes to standard output.
 pub fn capture(sh: *Shell, body: *syntax.List) -> str ! Fault {
+    match read_only_redirect(body) {
+        some(target) => return sh.read_redirect(target)
+        none => {}
+    }
     let pair = sys.pipe(false) catch {
         e => fail fault("pipe: {host.reason(e)}")
     }
@@ -804,6 +840,7 @@ pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str
 }
 
 fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
+    sh.lineno = s.line
     let substitutions = sh.substitutions
     let argv = if s.words.len > 0 {
         sh.expand_words(s.words) catch {
@@ -855,6 +892,7 @@ fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
     let status = sh.dispatch_with(argv, extra, s.decls)
     sh.restore(saved)
     sh.drop_temporaries(temps)
+    sh.last_arg = argv[argv.len - 1]
     sh.status = status
     status
 }
@@ -1174,6 +1212,7 @@ pub fn run_script_inline(sh: *Shell, path: str, argv: str[]) -> i64 {
         child.fds[k] = v
     }
     child.arg0 = argv[0]
+    child.files = [argv[0]]
     child.top_positional = argv[1..]
     child.pid = sh.pid
     child.run_source(src)

@@ -385,6 +385,16 @@ fn single(v: str?) -> Got {
 fn lookup_param(sh: *Shell, p: *syntax.Param) -> Got ! Fault {
     var name = p.name
     var index = p.index
+    if p.indirect && p.index == none {
+        match sh.find_var(p.name) {
+            some(v) => {
+                if v.nameref && !v.unset {
+                    return single(some(scalar_of(v)))
+                }
+            }
+            none => {}
+        }
+    }
     if p.indirect {
         let target = sh.lookup_param(new(syntax.Param { name: p.name, index: p.index, indirect: false, op: syntax.Op.Plain }))?
         let ref = target.vals[0] when target.vals.len > 0 else ""

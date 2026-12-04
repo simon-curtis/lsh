@@ -15,6 +15,10 @@ pub struct Parser {
     pub expand_aliases: bool
     guards: [str: i64]
     base_line: i64
+    /// Where the last alias whose value ends in a blank ends, so the word there is checked for an alias too.
+    blank_alias_end: i64 = -1
+    counted_pos: i64 = 0
+    counted_lines: i64 = 0
 }
 
 enum Mode {
@@ -55,13 +59,17 @@ pub fn parse(src: str) -> *List ! Problem {
 
 /// The line the parser has reached, counting from 1.
 pub fn line(p: *Parser) -> i64 {
-    var n = p.base_line
-    for i in 0..p.pos {
+    if p.pos < p.counted_pos {
+        p.counted_pos = 0
+        p.counted_lines = 0
+    }
+    for i in p.counted_pos..p.pos {
         if p.src[i] == '\n' {
-            n += 1
+            p.counted_lines += 1
         }
     }
-    n
+    p.counted_pos = p.pos
+    p.base_line + p.counted_lines
 }
 
 /// Parses the next complete command line, or returns `none` at the end of the input.
@@ -810,6 +818,7 @@ pub fn plain(w: Word) -> str {
 }
 
 fn simple(p: *Parser) -> Command ! Problem {
+    let line = p.line()
     var assigns: Assign[] = []
     var words: Word[] = []
     var decls: Assign[] = []
@@ -843,7 +852,7 @@ fn simple(p: *Parser) -> Command ! Problem {
             }
             p.fail_here("syntax error near unexpected token `(`")?
         }
-        if words.len == 0 && p.expand_alias() {
+        if (words.len == 0 || p.after_blank_alias()) && p.expand_alias() {
             continue
         }
         if words.len == 0 || is_declaration(plain(words[0])) {
@@ -865,7 +874,19 @@ fn simple(p: *Parser) -> Command ! Problem {
     if assigns.len == 0 && words.len == 0 && redirs.len == 0 {
         p.fail_here("syntax error near unexpected token `{p.describe()}`")?
     }
-    Command.Simple(new(Simple { assigns, words, decls, redirs }))
+    Command.Simple(new(Simple { assigns, words, decls, redirs, line }))
+}
+
+fn after_blank_alias(p: *Parser) -> bool {
+    if p.blank_alias_end < 0 || p.pos < p.blank_alias_end {
+        return false
+    }
+    for i in p.blank_alias_end..p.pos {
+        if !is_blank(p.src[i]) {
+            return false
+        }
+    }
+    true
 }
 
 fn expand_alias(p: *Parser) -> bool {
@@ -884,6 +905,9 @@ fn expand_alias(p: *Parser) -> bool {
     }
     p.src = p.src[..p.pos] + value + p.src[end..]
     p.guards[name] = p.pos + value.len
+    if value.len > 0 && is_blank(value[value.len - 1]) {
+        p.blank_alias_end = p.pos + value.len
+    }
     true
 }
 

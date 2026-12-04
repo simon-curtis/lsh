@@ -121,6 +121,7 @@ pub struct Simple {
     /// The assignment arguments of `declare`, `local`, `export`, `readonly` and `typeset`.
     pub decls: Assign[]
     pub redirs: Redir[]
+    pub line: i64 = 0
 }
 
 pub struct Clause {
