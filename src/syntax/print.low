@@ -420,13 +420,13 @@ fn put_compound(pr: *Printer, c: *Compound) {
             pr.skip_indent += 1
             pr.put_node(some(leaf(*body)))
         }
-        ArithFor(init, test, step, body) => {
+        ArithFor(init, test, step, body, _) => {
             pr.put("for ((" + arith_for_part(init, Quoting.Bare) + "; " + arith_for_part(test, Quoting.Bare) + "; " + arith_for_part(step, Quoting.Arith) + "))")
             pr.put_do_done(body)
         }
         Case(subject, arms) => pr.put_case(subject, arms)
-        Arith(expr) => pr.put("((" + parts_text(expr.parts, Quoting.Arith) + "))")
-        Test(cond) => pr.put("[[ " + cond_text(cond) + " ]]")
+        Arith(expr, _) => pr.put("((" + parts_text(expr.parts, Quoting.Arith) + "))")
+        Test(cond, _) => pr.put("[[ " + cond_text(cond) + " ]]")
     }
 }
 
