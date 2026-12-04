@@ -1,0 +1,5 @@
+status 0
+v=1 out=file rest=a b
+v=2 out=file rest=-x
+v=0 out= rest=plain -v
+v=0 out= rest=

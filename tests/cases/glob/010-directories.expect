@@ -1,0 +1,6 @@
+status 0
+doc/ src/
+src/a/1.c src/b/2.c
+src/top.c
+doc/r.md
+*/nothing

@@ -1,0 +1,4 @@
+status 0
+val vals sub back 5
+* ? [f1] {a,b} ~
+<val  val>

@@ -1,0 +1,5 @@
+status 1
+push feature/x abcdef1
+delete old
+protected main
+tag v1

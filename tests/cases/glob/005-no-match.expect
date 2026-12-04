@@ -1,0 +1,6 @@
+status 0
+*.nothing
+a?[xyz]
+<no*match>
+<HOME/zz*>
+no files for *.c

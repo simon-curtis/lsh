@@ -1,0 +1,8 @@
+status 0
+foo bar baz.h
+foo.c r.c z.h
+foo.c bAr.c bAz.h
+Foo.c Bar.c Baz.h
+<foo.c.o>
+<bar.c.o>
+<baz.h.o>

@@ -1,0 +1,15 @@
+status 0
+== a
+A
+B
+== b
+B
+== c
+C
+single
+any
+== d
+single
+any
+== zz
+zz

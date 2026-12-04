@@ -1,0 +1,10 @@
+status 0
+empty
+1. milk
+2. bread
+no such command: nope
+rc=64
+add
+help
+list
+rm

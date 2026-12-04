@@ -1,0 +1,5 @@
+status 0
+$x `no` $(no)
+$'a\nb'
+p
+unknown \q \z

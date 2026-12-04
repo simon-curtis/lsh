@@ -1,0 +1,6 @@
+status 0
+abc glob
+a* quoted
+a b glob
+literal-q
+paren

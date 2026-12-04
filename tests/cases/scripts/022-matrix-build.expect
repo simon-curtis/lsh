@@ -1,0 +1,6 @@
+status 1
+linux/amd64=pass
+linux/arm64=pass
+windows/amd64=pass
+windows/arm64=FAIL
+1 of 4 failed

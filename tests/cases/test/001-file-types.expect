@@ -1,0 +1,4 @@
+status 0
+-ef=0 -ff=0 -df=1 
+-ed=0 -fd=1 -dd=0 
+-enope=1 -fnope=1 -dnope=1 

@@ -1,0 +1,7 @@
+status 2
+verbose=2 out=x jobs=4
+input <a b>
+input <-notopt>
+verbose=0 out=y jobs=8
+input <f>
+unknown option --bogus

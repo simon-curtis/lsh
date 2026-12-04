@@ -1,0 +1,8 @@
+status 0
+glob
+quoted-literal
+ne
+var-pattern
+var-literal
+classes
+escaped

@@ -1,0 +1,7 @@
+status 0
+5
+$d -> v:$d
+* -> v:*
+a b -> v:a b
+q"q -> v:q"q
+x/y -> v:x/y

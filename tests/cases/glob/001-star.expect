@@ -1,0 +1,6 @@
+status 0
+10 9 B.txt a.txt b.txt c.log
+B.txt a.txt b.txt
+c.log
+<a.txt>
+<c.log>

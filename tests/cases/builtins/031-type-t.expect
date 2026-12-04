@@ -1,0 +1,12 @@
+status 0
+f:function:0
+echo:builtin:0
+cd:builtin:0
+[:builtin:0
+test:builtin:0
+if:keyword:0
+for:keyword:0
+{:keyword:0
+[[:keyword:0
+cat:file:0
+no_such_zz::1

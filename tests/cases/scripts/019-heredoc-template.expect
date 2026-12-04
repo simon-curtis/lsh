@@ -1,0 +1,7 @@
+status 0
+[Unit]
+Description=Web service
+[Service]
+ExecStart=/opt/web/bin/run --port 8080
+Environment=HOME=$HOME
+ExecStart=/opt/worker/bin/run --port 80

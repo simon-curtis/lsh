@@ -1,0 +1,4 @@
+status 0
+a.c b.c a.h
+a.c a.h z*
+b.c b.h

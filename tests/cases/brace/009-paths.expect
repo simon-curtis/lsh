@@ -1,0 +1,10 @@
+status 0
+proj
+proj/doc
+proj/src
+proj/src/a.c
+proj/src/b.c
+proj/test
+proj/test/e2e
+proj/test/unit
+proj/src proj/doc

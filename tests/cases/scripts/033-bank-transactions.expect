@@ -1,0 +1,7 @@
+status 0
+ann bob 30 -> 0
+bob ann 500 -> 1
+ann zed 1 -> 2
+bob ann 80 -> 0
+ann bob -5 -> 1
+ann=150 bob=0

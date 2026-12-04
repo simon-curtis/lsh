@@ -1,0 +1,7 @@
+status 0
+building main.o from main.c util.h
+building util.o from util.c util.h
+building app from main.o util.o
+m h u h 
+no rule for missing.md
+failed 1

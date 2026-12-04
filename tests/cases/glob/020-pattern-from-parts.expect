@@ -1,0 +1,4 @@
+status 0
+out/app-1.0.tar out/app-1.1.tar
+out/app-1.0.tar out/app-1.1.tar
+out/app-1.?.tar

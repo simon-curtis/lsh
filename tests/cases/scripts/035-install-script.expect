@@ -1,0 +1,4 @@
+status 0
++ rm -rf ./prefix
+prefix/bin/tool
+prefix/share/doc/README

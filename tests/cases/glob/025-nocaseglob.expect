@@ -1,0 +1,5 @@
+status 0
+Make.TXT other.txt
+other.txt
+case-insensitive
+bracket-too

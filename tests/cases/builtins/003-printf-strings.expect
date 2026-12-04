@@ -1,0 +1,9 @@
+status 0
+[abc]
+[   ab]
+[ab   ]
+[abc]
+[    xy]
+[xy    ]|
+[   a][bc]
+[a   ]

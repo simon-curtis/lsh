@@ -1,0 +1,7 @@
+status 0
+1 ok 1
+2 ok 4
+3 ok 9
+4 failed 1
+5 ok 25
+1+4+9+16+25

@@ -1,0 +1,6 @@
+status 0
+errexit on
+nounset on
+pipefail on
+noglob off
+cleared

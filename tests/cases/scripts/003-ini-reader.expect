@@ -1,0 +1,4 @@
+status 0
+client.name=[my app]
+server.host=[example]
+server.port=[8080]
