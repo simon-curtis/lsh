@@ -828,6 +828,7 @@ pub fn capture(sh: *Shell, body: *syntax.List) -> str ! Fault {
         e => fail fault("pipe: {host.reason(e)}")
     }
     let child = sh.fork_state()
+    child.captures = sh.captures + 1
     child.opts.errexit = sh.opts.errexit && sh.opts.inherit_errexit
     child.fds[1] = pair.second
     let done = chan[i64](1)
@@ -925,8 +926,12 @@ fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
     }
     if argv.len == 0 {
         for a in s.assigns {
+            let before = sh.get(a.name) ?? ""
             sh.assign(a, false) catch {
                 f => return sh.fault_status(f)
+            }
+            if sh.opts.xtrace {
+                sh.trace_assignment(a, before)
             }
         }
         let saved = sh.apply_redirs(s.redirs) catch {
@@ -936,9 +941,6 @@ fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
         let status = sh.status when sh.substitutions != substitutions else 0
         sh.status = status
         return status
-    }
-    if sh.opts.xtrace {
-        sh.trace(argv)
     }
     let name = argv[0]
     if name == "exec" && s.assigns.len == 0 && argv.len == 1 {
@@ -956,6 +958,12 @@ fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
         }
         extra[a.name] = value
         temps.push(sh.set_temporary(a.name, value))
+        if sh.opts.xtrace {
+            sh.trace_line("{a.name}={trace_word(value)}")
+        }
+    }
+    if sh.opts.xtrace {
+        sh.trace(argv)
     }
     let saved = sh.apply_redirs(s.redirs) catch {
         f => {
@@ -976,8 +984,66 @@ fn trace(sh: *Shell, argv: str[]) {
     for a in argv {
         shown.push(trace_word(a))
     }
+    sh.trace_line(text.join(shown, " "))
+}
+
+fn trace_line(sh: *Shell, line: str) {
+    sys.write_all(sh.fd(2), bytes(sh.trace_prefix() + line + "\n")) or {}
+}
+
+/// Traces an assignment as bash shows it: the value added for `+=`, and the elements of an array.
+fn trace_assignment(sh: *Shell, a: syntax.Assign, before: str) {
+    var name = a.name
+    match a.index {
+        some(ix) => {
+            name += "[" + syntax.plain_text(ix) + "]"
+        }
+        none => {}
+    }
+    match a.array {
+        some(_) => {
+            var shown: str[] = []
+            match sh.lookup(a.name) {
+                some(v) => {
+                    for x in values(v) {
+                        shown.push(trace_word(x))
+                    }
+                }
+                none => {}
+            }
+            sh.trace_line("{name}{"+=" when a.append else "="}(" + text.join(shown, " ") + ")")
+            return
+        }
+        none => {}
+    }
+    let after = sh.get(a.name) ?? ""
+    if a.index != none {
+        sh.trace_line("{name}=" + trace_word(sh.expand_value(a.value) or ""))
+        return
+    }
+    if a.append && text.starts_with(after, before) {
+        sh.trace_line("{name}+=" + trace_word(after[before.len..]))
+        return
+    }
+    sh.trace_line("{name}=" + trace_word(after))
+}
+
+/// `PS4` expanded as bash expands it for each traced command, with tracing off meanwhile and `$?` kept.
+fn trace_prefix(sh: *Shell) -> str {
     let ps4 = sh.get("PS4") ?? "+ "
-    sys.write_all(sh.fd(2), bytes(ps4 + text.join(shown, " ") + "\n")) or {}
+    var shown = ps4
+    if text.index_byte(ps4, '$') >= 0 || text.index_byte(ps4, '`') >= 0 {
+        let word = syntax.expandable(ps4) or return ps4
+        let status = sh.status
+        sh.opts.xtrace = false
+        shown = sh.expand_one(word) or ps4
+        sh.opts.xtrace = true
+        sh.status = status
+    }
+    if shown.len == 0 || sh.captures == 0 {
+        return shown
+    }
+    text.repeat(shown[..1], sh.captures) + shown
 }
 
 fn trace_word(a: str) -> str {

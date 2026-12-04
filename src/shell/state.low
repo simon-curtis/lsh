@@ -95,6 +95,8 @@ pub struct Shell {
     pub parent_traps: [str: str] = [:]
     pub own_traps: bool = true
     pub subshell: i64
+    /// The command substitutions this shell runs inside, which `PS4` shows by repeating its first character.
+    pub captures: i64 = 0
     pub jobs: *Job[]
     pub last_job: i64
     pub quiet_errexit: i64
