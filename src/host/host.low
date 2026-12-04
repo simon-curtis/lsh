@@ -11,6 +11,8 @@ pub struct Io {
     pub stderr: i64
     pub cwd: str
     pub env: [str: str]
+    /// Runs a command line as the shell would, with these streams, and returns its status. `env` and `xargs` start their commands through it.
+    pub run: fn(Io, str[]) -> i64
 }
 
 
