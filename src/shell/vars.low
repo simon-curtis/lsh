@@ -259,17 +259,30 @@ pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         return 0
     }
     var status = 0
+    var assigns: syntax.Assign[] = []
+    for a in decls {
+        assigns.push(a)
+    }
     for name in names {
+        let eq = text.index_byte(name, '=')
+        if eq > 0 {
+            let append = name[eq - 1] == '+'
+            let n = name[..eq - 1] when append else name[..eq]
+            if syntax.is_name(n) {
+                assigns.push(syntax.Assign { name: n, index: none, append, value: syntax.Word { parts: [syntax.Part.Quoted(name[eq + 1..])] }, array: none })
+                continue
+            }
+        }
         if !syntax.is_name(name) {
             sh.error("{command}: `{name}': not a valid identifier")
             status = 1
             continue
         }
-        let v = sh.declared_var(name, in_function)
+        let v = sh.declared_var(name, in_function, has('g'), has('n'))
         sh.apply_attributes(v, on, off)
     }
-    for a in decls {
-        let v = sh.declared_var(a.name, in_function)
+    for a in assigns {
+        let v = sh.declared_var(a.name, in_function, has('g'), has('n'))
         let readonly = v.readonly
         v.readonly = false
         sh.apply_attributes(v, text.replace(on, "r", ""), off)
@@ -292,9 +305,15 @@ pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
     status
 }
 
-fn declared_var(sh: *Shell, name: str, in_function: bool) -> *Var {
+fn declared_var(sh: *Shell, name: str, in_function: bool, global: bool, reference: bool) -> *Var {
     if in_function {
         return sh.local(name)
+    }
+    if global {
+        return sh.global_var(sh.resolve(name))
+    }
+    if reference {
+        return sh.find_var(name) ?? sh.global_var(name)
     }
     sh.var_for(name)
 }
@@ -337,6 +356,9 @@ fn apply_attributes(sh: *Shell, v: *Var, on: str, off: str) {
             'r' => {
                 v.readonly = true
             }
+            'n' => {
+                v.nameref = true
+            }
             _ => {}
         }
     }
@@ -353,6 +375,9 @@ fn apply_attributes(sh: *Shell, v: *Var, on: str, off: str) {
             }
             'x' => {
                 v.exported = false
+            }
+            'n' => {
+                v.nameref = false
             }
             _ => {}
         }
@@ -516,7 +541,18 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
         "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
         "BASHPID" => scalar("{sh.pid + sh.subshell}")
         "BASH_SUBSHELL" => scalar("{sh.subshell}")
-        "LINENO" => scalar("0")
+        "LINENO" => scalar("{sh.lineno}")
+        "_" => scalar(sh.last_arg)
+        "BASH_SOURCE" => {
+            if sh.files.len == 0 {
+                return none
+            }
+            var items: [i64: str] = [:]
+            for i, f in sh.files {
+                items[sh.files.len - 1 - i] = f
+            }
+            new(Var { value: Value.Indexed(items) })
+        }
         "FUNCNAME" => {
             if sh.frames.len == 0 {
                 return none
@@ -540,7 +576,7 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
 pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     var globals: [str: *Var] = [:]
     for k, v in env {
-        if !syntax.is_name(k) {
+        if !syntax.is_name(k) || k == "_" {
             continue
         }
         let x = scalar(v)
