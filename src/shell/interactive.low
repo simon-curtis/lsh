@@ -19,6 +19,8 @@ pub struct Startup {
 pub fn startup(sh: *Shell, s: *Startup) {
     if sh.opts.interactive {
         sh.opts.expand_aliases = true
+        sh.opts.histexpand = true
+        sh.opts.history = true
     }
     let home = sh.get_or("HOME", "")
     sh.login = s.login
@@ -82,7 +84,23 @@ pub fn interactive(sh: *Shell) {
                 buffer = ""
                 sh.status = 130
             }
-            Line(line) => {
+            Line(typed) => {
+                var line = typed
+                if sh.opts.histexpand && (text.index_byte(typed, '!') >= 0 || (typed.len > 0 && typed[0] == '^')) {
+                    let x = sh.expand_history(typed) ?? {
+                        buffer = ""
+                        continue
+                    }
+                    line = x.line
+                    if x.changed {
+                        sys.write_all(sh.fd(2), bytes(line + "\n")) or {}
+                    }
+                    if x.print_only {
+                        sh.add_history(line)
+                        buffer = ""
+                        continue
+                    }
+                }
                 buffer += line + "\n"
                 if sh.incomplete(buffer) {
                     continue

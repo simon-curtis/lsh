@@ -54,6 +54,8 @@ pub struct Options {
     pub lastpipe: bool = false
     pub xpg_echo: bool = false
     pub inherit_errexit: bool = false
+    pub histexpand: bool = false
+    pub history: bool = false
     pub interactive: bool = false
 }
 
@@ -142,6 +144,8 @@ pub struct Shell {
     pub completing: *CompSpec? = none
     /// The lines entered at the interactive prompt, oldest first.
     pub history: str[] = []
+    /// The text the line editor last cut, which Ctrl+Y yanks.
+    pub kill_buffer: str = ""
     pub optind: i64
     pub seed: i64
     pub started: i64

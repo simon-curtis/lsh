@@ -22,6 +22,22 @@ struct Editor {
     /// The history entry shown, `history.len` for the line being typed.
     shown: i64
     draft: str
+    /// The line and cursor before each change, for undo.
+    undo: Snapshot[] = []
+    /// How many entries back the last Alt+. took its word from, or -1 when the key before was another.
+    last_arg: i64 = -1
+    last_arg_len: i64 = 0
+    /// The key before was a typed character, so the next one joins its undo step.
+    typing: bool = false
+    /// This key cut text.
+    cutting: bool = false
+    /// The key before cut text, so a cut now joins it in the kill buffer.
+    after_cut: bool = false
+}
+
+struct Snapshot {
+    line: str
+    cursor: i64
 }
 
 /// What reading a line ended with.
@@ -43,11 +59,29 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
     let e = new(Editor { sh, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: sh.history.len, draft: "" })
     e.show(e.lead)
     e.redraw()
+    var queued: term.Key? = none
     for {
-        let key = term.read_key(0) or {
-            e.newline()
-            return Read.End
+        var key = term.Key.Unknown
+        match queued {
+            some(k) => {
+                key = k
+                queued = none
+            }
+            none => {
+                key = term.read_key(0) or {
+                    e.newline()
+                    return Read.End
+                }
+            }
         }
+        let before = Snapshot { line: str(e.line), cursor: e.cursor }
+        let arg_run = e.last_arg
+        e.last_arg = -1
+        var record = true
+        e.after_cut = e.cutting
+        e.cutting = false
+        let typing = e.typing
+        e.typing = false
         match key {
             Enter => {
                 e.newline()
@@ -67,10 +101,21 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
                         e.show("^C\r\n")
                         return Read.Cancelled
                     }
+                    'r' => {
+                        queued = e.search()
+                    }
+                    '_' => {
+                        record = false
+                        e.undo_change()
+                    }
                     _ => e.control(c)
                 }
             }
             Char(c) => {
+                if !typing {
+                    e.undo.push(before)
+                }
+                e.typing = true
                 if e.cursor < e.line.len {
                     e.insert(text.from_char(c))
                     e.redraw()
@@ -83,7 +128,16 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
                 e.row = end / e.columns
                 continue
             }
+            Alt(c) => {
+                if c == '.' || c == '_' {
+                    e.last_arg = arg_run
+                }
+                e.alt(c)
+            }
             _ => e.key(key)
+        }
+        if record && str(e.line) != before.line {
+            e.undo.push(before)
         }
         e.redraw()
     }
@@ -91,13 +145,6 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
 
 fn key(e: *Editor, k: term.Key) {
     match k {
-        Alt(c) => {
-            if c == 'b' {
-                e.cursor = e.word_start()
-            } else if c == 'f' {
-                e.cursor = e.word_end()
-            }
-        }
         Tab => e.complete_word()
         Backspace => e.delete_back()
         Delete => e.delete_forward()
@@ -134,16 +181,11 @@ fn control(e: *Editor, c: u32) {
             e.cursor = e.next_char(e.cursor)
         }
         'h' => e.delete_back()
-        'k' => e.line.truncate(e.cursor)
-        'u' => {
-            e.set_line(str(e.line[e.cursor..]))
-            e.cursor = 0
-        }
-        'w' => {
-            let start = e.word_start()
-            e.set_line(str(e.line[..start]) + str(e.line[e.cursor..]))
-            e.cursor = start
-        }
+        'k' => e.cut(e.cursor, e.line.len)
+        'u' => e.cut(0, e.cursor)
+        'w' => e.cut(e.word_start(), e.cursor)
+        'y' => e.insert(e.sh.kill_buffer)
+        't' => e.transpose()
         'l' => {
             e.show("\x1b[H\x1b[2J" + e.lead)
             e.row = 0
@@ -151,6 +193,201 @@ fn control(e: *Editor, c: u32) {
         'p' => e.browse(-1)
         'n' => e.browse(1)
         _ => {}
+    }
+}
+
+/// Alt with a key: moving, killing and changing the case of words as readline does, and Alt+. for the last word of an earlier command.
+fn alt(e: *Editor, c: u32) {
+    match c {
+        'b' => {
+            e.cursor = e.alnum_start()
+        }
+        'f' => {
+            e.cursor = e.alnum_end()
+        }
+        'd' => e.cut(e.cursor, e.alnum_end())
+        127 => e.cut(e.alnum_start(), e.cursor)
+        8 => e.cut(e.alnum_start(), e.cursor)
+        'u' => e.recase_word(0)
+        'l' => e.recase_word(1)
+        'c' => e.recase_word(2)
+        '.' => e.insert_last_arg()
+        '_' => e.insert_last_arg()
+        _ => {}
+    }
+}
+
+/// Cuts the text from `from` to `to` into the kill buffer, which Ctrl+Y yanks back.
+fn cut(e: *Editor, from: i64, to: i64) {
+    if from >= to {
+        return
+    }
+    let piece = str(e.line[from..to])
+    if !e.after_cut {
+        e.sh.kill_buffer = piece
+    } else if from < e.cursor {
+        e.sh.kill_buffer = piece + e.sh.kill_buffer
+    } else {
+        e.sh.kill_buffer += piece
+    }
+    e.cutting = true
+    e.set_line(str(e.line[..from]) + str(e.line[to..]))
+    e.cursor = from
+}
+
+fn transpose(e: *Editor) {
+    if e.line.len < 2 || e.cursor == 0 {
+        return
+    }
+    let at = e.line.len - 1 when e.cursor >= e.line.len else e.cursor
+    let c = e.line[at - 1]
+    e.line[at - 1] = e.line[at]
+    e.line[at] = c
+    e.cursor = at + 1
+}
+
+fn undo_change(e: *Editor) {
+    if e.undo.len == 0 {
+        return
+    }
+    let s = e.undo[e.undo.len - 1]
+    e.undo.truncate(e.undo.len - 1)
+    e.set_line(s.line)
+    e.cursor = s.cursor
+}
+
+fn is_alnum(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 0x80
+}
+
+/// Where the word of letters and digits before the cursor starts, as readline's Alt+B moves.
+fn alnum_start(e: *Editor) -> i64 {
+    var i = e.cursor
+    for i > 0 && !is_alnum(e.line[i - 1]) {
+        i -= 1
+    }
+    for i > 0 && is_alnum(e.line[i - 1]) {
+        i -= 1
+    }
+    i
+}
+
+fn alnum_end(e: *Editor) -> i64 {
+    var i = e.cursor
+    for i < e.line.len && !is_alnum(e.line[i]) {
+        i += 1
+    }
+    for i < e.line.len && is_alnum(e.line[i]) {
+        i += 1
+    }
+    i
+}
+
+/// Changes the next word to upper case with `mode` 0, lower case with 1, or capitalised with 2, and moves past it.
+fn recase_word(e: *Editor, mode: i64) {
+    let end = e.alnum_end()
+    var first = true
+    for i in e.cursor..end {
+        let c = e.line[i]
+        if !is_alnum(c) {
+            continue
+        }
+        let upper = mode == 0 || (mode == 2 && first)
+        if upper && c >= 'a' && c <= 'z' {
+            e.line[i] = c - 32
+        } else if !upper && c >= 'A' && c <= 'Z' {
+            e.line[i] = c + 32
+        }
+        first = false
+    }
+    e.cursor = end
+}
+
+/// Inserts the last word of the previous command; pressed again, it swaps in the last word of the one before.
+fn insert_last_arg(e: *Editor) {
+    let back = e.last_arg + 1 when e.last_arg >= 0 else 0
+    let index = e.sh.history.len - 1 - back
+    if index < 0 {
+        return
+    }
+    let words = history_words(e.sh.history[index])
+    let word = words[words.len - 1] when words.len > 0 else ""
+    if e.last_arg >= 0 {
+        e.set_line(str(e.line[..e.cursor - e.last_arg_len]) + str(e.line[e.cursor..]))
+        e.cursor -= e.last_arg_len
+    }
+    e.insert(word)
+    e.last_arg = back
+    e.last_arg_len = word.len
+}
+
+/// Ctrl+R: searches the history backwards for the typed text, showing the latest match. Returns the key that ended the search for the caller to act on, or `none` when Ctrl+G or Escape gave it up.
+fn search(e: *Editor) -> term.Key? {
+    let prompt = e.prompt
+    let width = e.prompt_width
+    let original = str(e.line)
+    let original_cursor = e.cursor
+    var query = ""
+    var found = -1
+    var failed = false
+    for {
+        let label = "(failed reverse-i-search)" when failed else "(reverse-i-search)"
+        e.prompt = "{label}`{query}': "
+        e.prompt_width = term.visible_width(e.prompt)
+        e.redraw()
+        let key = term.read_key(0) or return some(term.Key.Enter)
+        var from = -1
+        match key {
+            Char(c) => {
+                query += text.from_char(c)
+                from = found when found >= 0 else e.sh.history.len - 1
+            }
+            Backspace => {
+                if query.len > 0 {
+                    query = query[..query.len - 1]
+                }
+                from = e.sh.history.len - 1
+            }
+            Ctrl(c) => {
+                if c == 'r' {
+                    from = found - 1 when found >= 0 else e.sh.history.len - 1
+                } else if c == 'g' {
+                    e.prompt = prompt
+                    e.prompt_width = width
+                    e.set_line(original)
+                    e.cursor = original_cursor
+                    return none
+                } else {
+                    e.prompt = prompt
+                    e.prompt_width = width
+                    return some(key)
+                }
+            }
+            Escape => {
+                e.prompt = prompt
+                e.prompt_width = width
+                return none
+            }
+            _ => {
+                e.prompt = prompt
+                e.prompt_width = width
+                return some(key)
+            }
+        }
+        if query.len == 0 {
+            continue
+        }
+        var k = from
+        for k >= 0 && text.index(e.sh.history[k], query) < 0 {
+            k -= 1
+        }
+        failed = k < 0
+        if k >= 0 {
+            found = k
+            e.set_line(e.sh.history[k])
+            e.cursor = text.index(e.sh.history[k], query)
+            e.shown = k
+        }
     }
 }
 
@@ -583,10 +820,27 @@ pub fn load_history(sh: *Shell) {
 }
 
 /// Adds `line` to the history and appends it to the history file, skipping blank lines and repeats.
+/// Records `line` in the history and the history file, as `HISTCONTROL` allows.
 pub fn add_history(sh: *Shell, line: str) {
-    let t = text.trim(line)
-    if t.len == 0 || (sh.history.len > 0 && sh.history[sh.history.len - 1] == line) {
+    let control = sh.get_or("HISTCONTROL", "")
+    let both = text.index(control, "ignoreboth") >= 0
+    if !sh.opts.history || text.trim(line).len == 0 {
         return
+    }
+    if (both || text.index(control, "ignorespace") >= 0) && (line[0] == ' ' || line[0] == '\t') {
+        return
+    }
+    if (both || text.index(control, "ignoredups") >= 0) && sh.history.len > 0 && sh.history[sh.history.len - 1] == line {
+        return
+    }
+    if text.index(control, "erasedups") >= 0 {
+        var kept: str[] = []
+        for entry in sh.history {
+            if entry != line {
+                kept.push(entry)
+            }
+        }
+        sh.history = kept
     }
     sh.history.push(line)
     sh.trim_history()

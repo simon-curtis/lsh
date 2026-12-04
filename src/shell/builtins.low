@@ -890,6 +890,9 @@ fn number_arg(sh: *Shell, argv: str[], fallback: i64) -> i64? {
 }
 
 fn exit_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if sh.opts.interactive && sh.subshell == 0 && sh.reading == 0 {
+        sys.write_all(sh.fd(2), bytes("exit\n")) or {}
+    }
     let n = sh.number_arg(argv, sh.status) ?? 2
     sh.status = n & 255
     sh.flow = Flow.Exit
@@ -955,6 +958,8 @@ pub fn option_value(sh: *Shell, name: str) -> bool? {
         "allexport" => sh.opts.allexport
         "noexec" => sh.opts.noexec
         "verbose" => sh.opts.verbose
+        "histexpand" => sh.opts.histexpand
+        "history" => sh.opts.history
         "braceexpand" => true
         "hashall" => true
         "interactive-comments" => true
@@ -1000,6 +1005,12 @@ fn set_option(sh: *Shell, name: str, on: bool) -> bool {
         }
         "verbose" => {
             sh.opts.verbose = on
+        }
+        "histexpand" => {
+            sh.opts.histexpand = on
+        }
+        "history" => {
+            sh.opts.history = on
         }
         _ => {
             return sh.option_value(name) != none
