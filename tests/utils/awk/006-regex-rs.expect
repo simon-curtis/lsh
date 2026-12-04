@@ -1,0 +1,10 @@
+status 0
+1 one [--]
+2 two [---]
+3 three [-]
+4 x []
+a:1
+b:22
+c:
+line1|
+line2|

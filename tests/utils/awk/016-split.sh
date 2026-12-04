@@ -1,0 +1,12 @@
+# split with the default separator, one character, a regex, an empty separator and a separators array
+awk 'BEGIN{n = split("a b  c", arr); print n, arr[1], arr[3]}'
+awk 'BEGIN{n = split("a:b::c", arr, ":"); print n, arr[3] "|" arr[4]}'
+awk 'BEGIN{n = split("a1b22c", arr, /[0-9]+/); print n, arr[1], arr[2], arr[3]}'
+awk 'BEGIN{n = split("a1b22c", arr, "[0-9]+"); print n, arr[2]}'
+awk 'BEGIN{n = split("abc", arr, ""); print n, arr[1], arr[3]}'
+awk 'BEGIN{n = split("", arr); print n, length(arr)}'
+awk 'BEGIN{n = split("x.y.z", arr, "."); print n, arr[2]}'
+awk 'BEGIN{n = split("  a b  ", arr, " ", seps); print n, "[" seps[0] "][" seps[1] "][" seps[2] "]"}'
+awk 'BEGIN{n = split("a-b--c", arr, /-+/, seps); print n, seps[1], seps[2]}'
+awk 'BEGIN{FS=","; n = split("p,q", arr); print n, arr[2]}'
+awk 'BEGIN{split("3 1 2", a); a[4] = "x"; split("z", a); print length(a), a[1]}'

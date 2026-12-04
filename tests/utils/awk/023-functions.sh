@@ -1,0 +1,13 @@
+# user functions with locals, recursion, arrays passed by reference and arrays made by the callee
+awk 'function add(a, b) { return a + b } BEGIN{print add(2, 3), add(1)}'
+awk 'function fact(n) { return n <= 1 ? 1 : n * fact(n - 1) } BEGIN{print fact(10)}'
+awk 'function fib(n) { return n < 2 ? n : fib(n-1) + fib(n-2) } BEGIN{print fib(20)}'
+awk 'function f(x,   tmp) { tmp = x * 2; return tmp } BEGIN{tmp = 5; print f(3), tmp}'
+awk 'function fill(arr, n,   i) { for (i = 1; i <= n; i++) arr[i] = i * i } BEGIN{fill(sq, 4); print sq[3], length(sq)}'
+awk 'function clear(arr) { delete arr } BEGIN{a[1] = 1; clear(a); print length(a)}'
+awk 'function noret() { x = 1 } BEGIN{v = noret(); print "[" v "]", x}'
+awk 'function change(s) { s = "changed" } BEGIN{s = "orig"; change(s); print s}'
+awk 'function depth(n) { return n == 0 ? 0 : 1 + depth(n - 1) } BEGIN{print depth(2000)}'
+awk 'function g(a) { a["k"] = 1 } function f(a) { g(a) } BEGIN{f(arr); print arr["k"]}'
+awk 'func short() { return "func keyword" } BEGIN{print short()}'
+echo 'a b' | awk 'function swap(   t) { t = $1; $1 = $2; $2 = t } {swap(); print}'

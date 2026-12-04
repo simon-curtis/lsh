@@ -1,0 +1,17 @@
+status 0
+a b
+2
+a b  $
+2$
+a b   e
+5
+a b c
+a,b,c
+a,,c
+3
+y 2
+a B c
+5
+[a b c]
+a b c
+a-b-c

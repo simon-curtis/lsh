@@ -1,0 +1,16 @@
+status 0
+syntax 1
+syntax 1
+x
+missing 2
+x
+end
+directory 0
+before
+divide 2
+modulo 2
+progfile 2
+undefined 2
+usage 1
+string 1
+field 2
