@@ -362,10 +362,15 @@ fn put_simple(pr: *Printer, s: *Simple, both: bool) {
     for a in s.assigns {
         words.push(assign_text(a))
     }
-    for w in s.words {
+    var next = 0
+    for i, w in s.words {
+        for next < s.decls.len && s.decls[next].at <= i {
+            words.push(assign_text(s.decls[next]))
+            next += 1
+        }
         words.push(word_text(w))
     }
-    for a in s.decls {
+    for a in s.decls[next..] {
         words.push(assign_text(a))
     }
     pr.put(text.join(words, " "))

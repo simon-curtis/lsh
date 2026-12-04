@@ -109,6 +109,8 @@ pub struct Assign {
     pub value: Word
     /// The elements of `name=(...)`, or `none` for a scalar.
     pub array: Element[]?
+    /// For an argument of a declaration command, the number of words before it.
+    pub at: i64 = 0
 }
 
 pub struct Element {
