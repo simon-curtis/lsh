@@ -303,6 +303,7 @@ fn run_command_body(sh: *Shell, c: syntax.Command) -> i64 {
         Simple(s) => sh.run_simple(s)
         Compound(body, redirs) => sh.run_compound(body, redirs)
         Define(f) => {
+            f.file = sh.files[sh.files.len - 1] when sh.files.len > 0 else ""
             sh.functions[f.name] = f
             sh.status = 0
             0
@@ -359,6 +360,8 @@ fn run_compound_body(sh: *Shell, body: *syntax.Compound) -> i64 {
         }
         While(cond, l, until) => sh.run_while(cond, l, until)
         For(name, words, l) => sh.run_for(name, words, l)
+        Select(name, words, l) => sh.run_select(name, words, l)
+        Coproc(name, body) => sh.start_coproc(name, body)
         ArithFor(init, test, step, l) => sh.run_arith_for(init, test, step, l)
         Case(subject, arms) => sh.run_case(subject, arms)
         Arith(w) => {
@@ -441,6 +444,131 @@ fn run_while(sh: *Shell, cond: *syntax.List, body: *syntax.List, until: bool) ->
     sh.loops -= 1
     sh.status = status
     status
+}
+
+/// Runs a `select` loop: shows the numbered menu and `PS3` on standard error, reads a line into `REPLY` and sets `name` to the chosen item, or to empty for a bad choice. An empty line shows the menu again, and end of input ends the loop after a newline on standard output, as bash writes it.
+fn run_select(sh: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+    let items = match words {
+        some(ws) => sh.expand_words(ws) catch {
+            f => return sh.fault_status(f)
+        }
+        none => sh.positional()
+    }
+    if items.len == 0 {
+        return 0
+    }
+    var status = 0
+    var menu = true
+    sh.loops += 1
+    for {
+        if menu {
+            var s = ""
+            for i, item in items {
+                s += "{i + 1}) {item}\n"
+            }
+            sys.write_all(sh.fd(2), bytes(s)) or {}
+        }
+        sys.write_all(sh.fd(2), bytes(sh.get("PS3") ?? "#? ")) or {}
+        let line = sh.read_menu_line() ?? {
+            sys.write_all(sh.fd(1), bytes("\n")) or {}
+            status = 1
+            break
+        }
+        let _ = sh.set("REPLY", line)
+        menu = line.len == 0
+        if menu {
+            continue
+        }
+        let n: i64 = text.parse_int(text.trim(line)) or 0
+        if !sh.set(name, items[n - 1] when n >= 1 && n <= items.len else "") {
+            sh.error("{name}: readonly variable")
+            status = 1
+            break
+        }
+        status = sh.run_list(body)
+        if sh.flow != Flow.Normal && sh.loop_flow() {
+            break
+        }
+    }
+    sh.loops -= 1
+    sh.status = status
+    status
+}
+
+fn read_menu_line(sh: *Shell) -> str? {
+    let one: u8[] = [0]
+    var line: u8[] = []
+    for {
+        let n = sys.read(sh.fd(0), one) or 0
+        if n == 0 {
+            if line.len == 0 {
+                return none
+            }
+            return str(line)
+        }
+        if one[0] == '\n' {
+            return str(line)
+        }
+        line.push(one[0])
+    }
+}
+
+/// Starts `body` as a coprocess: `name[0]` reads its output, `name[1]` writes its input, and `name_PID` is the job `wait` takes.
+fn start_coproc(sh: *Shell, name: str, body: *syntax.Command) -> i64 {
+    let input = sys.pipe(false) catch {
+        e => {
+            sh.error("coproc: {host.reason(e)}")
+            return 1
+        }
+    }
+    let output = sys.pipe(false) catch {
+        e => {
+            sh.error("coproc: {host.reason(e)}")
+            return 1
+        }
+    }
+    let child = sh.fork_state()
+    child.opts.interactive = false
+    child.fds[0] = input.first
+    child.fds[1] = output.second
+    let done = chan[i64](1)
+    sh.last_job += 1
+    let id = 1000 + sh.last_job
+    sh.last_job = id
+    sh.jobs.push(new(Job { id, done, status: none, command: "coproc {name}" }))
+    spawn run_coproc(child, *body, done)
+    let read_end = sh.free_fd(60)
+    sh.fds[read_end] = output.first
+    let write_end = sh.free_fd(read_end - 1)
+    sh.fds[write_end] = input.second
+    let items: [i64: str] = [:]
+    items[0] = "{read_end}"
+    items[1] = "{write_end}"
+    let v = sh.var_for(name)
+    v.value = Value.Indexed(items)
+    v.unset = false
+    let _ = sh.set("{name}_PID", "{id}")
+    sh.status = 0
+    0
+}
+
+fn run_coproc(sh: *Shell, body: syntax.Command, done: chan[i64]) {
+    let _ = sh.run_command(body)
+    sys.close_on(sys.wrap(sh.fds[0] ?? -1))
+    sys.close_on(sys.wrap(sh.fds[1] ?? -1))
+    if sh.flow == Flow.Exit {
+        sh.flow = Flow.Normal
+    }
+    done <- sh.status
+}
+
+/// The highest unused shell descriptor at or below `from`, as bash picks the descriptors of a coprocess.
+fn free_fd(sh: *Shell, from: i64) -> i64 {
+    var n = from
+    for n > 10 && sh.fds[n] != none {
+        n -= 1
+    }
+    n
 }
 
 fn run_for(sh: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
@@ -657,6 +785,12 @@ fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
         n = 0 when r.op == syntax.RedirOp.In || r.op == syntax.RedirOp.ReadWrite || r.op == syntax.RedirOp.DupIn || r.op == syntax.RedirOp.Here || r.op == syntax.RedirOp.String else 1
     }
     if r.name.len > 0 {
+        if (r.op == syntax.RedirOp.DupIn || r.op == syntax.RedirOp.DupOut) && syntax.plain_text(r.target) == "-" {
+            let held = sh.expand_one(syntax.expandable("${{" + r.name + "}}") or fail fault("{r.name}: bad variable name"))?
+            let fd: i64 = text.parse_int(held) or fail fault("{r.name}: ambiguous redirect")
+            sh.close_named(fd)
+            return
+        }
         var free: i64 = 10
         for sh.fds[free] != none {
             free += 1
@@ -715,7 +849,22 @@ fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
         }
     }
     if r.name.len > 0 {
-        sh.set(r.name, "{n}")
+        if text.index_byte(r.name, '[') < 0 {
+            let _ = sh.set(r.name, "{n}")
+        } else {
+            let _ = sh.run_text("{r.name}={n}")
+        }
+    }
+}
+
+/// Closes shell descriptor `n` for `{name}>&-`, which closes for good the descriptor that `{name}>` opened.
+fn close_named(sh: *Shell, n: i64) {
+    match sh.fds[n] {
+        some(fd) => {
+            sys.close_on(sys.wrap(fd))
+            sh.fds.delete(n)
+        }
+        none => {}
     }
 }
 
@@ -1138,11 +1287,17 @@ pub fn call_function(sh: *Shell, f: *syntax.Function, argv: str[]) -> i64 {
         sh.flow = Flow.Exit
         return 1
     }
-    sh.frames.push(Frame { vars: [:], positional: argv[1..], name: f.name })
+    sh.frames.push(Frame { vars: [:], positional: argv[1..], name: f.name, line: sh.lineno, file: f.file })
     let loops = sh.loops
     sh.loops = 0
     let _ = sh.run_command(*f.body)
     sh.loops = loops
+    match sh.frames[sh.frames.len - 1].options {
+        some(o) => {
+            sh.opts = o
+        }
+        none => {}
+    }
     sh.frames.truncate(sh.frames.len - 1)
     if sh.flow == Flow.Return {
         sh.flow = Flow.Normal

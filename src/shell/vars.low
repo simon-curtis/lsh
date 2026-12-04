@@ -228,7 +228,7 @@ pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         }
         i += 1
     }
-    let names = argv[i..]
+    var names = argv[i..]
     if command == "export" {
         on += "x"
     }
@@ -239,6 +239,20 @@ pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
     if command == "local" && sh.frames.len == 0 {
         sh.error("local: can only be used in a function")
         return 1
+    }
+    if command == "local" {
+        var rest: str[] = []
+        for name in names {
+            if name == "-" {
+                sh.frames[sh.frames.len - 1].options = some(sh.opts)
+            } else {
+                rest.push(name)
+            }
+        }
+        if rest.len == 0 && names.len > 0 {
+            return 0
+        }
+        names = rest
     }
     if has('f') || has('F') {
         return sh.declare_functions(names, has('F'))
@@ -548,8 +562,36 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
                 return none
             }
             let items: [i64: str] = [:]
-            for i, f in sh.files {
-                items[sh.files.len - 1 - i] = f
+            if sh.frames.len == 0 {
+                for i, f in sh.files {
+                    items[sh.files.len - 1 - i] = f
+                }
+                return new(Var { value: Value.Indexed(items) })
+            }
+            var k: i64 = 0
+            var i = sh.frames.len - 1
+            for i >= 0 {
+                items[k] = sh.frames[i].file
+                k += 1
+                i -= 1
+            }
+            items[k] = sh.files[0]
+            new(Var { value: Value.Indexed(items) })
+        }
+        "BASH_LINENO" => {
+            if sh.frames.len == 0 {
+                return none
+            }
+            let items: [i64: str] = [:]
+            var k: i64 = 0
+            var i = sh.frames.len - 1
+            for i >= 0 {
+                items[k] = "{sh.frames[i].line}"
+                k += 1
+                i -= 1
+            }
+            if sh.files.len > 0 {
+                items[k] = "0"
             }
             new(Var { value: Value.Indexed(items) })
         }
@@ -565,7 +607,9 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
                 k += 1
                 i -= 1
             }
-            items[k] = "main"
+            if sh.files.len > 0 {
+                items[k] = "main"
+            }
             new(Var { value: Value.Indexed(items) })
         }
         _ => none

@@ -1,0 +1,10 @@
+status 0
++5: a=1
++6: b+=x
++7: c=(1 2)
++++8: echo in
+++8: echo in
++8: y=in
++9: A=3
++9: true
++10: set +x

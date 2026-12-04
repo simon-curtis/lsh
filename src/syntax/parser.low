@@ -480,16 +480,15 @@ fn command(p: *Parser) -> Command ! Problem {
         "if" => return p.if_clause()
         "while" => return p.while_clause(false)
         "until" => return p.while_clause(true)
-        "for" => return p.for_clause()
+        "for" => return p.for_clause(false)
+        "select" => return p.for_clause(true)
+        "coproc" => return p.coproc_clause()
         "case" => return p.case_clause()
         "[[" => return p.test_clause()
         "function" => return p.function_keyword()
         _ => {}
     }
     let w = p.reserved()
-    if w == "select" || w == "coproc" {
-        p.fail_here("`{w}` is not supported")?
-    }
     if one_of(w, ["then", "elif", "else", "fi", "do", "done", "esac", "}}", "in", "]]"]) {
         p.fail_here("syntax error near unexpected token `{w}`")?
     }
@@ -572,10 +571,10 @@ fn do_group(p: *Parser) -> *List ! Problem {
     body
 }
 
-fn for_clause(p: *Parser) -> Command ! Problem {
-    p.pos += 3
+fn for_clause(p: *Parser, menu: bool) -> Command ! Problem {
+    p.pos += 6 when menu else 3
     p.skip_blanks()
-    if p.looking_at("((") {
+    if !menu && p.looking_at("((") {
         p.pos += 2
         let init = Word { parts: p.parts(Mode.Brace, ";")? }
         p.pos += 1
@@ -632,7 +631,30 @@ fn for_clause(p: *Parser) -> Command ! Problem {
         }
     }
     let body = p.do_group()?
-    p.compound(Compound.For(name, words, body))
+    p.compound(Compound.Select(name, words, body) when menu else Compound.For(name, words, body))
+}
+
+/// Parses `coproc [name] command`. A name is taken only before a compound command, as bash takes it.
+fn coproc_clause(p: *Parser) -> Command ! Problem {
+    p.pos += 6
+    p.skip_blanks()
+    let start = p.pos
+    for p.pos < p.src.len && is_name_char(p.peek()) {
+        p.pos += 1
+    }
+    var name = p.src[start..p.pos]
+    p.skip_blanks()
+    if !is_name(name) || !p.starts_compound() {
+        name = "COPROC"
+        p.pos = start
+    }
+    let body = new(p.command()?)
+    p.compound(Compound.Coproc(name, body))
+}
+
+fn starts_compound(p: *Parser) -> bool {
+    let c = p.peek()
+    c == '(' || one_of(p.reserved(), ["{{", "if", "while", "until", "for", "select", "case", "[["])
 }
 
 fn case_clause(p: *Parser) -> Command ! Problem {
@@ -997,6 +1019,14 @@ fn redirection(p: *Parser) -> Redir? ! Problem {
         var end = p.pos + 1
         for end < p.src.len && is_name_char(p.src[end]) {
             end += 1
+        }
+        if end < p.src.len && p.src[end] == '[' && end > p.pos + 1 {
+            for end < p.src.len && p.src[end] != ']' && p.src[end] != '}' && p.src[end] != '\n' {
+                end += 1
+            }
+            if end < p.src.len && p.src[end] == ']' {
+                end += 1
+            }
         }
         if end < p.src.len && p.src[end] == '}' && end + 1 < p.src.len && (p.src[end + 1] == '<' || p.src[end + 1] == '>') && end > p.pos + 1 {
             var_name = p.src[p.pos + 1..end]
