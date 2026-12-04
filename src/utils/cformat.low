@@ -93,9 +93,16 @@ struct Significant {
     exponent: i64
 }
 
+/// The decimal places that hold every digit of `x` exactly, one for each binary place below the point, and at least one.
+fn exact_places(x: f64) -> i64 {
+    let field = i64(text.float_bits(x) >> 52 & 0x7ff)
+    let places = 1075 - field when field > 0 else 1074
+    places when places > 0 else 1
+}
+
 /// The first `n` significant decimal digits of `x`, which is not negative, rounded half to even, and the power of ten of the first one.
 fn significant(x: f64, n: i64) -> Significant {
-    let exact = text.fixed(x, 1100)
+    let exact = text.fixed(x, exact_places(x))
     let point = text.index_byte(exact, '.')
     let all = exact[..point] + exact[point + 1..]
     var k = 0

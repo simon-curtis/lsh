@@ -179,7 +179,7 @@ fn awk_float_prefix(s: str, from: i64) -> f64 {
                 return 1.0 / 0.0
             }
             if word == "nan" {
-                return 0.0 / 0.0
+                return -awk_nan()
             }
         }
         return 0.0
@@ -306,6 +306,11 @@ fn awk_integer_text(n: f64) -> str {
         return "{i64(n)}"
     }
     text.fixed(n, 0)
+}
+
+/// The NaN C's maths functions return on x86, whose sign bit is set, so it prints as gawk prints it.
+fn awk_nan() -> f64 {
+    text.float_from_bits(0xfff8000000000000)
 }
 
 fn awk_is_integral(n: f64) -> bool {
@@ -1202,12 +1207,75 @@ fn ak_regex_of(a: *Awk, e: AwkExpr) -> regex.Regex? {
     a.ak_compile_dynamic(a.ak_text(a.ak_eval(e)))
 }
 
+/// A regex operand ready to match: a plain string found by substring search, or a compiled regex.
+struct AwkPattern {
+    literal: str
+    re: regex.Regex?
+}
+
+fn ak_pattern_of(a: *Awk, e: AwkExpr) -> AwkPattern? {
+    match e {
+        Regex(re) => {
+            if a.prog.plain[re] && !a.ignore_case {
+                return AwkPattern { literal: a.prog.literals[re], re: none }
+            }
+            let compiled = a.ak_regex_of(e) ?? return none
+            return AwkPattern { literal: "", re: compiled }
+        }
+        _ => {}
+    }
+    let source = a.ak_text(a.ak_eval(e))
+    if !a.ignore_case {
+        match awk_plain_text(source) {
+            some(literal) => return AwkPattern { literal, re: none }
+            none => {}
+        }
+    }
+    let compiled = a.ak_compile_dynamic(source) ?? return none
+    AwkPattern { literal: "", re: compiled }
+}
+
+/// The spans `sub` and `gsub` replace. After a match, an empty match where it ended is skipped.
+fn awk_pattern_spans(p: AwkPattern, s: str) -> regex.Span[] {
+    var spans: regex.Span[] = []
+    match p.re {
+        some(re) => {
+            var last_end = -1
+            for m in regex.find_all(re, s) {
+                if regex.start(m) == regex.end(m) && regex.start(m) == last_end {
+                    continue
+                }
+                spans.push(regex.Span { start: regex.start(m), end: regex.end(m) })
+                last_end = regex.end(m)
+            }
+        }
+        none => {
+            var at = 0
+            for {
+                let k = text.index(s[at..], p.literal)
+                if k < 0 {
+                    break
+                }
+                spans.push(regex.Span { start: at + k, end: at + k + p.literal.len })
+                at += k + p.literal.len
+            }
+        }
+    }
+    spans
+}
+
 fn ak_matches(a: *Awk, e: AwkExpr, s: str) -> bool {
-    let re = a.ak_regex_of(e) ?? return false
-    regex.is_match(re, s)
+    let p = a.ak_pattern_of(e) ?? return false
+    match p.re {
+        some(re) => regex.is_match(re, s)
+        none => text.contains(s, p.literal)
+    }
 }
 
 fn ak_static_match(a: *Awk, re: i64, s: str) -> bool {
+    if a.prog.plain[re] && !a.ignore_case {
+        return text.contains(s, a.prog.literals[re])
+    }
     if a.ignore_case {
         let folded = a.ak_compile_dynamic(a.prog.sources[re]) ?? return false
         return regex.is_match(folded, s)

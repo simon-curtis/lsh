@@ -146,6 +146,9 @@ struct AwkProgram {
     globals: str[]
     regexes: regex.Regex[]
     sources: str[]
+    /// For each regex literal, whether it is a plain string, and that string.
+    plain: bool[]
+    literals: str[]
 }
 
 /// Why a program could not be parsed: the message as gawk writes it, and the exit status.
@@ -565,7 +568,7 @@ fn awk_parse(src: str, files: AwkSource[]) -> AwkProgram ! AwkSyntax {
     let lexed = awk_lex(src)
     let p = new(AwkParser {
         src, files, toks: lexed.toks, i: 0,
-        prog: AwkProgram { rules: [], funcs: [], globals: [], regexes: [], sources: [] },
+        prog: AwkProgram { rules: [], funcs: [], globals: [], regexes: [], sources: [], plain: [], literals: [] },
         global_slots: [:], func_slots: [:], params: [], in_function: false, printing: false, loops: 0, problem: ""
     })
     for name in awk_specials() {
@@ -1637,6 +1640,9 @@ fn ap_regex(p: *AwkParser, source: str, at: i64) -> i64 {
     }
     p.prog.regexes.push(re)
     p.prog.sources.push(source)
+    let literal = awk_plain_text(source)
+    p.prog.plain.push(literal != none)
+    p.prog.literals.push(literal ?? "")
     p.prog.regexes.len - 1
 }
 
@@ -1727,6 +1733,32 @@ fn io_push_str(mut out: u8[], s: str) {
     for i in 0..s.len {
         out.push(s[i])
     }
+}
+
+/// The string an awk regex matches when it has no operators, so a substring search can stand in for it. An empty regex is not plain, since it matches between characters.
+fn awk_plain_text(src: str) -> str? {
+    if src.len == 0 {
+        return none
+    }
+    var out: u8[] = []
+    var i = 0
+    for i < src.len {
+        let c = src[i]
+        if c == '\\' {
+            if i + 1 >= src.len || !text.contains(".[]()*+?{{}}|^$\\/\"", src[i + 1..i + 2]) {
+                return none
+            }
+            out.push(src[i + 1])
+            i += 2
+            continue
+        }
+        if text.contains(".[]()*+?{{}}|^$", src[i..i + 1]) {
+            return none
+        }
+        out.push(c)
+        i += 1
+    }
+    str(out)
 }
 
 /// Compiles an awk regex, where `.` also matches a newline.
