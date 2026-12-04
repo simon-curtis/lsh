@@ -54,13 +54,16 @@ pub fn builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
         "ulimit" => ulimit
         "caller" => caller
         "history" => history
+        "complete" => complete
+        "compgen" => compgen
+        "compopt" => compopt
         _ => none
     }
 }
 
 /// The names `builtin` resolves, with the declaration builtins, for completion.
 fn builtin_names() -> str[] {
-    [":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue", "shift", "set", "shopt", "unset", "let", "eval", "source", ".", "read", "mapfile", "readarray", "getopts", "trap", "wait", "kill", "exec", "command", "type", "hash", "alias", "unalias", "builtin", "test", "[", "pushd", "popd", "dirs", "umask", "times", "jobs", "disown", "ulimit", "caller", "history", "declare", "typeset", "local", "export", "readonly"]
+    [":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue", "shift", "set", "shopt", "unset", "let", "eval", "source", ".", "read", "mapfile", "readarray", "getopts", "trap", "wait", "kill", "exec", "command", "type", "hash", "alias", "unalias", "builtin", "test", "[", "pushd", "popd", "dirs", "umask", "times", "jobs", "disown", "ulimit", "caller", "history", "complete", "compgen", "compopt", "declare", "typeset", "local", "export", "readonly"]
 }
 
 fn history(sh: *Shell, argv: str[]) -> i64 {
@@ -75,8 +78,12 @@ fn history(sh: *Shell, argv: str[]) -> i64 {
     sh.out(s)
 }
 
+fn keywords() -> str[] {
+    ["if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until", "do", "done", "in", "function", "time", "{{", "}}", "!", "[[", "]]", "coproc"]
+}
+
 fn is_keyword(name: str) -> bool {
-    for k in ["if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until", "do", "done", "in", "function", "time", "{{", "}}", "!", "[[", "]]", "coproc"] {
+    for k in keywords() {
         if k == name {
             return true
         }
@@ -1119,8 +1126,75 @@ fn value_quote(x: str) -> str {
     x
 }
 
+/// Every `shopt` name bash has, in the order `shopt` lists them.
 fn shopt_names() -> str[] {
-    ["dotglob", "expand_aliases", "extglob", "failglob", "globstar", "inherit_errexit", "lastpipe", "nocaseglob", "nocasematch", "nullglob", "patsub_replacement", "xpg_echo"]
+    ["array_expand_once", "assoc_expand_once", "autocd", "bash_source_fullpath", "cdable_vars", "cdspell", "checkhash", "checkjobs", "checkwinsize", "cmdhist", "compat31", "compat32", "compat40", "compat41", "compat42", "compat43", "compat44", "complete_fullquote", "direxpand", "dirspell", "dotglob", "execfail", "expand_aliases", "extdebug", "extglob", "extquote", "failglob", "force_fignore", "globasciiranges", "globskipdots", "globstar", "gnu_errfmt", "histappend", "histreedit", "histverify", "hostcomplete", "huponexit", "inherit_errexit", "interactive_comments", "lastpipe", "lithist", "localvar_inherit", "localvar_unset", "login_shell", "mailwarn", "no_empty_cmd_completion", "nocaseglob", "nocasematch", "noexpand_translation", "nullglob", "patsub_replacement", "progcomp", "progcomp_alias", "promptvars", "restricted_shell", "shift_verbose", "sourcepath", "varredir_close", "xpg_echo"]
+}
+
+/// The value bash starts a script with, for the `shopt` options lsh accepts and remembers but does not act on.
+fn shopt_default(name: str) -> bool? {
+    match name {
+        "array_expand_once" => some(false)
+        "assoc_expand_once" => some(false)
+        "autocd" => some(false)
+        "bash_source_fullpath" => some(false)
+        "cdable_vars" => some(false)
+        "cdspell" => some(false)
+        "checkhash" => some(false)
+        "checkjobs" => some(false)
+        "checkwinsize" => some(true)
+        "cmdhist" => some(true)
+        "compat31" => some(false)
+        "compat32" => some(false)
+        "compat40" => some(false)
+        "compat41" => some(false)
+        "compat42" => some(false)
+        "compat43" => some(false)
+        "compat44" => some(false)
+        "complete_fullquote" => some(true)
+        "direxpand" => some(false)
+        "dirspell" => some(false)
+        "dotglob" => some(false)
+        "execfail" => some(false)
+        "expand_aliases" => some(false)
+        "extdebug" => some(false)
+        "extglob" => some(false)
+        "extquote" => some(true)
+        "failglob" => some(false)
+        "force_fignore" => some(true)
+        "globasciiranges" => some(true)
+        "globskipdots" => some(true)
+        "globstar" => some(false)
+        "gnu_errfmt" => some(false)
+        "histappend" => some(false)
+        "histreedit" => some(false)
+        "histverify" => some(false)
+        "hostcomplete" => some(true)
+        "huponexit" => some(false)
+        "inherit_errexit" => some(false)
+        "interactive_comments" => some(true)
+        "lastpipe" => some(false)
+        "lithist" => some(false)
+        "localvar_inherit" => some(false)
+        "localvar_unset" => some(false)
+        "login_shell" => some(false)
+        "mailwarn" => some(false)
+        "no_empty_cmd_completion" => some(false)
+        "nocaseglob" => some(false)
+        "nocasematch" => some(false)
+        "noexpand_translation" => some(false)
+        "nullglob" => some(false)
+        "patsub_replacement" => some(true)
+        "progcomp" => some(true)
+        "progcomp_alias" => some(false)
+        "promptvars" => some(true)
+        "restricted_shell" => some(false)
+        "shift_verbose" => some(false)
+        "sourcepath" => some(true)
+        "varredir_close" => some(false)
+        "xpg_echo" => some(false)
+        _ => none
+    }
 }
 
 fn shopt_value(sh: *Shell, name: str) -> bool? {
@@ -1136,21 +1210,9 @@ fn shopt_value(sh: *Shell, name: str) -> bool? {
         "lastpipe" => sh.opts.lastpipe
         "xpg_echo" => sh.opts.xpg_echo
         "inherit_errexit" => sh.opts.inherit_errexit
-        "checkwinsize" => false
-        "cmdhist" => true
-        "histappend" => false
-        "progcomp" => true
-        "promptvars" => true
-        "sourcepath" => true
-        "globskipdots" => true
         "patsub_replacement" => sh.opts.patsub_replacement
-        "extquote" => true
-        "interactive_comments" => true
-        "hostcomplete" => true
-        "complete_fullquote" => true
-        "force_fignore" => true
-        "nounset" => sh.opts.nounset
-        _ => none
+        "login_shell" => sh.login
+        _ => sh.shopts[name] ?? shopt_default(name)
     }
 }
 
@@ -1193,7 +1255,10 @@ fn set_shopt(sh: *Shell, name: str, on: bool) -> bool {
             sh.opts.inherit_errexit = on
         }
         _ => {
-            return sh.shopt_value(name) != none
+            if shopt_default(name) == none || name == "login_shell" {
+                return false
+            }
+            sh.shopts[name] = on
         }
     }
     true
@@ -1248,7 +1313,7 @@ fn shopt(sh: *Shell, argv: str[]) -> i64 {
                 }
                 if !quiet {
                     let state = "on" when on else "off"
-                    s += "{name,-15}\t{state}\n"
+                    s += "{name,-20}\t{state}\n"
                 }
             }
             none => {

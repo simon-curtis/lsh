@@ -21,6 +21,7 @@ pub fn startup(sh: *Shell, s: *Startup) {
         sh.opts.expand_aliases = true
     }
     let home = sh.get_or("HOME", "")
+    sh.login = s.login
     if s.login && s.profile {
         sh.source_existing("/etc/profile")
         for name in [".bash_profile", ".bash_login", ".profile"] {
