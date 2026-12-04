@@ -556,31 +556,22 @@ fn lookup_name(sh: *Shell, name: str) -> Got ! Fault {
 }
 
 fn flags(sh: *Shell) -> str {
+    let o = sh.opts
     var out = ""
-    if sh.opts.errexit {
-        out += "e"
-    }
-    if sh.opts.noglob {
-        out += "f"
-    }
-    out += "h"
-    if sh.opts.nounset {
-        out += "u"
-    }
-    if sh.opts.xtrace {
-        out += "x"
-    }
-    out += "B"
-    if sh.opts.noclobber {
-        out += "C"
-    }
-    if sh.opts.interactive {
-        out += "i"
+    for f in [Flag { on: o.allexport, c: "a" }, Flag { on: o.errexit, c: "e" }, Flag { on: o.noglob, c: "f" }, Flag { on: true, c: "h" }, Flag { on: o.interactive, c: "i" }, Flag { on: o.noexec, c: "n" }, Flag { on: o.nounset, c: "u" }, Flag { on: o.verbose, c: "v" }, Flag { on: o.xtrace, c: "x" }, Flag { on: true, c: "B" }, Flag { on: o.noclobber, c: "C" }, Flag { on: o.errtrace, c: "E" }, Flag { on: o.histexpand, c: "H" }] {
+        if f.on {
+            out += f.c
+        }
     }
     if sh.reading != 0 {
         out += text.from_char(u32(sh.reading))
     }
     out
+}
+
+struct Flag {
+    on: bool
+    c: str
 }
 
 fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
