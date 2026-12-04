@@ -1,0 +1,11 @@
+status 0
+try 1 failed (rc=11), waiting 1u
+try 2 failed (rc=12), waiting 2u
+try 3 failed (rc=13), waiting 4u
+success on try 4 after total wait 7u
+result=0 attempts=4
+try 1 failed (rc=11), waiting 1u
+try 2 failed (rc=12), waiting 2u
+giving up after 3 tries (inside-until rc=13)
+result=1 attempts=3
+extra loops=2 attempts=6

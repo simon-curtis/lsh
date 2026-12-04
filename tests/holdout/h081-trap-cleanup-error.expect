@@ -1,0 +1,8 @@
+status 41
+compiled alpha
+compiled beta
+compiled gamma
+error in link_all during link
+stage=link rc=1
+removing 4 files
+gone

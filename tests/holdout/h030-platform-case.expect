@@ -1,0 +1,18 @@
+status 0
+tool-windows-x64.zip (binary: tool.exe)
+tool-windows-x86.zip (binary: tool.exe)
+tool-linux-arm64.tar.gz (binary: tool)
+tool-linux-arm.tar.gz (binary: tool)
+tool-darwin-arm64.tar.gz (binary: tool)
+unsupported system: SunOS
+  -> code 1
+unsupported arch: mips
+  -> code 2
+a1 alnum pair
+b2 alnum pair
+c? ends with qmark
+* literal star
+[x] bracketed
+one
+two
+three

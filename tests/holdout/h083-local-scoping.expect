@@ -1,0 +1,17 @@
+status 0
+in-a: a
+after-b: modified-by-b
+top: global
+declared: <unset>
+assigned: set
+unset-local: <unset>
+reassigned: again
+top-after-d: global
+unset-global: global
+f-after: global
+top-after-f: global
+nope made-global
+8 1-2-3 const
+global a-b 
+total=12
+3 z z

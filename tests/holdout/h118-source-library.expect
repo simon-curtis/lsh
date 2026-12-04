@@ -1,0 +1,12 @@
+status 0
+loads=1
+=-=-=-=-=-
+usr/local/bin
+source status=4 args=2 alpha
+args=2 keep mine=keep these
+9
+2
+missing library 1
+math: 2 functions
+strings: 2 functions
+after unset: 127

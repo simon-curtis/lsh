@@ -1,0 +1,14 @@
+status 12
+inside
+inner exit 4
+subshell returned 4
+ERR rc=1
+ERR rc=7
+ERR rc=5
+got-usr1
+after signal
+INT ignored
+a
+b
+removed scratch
+exit trap: a b usr1 c

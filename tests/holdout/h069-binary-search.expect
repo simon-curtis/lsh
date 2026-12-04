@@ -1,0 +1,19 @@
+status 0
+apple banana cherry date elderberry fig grape mango
+apple: index 0 in 3 probes
+mango: index 7 in 4 probes
+date: index 3 in 1 probes
+kiwi: not found after 4 probes
+aardvark: not found after 3 probes
+zebra: not found after 4 probes
+fig: index 5 in 2 probes
+misses=3
+2:apple
+5:banana
+4:cherry
+fig
+date
+mango fig banana 
+lt
+string order
+numeric order

@@ -1,0 +1,10 @@
+status 1
+# Widget Service
+owner: team/platform
+listen: 0.0.0.0:8080
+note: A&B \ C
+twice: 8080-8080
+missing: <unknown?>
+not a placeholder: { {name} }
+missing=1
+inline Widget Service on 8080

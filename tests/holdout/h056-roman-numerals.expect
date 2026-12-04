@@ -1,0 +1,13 @@
+status 0
+   1 I          ok
+   4 IV         ok
+   9 IX         ok
+  14 XIV        ok
+  40 XL         ok
+  90 XC         ok
+ 444 CDXLIV     ok
+1987 MCMLXXXVII ok
+2024 MMXXIV     ok
+3999 MMMCMXCIX  ok
+1994
+invalid (1)

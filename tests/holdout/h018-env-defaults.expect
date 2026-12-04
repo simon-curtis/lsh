@@ -1,0 +1,19 @@
+status 0
+a=eu-west b=|
+c= d=set
+e=off f=| g=|
+NAME=service
+REPLICAS=5
+have: NAME=service
+have: REPLICAS=5
+missing: REGION
+require failed
+child sees service 5 nothing
+child sees override
+parent still service
+after unexport: gone
+subshell status 1
+nounset caught
+args default: first 0
+args default: one third 2
+command from default

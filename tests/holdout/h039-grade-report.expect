@@ -1,0 +1,12 @@
+status 0
+Ann   92 A
+Bob   72 C
+Cy    55 F
+Dee  100 A
+Eve   84 B
+A: ann dee
+B: eve
+C: bob
+D: 
+F: cy
+top=dee(100) bottom=cy(55)

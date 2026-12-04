@@ -1,0 +1,13 @@
+status 2
+lint: ok
+unit: exit 2
+docs: ok
+e2e: exit 5
+output of docs
+output of e2e
+output of lint
+output of unit
+fast
+slow
+waited status=9
+failed: unit e2e

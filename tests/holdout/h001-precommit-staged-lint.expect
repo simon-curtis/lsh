@@ -1,0 +1,7 @@
+status 1
+ok   [c] src/main.c
+FAIL [shell] trailing whitespace: src/run.sh
+FAIL [docs] trailing whitespace: docs/readme.md
+ok   [other] src/my config.ini
+skip (deleted): src/deleted.c
+checked=4 failures=2

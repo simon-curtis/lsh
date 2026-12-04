@@ -1,0 +1,10 @@
+status 0
+1a 1c 3a 
+2 6 8 | n=10
+found=y loop var=y
+c=9
+b.sh
+none
+status=0
+while status=0
+1,2,3,

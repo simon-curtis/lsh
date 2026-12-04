@@ -1,0 +1,11 @@
+status 1
+console: app/a.js:2: console.log(x);
+debugger: app/a.js:3: debugger;
+secret: app/b.js:2: const password = "hunter2";
+todo: app/b.js:1: // TODO remove
+--- summary
+console=1
+debugger=1
+secret=1
+todo=1
+refusing commit

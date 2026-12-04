@@ -1,0 +1,10 @@
+status 1
+==> stage: prepare
+==> stage: build
+==> built cli
+==> built core
+==> built util
+==> stage: package
+3
+==> stage: verify
+cleaned (status 1)

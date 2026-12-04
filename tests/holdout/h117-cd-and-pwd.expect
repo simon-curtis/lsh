@@ -1,0 +1,23 @@
+status 0
+/a/b/c
+/a/b
+/
+/
+/d
+old=
+/
+/a/b
+/a/b/c
+cd failed 1
+/a/b/c
+/d
+/a/b/c
+/
+/d
+/
+/a/b/c
+a: . ./b ./b/c
+d: .
+/my dir
+my dir
+removed

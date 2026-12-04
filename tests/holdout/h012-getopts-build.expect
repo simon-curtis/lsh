@@ -1,0 +1,37 @@
+status 0
+## build -v -v -j4 -t linux -t win64 -o out/ a.c b.c
+verbose=2 jobs=4 out=out
+targets(2): linux win64
+files(2): [a.c] [b.c]
+-> 0
+## build -vvj 8 -- -weird.c
+verbose=2 jobs=8 out=dist
+targets(1): native
+files(1): [-weird.c]
+-> 0
+## build -h
+usage: build [-v] [-j N] [-t TARGET]... [-o DIR] files
+-> 0
+## build -j x
+bad jobs: x
+-> 2
+## build -t
+missing argument for -t
+-> 2
+## build -z
+unknown option -z
+usage: build [-v] [-j N] [-t TARGET]... [-o DIR] files
+-> 2
+## build main.c -v
+verbose=0 jobs=1 out=dist
+targets(1): native
+files(2): [main.c] [-v]
+-> 0
+## build 
+verbose=0 jobs=1 out=dist
+targets(1): native
+files(0): []
+-> 0
+verbose=0 jobs=1 out=my dir
+targets(1): native
+files(1): [file one.c]

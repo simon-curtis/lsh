@@ -1,0 +1,10 @@
+status 0
+bolts nuts washers => 95
+after pipe: 0
+after herestring: 6
+a1 a2 
+b1 b2 
+header=header first=row1 rest=row2
+0: alpha
+1: beta
+2: *literal

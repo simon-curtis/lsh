@@ -1,0 +1,11 @@
+status 0
+http host=example.test port=80 path=/
+https host=api.example.test port=8443 path=/v1/items user=bob:pw frag=top
+    q => [a b!]
+    flag => []
+    x => [1]
+ssh host=host.test port=22 path=/repo.git user=git
+ftp host=files.test port=? path=/pub/
+invalid: not a url
+invalid: http:///nohost
+0

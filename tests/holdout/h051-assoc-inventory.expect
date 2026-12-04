@@ -1,0 +1,8 @@
+status 3
+not enough banana: have 5, want 9
+no such item: mango
+cannot remove kiwi
+apple         qty=7   price=35
+banana        qty=5   price=20
+dragon_fruit  qty=2   price=300
+sold=4 revenue=120 errors=3 kinds=3

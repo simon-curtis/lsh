@@ -1,0 +1,14 @@
+status 0
+adding block
+replacing block
+export A=1
+alias ll="ls -l"
+# >>> tool >>>
+export TOOL_HOME=/opt/tool2
+export TOOL_MODE='fast mode'
+# <<< tool <<<
+lines=6
+A=1 TOOL_HOME=/opt/tool2 MODE=[fast mode]
+outside: unset
+sourced: /opt/tool2
+.profile_test

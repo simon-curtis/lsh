@@ -1,0 +1,17 @@
+status 0
+upgraded bin/app
+preserved etc/app.conf (new copy at etc/app.conf.new)
+installed share/man/app.1
+unchanged share/man/app.1
+bin: dir
+etc/app.conf: file
+missing: absent
+bin/app.bak: file
+./bin/app
+./bin/app.bak
+./etc/app.conf
+./etc/app.conf.new
+./share/man/app.1
+keep=me
+keep=default
+old

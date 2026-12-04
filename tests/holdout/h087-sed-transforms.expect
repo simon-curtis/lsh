@@ -1,0 +1,40 @@
+status 0
+## 1.1.0
+- added: thing one (#12)
+- fixed: crash   (#15)
+
+## 1.0.0
+- initial release
+== refs
+12,15
+#12 [added] thing one
+#15 [fixed] crash
+== section
+- added: thing one (#12)
+- fixed: crash   (#15)
+== ranges
+## Unreleased
+
+## 1.0.0
+- initial release
+- initial release
+## Unreleased
+== edits
+## Unreleased
+- added: thing one (#12)
+- fixed: crash (#15)
+## 1.0.0
+- initial release
+# Changelog
+## Unreleased
+## 1.0.0
+- tagged
+- initial release
+- initiAl releAse
+1: ## Unreleased
+2: - added: thing one (#12)
+3: - fixed: crash   (#15)
+## 1.1.0 (a/b)
+differs from backup
+CHANGELOG:3
+CHANGELOG.bak:3

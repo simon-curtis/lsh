@@ -1,0 +1,10 @@
+status 0
+line 12 ignored: bad line here
+global.top=[level]
+paths.empty=[]
+paths.root=[/srv/www ; not a comment]
+server.host=[example.test]
+server.port=[9090]
+5 keys
+empty is set
+nope is not

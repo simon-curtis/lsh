@@ -1,0 +1,24 @@
+status 0
+first
+  acquired
+second while held
+  busy, retry 1
+  busy, retry 2
+  gave up (1)
+third, holder releases after 2
+  busy, retry 1
+  busy, retry 2
+  acquired
+  released
+unlocked
+wrapped
+  acquired
+  critical section
+  released
+rc=4
+  acquired
+  busy, retry 1
+  busy, retry 2
+  released
+rc=75
+lock exists: 1

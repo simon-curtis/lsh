@@ -1,0 +1,18 @@
+status 0
+skip  src/done.sh
+fixed src/run.sh
+fixed src/sub/blank.py
+fixed src/sub/tool.py
+== src/done.sh
+# Copyright Example
+echo done
+== src/run.sh
+#!/bin/sh
+# Copyright Example
+echo run
+== src/sub/blank.py
+# Copyright Example
+== src/sub/tool.py
+# Copyright Example
+print(1)
+4

@@ -1,0 +1,14 @@
+status 0
+stdout:a reply:b name:c
+status=44
+status=255
+x=one y=two
+2: three
+[text] 4
+6
+deep  spaces
+deep spaces
+backticks
+1
+1
+sub status=3 out=[]

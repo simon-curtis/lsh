@@ -1,0 +1,33 @@
+status 0
+files with TODO: src/a.py src/b.py 
+files without: src/deep/c.txt
+src/a.py:3:# TODO: one
+src/b.py:2:# todo: two
+src/b.py:3:# TODO: three
+import os
+import re
+import sys
+src/a.py:2
+src/b.py:1
+src/deep/c.txt:0
+total: 3
+src/a.py:print("a.b")
+src/a.py:print("a.b")
+src/b.py:value = axb
+# TODO: one
+import re
+value = axb
+os
+sys
+sys used
+sys not in b (status 1)
+missing file status 2
+silent status 2
+import re
+value = axb
+import os
+3:# TODO: one
+4-print("a.b")
+src/a.py:import os
+src/b.py:import re
+123+45

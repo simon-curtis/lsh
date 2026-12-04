@@ -1,0 +1,24 @@
+status 0
+README
+docs/
+  index.md
+  user guide.md
+empty/
+src/
+  bin/
+    main.c
+  lib/
+    a.c
+    b.c
+5 directories, 6 files
+--- with dotfiles
+12
+--- find
+root/empty
+root/src/bin/main.c root/src/lib/a.c root/src/lib/b.c 
+root/docs/user guide.md
+root/.hidden
+root/README
+root/docs
+root/empty
+root/src

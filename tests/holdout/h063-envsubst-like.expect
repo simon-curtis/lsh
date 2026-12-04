@@ -1,0 +1,10 @@
+status 0
+app=demo stage=prod
+path=/srv/demo-prod/data
+nested=$APP *
+unset=[] []
+dollar=$ 5$ $1
+adjacent=demoprod demos
+demo-42
+prod 4
+3 demo_count

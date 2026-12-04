@@ -1,0 +1,18 @@
+status 0
+color_blue -> 34
+color_green -> 32
+color_red -> 31
+32
+b
+a b c
+roundtrip ok
+tab	here
+i r x a
+starting start-service
+start returned 0
+stopping stop-service
+stop returned 3
+a b;c;
+y z
+y y z
+readonly rejected

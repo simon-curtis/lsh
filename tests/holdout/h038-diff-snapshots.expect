@@ -1,0 +1,11 @@
+status 1
+removed: c
+added: e
+same: a
+changed: b
+same: d
+identical dirs: 0
+different files: 1
+trouble: 2
+a b d 
+c e 

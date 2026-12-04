@@ -1,0 +1,22 @@
+status 0
+user = dev
+port = 8081
+paths = /a /b /c
+count = 3
+literal = $HOME `no` \ done
+joined = one two
+date = not-a-date
+quotes = "double" 'single'
+---
+#!/bin/sh
+echo "$HOME" `whoami` $((1+1)) \
+  continued
+---
+[section]
+  key=DEV
+nested=8080
+---
+first 8080
+second $port
+8
+[dev][8080 extra]

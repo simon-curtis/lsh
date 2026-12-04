@@ -1,0 +1,38 @@
+status 0
+args: -a -b one two three
+  flag a
+  b=one
+  OPTIND=4
+  rest(2): two three
+args: -ac -bvalue x
+  flag a
+  flag c
+  b=value
+  OPTIND=3
+  rest(1): x
+args: -cab spaced value -- -a
+  flag c
+  flag a
+  b=spaced value
+  OPTIND=4
+  rest(1): -a
+args: - -a
+  OPTIND=1
+  rest(2): - -a
+args: plain -a
+  OPTIND=1
+  rest(2): plain -a
+args: -b
+  invalid (opt=? arg=unset)
+  failed
+args: -z
+  invalid (opt=? arg=unset)
+  failed
+args: -a -a -a
+  flag a
+  flag a
+  flag a
+  OPTIND=4
+  rest(0): 
+verbosity=2 count=3 left=file
+exhausted status=1 o=?

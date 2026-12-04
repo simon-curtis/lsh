@@ -1,0 +1,16 @@
+status 0
+header: id name score; rows: 4
+1) 3 carol 77
+2) 1 alice 91
+3) 2 bob 68
+4) 4 dan 91
+#1 alice (91)
+#1 dan (91)
+#3 carol (77)
+#4 bob (68)
+first two: id name score 3 carol 77
+from line 4: 2 bob 68
+5
+len with newline: 14
+3 [a][b]
+alice,bob,carol,dan

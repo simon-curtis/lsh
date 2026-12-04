@@ -1,0 +1,7 @@
+status 0
+tests: log core theme ui app mock tests
+ui(0): log core theme ui
+cycle at app
+status=1
+no rule for theme
+status=2 remaining=6

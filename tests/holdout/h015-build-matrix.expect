@@ -1,0 +1,14 @@
+status 0
+skip windows/arm64
+skip darwin/amd64
+app-darwin-arm64
+app-linux-amd64
+app-linux-arm64
+app-windows-amd64.exe
+count: 4
+exe: dist/app-windows-amd64.exe
+dist/app-x-1 dist/app-x-2 dist/app-x-3
+a.o a.h b1.o b1.h b2.o b2.h c.o c.h pre{}post 5 3 1 a c e 01 02 03 04
+unmatched stays literal: dist/app-nomatch-*
+nullglob count: 0
+removed

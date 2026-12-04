@@ -1,0 +1,11 @@
+status 0
+components: 3
+confirmed: true
+profile: standard
+target: /opt/my app
+  [01] core
+  [02] docs
+  [03] extras
+first answer: 2
+eof status 1
+install /opt/my\ app

@@ -1,0 +1,21 @@
+status 0
+only-here
+rc=3 x=parent
+nomatch-*
+f not defined here
+file persists
+cwd unchanged
+group y=2
+pipe y=x
+after pipe y=2
+cmdsub y=9
+inner 2
+middle 1
+outer 0
+in-sub
+body sub-exit 
+1 2 3
+1 2
+1 2
+1,2
+parent-exit

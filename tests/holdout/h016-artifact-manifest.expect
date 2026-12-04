@@ -1,0 +1,10 @@
+status 0
+4 bin/tool
+3 bin/tool-helper
+14 lib/libx.a
+4 share/doc/Read Me.txt
+total=25 files=4
+largest: 14 lib/libx.a
+2 bin
+1 lib
+1 share

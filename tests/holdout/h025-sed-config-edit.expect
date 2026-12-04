@@ -1,0 +1,15 @@
+status 0
+host=0.0.0.0
+port=9000
+debug=true
+paths=/opt/app/bin
+name=spaced
+token=z&z
+---
+port=9000
+debug=true
+paths=/opt/app/bin
+0.0.0.0 <- host
+9000 <- port
+true <- debug
+6

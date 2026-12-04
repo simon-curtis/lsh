@@ -1,0 +1,11 @@
+status 0
+pruned share/app/themes
+pruned share/app
+not found: share/app/never-there
+removed=4 missing=1
+.
+./bin
+./bin/unrelated
+./share
+./share/other
+./share/other/x

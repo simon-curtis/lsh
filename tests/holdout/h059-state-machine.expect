@@ -1,0 +1,17 @@
+status 0
+red-(timer)->green
+green-(button)->yellow
+yellow ignores button
+yellow-(timer)->red
+red-(timer)->green
+green-(fault)->flashing
+locked: timer
+flashing-(reset)->red
+red-(timer)->green
+green-(timer)->yellow
+final=yellow transitions=8
+8
+1 flashing
+3 green
+2 red
+2 yellow

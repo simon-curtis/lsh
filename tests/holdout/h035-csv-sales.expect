@@ -1,0 +1,12 @@
+status 0
+columns: 4 (region product units price_cents)
+region units   revenue
+east       7      7.00
+north     12     44.98
+south     11     33.99
+best: north
+3 widget
+2 gadget
+1 doohickey
+south,gadget,1,999
+north,gadget,2,999

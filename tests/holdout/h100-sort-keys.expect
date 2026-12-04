@@ -1,0 +1,35 @@
+status 0
+# salary desc, name asc
+brown:eng:135:2017
+evans:eng:120:2022
+smith:eng:120:2019
+davis:ops:95:2015
+jones:ops:95:2021
+frank:hr:80:2020
+# dept then year
+brown eng 2017
+smith eng 2019
+evans eng 2022
+frank hr 2020
+davis ops 2015
+jones ops 2021
+# unique depts
+eng
+hr
+ops
+smith
+frank
+jones
+# reverse
+smith:eng:120:2019
+jones:ops:95:2021
+# check
+sorted? 1
+sorted? 0
+eng avg=125 n=3
+hr avg=80 n=1
+ops avg=95 n=2
+total=645
+10 2 33 9
+2 9 10 33
+A a B b

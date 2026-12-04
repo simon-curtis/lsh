@@ -1,0 +1,16 @@
+status 0
+reject: 1BAD=nope
+reject: =alsobad
+DB_HOST=<localhost>
+DB_PORT=<5432>
+DB_NAME=<my app db>
+DB_PASS=<p@ss $word # not comment>
+DB_URL=<postgres://localhost:5432/x>
+TRAILING=<value>
+EMPTY=<>
+HASH=<a#b>
+DB_HOST=localhost
+DB_NAME=my app db
+DB_PASS=p@ss $word # not comment
+DB_PORT=5432
+DB_URL=postgres://localhost:5432/x

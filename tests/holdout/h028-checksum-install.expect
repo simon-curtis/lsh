@@ -1,0 +1,10 @@
+status 6
+da4f  alpha.pkg
+18a2  beta.pkg
+0000  gamma.pkg
+ffff  delta.pkg
+alpha.pkg: ok
+beta.pkg: ok
+gamma.pkg: mismatch
+delta.pkg: missing
+alpha.pkg beta.pkg

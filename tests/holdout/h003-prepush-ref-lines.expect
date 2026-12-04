@@ -1,0 +1,8 @@
+status 2
+create  topic (0000000..1111111)
+update  main (3333333..2222222)
+delete  release/1.2 (4444444..0000000)
+tag v1.0
+update  feature/x (7777777..6666666)
+total: 5
+blocked: 2 -> main release/1.2

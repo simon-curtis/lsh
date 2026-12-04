@@ -1,0 +1,23 @@
+status 0
+all present
+missing: definitely-not-a-tool another-missing
+rc=1
+[wrapped] hello
+plain
+builtin
+restored
+SHOUT
+quiet
+echo
+if
+myfn
+status 1
+builtin
+builtin
+builtin
+keyword
+keyword
+function
+not found: 127
+directory: 126
+missing path: 127

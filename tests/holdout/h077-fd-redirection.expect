@@ -1,0 +1,16 @@
+status 0
+out: to stdout | err: to stderr
+e
+c1: O,E
+c2: O
+c3: O,E,O,E
+c4: O
+swap captured nothing: []
+stderr only: [E]
+back; file has 2 lines
+[info] starting up
+[warn] inside group
+three
+noclobber blocked (1)
+five
+FIVE

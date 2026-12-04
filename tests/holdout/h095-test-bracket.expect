@@ -1,0 +1,29 @@
+status 0
+d: edrw
+empty: efrw
+full: efsrw
+missing: -
+test -z  -> 0
+test -n  -> 1
+[ a = a ] -> 0
+[ a != a ] -> 1
+[ 007 -eq 7 ] -> 0
+[ 007 = 7 ] -> 1
+[ -5 -lt 3 ] -> 0
+[ ! -e missing ] -> 0
+[ a = a -a b = c ] -> 1
+[ a = a -o b = c ] -> 0
+[ ( x ) ] -> 0
+[ ] -> 1
+[  ] -> 1
+[ -n ] -> 0
+test 1 -ge 2 -> 1
+[ x -eq 1 ] -> 2
+u unset
+empty_var set
+unquoted unset is empty
+compound
+newer-than-missing
+glob-vs-literal
+regex-space
+quoted-regex-literal
