@@ -1,0 +1,98 @@
+# lsh
+
+lsh is a bash-compatible shell written in [Low](https://github.com/simon-curtis/lowlang). It is built to replace Git Bash on Windows. It runs the same `.bashrc`, `/etc/profile`, git prompt and git completion. It starts programs without the MSYS fork emulation, and it runs the common tools in process.
+
+## How lsh is fast
+
+- **No fork.** Subshells, pipeline stages, command substitutions, process substitutions and coprocesses run on green threads in one process. Each has its own copy of the shell state and its own descriptor table. Git Bash emulates `fork` on Windows, which costs milliseconds each time.
+- **Tools in process.** These run as functions inside lsh, with no process started. A pipeline of them costs microseconds.
+  - Files and directories: `basename`, `cat`, `chmod`, `cp`, `dirname`, `find`, `ln`, `ls`, `mkdir`, `mktemp`, `mv`, `readlink`, `realpath`, `rm`, `rmdir`, `touch`
+  - Text: `cmp`, `comm`, `cut`, `diff`, `expr`, `grep`, `head`, `nl`, `paste`, `rev`, `sed`, `sort`, `tac`, `tail`, `tee`, `tr`, `uniq`, `wc`
+  - Hashes: `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`, `sha512sum`
+  - Environment and other: `date`, `env`, `printenv`, `seq`, `sleep`, `uname`, `which`, `xargs`, `yes`
+  - On Windows, also Git's MSYS tools `cygpath`, `hostname` and `locale`
+- **Programs found by their MSYS path.** A script that runs `/usr/bin/sed` or `/bin/ls` on Windows gets the in-process tool.
+- **Parsed arithmetic is cached.** Each expression is parsed once and the tree is kept for later evaluations.
+
+Any other command runs as a normal program, found through `PATH` and `PATHEXT`.
+
+## Building
+
+lsh builds with the `low` compiler.
+
+```
+low build src/lsh -o out/lsh
+low build --target windows/amd64 src/lsh -o out/lsh.exe
+```
+
+`low install` at the repository root installs `lsh`, `lshtest` and `utilcheck`.
+
+## Using lsh in place of Git Bash
+
+Start lsh as a login shell so it reads `/etc/profile` and `~/.bash_profile`, as Git Bash does:
+
+```
+lsh --login -i
+```
+
+- **Windows Terminal:** add a profile whose command line is `C:\path\to\lsh.exe --login -i`.
+- **VS Code:** add a `terminal.integrated.profiles.windows` entry with `"path": "C:\\path\\to\\lsh.exe"` and `"args": ["--login", "-i"]`.
+
+lsh takes the Git for Windows directory from `LSH_ROOT`. Without it, lsh looks up to three directories above `lsh.exe` for `usr\bin\msys-2.0.dll`, and otherwise uses `C:\Program Files\Git`. It maps `/` to that directory, `/c/...` to `C:\...`, and `/tmp` to `%TEMP%`. An unset `MSYSTEM` becomes `MINGW64`, and `PATH` starts with `/mingw64/bin:/usr/bin:~/bin`, as in Git Bash.
+
+## What lsh supports
+
+lsh aims to run what bash 5.3 runs, with the same output and error messages. Its tests are recorded from bash.
+
+- **Language:** the whole bash grammar, including `[[ ]]`, `(( ))`, `case`, `select`, `coproc`, arrays and associative arrays, every parameter expansion, brace expansion, `extglob`, `globstar`, here-documents, process substitution, `$'...'` and named descriptors `{fd}>`.
+- **Builtins:** every bash builtin except job control. `fg`, `bg` and `suspend` report `no job control`, since background jobs run on threads.
+- **Functions:** `declare -f` and `type` print a function's text as bash does. `export -f` passes it to child shells, lsh or bash, as `BASH_FUNC_name%%`.
+- **Errors:** syntax errors and arithmetic errors use bash's words, with file and line. An arithmetic error in an expansion abandons the command line, as in bash.
+- **Interactive use:**
+  - Line editing with emacs keys: Ctrl+R search, the kill ring, undo, and Alt+. for the last argument.
+  - History in `~/.bash_history`, with `HISTCONTROL`.
+  - `!!` history expansion.
+  - Prompt escapes in `PS1`, and `PROMPT_COMMAND`.
+  - Programmable completion: `complete`, `compgen` and `compopt`, enough for Git's completion script.
+
+## Differences from bash
+
+- On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. Symbolic links need Windows developer mode.
+- `uname` reports the Git Bash platform names on Windows.
+- `ulimit` and `times` report fixed values.
+- `bind` accepts readline settings and ignores them.
+- `declare -f` cannot keep some spellings the parser does not record. Backquotes print as `$(...)`, and quoting such as `\x` against `'x'` is chosen per character.
+
+## Tests
+
+`lshtest` runs each `.sh` file in the test directories under a shell and compares its output and status with the `.expect` file beside it. The `.expect` files are recorded from bash.
+
+```
+low build src/lshtest -o out/lshtest
+out/lshtest --shell out/lsh tests/cases tests/holdout
+TMPDIR=/some/disk/dir out/lshtest --shell out/lsh tests/utils
+out/lshtest --shell /usr/bin/bash --record --filter NAME tests/cases
+```
+
+- `tests/cases` covers the language and builtins.
+- `tests/holdout` holds scripts written apart from the implementation.
+- `tests/utils` covers the in-process tools against GNU coreutils.
+
+`utilcheck NAME ARGS...` runs one in-process tool as its own program.
+
+## Benchmarks
+
+`bench/run.sh SHELL...` runs each script in `bench/` under each shell and prints the best of `RUNS` runs. Every script prints the same output under each shell.
+
+On Windows 11 with Git for Windows, best of 5 runs:
+
+| Benchmark | lsh | Git Bash | Speed-up |
+|---|---|---|---|
+| `arith-loop`: 200,000 arithmetic iterations | 227 ms | 842 ms | 3.7× |
+| `strings`: 20,000 expansions and array appends | 164 ms | 318 ms | 1.9× |
+| `subshells`: 1,000 command substitutions and subshells | 95 ms | 41,615 ms | 438× |
+| `pipelines`: 300 four-stage pipelines and a sort | 93 ms | 31,766 ms | 342× |
+| `files`: 200 files written, found, searched and copied | 1,299 ms | 7,371 ms | 5.7× |
+| `completion`: loading git's completion script | 74 ms | 97 ms | 1.3× |
+| `--login -i` to the first prompt, then `exit` (average of 20) | 236 ms | 543 ms | 2.3× |
+| `-c true` (average of 20) | 44 ms | 54 ms | 1.2× |
