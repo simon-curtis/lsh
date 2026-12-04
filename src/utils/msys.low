@@ -72,6 +72,17 @@ fn hostname_main(x: host.Io, args: str[]) -> i64 {
 }
 
 /// Prints the locale settings, or with `-u` the user's locale and `-U` its UTF-8 form, as MSYS's `locale -uU` does for `LANG`.
+/// The locale a category takes: `LC_ALL`, then the category, then `LANG`, skipping empty ones, then `C.UTF-8`.
+fn locale_of(x: host.Io, category: str) -> str {
+    for name in ["LC_ALL", category, "LANG"] {
+        let value = x.env[name] ?? ""
+        if value.len > 0 {
+            return value
+        }
+    }
+    "C.UTF-8"
+}
+
 fn locale_main(x: host.Io, args: str[]) -> i64 {
     let t = tool(x, "locale")
     let parsed = options(t, args[1..], Spec { shorts: "uUsfnaAmv", longs: ["user/u", "utf/U", "system/s", "all-locales/a"] }) ?? return bad_usage(t, 1)
@@ -89,8 +100,7 @@ fn locale_main(x: host.Io, args: str[]) -> i64 {
     let lang = x.env["LANG"] ?? ""
     t.o.line("LANG={lang}")
     for category in ["LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES"] {
-        let value = x.env["LC_ALL"] ?? x.env[category] ?? lang
-        t.o.line("{category}=\"{value}\"")
+        t.o.line("{category}=\"{locale_of(x, category)}\"")
     }
     t.o.line("LC_ALL={x.env["LC_ALL"] ?? ""}")
     t.finish()
