@@ -23,3 +23,9 @@ awk 'BEGIN { print "unterminated }' 2>/dev/null
 echo "string $?"
 echo 'a' | awk '{print $(-1)}' 2>/dev/null
 echo "field $?"
+awk 'BEGIN{print "before"; print and(1, -1); print "after"}' 2>/dev/null
+echo "bits $?"
+awk 'BEGIN{FIELDWIDTHS = "2 x"; print "after"}' 2>/dev/null
+echo "widths $?"
+awk 'BEGIN{FIELDWIDTHS = "* 2"; print "after"}' 2>/dev/null
+echo "star $?"

@@ -1002,7 +1002,7 @@ fn ap_for(p: *AwkParser) -> AwkStmt {
     }
     var init: AwkStmt[] = []
     if !p.ap_is(";") {
-        init.push(p.ap_simple_statement())
+        init.push(AwkStmt.Eval(p.ap_expr()))
     }
     p.ap_expect(";")
     p.ap_newlines()
@@ -1014,7 +1014,7 @@ fn ap_for(p: *AwkParser) -> AwkStmt {
     p.ap_newlines()
     var step: AwkStmt[] = []
     if !p.ap_is(")") {
-        step.push(p.ap_simple_statement())
+        step.push(AwkStmt.Eval(p.ap_expr()))
     }
     p.ap_expect(")")
     if p.ap_is(";") {
@@ -1022,10 +1022,6 @@ fn ap_for(p: *AwkParser) -> AwkStmt {
         return AwkStmt.For(init, test, step, [])
     }
     AwkStmt.For(init, test, step, p.ap_loop_body())
-}
-
-fn ap_simple_statement(p: *AwkParser) -> AwkStmt {
-    AwkStmt.Eval(p.ap_expr())
 }
 
 fn ap_switch(p: *AwkParser) -> AwkStmt {
@@ -1191,9 +1187,6 @@ fn ap_ternary(p: *AwkParser) -> AwkExpr {
             let value = p.ap_ternary()
             return AwkExpr.Assign(op, new(test), new(value))
         }
-    }
-    if t.kind == 'r' && t.text.len > 0 && t.text[0] == '=' && awk_is_lvalue(test) {
-        p.ap_error()
     }
     test
 }
@@ -1709,7 +1702,7 @@ fn awk_regex_text(src: str) -> str {
             continue
         }
         if e == 'y' {
-            io_push_str(mut out, "\\b")
+            text.append(mut out, "\\b")
             i += 2
             continue
         }
@@ -1729,12 +1722,6 @@ fn awk_regex_text(src: str) -> str {
         i += 2
     }
     str(out)
-}
-
-fn io_push_str(mut out: u8[], s: str) {
-    for i in 0..s.len {
-        out.push(s[i])
-    }
 }
 
 /// The string an awk regex matches when it has no operators, so a substring search can stand in for it. An empty regex is not plain, since it matches between characters.
