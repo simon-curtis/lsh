@@ -52,6 +52,7 @@ fn assign_into(sh: *Shell, target: *Var, a: syntax.Assign) ! Fault {
     match target.value {
         Indexed(items) => {
             items[0] = value
+            target.grow(0)
         }
         Assoc(items) => {
             items["0"] = value
@@ -132,8 +133,7 @@ fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bo
         match target.value {
             Indexed(old) => {
                 items = old
-                let ks = indices(old)
-                next = ks[ks.len - 1] + 1 when ks.len > 0 else 0
+                next = target.array_end(old)
             }
             Scalar(s) => {
                 items[0] = s
@@ -142,6 +142,7 @@ fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bo
             _ => {}
         }
     }
+    var top = next
     for e in elements {
         match e.key {
             some(k) => {
@@ -156,8 +157,10 @@ fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bo
                 }
             }
         }
+        top = next when next > top else top
     }
     target.value = Value.Indexed(items)
+    target.end = top
     target.unset = false
 }
 
@@ -187,14 +190,14 @@ fn store_element(sh: *Shell, name: str, target: *Var, ix: syntax.Word, value: st
         Indexed(items) => {
             var i = sh.arith(sh.expand_one(ix)?)?
             if i < 0 {
-                let ks = indices(items)
-                i = (ks[ks.len - 1] + 1 when ks.len > 0 else 0) + i
+                i = target.array_end(items) + i
                 if i < 0 {
                     fail Fault.Error("{name}[{i}]: bad array subscript", 1, false)
                 }
             }
             let old = items[i] ?? ""
             items[i] = sh.element_value(target, old + value when append else value)?
+            target.grow(i)
         }
         Scalar(s) => {
             let i = sh.arith(sh.expand_one(ix)?)?
@@ -205,6 +208,7 @@ fn store_element(sh: *Shell, name: str, target: *Var, ix: syntax.Word, value: st
             let old = items[i] ?? ""
             items[i] = sh.element_value(target, old + value when append else value)?
             target.value = Value.Indexed(items)
+            target.end = -1
         }
     }
     target.unset = false
@@ -343,6 +347,7 @@ fn apply_attributes(sh: *Shell, v: *Var, on: str, off: str) {
                             items[0] = s
                         }
                         v.value = Value.Indexed(items)
+                        v.end = -1
                     }
                     _ => {}
                 }

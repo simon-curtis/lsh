@@ -324,6 +324,7 @@ fn set_pipestatus(sh: *Shell, statuses: i64[]) {
     }
     let v = sh.global_var("PIPESTATUS")
     v.value = Value.Indexed(items)
+    v.end = -1
     v.unset = false
 }
 
@@ -677,6 +678,7 @@ fn start_coproc(sh: *Shell, name: str, body: *syntax.Command) -> i64 {
     items[1] = "{write_end}"
     let v = sh.var_for(name)
     v.value = Value.Indexed(items)
+    v.end = -1
     v.unset = false
     let _ = sh.set("{name}_PID", "{id}")
     sh.status = 0

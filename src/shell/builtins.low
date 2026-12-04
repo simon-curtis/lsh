@@ -1411,6 +1411,7 @@ fn unset_element(sh: *Shell, name: str, key: str) {
             }
             var m = items
             m.delete(i)
+            v.end = -1
         }
         Scalar(_) => {
             if key == "0" {
@@ -1572,6 +1573,7 @@ fn read(sh: *Shell, argv: str[]) -> i64 {
             return 1
         }
         v.value = Value.Indexed(items)
+        v.end = -1
         v.unset = false
         return 0 when line.complete else 1
     }
@@ -1756,6 +1758,7 @@ fn mapfile(sh: *Shell, argv: str[]) -> i64 {
         taken += 1
     }
     v.value = Value.Indexed(items)
+    v.end = -1
     v.unset = false
     0
 }
