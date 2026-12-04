@@ -1,0 +1,62 @@
+status 0
+f01_nested () 
+{ 
+    function inner () 
+    { 
+        echo inner
+    };
+    function g () 
+    { 
+        :
+    };
+    g &
+}
+f02_keyword () 
+{ 
+    echo kw
+}
+f03_keyword_parens () 
+{ 
+    echo kwp
+}
+f04_subshell_body () 
+{ 
+    ( echo sub )
+}
+f05_redirected () 
+{ 
+    echo hi
+} > out 2>&1
+f06_nested_redirected () 
+{ 
+    function f () 
+    { 
+        ( a )
+    };
+    function g () 
+    { 
+        a
+    } > x 2>&1
+}
+f07_if_body () 
+{ 
+    if true; then
+        echo yes;
+    fi
+}
+f08_deep () 
+{ 
+    function outer () 
+    { 
+        function inner () 
+        { 
+            for x in a;
+            do
+                { 
+                    echo $x
+                };
+            done
+        }
+    }
+}
+round-trips

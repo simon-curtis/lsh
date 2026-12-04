@@ -2202,7 +2202,7 @@ fn command(sh: *Shell, argv: str[]) -> i64 {
             }
             found = true
             if verbose == 'V' {
-                sh.out(describe_line(name, kind))
+                sh.out(sh.describe_line(name, kind))
             } else {
                 sh.out((kind.path when kind.kind == "file" else name) + "\n")
             }
@@ -2247,6 +2247,11 @@ fn describe(sh: *Shell, name: str) -> Kind {
     Kind { kind: "", path: "" }
 }
 
+fn function_listing(sh: *Shell, name: str) -> str {
+    let f = sh.functions[name] ?? return ""
+    syntax.function_text(f) + "\n"
+}
+
 /// `p` as bash on Git for Windows shows a program: in mount form, without `.exe`.
 fn shown_program(sh: *Shell, p: str) -> str {
     if !host.windows {
@@ -2256,11 +2261,11 @@ fn shown_program(sh: *Shell, p: str) -> str {
     host.shell_path(bare, sh.mounts)
 }
 
-fn describe_line(name: str, k: Kind) -> str {
+fn describe_line(sh: *Shell, name: str, k: Kind) -> str {
     match k.kind {
         "alias" => "{name} is aliased\n"
         "keyword" => "{name} is a shell keyword\n"
-        "function" => "{name} is a function\n"
+        "function" => "{name} is a function\n" + sh.function_listing(name)
         "builtin" => "{name} is a shell builtin\n"
         _ => "{name} is {k.path}\n"
     }
@@ -2302,7 +2307,7 @@ fn type_builtin(sh: *Shell, argv: str[]) -> i64 {
                     let value = sh.aliases[name] ?? ""
                     sh.out("{name} is aliased to `{value}'\n")
                 } else {
-                    sh.out(describe_line(name, k))
+                    sh.out(sh.describe_line(name, k))
                 }
             }
         }

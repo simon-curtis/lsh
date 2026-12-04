@@ -1,0 +1,105 @@
+status 0
+f01_subshell_redirected () 
+{ 
+    ( a ) > x
+}
+f02_dup_words () 
+{ 
+    cmd >&file;
+    cmd 2>&file;
+    cmd <&$fd;
+    cmd 3<&$fd-;
+    cmd >&out
+}
+f03_continued () 
+{ 
+    echo "ab" long args
+}
+f04_heredoc_case () 
+{ 
+    case $x in 
+        a)
+            cat <<EOF
+in arm
+EOF
+
+        ;;
+        b)
+            :
+        ;;
+    esac
+}
+f05_heredoc_background () 
+{ 
+    cat <<EOF &
+bg
+EOF
+  wait
+}
+f06_heredoc_group () 
+{ 
+    { 
+        cat <<EOF
+grouped
+EOF
+
+    } > out
+}
+f07_comsub_all () 
+{ 
+    x=$(select y in a;
+do
+    :;
+done; for ((i=0; i<2; i++))
+do
+    :;
+done; [[ -n $a ]]; (( b++ )); coproc c { d; }; time e | f; ! g > h; until i; do
+    j;
+done)
+}
+f08_comsub_function () 
+{ 
+    x=$(function g () 
+{ 
+    a;
+    b
+} > out; g);
+    y=$(cat <<EOF |
+one
+EOF
+  wc -l)
+}
+f09_trailing_amp () 
+{ 
+    a;
+    b &
+}
+f10_empty_arms () 
+{ 
+    case $x in 
+        a)
+
+        ;;
+        b)
+
+        ;&
+        c)
+
+        ;;&
+    esac
+}
+f11_only_redirect () 
+{ 
+    > file;
+    < in;
+    cmd 2> err
+}
+f12_negate_compound () 
+{ 
+    ! if a; then
+        b;
+    fi;
+    ! [[ -n x ]];
+    ! (( y ))
+}
+round-trips

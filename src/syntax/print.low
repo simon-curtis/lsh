@@ -1,0 +1,979 @@
+import std/text
+
+/// The command tree bash prints: lists, and-or lists and pipelines become left-leaning links, as bash's grammar builds them.
+enum Shape {
+    Leaf(c: Command, both: bool)
+    Link(first: *Node, second: *Node?, op: u8)
+}
+
+struct Node {
+    shape: Shape
+    timed: bool = false
+    posix_time: bool = false
+    negate: bool = false
+}
+
+/// How a word part was quoted where it stands, which decides how its text is escaped again.
+enum Quoting {
+    Bare
+    Double
+    /// The word of `${x:-word}` inside double quotes, where a backslash escapes `$`, backquote, `"`, `\` and `}`.
+    Brace
+    /// The replacement of `${x/a/b}` inside double quotes, which also escapes `&` and `/`.
+    Replace
+    /// `$((...))`, where every backslash escapes the next character.
+    Arith
+    /// The body of an unquoted here-document.
+    Heredoc
+    /// A pattern or replacement in `${...}` outside double quotes, or the right side of `=~`, where a quoted character is usually written `\c`.
+    Pattern
+}
+
+struct Printer {
+    out: u8[]
+    indentation: i64 = 0
+    skip_indent: i64 = 0
+    was_heredoc: bool = false
+    connection: i64 = 0
+    deferred: Redir[]
+    in_function: i64 = 0
+    comsub: bool = false
+}
+
+const INDENT: i64 = 4
+
+fn printer(comsub: bool) -> *Printer {
+    new(Printer { out: [], deferred: [], comsub })
+}
+
+/// The text bash 5.3's `declare -f` prints for `f`, without the final newline.
+pub fn function_text(f: *Function) -> str {
+    let pr = printer(false)
+    if is_assignment_name(f.name) {
+        pr.put("function ")
+    }
+    pr.put(f.name + " () \n")
+    pr.indentation += INDENT
+    pr.in_function += 1
+    pr.put("{{ \n")
+    let outer = pr.put_body(f.body)
+    pr.flush_heredocs("")
+    pr.indentation -= INDENT
+    pr.in_function -= 1
+    pr.close_function(outer)
+    str(pr.out)
+}
+
+/// The text bash prints for the commands of `l`, as inside `$(...)`.
+pub fn command_text(l: *List) -> str {
+    let pr = printer(true)
+    pr.put_node(list_node(l))
+    str(pr.out)
+}
+
+/// Prints the body of a function and returns the redirections of a `{ }` body, which bash prints after the closing brace.
+fn put_body(pr: *Printer, body: *Command) -> Redir[] {
+    match *body {
+        Compound(c, redirs) => {
+            match *c {
+                Brace(list) => {
+                    pr.put_node(list_node(list))
+                    return redirs
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    pr.put_node(some(leaf(*body)))
+    []
+}
+
+/// Whether a function name reads as an assignment, which bash marks by writing `function` before it.
+fn is_assignment_name(name: str) -> bool {
+    let eq = text.index_byte(name, '=')
+    if eq < 0 {
+        return false
+    }
+    var lhs = name[..eq]
+    if lhs.len > 0 && lhs[lhs.len - 1] == '+' {
+        lhs = lhs[..lhs.len - 1]
+    }
+    let bracket = text.index_byte(lhs, '[')
+    if bracket > 0 && lhs[lhs.len - 1] == ']' {
+        lhs = lhs[..bracket]
+    }
+    is_name(lhs)
+}
+
+fn close_function(pr: *Printer, redirs: Redir[]) {
+    if redirs.len > 0 {
+        pr.put_newline("}} ")
+        pr.put_redirections(redirs)
+        return
+    }
+    pr.put_newline("}}")
+    pr.was_heredoc = false
+}
+
+fn leaf(c: Command) -> *Node {
+    new(Node { shape: Shape.Leaf(c, false) })
+}
+
+fn link(first: *Node, second: *Node?, op: u8) -> *Node {
+    new(Node { shape: Shape.Link(first, second, op) })
+}
+
+fn list_node(l: *List) -> *Node? {
+    if l.items.len == 0 {
+        return none
+    }
+    var acc = and_or_node(l.items[0].body)
+    for i in 1..l.items.len {
+        let op: u8 = '&' when l.items[i - 1].background else ';'
+        acc = join(acc, some(and_or_node(l.items[i].body)), op)
+    }
+    if l.items[l.items.len - 1].background {
+        acc = join(acc, none, '&')
+    }
+    acc
+}
+
+/// Joins `next` to the list so far, putting a `&` on the last command of a `;` list as bash's `connect_async_list` does.
+fn join(first: *Node, next: *Node?, op: u8) -> *Node {
+    if op != '&' {
+        return link(first, next, op)
+    }
+    var parent = first
+    var tail = semicolon_second(first) ?? return link(first, next, op)
+    for {
+        let deeper = semicolon_second(tail) ?? break
+        parent = tail
+        tail = deeper
+    }
+    match parent.shape {
+        Link(f, _, o) => {
+            parent.shape = Shape.Link(f, some(link(tail, next, op)), o)
+        }
+        _ => {}
+    }
+    first
+}
+
+/// The second command of a `;` link, or `none` for anything else.
+fn semicolon_second(n: *Node) -> *Node? {
+    match n.shape {
+        Link(_, second, op) => {
+            if op == ';' {
+                return second
+            }
+            none
+        }
+        _ => none
+    }
+}
+
+fn and_or_node(a: AndOr) -> *Node {
+    var acc = pipeline_node(a.first)
+    for i in 0..a.rest.len {
+        acc = link(acc, some(pipeline_node(a.rest[i])), 'a' when a.ops[i] else 'o')
+    }
+    acc
+}
+
+fn pipeline_node(p: Pipeline) -> *Node {
+    var acc = new(Node { shape: Shape.Leaf(p.commands[0], p.both.len > 0 && p.both[0]) })
+    for i in 1..p.commands.len {
+        let both = i < p.both.len && p.both[i]
+        acc = link(acc, some(new(Node { shape: Shape.Leaf(p.commands[i], both) })), '|')
+    }
+    acc.timed = p.timed
+    acc.posix_time = p.posix_time
+    acc.negate = p.negate
+    acc
+}
+
+fn put(pr: *Printer, s: str) {
+    text.append(mut pr.out, s)
+}
+
+fn put_indent(pr: *Printer, n: i64) {
+    for _ in 0..n {
+        pr.out.push(' ')
+    }
+}
+
+fn put_newline(pr: *Printer, s: str) {
+    pr.out.push('\n')
+    pr.put_indent(pr.indentation)
+    pr.put(s)
+}
+
+fn semicolon(pr: *Printer) {
+    let n = pr.out.len
+    if n > 0 && pr.out[n - 1] == '\n' {
+        return
+    }
+    if n > 1 && pr.out[n - 1] == '&' && pr.out[n - 2] == ' ' {
+        return
+    }
+    pr.put(";")
+}
+
+fn put_node(pr: *Printer, node: *Node?) {
+    let n = node ?? return
+    if pr.skip_indent > 0 {
+        pr.skip_indent -= 1
+    } else {
+        pr.put_indent(pr.indentation)
+    }
+    if n.timed {
+        pr.put("time -p " when n.posix_time else "time ")
+    }
+    if n.negate {
+        pr.put("! ")
+    }
+    match n.shape {
+        Leaf(c, both) => pr.put_command(c, both)
+        Link(first, second, op) => pr.put_link(first, second, op)
+    }
+}
+
+fn put_link(pr: *Printer, first: *Node, second: *Node?, op: u8) {
+    pr.skip_indent += 1
+    pr.connection += 1
+    pr.put_node(some(first))
+    match op {
+        '&' => {
+            pr.flush_heredocs(" &")
+            if second != none {
+                pr.put(" ")
+                pr.skip_indent += 1
+            }
+        }
+        '|' => {
+            pr.flush_heredocs(" |")
+            pr.put(" ")
+            pr.skip_indent += 1
+        }
+        'a' => {
+            pr.flush_heredocs(" && ")
+            pr.skip_indent += 1
+        }
+        'o' => {
+            pr.flush_heredocs(" || ")
+            pr.skip_indent += 1
+        }
+        _ => {
+            if pr.deferred.len > 0 {
+                pr.flush_heredocs("" when pr.in_function > 0 else ";")
+            } else if pr.was_heredoc {
+                pr.was_heredoc = false
+            } else {
+                pr.put(";")
+            }
+            if pr.in_function > 0 {
+                pr.put("\n")
+            } else {
+                pr.put(" ")
+                if second != none {
+                    pr.skip_indent += 1
+                }
+            }
+        }
+    }
+    pr.put_node(second)
+    if pr.connection == 1 {
+        pr.flush_heredocs("")
+    }
+    pr.connection -= 1
+}
+
+/// Prints the connector and then the here-document bodies held back while its left side printed.
+fn flush_heredocs(pr: *Printer, connector: str) {
+    let shown = connector.len > 1 || (connector.len == 1 && connector[0] != ';')
+    if shown {
+        pr.put(connector)
+    }
+    if pr.deferred.len == 0 {
+        return
+    }
+    let docs = pr.deferred
+    pr.deferred = []
+    pr.put_heredoc_bodies(docs)
+    if shown {
+        pr.put(" ")
+    }
+}
+
+fn put_heredoc_bodies(pr: *Printer, docs: Redir[]) {
+    pr.put("\n")
+    for r in docs {
+        let h = r.here ?? continue
+        pr.put(heredoc_body(h) + h.delimiter + "\n")
+    }
+    pr.was_heredoc = true
+}
+
+fn heredoc_body(h: *Heredoc) -> str {
+    if !h.expand {
+        return plain_text(h.body)
+    }
+    parts_text(h.body.parts, Quoting.Heredoc)
+}
+
+fn put_command(pr: *Printer, c: Command, both: bool) {
+    match c {
+        Simple(s) => pr.put_simple(s, both)
+        Compound(body, redirs) => {
+            pr.put_compound(body)
+            pr.put_trailing(redirs, both)
+        }
+        Define(f) => {
+            pr.put_function(f)
+            pr.put_trailing([], both)
+        }
+    }
+}
+
+fn put_trailing(pr: *Printer, redirs: Redir[], both: bool) {
+    let all = with_both(redirs, both)
+    if all.len > 0 {
+        pr.put(" ")
+        pr.put_redirections(all)
+    }
+}
+
+/// `|&` is `2>&1 |`, so the command before it gains that redirection.
+fn with_both(redirs: Redir[], both: bool) -> Redir[] {
+    if !both {
+        return redirs
+    }
+    var all: Redir[] = []
+    for r in redirs {
+        all.push(r)
+    }
+    all.push(Redir { fd: 2, name: "", op: RedirOp.DupOut, target: lit("1"), here: none })
+    all
+}
+
+fn put_simple(pr: *Printer, s: *Simple, both: bool) {
+    var words: str[] = []
+    for a in s.assigns {
+        words.push(assign_text(a))
+    }
+    for w in s.words {
+        words.push(word_text(w))
+    }
+    for a in s.decls {
+        words.push(assign_text(a))
+    }
+    pr.put(text.join(words, " "))
+    let redirs = with_both(s.redirs, both)
+    if redirs.len > 0 {
+        if words.len > 0 {
+            pr.put(" ")
+        }
+        pr.put_redirections(redirs)
+    }
+}
+
+fn put_function(pr: *Printer, f: *Function) {
+    pr.put("function " + f.name + " () \n")
+    pr.put_indent(pr.indentation)
+    pr.put("{{ \n")
+    pr.in_function += 1
+    pr.indentation += INDENT
+    let outer = pr.put_body(f.body)
+    pr.flush_heredocs("")
+    pr.indentation -= INDENT
+    pr.in_function -= 1
+    pr.close_function(outer)
+}
+
+fn put_compound(pr: *Printer, c: *Compound) {
+    match *c {
+        Brace(body) => pr.put_group(body)
+        Subshell(body) => {
+            pr.put("( ")
+            pr.skip_indent += 1
+            pr.put_node(list_node(body))
+            pr.flush_heredocs("")
+            pr.put(" )")
+            pr.was_heredoc = false
+        }
+        If(clauses, otherwise) => pr.put_if(clauses, otherwise)
+        While(cond, body, until) => pr.put_while(cond, body, "until" when until else "while")
+        For(name, words, body) => pr.put_for("for", name, words, body)
+        Select(name, words, body) => pr.put_for("select", name, words, body)
+        Coproc(name, body) => {
+            pr.put("coproc ")
+            match *body {
+                Simple(_) => {}
+                _ => pr.put(name + " ")
+            }
+            pr.skip_indent += 1
+            pr.put_node(some(leaf(*body)))
+        }
+        ArithFor(init, test, step, body) => {
+            pr.put("for ((" + arith_for_part(init, Quoting.Bare) + "; " + arith_for_part(test, Quoting.Bare) + "; " + arith_for_part(step, Quoting.Arith) + "))")
+            pr.put_do_done(body)
+        }
+        Case(subject, arms) => pr.put_case(subject, arms)
+        Arith(expr) => pr.put("((" + parts_text(expr.parts, Quoting.Arith) + "))")
+        Test(cond) => pr.put("[[ " + cond_text(cond) + " ]]")
+    }
+}
+
+fn put_group(pr: *Printer, body: *List) {
+    pr.put("{{ ")
+    if pr.in_function == 0 {
+        pr.skip_indent += 1
+    } else {
+        pr.put("\n")
+        pr.indentation += INDENT
+    }
+    pr.put_node(list_node(body))
+    pr.flush_heredocs("")
+    if pr.in_function > 0 {
+        pr.put("\n")
+        pr.indentation -= INDENT
+        pr.put_indent(pr.indentation)
+    } else {
+        pr.semicolon()
+        pr.put(" ")
+    }
+    pr.put("}}")
+    pr.was_heredoc = false
+}
+
+/// Prints `if`, with each `elif` as an `if` nested in the `else`, as bash stores it.
+fn put_if(pr: *Printer, clauses: Clause[], otherwise: *List?) {
+    pr.put("if ")
+    pr.skip_indent += 1
+    pr.put_node(list_node(clauses[0].cond))
+    pr.flush_heredocs("")
+    pr.semicolon()
+    if pr.was_heredoc {
+        pr.put_indent(INDENT)
+        pr.put("then\n")
+        pr.was_heredoc = false
+    } else {
+        pr.put(" then\n")
+    }
+    pr.indented(list_node(clauses[0].body))
+    var rest: *Node? = none
+    if clauses.len > 1 {
+        rest = some(leaf(Command.Compound(new(Compound.If(clauses[1..], otherwise)), [])))
+    } else {
+        match otherwise {
+            some(l) => {
+                rest = list_node(l)
+            }
+            none => {}
+        }
+    }
+    if rest != none {
+        pr.semicolon()
+        pr.put_newline("else\n")
+        pr.indented(rest)
+    }
+    pr.semicolon()
+    pr.put_newline("fi")
+}
+
+fn indented(pr: *Printer, n: *Node?) {
+    pr.indentation += INDENT
+    pr.put_node(n)
+    pr.flush_heredocs("")
+    pr.indentation -= INDENT
+}
+
+fn put_while(pr: *Printer, cond: *List, body: *List, which: str) {
+    pr.put(which + " ")
+    pr.skip_indent += 1
+    pr.put_node(list_node(cond))
+    pr.flush_heredocs("")
+    pr.semicolon()
+    if pr.was_heredoc {
+        pr.put_indent(pr.indentation)
+        pr.put("do\n")
+        pr.was_heredoc = false
+    } else {
+        pr.put(" do\n")
+    }
+    pr.indented(list_node(body))
+    pr.semicolon()
+    pr.put_newline("done")
+}
+
+fn put_for(pr: *Printer, keyword: str, name: str, words: Word[]?, body: *List) {
+    let list = words_text(words ?? [Word { parts: [Part.Double([Part.Param(new(Param { name: "@", index: none, indirect: false, op: Op.Plain }))])] }], " ")
+    pr.put(keyword + " " + name + " in " + list + ";")
+    pr.put_do_done(body)
+}
+
+fn put_do_done(pr: *Printer, body: *List) {
+    pr.put_newline("do\n")
+    pr.indentation += INDENT
+    pr.put_node(list_node(body))
+    pr.flush_heredocs("")
+    pr.semicolon()
+    pr.indentation -= INDENT
+    pr.put_newline("done")
+}
+
+/// One expression of `for ((init; test; step))`: bash drops its leading blanks and writes an empty one as `1`.
+fn arith_for_part(w: Word, q: Quoting) -> str {
+    var s = parts_text(w.parts, q)
+    var k = 0
+    for k < s.len && (s[k] == ' ' || s[k] == '\t') {
+        k += 1
+    }
+    s = s[k..]
+    s when s.len > 0 else "1"
+}
+
+fn put_case(pr: *Printer, subject: Word, arms: Arm[]) {
+    pr.put("case " + word_text(subject) + " in ")
+    pr.indentation += INDENT
+    var first = true
+    for arm in arms {
+        if !pr.comsub || !first {
+            pr.put_newline("")
+        }
+        first = false
+        let patterns = words_text(arm.patterns, " | ")
+        if plain(arm.patterns[0]) == "esac" {
+            pr.put("(")
+        }
+        pr.put(patterns + ")\n")
+        pr.indentation += INDENT
+        pr.put_node(list_node(arm.body))
+        pr.indentation -= INDENT
+        pr.flush_heredocs("")
+        pr.put_newline(arm_end(arm.next))
+    }
+    pr.indentation -= INDENT
+    pr.put_newline("esac")
+}
+
+fn arm_end(next: i64) -> str {
+    match next {
+        1 => ";&"
+        2 => ";;&"
+        _ => ";;"
+    }
+}
+
+fn put_redirections(pr: *Printer, redirs: Redir[]) {
+    var docs: Redir[] = []
+    pr.was_heredoc = false
+    for i in 0..redirs.len {
+        let r = redirs[i]
+        if r.op == RedirOp.Here {
+            pr.put(heredoc_header(r))
+            docs.push(r)
+        } else {
+            pr.put(redirection_text(r))
+        }
+        if i + 1 < redirs.len {
+            pr.put(" ")
+        }
+    }
+    if docs.len == 0 {
+        return
+    }
+    if pr.connection > 0 {
+        pr.deferred = docs
+    } else {
+        pr.put_heredoc_bodies(docs)
+    }
+}
+
+fn heredoc_header(r: Redir) -> str {
+    let h = r.here ?? return ""
+    let source = redir_source(r, 0)
+    let dash = "-" when h.strip else ""
+    let delimiter = h.delimiter when h.expand else single_quote(h.delimiter)
+    source + "<<" + dash + delimiter
+}
+
+/// The `{name}` or descriptor before an operator, left out when it is the operator's default.
+fn redir_source(r: Redir, default: i64) -> str {
+    if r.name.len > 0 {
+        return "{{" + r.name + "}}"
+    }
+    if r.fd < 0 || r.fd == default {
+        return ""
+    }
+    "{r.fd}"
+}
+
+/// The descriptor bash always writes before a duplicating operator.
+fn redir_number(r: Redir, default: i64) -> str {
+    if r.name.len > 0 {
+        return "{{" + r.name + "}}"
+    }
+    let fd = r.fd when r.fd >= 0 else default
+    "{fd}"
+}
+
+fn redirection_text(r: Redir) -> str {
+    let target = word_text(r.target)
+    match r.op {
+        In => redir_source(r, 0) + "< " + target
+        Out => redir_source(r, 1) + "> " + target
+        Append => redir_source(r, 1) + ">> " + target
+        Clobber => redir_source(r, 1) + ">| " + target
+        ReadWrite => redir_source(r, 0) + "<> " + target
+        Both => "&> " + target
+        BothAppend => "&>> " + target
+        String => redir_source(r, 0) + "<<< " + target
+        DupIn => dup_text(r, target, 0, "<&")
+        DupOut => dup_text(r, target, 1, ">&")
+        Here => heredoc_header(r)
+    }
+}
+
+/// `<&` and `>&` as bash stores them: a number, `-` to close, a trailing `-` to move, or a word.
+fn dup_text(r: Redir, target: str, default: i64, op: str) -> str {
+    if target == "-" {
+        return redir_number(r, default) + ">&-"
+    }
+    if all_digits(target) {
+        return redir_number(r, default) + op + number_text(target)
+    }
+    if target.len > 1 && target[target.len - 1] == '-' {
+        let moved = target[..target.len - 1]
+        let shown = number_text(moved) when all_digits(moved) else moved
+        return redir_number(r, default) + op + shown + "-"
+    }
+    redir_source(r, default) + op + target
+}
+
+fn all_digits(s: str) -> bool {
+    if s.len == 0 {
+        return false
+    }
+    for b in bytes(s) {
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    true
+}
+
+fn number_text(s: str) -> str {
+    let n = text.parse_int(s) or return s
+    "{n}"
+}
+
+fn assign_text(a: Assign) -> str {
+    var s = a.name
+    match a.index {
+        some(i) => {
+            s += "[" + word_text(i) + "]"
+        }
+        none => {}
+    }
+    s += "+=" when a.append else "="
+    match a.array {
+        some(elements) => {
+            var shown: str[] = []
+            for e in elements {
+                shown.push(element_text(e))
+            }
+            s += "(" + text.join(shown, " ") + ")"
+        }
+        none => {
+            s += word_text(a.value)
+        }
+    }
+    s
+}
+
+fn element_text(e: Element) -> str {
+    match e.key {
+        some(k) => "[" + word_text(k) + "]=" + word_text(e.value)
+        none => word_text(e.value)
+    }
+}
+
+fn cond_text(c: *Cond) -> str {
+    match *c {
+        Word(w) => "-n " + word_text(w)
+        Unary(op, arg) => op + " " + word_text(arg)
+        Binary(op, left, right) => word_text(left) + " " + op + " " + parts_text(right.parts, Quoting.Pattern when op == "=~" else Quoting.Bare)
+        Not(inner) => {
+            match *inner {
+                Not(twice) => cond_text(twice)
+                And(_, _) => "! ( " + cond_text(inner) + " )"
+                Or(_, _) => "! ( " + cond_text(inner) + " )"
+                _ => "! " + cond_text(inner)
+            }
+        }
+        And(a, b) => cond_grouped(a, false) + " && " + cond_grouped(b, true)
+        Or(a, b) => cond_text(a) + " || " + cond_grouped_or(b)
+    }
+}
+
+/// An operand of `&&`, in parentheses when it could only have been written that way.
+fn cond_grouped(c: *Cond, right: bool) -> str {
+    match *c {
+        Or(_, _) => "( " + cond_text(c) + " )"
+        And(_, _) => "( " + cond_text(c) + " )" when right else cond_text(c)
+        _ => cond_text(c)
+    }
+}
+
+fn cond_grouped_or(c: *Cond) -> str {
+    match *c {
+        Or(_, _) => "( " + cond_text(c) + " )"
+        _ => cond_text(c)
+    }
+}
+
+fn words_text(words: Word[], sep: str) -> str {
+    var shown: str[] = []
+    for w in words {
+        shown.push(word_text(w))
+    }
+    text.join(shown, sep)
+}
+
+fn word_text(w: Word) -> str {
+    parts_text(w.parts, Quoting.Bare)
+}
+
+fn pattern_text(w: Word) -> str {
+    parts_text(w.parts, Quoting.Pattern)
+}
+
+fn inside_quotes(q: Quoting) -> bool {
+    q == Quoting.Double || q == Quoting.Brace || q == Quoting.Replace || q == Quoting.Heredoc
+}
+
+fn parts_text(parts: Part[], q: Quoting) -> str {
+    var out: u8[] = []
+    for i in 0..parts.len {
+        let next = parts[i + 1] when i + 1 < parts.len else Part.Lit("")
+        let alone = parts.len == 1
+        text.append(mut out, part_text(parts[i], next, i + 1 == parts.len, alone, q))
+    }
+    str(out)
+}
+
+fn part_text(part: Part, next: Part, last: bool, alone: bool, q: Quoting) -> str {
+    match part {
+        Lit(t) => t
+        Quoted(t) => quoted_text(t, next, last, alone, q)
+        Double(inner) => "\"" + parts_text(inner, Quoting.Double) + "\""
+        Param(prm) => param_text(prm, inside_quotes(q))
+        Command(body) => "$(" + comsub_text(body) + ")"
+        Arith(expr) => "$((" + parts_text(expr.parts, Quoting.Arith) + "))"
+        Process(body, output) => (">(" when output else "<(") + comsub_text(body) + ")"
+    }
+}
+
+/// The text of a command substitution, with a space before a leading `(` so it does not read as `$((`.
+fn comsub_text(body: *List) -> str {
+    let s = command_text(body)
+    " " + s when s.len > 0 && s[0] == '(' else s
+}
+
+fn quoted_text(t: str, next: Part, last: bool, alone: bool, q: Quoting) -> str {
+    if t == "$" && inside_quotes(q) {
+        return "$" when lone_dollar(next, last) else "\\$"
+    }
+    match q {
+        Bare => bare_quoted(t, alone)
+        Double => escaped(t, "\"$`\\", next, last)
+        Heredoc => escaped(t, "$`\\", next, last)
+        Brace => "\\" + t when t.len == 1 && text.index_byte("$`\"\\}}", t[0]) >= 0 else t
+        Pattern => "\\" + t when t.len == 1 && t[0] != '\n' else single_quote(t)
+        Replace => "\\" + t when t.len == 1 else t
+        Arith => backslashed(t)
+    }
+}
+
+/// Whether a `$` the parser kept as literal text can stand bare, because nothing after it starts an expansion.
+fn lone_dollar(next: Part, last: bool) -> bool {
+    if last {
+        return true
+    }
+    match next {
+        Quoted(t) => t.len > 0 && !is_name_char(t[0]) && text.index_byte("@*#?-$!{{(['\"", t[0]) < 0
+        Lit(t) => t.len > 0 && !is_name_char(t[0]) && text.index_byte("@*#?-$!{{(['\"", t[0]) < 0
+        _ => false
+    }
+}
+
+fn backslashed(t: str) -> str {
+    var out: u8[] = []
+    for b in bytes(t) {
+        out.push('\\')
+        out.push(b)
+    }
+    str(out)
+}
+
+/// Quoted text outside double quotes: a single special character as `\c`, anything else in single quotes.
+fn bare_quoted(t: str, alone: bool) -> str {
+    if alone && t != ";" {
+        return single_quote(t)
+    }
+    if t.len == 1 && text.index_byte("\"'$`\\*?[](){{}};&|<>!#~^", t[0]) >= 0 {
+        return "\\" + t
+    }
+    single_quote(t)
+}
+
+/// `s` in single quotes, each `'` as `'\''`, as bash's `sh_single_quote` writes it.
+fn single_quote(s: str) -> str {
+    if s == "'" {
+        return "\\'"
+    }
+    var out: u8[] = ['\'']
+    for b in bytes(s) {
+        out.push(b)
+        if b == '\'' {
+            text.append(mut out, "\\''")
+        }
+    }
+    out.push('\'')
+    str(out)
+}
+
+/// Text inside double quotes or an unquoted here-document, with each character of `special` behind a backslash. A backslash is doubled only where it would otherwise escape what follows.
+fn escaped(t: str, special: str, next: Part, last: bool) -> str {
+    var out: u8[] = []
+    for i in 0..t.len {
+        let c = t[i]
+        if c == '\\' {
+            let after = t[i + 1] when i + 1 < t.len else first_byte(next, last)
+            out.push('\\')
+            if after == '\n' || after == 0 || text.index_byte(special, after) >= 0 {
+                out.push('\\')
+            }
+            continue
+        }
+        if text.index_byte(special, c) >= 0 {
+            out.push('\\')
+        }
+        out.push(c)
+    }
+    str(out)
+}
+
+/// The first byte the next part prints, or 0 at the end of the word.
+fn first_byte(next: Part, last: bool) -> u8 {
+    if last {
+        return 0
+    }
+    match next {
+        Quoted(t) => t[0] when t.len > 0 else 0
+        Lit(t) => t[0] when t.len > 0 else 0
+        Double(_) => '"'
+        _ => '$'
+    }
+}
+
+fn param_text(prm: *Param, quoted: bool) -> str {
+    match prm.op {
+        Bad(t) => return t
+        _ => {}
+    }
+    if prm.bare || short_param(prm) {
+        return "$" + prm.name
+    }
+    var s = "${{"
+    match prm.op {
+        Length => {
+            s += "#"
+        }
+        Names(_) => {
+            s += "!"
+        }
+        Keys(_) => {
+            s += "!"
+        }
+        _ => {}
+    }
+    if prm.indirect {
+        s += "!"
+    }
+    s += prm.name
+    match prm.index {
+        some(i) => {
+            s += "[" + word_text(i) + "]"
+        }
+        none => {}
+    }
+    s + op_text(prm.op, quoted) + "}}"
+}
+
+/// A special or one-digit parameter with no operator, which the parser cannot tell from its braced form.
+fn short_param(prm: *Param) -> bool {
+    if prm.index != none || prm.indirect || prm.name.len != 1 {
+        return false
+    }
+    match prm.op {
+        Plain => !is_name_start(prm.name[0])
+        _ => false
+    }
+}
+
+fn op_text(op: Op, quoted: bool) -> str {
+    let word_q = Quoting.Brace when quoted else Quoting.Bare
+    match op {
+        Plain => ""
+        Length => ""
+        Default(colon, w) => (":" when colon else "") + "-" + parts_text(w.parts, word_q)
+        Assign(colon, w) => (":" when colon else "") + "=" + parts_text(w.parts, word_q)
+        Error(colon, w) => (":" when colon else "") + "?" + parts_text(w.parts, word_q)
+        Alternative(colon, w) => (":" when colon else "") + "+" + parts_text(w.parts, word_q)
+        Prefix(longest, pattern) => ("##" when longest else "#") + pattern_text(pattern)
+        Suffix(longest, pattern) => ("%%" when longest else "%") + pattern_text(pattern)
+        Replace(all, anchor, pattern, with) => {
+            var s = "/"
+            if all {
+                s += "/"
+            }
+            if anchor != 0 {
+                s += str([anchor])
+            }
+            s += pattern_text(pattern) + "/" + parts_text(with.parts, Quoting.Replace when quoted else Quoting.Pattern)
+            s
+        }
+        Slice(offset, length) => {
+            var s = ":" + word_text(offset)
+            match length {
+                some(l) => {
+                    s += ":" + word_text(l)
+                }
+                none => {}
+            }
+            s
+        }
+        Case(mode, all, pattern) => {
+            let c = match mode {
+                Upper => "^"
+                Lower => ","
+                Toggle => "~"
+            }
+            var s = c + c when all else c
+            match pattern {
+                some(p) => {
+                    s += pattern_text(p)
+                }
+                none => {}
+            }
+            s
+        }
+        Transform(t) => "@" + str([t])
+        Names(at) => "@" when at else "*"
+        Keys(_) => ""
+        Bad(t) => t
+    }
+}
