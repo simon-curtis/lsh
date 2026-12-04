@@ -1,0 +1,7 @@
+import std/build
+
+build.title("lsh")
+build.version("0.1.0")
+build.modules("src")
+build.program("src/lsh")
+build.program("src/lshtest")

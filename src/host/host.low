@@ -1,0 +1,214 @@
+import std/io
+import std/sys
+import std/text
+
+/// The standard streams, working directory and exported environment a command runs with.
+///
+/// The streams are operating system descriptors. The shell owns them, so a command never closes them.
+pub struct Io {
+    pub stdin: i64
+    pub stdout: i64
+    pub stderr: i64
+    pub cwd: str
+    pub env: [str: str]
+}
+
+
+/// Buffered output to one descriptor.
+pub struct Out {
+    pub fd: i64
+    buf: u8[]
+    pub failed: bool
+}
+
+pub fn out(fd: i64) -> *Out {
+    new(Out { fd, buf: [], failed: false })
+}
+
+pub fn put(o: *Out, s: str) {
+    io.append(mut o.buf, bytes(s))
+    if o.buf.len >= 65536 {
+        o.flush()
+    }
+}
+
+pub fn put_bytes(o: *Out, b: u8[]) {
+    io.append(mut o.buf, b)
+    if o.buf.len >= 65536 {
+        o.flush()
+    }
+}
+
+pub fn line(o: *Out, s: str) {
+    o.put(s)
+    o.buf.push('\n')
+}
+
+pub fn flush(o: *Out) {
+    if o.buf.len == 0 || o.failed {
+        o.buf.truncate(0)
+        return
+    }
+    sys.write_all(o.fd, o.buf) catch {
+        _ => {
+            o.failed = true
+        }
+    }
+    o.buf.truncate(0)
+}
+
+/// Writes `prog: message` and a newline to standard error.
+pub fn complain(x: Io, prog: str, message: str) {
+    sys.write_all(x.stderr, bytes("{prog}: {message}\n")) or {}
+}
+
+/// Reads everything from `fd` until end of input.
+pub fn read_all(fd: i64) -> u8[] ! io.Error {
+    var out: u8[] = []
+    let buf = io.buffer(65536)
+    for {
+        let n = sys.read(fd, buf)?
+        if n == 0 {
+            return out
+        }
+        io.append(mut out, buf[..n])
+    }
+}
+
+/// Reads the whole file at `path`, or standard input for `-`.
+pub fn read_input(x: Io, path: str) -> u8[] ! io.Error {
+    if path == "-" {
+        return read_all(x.stdin)
+    }
+    let h = sys.open(native(x, path), sys.Open.Read, 0)?
+    defer sys.close_on(h)
+    read_all(h.fd)
+}
+
+/// The text of an `io.Error` as the coreutils print it.
+pub fn reason(e: io.Error) -> str {
+    match e {
+        NotFound => "No such file or directory"
+        Denied => "Permission denied"
+        Exists => "File exists"
+        NotDir => "Not a directory"
+        IsDir => "Is a directory"
+        NotEmpty => "Directory not empty"
+        _ => "{e}"
+    }
+}
+
+/// Splits `data` into lines without their terminators. A final line without a newline is kept.
+pub fn split_lines(data: str) -> str[] {
+    var lines: str[] = []
+    var start = 0
+    for i in 0..data.len {
+        if data[i] == '\n' {
+            lines.push(data[start..i])
+            start = i + 1
+        }
+    }
+    if start < data.len {
+        lines.push(data[start..])
+    }
+    lines
+}
+
+/// Whether `path` is absolute in the shell's view: `/x`, or `C:/x` and `C:\x` on Windows.
+pub fn is_absolute(path: str) -> bool {
+    if path.len > 0 && (path[0] == '/' || (windows && path[0] == '\\')) {
+        return true
+    }
+    windows && path.len >= 3 && path[1] == ':' && (path[2] == '/' || path[2] == '\\')
+}
+
+/// Joins `path` to the working directory unless it is absolute, and cleans `.` and `..` segments.
+pub fn absolute(x: Io, path: str) -> str {
+    if is_absolute(path) {
+        return clean(path)
+    }
+    if path.len == 0 {
+        return x.cwd
+    }
+    clean("{x.cwd}/{path}")
+}
+
+/// The path the operating system opens for the shell path `path`, relative to the working directory.
+pub fn native(x: Io, path: str) -> str {
+    if !windows {
+        return path when is_absolute(path) || x.cwd.len == 0 else absolute(x, path)
+    }
+    to_windows(absolute(x, path), x.env)
+}
+
+/// Removes `.` segments, folds `..` segments and repeated separators, and keeps a leading `/` or drive.
+pub fn clean(path: str) -> str {
+    var prefix = ""
+    var rest = path
+    if windows && path.len >= 2 && path[1] == ':' {
+        prefix = path[..2]
+        rest = path[2..]
+    }
+    let rooted = rest.len > 0 && (rest[0] == '/' || rest[0] == '\\')
+    var parts: str[] = []
+    var start = 0
+    for i in 0..rest.len + 1 {
+        if i == rest.len || rest[i] == '/' || (windows && rest[i] == '\\') {
+            let part = rest[start..i]
+            start = i + 1
+            if part.len == 0 || part == "." {
+                continue
+            }
+            if part == ".." && parts.len > 0 && parts[parts.len - 1] != ".." {
+                parts.truncate(parts.len - 1)
+                continue
+            }
+            if part == ".." && rooted {
+                continue
+            }
+            parts.push(part)
+        }
+    }
+    let joined = text.join(parts, "/")
+    if rooted {
+        return "{prefix}/{joined}"
+    }
+    if joined.len == 0 {
+        return prefix + "."
+    }
+    prefix + joined
+}
+
+/// The Windows spelling of a shell path: `/c/x` is `C:/x`, `/tmp/x` is under `TEMP`, and `/dev/null` is `NUL`.
+pub fn to_windows(path: str, env: [str: str]) -> str {
+    if path == "/dev/null" {
+        return "NUL"
+    }
+    if path.len >= 2 && path[0] == '/' && is_letter(path[1]) && (path.len == 2 || path[2] == '/') {
+        let drive = text.upper(path[1..2])
+        let tail = path[3..] when path.len > 3 else ""
+        return "{drive}:/{tail}"
+    }
+    if path == "/tmp" || text.starts_with(path, "/tmp/") {
+        let temp = env["TEMP"] ?? env["TMP"] ?? "C:/Windows/Temp"
+        return text.replace(temp, "\\", "/") + path[4..]
+    }
+    if path.len > 0 && path[0] == '/' {
+        let root = env["LSH_ROOT"] ?? "C:/Program Files/Git"
+        return text.replace(root, "\\", "/") + path
+    }
+    path
+}
+
+/// The shell spelling of a Windows path: `C:\x` is `/c/x`.
+pub fn from_windows(path: str) -> str {
+    let slashed = text.replace(path, "\\", "/")
+    if slashed.len >= 2 && slashed[1] == ':' && is_letter(slashed[0]) {
+        return "/" + text.lower(slashed[..1]) + slashed[2..]
+    }
+    slashed
+}
+
+fn is_letter(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}

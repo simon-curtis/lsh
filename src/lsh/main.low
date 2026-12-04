@@ -1,0 +1,8 @@
+import host
+
+fn main() {
+    let o = host.out(1)
+    o.line(host.clean("/a/./b/../c//d"))
+    o.line(host.to_windows("/c/Users/x", ["TEMP": "D:\\tmp"]))
+    o.flush()
+}
