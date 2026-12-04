@@ -1,0 +1,15 @@
+status 0
+rc=1
+dst
+dst/f
+dst/link
+dst/sub
+dst/sub/g
+f
+existing
+existing/src
+existing/src/f
+existing/src/link
+existing/src/sub
+existing/src/sub/g
+rc=1

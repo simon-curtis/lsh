@@ -1,0 +1,284 @@
+import host
+import std/math
+import std/regex
+import std/text
+
+/// An expr value: a string, which counts as an integer when it is one.
+struct ExprValue {
+    s: str
+}
+
+struct ExprState {
+    args: str[]
+    i: i64
+    problem: str
+    status: i64
+}
+
+fn expr_int(v: ExprValue) -> i64? {
+    let s = v.s
+    let body = s[1..] when s.len > 1 && s[0] == '-' else s
+    if body.len == 0 || !text.is_digits(body) {
+        return none
+    }
+    text.parse_int(s) or none
+}
+
+fn expr_null(v: ExprValue) -> bool {
+    let s = v.s
+    if s.len == 0 {
+        return true
+    }
+    let body = s[1..] when s[0] == '-' else s
+    if body.len == 0 {
+        return false
+    }
+    for i in 0..body.len {
+        if body[i] != '0' {
+            return false
+        }
+    }
+    true
+}
+
+fn expr_fail(e: *ExprState, message: str, status: i64) -> ExprValue {
+    if e.problem.len == 0 {
+        e.problem = message
+        e.status = status
+    }
+    ExprValue { s: "" }
+}
+
+fn expr_peek(e: *ExprState) -> str {
+    e.args[e.i] when e.i < e.args.len else ""
+}
+
+fn expr_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "expr")
+    var rest = args[1..]
+    if rest.len > 0 && rest[0] == "--" {
+        rest = rest[1..]
+    }
+    if rest.len == 0 {
+        t.warn("missing operand")
+        return bad_usage(t, 2)
+    }
+    let e = new(ExprState { args: rest, i: 0, problem: "", status: 0 })
+    let v = expr_or(e)
+    if e.problem.len == 0 && e.i < rest.len {
+        let _ = expr_fail(e, "syntax error: unexpected argument {shell_quote_always(rest[e.i])}", 2)
+    }
+    if e.problem.len > 0 {
+        t.warn(e.problem)
+        return t.give_up(e.status)
+    }
+    t.o.line(v.s)
+    t.o.flush()
+    if t.o.failed {
+        return t.write_failure(3)
+    }
+    1 when expr_null(v) else 0
+}
+
+fn expr_or(e: *ExprState) -> ExprValue {
+    var left = expr_and(e)
+    for e.problem.len == 0 && expr_peek(e) == "|" {
+        e.i += 1
+        let right = expr_and(e)
+        if expr_null(left) {
+            left = ExprValue { s: "0" } when expr_null(right) else right
+        }
+    }
+    left
+}
+
+fn expr_and(e: *ExprState) -> ExprValue {
+    var left = expr_compare(e)
+    for e.problem.len == 0 && expr_peek(e) == "&" {
+        e.i += 1
+        let right = expr_compare(e)
+        if expr_null(left) || expr_null(right) {
+            left = ExprValue { s: "0" }
+        }
+    }
+    left
+}
+
+fn expr_compare(e: *ExprState) -> ExprValue {
+    var left = expr_sum(e)
+    for e.problem.len == 0 {
+        let op = expr_peek(e)
+        if !(op == "<" || op == "<=" || op == "=" || op == "==" || op == "!=" || op == ">=" || op == ">") {
+            break
+        }
+        e.i += 1
+        let right = expr_sum(e)
+        var order = 0
+        match expr_int(left) {
+            some(a) => {
+                match expr_int(right) {
+                    some(b) => {
+                        order = -1 when a < b else (1 when a > b else 0)
+                    }
+                    none => {
+                        order = math.compare(left.s, right.s)
+                    }
+                }
+            }
+            none => {
+                order = math.compare(left.s, right.s)
+            }
+        }
+        let truth = match op {
+            "<" => order < 0
+            "<=" => order <= 0
+            ">" => order > 0
+            ">=" => order >= 0
+            "!=" => order != 0
+            _ => order == 0
+        }
+        left = ExprValue { s: "1" when truth else "0" }
+    }
+    left
+}
+
+fn expr_numbers(e: *ExprState, a: ExprValue, b: ExprValue) -> i64[]? {
+    let x = expr_int(a) ?? {
+        let _ = expr_fail(e, "non-integer argument", 2)
+        return none
+    }
+    let y = expr_int(b) ?? {
+        let _ = expr_fail(e, "non-integer argument", 2)
+        return none
+    }
+    [x, y]
+}
+
+fn expr_sum(e: *ExprState) -> ExprValue {
+    var left = expr_product(e)
+    for e.problem.len == 0 {
+        let op = expr_peek(e)
+        if op != "+" && op != "-" {
+            break
+        }
+        e.i += 1
+        let right = expr_product(e)
+        let n = expr_numbers(e, left, right) ?? return left
+        left = ExprValue { s: "{n[0] + n[1] when op == "+" else n[0] - n[1]}" }
+    }
+    left
+}
+
+fn expr_product(e: *ExprState) -> ExprValue {
+    var left = expr_match(e)
+    for e.problem.len == 0 {
+        let op = expr_peek(e)
+        if op != "*" && op != "/" && op != "%" {
+            break
+        }
+        e.i += 1
+        let right = expr_match(e)
+        let n = expr_numbers(e, left, right) ?? return left
+        if op != "*" && n[1] == 0 {
+            return expr_fail(e, "division by zero", 2)
+        }
+        let v = match op {
+            "*" => n[0] * n[1]
+            "/" => n[0] / n[1]
+            _ => n[0] % n[1]
+        }
+        left = ExprValue { s: "{v}" }
+    }
+    left
+}
+
+fn expr_match(e: *ExprState) -> ExprValue {
+    var left = expr_primary(e)
+    for e.problem.len == 0 && expr_peek(e) == ":" {
+        e.i += 1
+        let right = expr_primary(e)
+        left = expr_regex(e, left.s, right.s)
+    }
+    left
+}
+
+fn expr_regex(e: *ExprState, s: str, pattern: str) -> ExprValue {
+    let tr = translate(pattern, Dialect {})
+    if tr.problem.len > 0 {
+        return expr_fail(e, tr.problem, 2)
+    }
+    let re = compile_pattern("\\A(?:{tr.pattern})", false, false) catch {
+        Invalid(_, message) => return expr_fail(e, message, 2)
+    }
+    let found = regex.find(re, s)
+    if regex.group_count(re) > 0 {
+        let m = found ?? return ExprValue { s: "" }
+        return ExprValue { s: regex.group(m, 1) ?? "" }
+    }
+    let m = found ?? return ExprValue { s: "0" }
+    ExprValue { s: "{regex.end(m)}" }
+}
+
+fn expr_take(e: *ExprState, after: str) -> ExprValue {
+    if e.i >= e.args.len {
+        return expr_fail(e, "syntax error: missing argument after {shell_quote_always(after)}", 2)
+    }
+    let v = e.args[e.i]
+    e.i += 1
+    ExprValue { s: v }
+}
+
+fn expr_primary(e: *ExprState) -> ExprValue {
+    if e.i >= e.args.len {
+        let after = e.args[e.i - 1] when e.i > 0 else ""
+        return expr_fail(e, "syntax error: missing argument after {shell_quote_always(after)}", 2)
+    }
+    let tok = e.args[e.i]
+    e.i += 1
+    match tok {
+        "(" => {
+            let v = expr_or(e)
+            if e.problem.len > 0 {
+                return v
+            }
+            if expr_peek(e) != ")" {
+                let where = "instead of {shell_quote_always(e.args[e.i])}" when e.i < e.args.len else "after {shell_quote_always(e.args[e.i - 1])}"
+                return expr_fail(e, "syntax error: expecting ')' {where}", 2)
+            }
+            e.i += 1
+            v
+        }
+        ")" => expr_fail(e, "syntax error: unexpected ')'", 2)
+        "+" => expr_take(e, tok)
+        "length" => {
+            let s = expr_primary(e)
+            ExprValue { s: "{s.s.len}" }
+        }
+        "match" => {
+            let s = expr_primary(e)
+            let p = expr_primary(e)
+            expr_regex(e, s.s, p.s)
+        }
+        "index" => {
+            let s = expr_primary(e)
+            let chars = expr_primary(e)
+            for k in 0..s.s.len {
+                if text.index_byte(chars.s, s.s[k]) >= 0 {
+                    return ExprValue { s: "{k + 1}" }
+                }
+            }
+            ExprValue { s: "0" }
+        }
+        "substr" => {
+            let s = expr_primary(e)
+            let pos = expr_int(expr_primary(e)) ?? -1
+            let len = expr_int(expr_primary(e)) ?? -1
+            if pos < 1 || len < 1 || pos > s.s.len {
+                return ExprValue { s: "" }
+            }
+            let end = pos - 1 + len
+            ExprValue { s: s.s[pos - 1..(end when end < s.s.len else s.s.len)] }
+        }
+        _ => ExprValue { s: tok }
+    }
+}

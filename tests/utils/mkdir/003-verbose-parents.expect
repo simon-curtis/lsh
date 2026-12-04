@@ -1,0 +1,9 @@
+status 0
+mkdir: created directory 'a'
+mkdir: created directory 'a/b'
+mkdir: created directory 'a/b/c'
+mkdir: created directory 'x'
+777
+777
+mkdir: invalid mode 'bogus'
+rc=1

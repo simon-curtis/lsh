@@ -143,13 +143,13 @@ fn cat_visible(c: CatOptions, s: str) -> str {
             io.append(mut out, bytes("M-"))
             b -= 128
         }
-        if b < 32 {
-            out.push('^')
-            out.push(b + 64)
-        } else if b == 127 {
-            io.append(mut out, bytes("^?"))
-        } else {
-            out.push(b)
+        match b {
+            < 32 => {
+                out.push('^')
+                out.push(b + 64)
+            }
+            127 => io.append(mut out, bytes("^?"))
+            _ => out.push(b)
         }
     }
     str(out)

@@ -1,5 +1,6 @@
 import host
 import std/io
+import std/sys
 import std/text
 
 /// How many lines or bytes `head` and `tail` take, and from which end.
@@ -28,8 +29,8 @@ fn span_value(t: *Tool, value: str, bytes: bool) -> Span? {
     s
 }
 
-/// The legacy `-NUM[bcl]` form as a span, or `none` when `arg` is not one.
-fn legacy_span(arg: str) -> Span? {
+/// The `-NUM[bcl]` form as a span, or `none` when `arg` is not one.
+fn dash_span(arg: str) -> Span? {
     if arg.len < 2 || (arg[0] != '-' && arg[0] != '+') || arg[1] < '0' || arg[1] > '9' {
         return none
     }
@@ -100,9 +101,9 @@ fn head_main(x: host.Io, args: str[]) -> i64 {
     var rest = args[1..]
     var s = Span { count: 10, bytes: false, from_start: false, all_but: false }
     if rest.len > 0 && text.starts_with(rest[0], "-") {
-        match legacy_span(rest[0]) {
-            some(legacy) => {
-                s = legacy
+        match dash_span(rest[0]) {
+            some(dashed) => {
+                s = dashed
                 rest = rest[1..]
             }
             none => {}
@@ -135,15 +136,30 @@ fn head_main(x: host.Io, args: str[]) -> i64 {
     t.finish()
 }
 
+/// Copies the first `count` records of `fd` without holding a whole record, so an endless record cannot exhaust memory. The descriptor is left just after the last record written when it can seek, as GNU head leaves it.
 fn head_lines(t: *Tool, count: i64, delim: u8, path: str, fd: i64) {
-    let r = reader(fd, delim)
-    var n = 0
-    for n < count && !t.o.failed {
-        let l = r.next_line() ?? break
-        t.put_line(l, delim)
-        n += 1
+    let buf = io.buffer(65536)
+    var left = count
+    for left > 0 && !t.o.failed {
+        let n = read_chunk(t, path, fd, buf)
+        if n == 0 {
+            return
+        }
+        var used = n
+        for i in 0..n {
+            if buf[i] == delim {
+                left -= 1
+                if left == 0 {
+                    used = i + 1
+                    break
+                }
+            }
+        }
+        t.o.put_bytes(buf[..used])
+        if used < n {
+            let _ = sys.seek(fd, used - n, sys.Seek.FromCurrent) or 0
+        }
     }
-    report_failure(t, path, r)
 }
 
 fn head_bytes(t: *Tool, count: i64, path: str, fd: i64) {
@@ -205,9 +221,9 @@ fn tail_main(x: host.Io, args: str[]) -> i64 {
     var rest = args[1..]
     var s = Span { count: 10, bytes: false, from_start: false, all_but: false }
     if rest.len > 0 && rest.len <= 2 && (rest.len == 1 || rest[1] == "-" || !text.starts_with(rest[1], "-")) {
-        match legacy_span(rest[0]) {
-            some(legacy) => {
-                s = legacy
+        match dash_span(rest[0]) {
+            some(dashed) => {
+                s = dashed
                 rest = rest[1..]
             }
             none => {}

@@ -1,0 +1,5 @@
+printf 'Hello  World\n' | tr -s ' '
+printf 'Hello\n' | tr '[:lower:]' '[:upper:]'
+printf 'a1b2c3\n' | tr -d '[:digit:]'
+printf 'aabbcc\n' | tr -s 'a-c'
+printf 'abc\n' | tr -c 'a\n' 'x'

@@ -1,0 +1,12 @@
+status 0
+t
+t/a
+t/a/b
+t/a/b/y.TXT
+t/a/x.txt
+t/c
+t/c/z.log
+t/
+t/a
+t/c
+./t

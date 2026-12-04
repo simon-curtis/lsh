@@ -1,0 +1,8 @@
+status 0
+rc=0
+match
+1
+rc=1
+0000000   t   e   x   t  \0   b   i   n  \n
+rc=1
+b

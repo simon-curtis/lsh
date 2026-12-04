@@ -1,0 +1,10 @@
+status 0
+mkdir: cannot create directory 'f': Not a directory
+rc=1
+g:
+h
+
+g/h:
+i
+
+g/h/i:

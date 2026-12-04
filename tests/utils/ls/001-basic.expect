@@ -1,0 +1,18 @@
+status 0
+a
+b
+c
+d
+.
+..
+.hidden
+a
+b
+c
+d
+.hidden
+a
+b
+c
+d
+rc=2

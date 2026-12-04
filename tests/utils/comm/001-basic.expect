@@ -1,0 +1,27 @@
+status 0
+a
+		b
+	c
+		d
+	e
+b
+d
+a
+	c
+	e
+	b
+c
+	d
+e
+a
+a
+::b
+:c
+::d
+:e
+a
+		b
+	c
+		d
+	e
+1	2	2	total

@@ -1,0 +1,178 @@
+import host
+import std/io
+import std/os
+import std/sys
+import std/text
+
+fn current_umask() -> i64 {
+    let mask = os.umask(0o022)
+    let _ = os.umask(mask)
+    mask
+}
+
+/// The permission bits `spec` gives a file whose bits are `base`: octal, or symbolic such as `u+x,go-w` or `a=rX`. `none` when the spec is malformed.
+fn mode_value(spec: str, base: i64, dir: bool) -> i64? {
+    if spec.len > 0 && spec[0] >= '0' && spec[0] <= '7' {
+        let n = text.parse_radix(spec, 8) or return none
+        if n > 0o7777 {
+            return none
+        }
+        return n
+    }
+    let mask = current_umask()
+    var mode = base
+    for clause in text.split(spec, ',') {
+        var i = 0
+        var who = 0
+        for i < clause.len && text.contains("ugoa", clause[i..i + 1]) {
+            who |= match clause[i] {
+                'u' => 0o4700
+                'g' => 0o2070
+                'o' => 0o1007
+                _ => 0o7777
+            }
+            i += 1
+        }
+        let implicit = who == 0
+        if i >= clause.len {
+            return none
+        }
+        for i < clause.len {
+            let op = clause[i]
+            if op != '+' && op != '-' && op != '=' {
+                return none
+            }
+            i += 1
+            var bits = 0
+            for i < clause.len && !text.contains("+-=", clause[i..i + 1]) {
+                bits |= match clause[i] {
+                    'r' => 0o444
+                    'w' => 0o222
+                    'x' => 0o111
+                    'X' => 0o111 when dir || mode & 0o111 != 0 else 0
+                    's' => 0o6000
+                    't' => 0o1000
+                    'u' => (mode & 0o700) / 0o100 * 0o111
+                    'g' => (mode & 0o070) / 0o10 * 0o111
+                    'o' => (mode & 0o007) * 0o111
+                    _ => return none
+                }
+                i += 1
+            }
+            let scope = 0o7777 when implicit else who
+            var change = bits & scope
+            if implicit {
+                change &= ~mask
+            }
+            match op {
+                '+' => {
+                    mode |= change
+                }
+                '-' => {
+                    mode &= ~change
+                }
+                _ => {
+                    let cleared = scope & ~(0o7000 when dir else 0)
+                    mode = mode & ~cleared | change
+                }
+            }
+        }
+    }
+    mode
+}
+
+fn lstat_of(t: *Tool, path: str) -> sys.Stat ! io.Error {
+    sys.stat(host.native(t.x, path), false)?
+}
+
+fn stat_with(t: *Tool, path: str, follow: bool) -> sys.Stat ! io.Error {
+    sys.stat(host.native(t.x, path), follow)?
+}
+
+fn stat_of(t: *Tool, path: str) -> sys.Stat ! io.Error {
+    sys.stat(host.native(t.x, path), true)?
+}
+
+fn is_directory(t: *Tool, path: str) -> bool {
+    let st = stat_of(t, path) or return false
+    st.kind == sys.Kind.Dir
+}
+
+fn exists(t: *Tool, path: str) -> bool {
+    let _ = lstat_of(t, path) or return false
+    true
+}
+
+fn child_names(t: *Tool, path: str) -> str[] ! io.Error {
+    var names: str[] = []
+    for e in sys.list_dir(host.native(t.x, path))? {
+        if e.name != "." && e.name != ".." {
+            names.push(e.name)
+        }
+    }
+    sort_names(mut names)
+    names
+}
+
+/// Removes `path` and everything under it without following links, reporting each failure as rm does.
+fn remove_tree(t: *Tool, path: str, verbose: bool) -> bool {
+    let st = lstat_of(t, path) catch {
+        e => {
+            t.warn("cannot remove '{path}': {host.reason(e)}")
+            return false
+        }
+    }
+    if st.kind != sys.Kind.Dir {
+        sys.unlink(host.native(t.x, path)) catch {
+            e => {
+                t.warn("cannot remove '{path}': {host.reason(e)}")
+                return false
+            }
+        }
+        if verbose {
+            t.o.line("removed {shell_quote_always(path)}")
+        }
+        return true
+    }
+    let names = child_names(t, path) catch {
+        e => {
+            t.warn("cannot remove '{path}': {host.reason(e)}")
+            return false
+        }
+    }
+    var ok = true
+    for name in names {
+        if !remove_tree(t, join_path(path, name), verbose) {
+            ok = false
+        }
+    }
+    if !ok {
+        return false
+    }
+    sys.rmdir(host.native(t.x, path)) catch {
+        e => {
+            t.warn("cannot remove '{path}': {host.reason(e)}")
+            return false
+        }
+    }
+    if verbose {
+        t.o.line("removed directory {shell_quote_always(path)}")
+    }
+    true
+}
+
+/// Copies the bytes of the regular file `from` to `to`, creating `to` with `mode` or truncating it.
+fn copy_bytes(t: *Tool, from: str, to: str, mode: i64) ! io.Error {
+    let source = sys.open(host.native(t.x, from), sys.Open.Read, 0)?
+    defer sys.close_on(source)
+    let dest = sys.open(host.native(t.x, to), sys.Open.Truncate, mode)?
+    defer sys.close_on(dest)
+    let buf = io.buffer(65536)
+    for {
+        let n = sys.read(source.fd, buf)?
+        if n == 0 {
+            return
+        }
+        sys.write_all(dest.fd, buf[..n])?
+    }
+}

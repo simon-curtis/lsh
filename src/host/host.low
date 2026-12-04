@@ -21,10 +21,12 @@ pub struct Out {
     pub fd: i64
     buf: u8[]
     pub failed: bool
+    /// The descriptor is a pipe whose reader has gone.
+    pub broken: bool
 }
 
 pub fn out(fd: i64) -> *Out {
-    new(Out { fd, buf: [], failed: false })
+    new(Out { fd, buf: [], failed: false, broken: false })
 }
 
 pub fn put(o: *Out, s: str) {
@@ -52,8 +54,9 @@ pub fn flush(o: *Out) {
         return
     }
     sys.write_all(o.fd, o.buf) catch {
-        _ => {
+        e => {
             o.failed = true
+            o.broken = e == io.Error.BrokenPipe
         }
     }
     o.buf.truncate(0)

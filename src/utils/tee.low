@@ -15,7 +15,7 @@ fn yes_main(x: host.Io, args: str[]) -> i64 {
         t.o.put(block)
         t.o.flush()
     }
-    1
+    t.write_failure(1)
 }
 
 struct TeeTarget {

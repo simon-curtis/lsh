@@ -1,0 +1,12 @@
+status 0
+t
+t/a
+t/empty
+t/a/x
+t/link
+t/a/x
+t/link
+t/a/x
+t/link
+find: Unknown argument to -type: q
+rc=1

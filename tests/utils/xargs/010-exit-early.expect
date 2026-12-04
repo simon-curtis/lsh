@@ -1,0 +1,5 @@
+status 0
+1
+2
+xargs: sh: exited with status 255; aborting
+rc=124

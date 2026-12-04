@@ -1,0 +1,6 @@
+echo 'hello world' | sed 's/\w\+/\u&/g'
+echo 'Hello World' | sed 's/.*/\U&/'
+echo 'Hello World' | sed 's/\(.*\) \(.*\)/\L\1\E \U\2/'
+echo 'abc' | sed 's/b/X/I'
+echo 'ABC' | sed 's/b/x/Ig'
+echo 'ABC' | sed -n '/b/Ip'

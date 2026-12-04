@@ -1,0 +1,5 @@
+status 0
+renamed 'a' -> 'd/a'
+renamed 'b' -> 'd/b'
+a
+b

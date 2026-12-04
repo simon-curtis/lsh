@@ -1,0 +1,8 @@
+status 0
+b
+c
+rc=1
+rc=0
+rc=1
+b
+c

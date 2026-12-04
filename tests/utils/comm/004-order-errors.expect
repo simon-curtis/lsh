@@ -1,0 +1,11 @@
+status 0
+b
+comm: file 1 is not in sorted order
+a
+	c
+comm: input is not in sorted order
+rc=1
+b
+comm: file 1 is not in sorted order
+rc=1
+rc=1

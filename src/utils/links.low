@@ -1,0 +1,599 @@
+import host
+import std/io
+import std/sys
+import std/text
+
+fn ln_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "ln")
+    let spec = Spec {
+        shorts: "bfinrsS:t:Tv"
+        longs: ["backup?", "force/f", "interactive/i", "no-dereference/n", "relative/r", "symbolic/s", "suffix=/S", "target-directory=/t", "no-target-directory/T", "verbose/v", "logical", "physical"]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var symbolic = false
+    var force = false
+    var verbose = false
+    var o = CopyOptions {}
+    var no_deref = false
+    var relative = false
+    for opt in parsed.list {
+        match opt.key {
+            "s" => {
+                symbolic = true
+            }
+            "r" => {
+                relative = true
+            }
+            "b" => return unsupported(t, opt.key, 1)
+            "backup" => return unsupported(t, opt.key, 1)
+            "S" => return unsupported(t, opt.key, 1)
+            "i" => return unsupported(t, opt.key, 1)
+            "logical" => return unsupported(t, opt.key, 1)
+            "f" => {
+                force = true
+            }
+            "v" => {
+                verbose = true
+            }
+            "t" => {
+                o.target_dir = opt.value
+            }
+            "T" => {
+                o.no_target_dir = true
+            }
+            "n" => {
+                no_deref = true
+            }
+            _ => {}
+        }
+    }
+    if relative && !symbolic {
+        t.warn("cannot do --relative without --symbolic")
+        return t.give_up(1)
+    }
+    var operands = parsed.operands
+    if operands.len == 1 && o.target_dir.len == 0 {
+        operands.push(".")
+    }
+    if no_deref && operands.len == 2 && is_link(t, operands[1]) {
+        o.no_target_dir = true
+    }
+    let pairs = destinations(t, o, operands) ?? return bad_usage(t, 1)
+    for pair in pairs {
+        let target = pair[0]
+        let link = pair[1]
+        if exists(t, link) {
+            if !force {
+                t.warn("failed to create {"symbolic " when symbolic else "hard "}link {shell_quote_always(link)}: File exists")
+                continue
+            }
+            if is_directory(t, link) && lstat_kind(t, link) == sys.Kind.Dir {
+                t.warn("{shell_quote_always(link)}: cannot overwrite directory")
+                continue
+            }
+            sys.unlink(host.native(x, link)) or {}
+        }
+        if symbolic {
+            make_symlink(t, ln_relative(t, target, link) when relative else target, link)
+        } else {
+            sys.link(host.native(x, target), host.native(x, link)) catch {
+                e => t.warn("failed to create hard link {shell_quote_always(link)} => {shell_quote_always(target)}: {host.reason(e)}")
+            }
+        }
+        if verbose && t.status == 0 {
+            t.o.line("{shell_quote_always(link)} {"->" when symbolic else "=>"} {shell_quote_always(target)}")
+        }
+    }
+    t.finish()
+}
+
+/// `target` written relative to the directory that will hold `link`, both resolved as `realpath -m` does.
+fn ln_relative(t: *Tool, target: str, link: str) -> str {
+    let full = canonical(t, target, Canon.Missing, true) or return target
+    let base = canonical(t, dir_name(link), Canon.Missing, true) or return target
+    relative_path(full, base)
+}
+
+fn lstat_kind(t: *Tool, path: str) -> sys.Kind? {
+    let st = lstat_of(t, path) or return none
+    st.kind
+}
+
+/// Makes `link` a symbolic link holding `target`. Where Windows refuses symbolic links, `link` becomes a copy of what `target` names.
+fn make_symlink(t: *Tool, target: str, link: str) {
+    let stored = host.native(t.x, target) when host.windows && host.is_absolute(target) else target
+    sys.symlink(stored, host.native(t.x, link)) catch {
+        e => {
+            if !host.windows {
+                t.warn("failed to create symbolic link {shell_quote_always(link)}: {host.reason(e)}")
+                return
+            }
+            let parent = dir_name(link)
+            let source = target when host.is_absolute(target) else join_path(parent, target)
+            copy_entry(t, CopyOptions { recursive: true, preserve: true }, source, link, true)
+        }
+    }
+}
+
+fn chmod_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "chmod")
+    var rest: str[] = []
+    var mode_text = ""
+    for a in args[1..] {
+        if mode_text.len == 0 && a.len > 1 && a[0] == '-' && mode_like(a[1..]) {
+            mode_text = a
+        } else {
+            rest.push(a)
+        }
+    }
+    let spec = Spec { shorts: "cfvR", longs: ["changes/c", "silent/f", "quiet/f", "verbose/v", "recursive/R", "reference=", "preserve-root", "no-preserve-root"] }
+    let parsed = options(t, rest, spec) ?? return bad_usage(t, 1)
+    var recursive = false
+    var quiet = false
+    var verbose = false
+    var reference = ""
+    for opt in parsed.list {
+        match opt.key {
+            "R" => {
+                recursive = true
+            }
+            "f" => {
+                quiet = true
+            }
+            "v" => {
+                verbose = true
+            }
+            "c" => {
+                verbose = true
+            }
+            "reference" => {
+                reference = opt.value
+            }
+            _ => {}
+        }
+    }
+    var files = parsed.operands
+    if reference.len > 0 {
+        let st = stat_of(t, reference) catch {
+            e => {
+                t.warn("failed to get attributes of {shell_quote_always(reference)}: {host.reason(e)}")
+                return t.finish()
+            }
+        }
+        mode_text = text.radix(st.mode, 8)
+    } else if mode_text.len == 0 {
+        if files.len == 0 {
+            t.warn("missing operand")
+            return bad_usage(t, 1)
+        }
+        mode_text = files[0]
+        files = files[1..]
+    }
+    if files.len == 0 {
+        t.warn("missing operand after {shell_quote_always(mode_text)}")
+        return bad_usage(t, 1)
+    }
+    if mode_value(mode_text, 0, false) == none {
+        t.warn("invalid mode: {shell_quote_always(mode_text)}")
+        return bad_usage(t, 1)
+    }
+    for path in files {
+        chmod_path(t, mode_text, path, recursive, quiet, verbose, true)
+    }
+    t.finish()
+}
+
+fn mode_like(s: str) -> bool {
+    for i in 0..s.len {
+        if !text.contains("rwxXstugoa+-=,01234567", s[i..i + 1]) {
+            return false
+        }
+    }
+    true
+}
+
+fn chmod_path(t: *Tool, mode_text: str, path: str, recursive: bool, quiet: bool, verbose: bool, top: bool) {
+    let st = stat_with(t, path, top) catch {
+        e => {
+            if !quiet {
+                t.warn("cannot access {shell_quote_always(path)}: {host.reason(e)}")
+            }
+            t.status = 1
+            return
+        }
+    }
+    if st.kind == sys.Kind.Symlink {
+        return
+    }
+    let dir = st.kind == sys.Kind.Dir
+    let mode = mode_value(mode_text, st.mode, dir) ?? st.mode
+    sys.chmod(host.native(t.x, path), mode) catch {
+        e => {
+            if !quiet {
+                t.warn("changing permissions of {shell_quote_always(path)}: {host.reason(e)}")
+            }
+            t.status = 1
+        }
+    }
+    if verbose && mode != st.mode {
+        t.o.line("mode of {shell_quote_always(path)} changed from {octal_mode(st.mode)} ({ls_mode(st)[1..]}) to {octal_mode(mode)} ({ls_mode(sys.Stat { kind: st.kind, size: 0, mode, uid: 0, gid: 0, device: 0, inode: 0, accessed: 0, modified: 0 })[1..]})")
+    }
+    if recursive && dir {
+        for name in child_names(t, path) or [] {
+            chmod_path(t, mode_text, join_path(path, name), recursive, quiet, verbose, false)
+        }
+    }
+}
+
+enum Canon {
+    Existing
+    Parents
+    Missing
+}
+
+/// The absolute shell path of `path` with every symbolic link resolved. `Existing` needs every part to exist, `Parents` all but the last, `Missing` none.
+fn canonical(t: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.Error {
+    var pending: str[] = []
+    let start = path when host.is_absolute(path) else t.x.cwd + "/" + path
+    for part in text.split(start, '/') {
+        pending.push(part)
+    }
+    var resolved: str[] = []
+    var prefix = ""
+    if host.windows && start.len >= 2 && start[1] == ':' {
+        prefix = start[..2]
+        pending = pending[1..]
+    }
+    let seen: [str: bool] = [:]
+    var i = 0
+    for i < pending.len {
+        let part = pending[i]
+        i += 1
+        if part.len == 0 || part == "." {
+            continue
+        }
+        if part == ".." {
+            if resolved.len > 0 {
+                resolved.truncate(resolved.len - 1)
+            }
+            continue
+        }
+        let candidate = prefix + "/" + text.join(resolved, "/") + ("/" when resolved.len > 0 else "") + part
+        let st = sys.stat(host.native(t.x, candidate), !resolve) catch {
+            e => {
+                let last = i >= pending.len || all_empty(pending[i..])
+                if need == Existing || need == Parents && !last || e != NotFound && need != Missing {
+                    fail e
+                }
+                resolved.push(part)
+                continue
+            }
+        }
+        if st.kind == sys.Kind.Symlink && resolve {
+            if seen[candidate] != none {
+                if need != Missing {
+                    fail io.Error.Invalid
+                }
+                resolved.push(part)
+                continue
+            }
+            seen[candidate] = true
+            var target = sys.readlink(host.native(t.x, candidate))?
+            if host.windows {
+                target = host.from_windows(target)
+            }
+            var next: str[] = []
+            for p in text.split(target, '/') {
+                next.push(p)
+            }
+            for p in pending[i..] {
+                next.push(p)
+            }
+            pending = next
+            i = 0
+            if host.is_absolute(target) {
+                resolved = []
+            }
+            continue
+        }
+        if st.kind != sys.Kind.Dir && i < pending.len && need != Missing {
+            fail io.Error.NotDir
+        }
+        resolved.push(part)
+    }
+    prefix + "/" + text.join(resolved, "/")
+}
+
+fn all_empty(parts: str[]) -> bool {
+    for p in parts {
+        if p.len > 0 && p != "." {
+            return false
+        }
+    }
+    true
+}
+
+fn readlink_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "readlink")
+    let spec = Spec { shorts: "efmnqsvz", longs: ["canonicalize/f", "canonicalize-existing/e", "canonicalize-missing/m", "no-newline/n", "quiet/q", "silent/s", "verbose/v", "zero/z"] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var need: Canon? = none
+    var newline = "\n"
+    var verbose = false
+    for opt in parsed.list {
+        match opt.key {
+            "f" => {
+                need = Canon.Parents
+            }
+            "e" => {
+                need = Canon.Existing
+            }
+            "m" => {
+                need = Canon.Missing
+            }
+            "n" => {
+                newline = ""
+            }
+            "v" => {
+                verbose = true
+            }
+            "q" => {
+                verbose = false
+            }
+            "s" => {
+                verbose = false
+            }
+            "z" => {
+                newline = "\0"
+            }
+            _ => {}
+        }
+    }
+    if parsed.operands.len == 0 {
+        t.warn("missing operand")
+        return bad_usage(t, 1)
+    }
+    if parsed.operands.len > 1 && newline == "" {
+        newline = "\n"
+    }
+    for path in parsed.operands {
+        let shown = readlink_one(t, path, need) catch {
+            e => {
+                t.status = 1
+                if verbose {
+                    host.complain(x, "readlink", "{path}: {host.reason(e)}")
+                }
+                continue
+            }
+        }
+        t.o.put(shown + newline)
+    }
+    t.finish()
+}
+
+fn readlink_one(t: *Tool, path: str, need: Canon?) -> str ! io.Error {
+    match need {
+        some(n) => canonical(t, path, n, true)
+        none => readlink_text(t, path)
+    }
+}
+
+fn readlink_text(t: *Tool, path: str) -> str ! io.Error {
+    let target = sys.readlink(host.native(t.x, path))?
+    host.from_windows(target) when host.windows else target
+}
+
+fn realpath_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "realpath")
+    let spec = Spec { shorts: "eEmLPqsz", longs: ["canonicalize-existing/e", "canonicalize-missing/m", "logical/L", "physical/P", "quiet/q", "strip/s", "no-symlinks/s", "zero/z", "relative-to=", "relative-base="] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var need = Canon.Parents
+    var resolve = true
+    var quiet = false
+    var end = "\n"
+    var relative = ""
+    var limit = ""
+    for opt in parsed.list {
+        match opt.key {
+            "e" => {
+                need = Canon.Existing
+            }
+            "m" => {
+                need = Canon.Missing
+            }
+            "s" => {
+                resolve = false
+            }
+            "q" => {
+                quiet = true
+            }
+            "z" => {
+                end = "\0"
+            }
+            "relative-to" => {
+                relative = opt.value
+            }
+            "relative-base" => {
+                limit = opt.value
+            }
+            _ => {}
+        }
+    }
+    if parsed.operands.len == 0 {
+        t.warn("missing operand")
+        return bad_usage(t, 1)
+    }
+    let base = realpath_dir(t, relative when relative.len > 0 else limit, need, resolve) ?? return t.finish()
+    let bound = realpath_dir(t, limit, need, resolve) ?? return t.finish()
+    let relate = base.len > 0 && (bound.len == 0 || under(base, bound))
+    for path in parsed.operands {
+        let full = canonical(t, path, need, resolve) catch {
+            e => {
+                if !quiet {
+                    t.warn("{path}: {host.reason(e)}")
+                }
+                t.status = 1
+                continue
+            }
+        }
+        let shown = relative_path(full, base) when relate && (bound.len == 0 || under(full, bound)) else full
+        t.o.put(shown + end)
+    }
+    t.finish()
+}
+
+/// The canonical form of a `--relative-to` or `--relative-base` directory, empty when none was given.
+fn realpath_dir(t: *Tool, dir: str, need: Canon, resolve: bool) -> str? {
+    if dir.len == 0 {
+        return ""
+    }
+    canonical(t, dir, need, resolve) catch {
+        e => {
+            t.warn("{dir}: {host.reason(e)}")
+            none
+        }
+    }
+}
+
+fn under(path: str, dir: str) -> bool {
+    dir == "/" || path == dir || text.starts_with(path, dir + "/")
+}
+
+fn relative_path(path: str, base: str) -> str {
+    let a = text.split(path, '/')
+    let b = text.split(base, '/')
+    var common = 0
+    for common < a.len && common < b.len && a[common] == b[common] {
+        common += 1
+    }
+    var parts: str[] = []
+    for i in common..b.len {
+        if b[i].len > 0 {
+            parts.push("..")
+        }
+    }
+    for i in common..a.len {
+        if a[i].len > 0 {
+            parts.push(a[i])
+        }
+    }
+    text.join(parts, "/") when parts.len > 0 else "."
+}
+
+fn mktemp_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "mktemp")
+    let spec = Spec { shorts: "dp:qtu", longs: ["directory/d", "tmpdir?/p", "quiet/q", "dry-run/u", "suffix="] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var dir = false
+    var quiet = false
+    var dry = false
+    var in_tmp = false
+    var base = ""
+    var suffix = ""
+    for opt in parsed.list {
+        match opt.key {
+            "d" => {
+                dir = true
+            }
+            "q" => {
+                quiet = true
+            }
+            "u" => {
+                dry = true
+            }
+            "t" => {
+                in_tmp = true
+            }
+            "p" => {
+                in_tmp = true
+                base = opt.value
+            }
+            "suffix" => {
+                suffix = opt.value
+            }
+            _ => {}
+        }
+    }
+    if parsed.operands.len > 1 {
+        t.warn("too many templates")
+        return bad_usage(t, 1)
+    }
+    var template = parsed.operands[0] when parsed.operands.len > 0 else "tmp.XXXXXXXXXX"
+    if parsed.operands.len == 0 {
+        in_tmp = true
+    }
+    if suffix.len == 0 {
+        var end = template.len
+        for end > 0 && template[end - 1] != 'X' {
+            end -= 1
+        }
+        if text.index_byte(template[end..], '/') < 0 {
+            suffix = template[end..]
+            template = template[..end]
+        }
+    }
+    var xs = 0
+    for xs < template.len && template[template.len - 1 - xs] == 'X' {
+        xs += 1
+    }
+    if xs < 3 {
+        if !quiet {
+            t.warn("too few X's in template {shell_quote_always(template + suffix)}")
+        }
+        return t.give_up(1)
+    }
+    if in_tmp {
+        if base.len == 0 {
+            base = x.env["TMPDIR"] ?? ""
+        }
+        if base.len == 0 {
+            base = "/tmp"
+        }
+        template = join_path(base, template)
+    }
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    for _ in 0..100 {
+        let noise = sys.random_bytes(xs) or []
+        var name = template[..template.len - xs]
+        for b in noise {
+            name += alphabet[i64(b) % alphabet.len..i64(b) % alphabet.len + 1]
+        }
+        name += suffix
+        if dry {
+            t.o.line(name)
+            return t.finish()
+        }
+        let native = host.native(x, name)
+        if dir {
+            sys.mkdir(native, 0o700) catch {
+                Exists => continue
+                e => {
+                    if !quiet {
+                        t.warn("failed to create directory via template {shell_quote_always(template + suffix)}: {host.reason(e)}")
+                    }
+                    return t.give_up(1)
+                }
+            }
+        } else {
+            let h = sys.open(native, sys.Open.Fresh, 0o600) catch {
+                Exists => continue
+                e => {
+                    if !quiet {
+                        t.warn("failed to create file via template {shell_quote_always(template + suffix)}: {host.reason(e)}")
+                    }
+                    return t.give_up(1)
+                }
+            }
+            sys.close_on(h)
+        }
+        t.o.line(name)
+        return t.finish()
+    }
+    t.warn("failed to create a unique name from {shell_quote_always(template + suffix)}")
+    t.give_up(1)
+}
+
+fn octal_mode(mode: i64) -> str {
+    let digits = text.radix(mode, 8)
+    text.repeat("0", 4 - digits.len) + digits when digits.len < 4 else digits
+}

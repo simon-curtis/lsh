@@ -1,0 +1,13 @@
+status 0
+t/a/x|x|t/a|a/x|2|f
+t/a|a|t|a|1|d
+t/link|link|t|link|1|l
+t|t|.||0|d
+6 640 -rw-r-----
+a/x f
+a     |    1|
+link  |    1|
+t     |    0|
+x     |    2|
+a	b\c
+2021-03-04 05:06 1614834367.0000000000

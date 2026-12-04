@@ -1,0 +1,9 @@
+status 0
+	a
+		b
+a
+rc=1
+	a
+		b
+a
+rc=0

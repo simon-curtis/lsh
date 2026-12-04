@@ -1,0 +1,4 @@
+status 1
+a b differ: char 13, line 3
+a b differ: byte 13, line 3 is 145 e 170 x
+13 145 170

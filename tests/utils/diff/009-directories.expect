@@ -1,0 +1,46 @@
+status 1
+diff d1/f d2/f
+1c1
+< a
+---
+> b
+Only in d2: new
+Only in d1: only1
+Common subdirectories: d1/sub and d2/sub
+rc=1
+diff -r d1/f d2/f
+1c1
+< a
+---
+> b
+Only in d2: new
+Only in d1: only1
+diff -r d1/sub/s d2/sub/s
+1c1
+< s
+---
+> t
+Files d1/f and d2/f differ
+Only in d2: new
+Only in d1: only1
+Files d1/sub/s and d2/sub/s differ
+diff -ru d1/f d2/f
+@@ -1 +1 @@
+-a
++b
+Only in d2: new
+Only in d1: only1
+diff -ru d1/sub/s d2/sub/s
+@@ -1 +1 @@
+-s
++t
+diff -rN d1/f d2/f
+1c1
+< a
+---
+> b
+diff -rN d1/new d2/new
+1c1
+< a
+---
+> b

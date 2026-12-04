@@ -1,0 +1,11 @@
+status 0
+x: OK
+y: OK
+rc=0
+x: OK
+y: FAILED
+rc=1
+y: FAILED
+rc=1
+rc=1
+5bbf5a52328e7439ae6e719dfe712200 *x

@@ -1,0 +1,18 @@
+status 0
+hell0 world
+f0o bar foo
+hell0 w0rld
+f00 bar f00
+hello w0rld
+fo0 bar foo
+hello w0rld
+fo0 bar f00
+hell/ w/rld
+f// bar f//
+world hello
+foo bar foo
+hello world
+[foo] bar [foo]
+-h-e-l-l-o- -w-o-r-l-d-
+-f-o-o- -b-a-r- -f-o-o-
+xbxcx

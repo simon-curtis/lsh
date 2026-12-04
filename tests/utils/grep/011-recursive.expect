@@ -1,0 +1,15 @@
+status 0
+d/one.txt:needle
+d/skip/four.txt:needle
+d/sub/two.log:needle
+d/one.txt
+d/skip/four.txt
+d/sub/two.log
+d/one.txt:needle
+d/skip/four.txt:needle
+d/sub/two.log:needle
+d/one.txt:needle
+d/sub/two.log:needle
+one.txt:needle
+skip/four.txt:needle
+sub/two.log:needle

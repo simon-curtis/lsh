@@ -1,0 +1,11 @@
+status 1
+a b differ: char 4, line 1
+rc=1
+a b differ: char 4, line 1
+a b differ: char 4, line 1
+rc=1
+1 170 171
+2 170 171
+1 170 x    171 y
+2 170 x    171 y
+6 144 d    145 e

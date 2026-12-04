@@ -1,0 +1,16 @@
+status 0
+A x
+b y
+      2 A x
+      2 b y
+1 a
+3 b
+      2 1 a
+      1 3 b
+xa
+zb
+xa
+ya
+zb
+      2 xa
+      1 zb

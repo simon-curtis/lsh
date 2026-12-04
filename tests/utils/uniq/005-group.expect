@@ -1,0 +1,36 @@
+status 0
+a
+a
+
+b
+
+c
+c
+
+a
+a
+
+b
+
+c
+c
+a
+a
+
+b
+
+c
+c
+
+
+a
+a
+
+b
+
+c
+c
+
+uniq: --group is mutually exclusive with -c/-d/-D/-u
+Try 'uniq --help' for more information.
+rc=1
