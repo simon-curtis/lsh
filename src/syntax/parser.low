@@ -1,0 +1,1733 @@
+import std/text
+
+pub enum Problem {
+    /// The input is malformed at `line`.
+    Syntax(message: str, line: i64)
+    /// The input ended inside a construct, so more input could complete it.
+    Incomplete(message: str)
+}
+
+pub struct Parser {
+    src: str
+    pos: i64
+    pending: *Heredoc[]
+    pub aliases: [str: str]
+    pub expand_aliases: bool
+    guards: [str: i64]
+    base_line: i64
+}
+
+enum Mode {
+    /// An unquoted word, ended by a metacharacter.
+    Bare
+    /// The word of a `${...}` operator, ended by a character of the stop set.
+    Brace
+    /// As `Brace`, inside double quotes, where single quotes are literal.
+    BraceQuoted
+    /// The text of `$((...))` or `((...))`, ended by an unbalanced `)`.
+    Arith
+    /// The right side of `=~`, where parentheses and `|` are literal.
+    Regex
+    /// The words of `[[ ... ]]`, where `<` and `>` end a word but do not redirect.
+    Test
+}
+
+pub fn parser(src: str) -> *Parser {
+    new(Parser { src, pos: 0, pending: [], aliases: [:], expand_aliases: false, guards: [:], base_line: 1 })
+}
+
+/// Parses all of `src` as one list.
+pub fn parse(src: str) -> *List ! Problem {
+    let p = parser(src)
+    let l = p.list_until("")?
+    p.skip_space()
+    if !p.at_end() {
+        p.fail_here("unexpected `{p.describe()}`")?
+    }
+    l
+}
+
+/// The line the parser has reached, counting from 1.
+pub fn line(p: *Parser) -> i64 {
+    var n = p.base_line
+    for i in 0..p.pos {
+        if p.src[i] == '\n' {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Parses the next complete command line, or returns `none` at the end of the input.
+pub fn next(p: *Parser) -> *List? ! Problem {
+    p.skip_lines()?
+    if p.at_end() {
+        return none
+    }
+    var items: Item[] = []
+    for {
+        let body = p.and_or()?
+        p.skip_blanks()
+        let c = p.peek()
+        if c == '&' && p.peek_at(1) != '&' {
+            p.pos += 1
+            items.push(Item { body, background: true })
+        } else if c == ';' && p.peek_at(1) != ';' {
+            p.pos += 1
+            items.push(Item { body, background: false })
+        } else {
+            items.push(Item { body, background: false })
+        }
+        p.skip_blanks()
+        if p.at_end() {
+            break
+        }
+        if p.peek() == '\n' {
+            p.newline()?
+            break
+        }
+        if p.peek() == '#' {
+            p.skip_comment()
+            continue
+        }
+        if c != '&' && c != ';' {
+            p.fail_here("unexpected `{p.describe()}`")?
+        }
+    }
+    new(List { items })
+}
+
+fn at_end(p: *Parser) -> bool {
+    p.pos >= p.src.len
+}
+
+fn peek(p: *Parser) -> u8 {
+    p.src[p.pos] when p.pos < p.src.len else 0
+}
+
+fn peek_at(p: *Parser, k: i64) -> u8 {
+    p.src[p.pos + k] when p.pos + k < p.src.len else 0
+}
+
+fn looking_at(p: *Parser, s: str) -> bool {
+    p.pos + s.len <= p.src.len && p.src[p.pos..p.pos + s.len] == s
+}
+
+fn describe(p: *Parser) -> str {
+    if p.at_end() {
+        return "end of file"
+    }
+    if p.peek() == '\n' {
+        return "newline"
+    }
+    var end = p.pos + 1
+    for end < p.src.len && !is_meta(p.src[end]) && !is_blank(p.src[end]) {
+        end += 1
+    }
+    p.src[p.pos..end]
+}
+
+fn fail_here(p: *Parser, message: str) ! Problem {
+    if p.at_end() {
+        fail Incomplete(message)
+    }
+    fail Syntax(message, p.line())
+}
+
+fn is_blank(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\r'
+}
+
+fn is_meta(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';' || c == '&' || c == '|' || c == '<' || c == '>' || c == '(' || c == ')'
+}
+
+pub fn is_name_start(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+pub fn is_name_char(c: u8) -> bool {
+    is_name_start(c) || (c >= '0' && c <= '9')
+}
+
+pub fn is_name(s: str) -> bool {
+    if s.len == 0 || !is_name_start(s[0]) {
+        return false
+    }
+    for i in 1..s.len {
+        if !is_name_char(s[i]) {
+            return false
+        }
+    }
+    true
+}
+
+fn skip_blanks(p: *Parser) {
+    for !p.at_end() {
+        let c = p.peek()
+        if is_blank(c) {
+            p.pos += 1
+        } else if c == '\\' && p.peek_at(1) == '\n' {
+            p.pos += 2
+        } else {
+            return
+        }
+    }
+}
+
+fn skip_comment(p: *Parser) {
+    for !p.at_end() && p.peek() != '\n' {
+        p.pos += 1
+    }
+}
+
+/// Skips blanks, comments and newlines, reading the bodies of pending here-documents at each newline.
+fn skip_lines(p: *Parser) ! Problem {
+    for {
+        p.skip_blanks()
+        let c = p.peek()
+        if c == '#' {
+            p.skip_comment()
+        } else if c == '\n' {
+            p.newline()?
+        } else {
+            return
+        }
+    }
+}
+
+fn skip_space(p: *Parser) {
+    p.skip_lines() or {}
+}
+
+fn newline(p: *Parser) ! Problem {
+    p.pos += 1
+    if p.pending.len == 0 {
+        return
+    }
+    let docs = p.pending
+    p.pending = []
+    for h in docs {
+        p.read_heredoc(h)?
+    }
+}
+
+fn read_heredoc(p: *Parser, h: *Heredoc) ! Problem {
+    var lines: u8[] = []
+    for {
+        if p.at_end() {
+            break
+        }
+        var end = p.pos
+        for end < p.src.len && p.src[end] != '\n' {
+            end += 1
+        }
+        var row = p.src[p.pos..end]
+        p.pos = end + 1 when end < p.src.len else end
+        if h.strip {
+            var k = 0
+            for k < row.len && row[k] == '\t' {
+                k += 1
+            }
+            row = row[k..]
+        }
+        let bare = row[..row.len - 1] when row.len > 0 && row[row.len - 1] == '\r' else row
+        if bare == h.delimiter {
+            break
+        }
+        for b in bytes(row) {
+            lines.push(b)
+        }
+        lines.push('\n')
+    }
+    let body = str(lines)
+    if !h.expand {
+        h.body = Word { parts: [Part.Quoted(body)] }
+        return
+    }
+    let sub = parser(body)
+    h.body = Word { parts: sub.heredoc_parts()? }
+}
+
+fn heredoc_parts(p: *Parser) -> Part[] ! Problem {
+    var parts: Part[] = []
+    var lit: u8[] = []
+    for !p.at_end() {
+        let c = p.peek()
+        if c == '\\' {
+            let d = p.peek_at(1)
+            if d == '$' || d == '`' || d == '\\' {
+                lit.push(d)
+                p.pos += 2
+                continue
+            }
+            if d == '\n' {
+                p.pos += 2
+                continue
+            }
+            lit.push(c)
+            p.pos += 1
+        } else if c == '$' || c == '`' {
+            flush_quoted(mut parts, mut lit)
+            parts.push(p.dollar_or_backquote(true)?)
+        } else {
+            lit.push(c)
+            p.pos += 1
+        }
+    }
+    flush_quoted(mut parts, mut lit)
+    parts
+}
+
+fn flush_quoted(mut parts: Part[], mut lit: u8[]) {
+    if lit.len > 0 {
+        parts.push(Part.Quoted(str(lit)))
+        lit.truncate(0)
+    }
+}
+
+fn flush_lit(mut parts: Part[], mut lit: u8[]) {
+    if lit.len > 0 {
+        parts.push(Part.Lit(str(lit)))
+        lit.truncate(0)
+    }
+}
+
+/// The reserved word at the parser's position, or the empty string.
+fn reserved(p: *Parser) -> str {
+    var end = p.pos
+    for end < p.src.len && !is_meta(p.src[end]) {
+        end += 1
+    }
+    let w = p.src[p.pos..end]
+    w when one_of(w, ["if", "then", "elif", "else", "fi", "do", "done", "while", "until", "for", "case", "esac", "in", "function", "select", "time", "{{", "}}", "!", "[[", "]]", "coproc"]) else ""
+}
+
+fn expect_word(p: *Parser, w: str) ! Problem {
+    p.skip_lines()?
+    if p.reserved() != w {
+        p.fail_here("expected `{w}` but found `{p.describe()}`")?
+    }
+    p.pos += w.len
+}
+
+fn ends_list(p: *Parser, stop: str) -> bool {
+    if p.at_end() {
+        return true
+    }
+    let c = p.peek()
+    if c == ')' {
+        return true
+    }
+    if c == ';' && p.peek_at(1) == ';' {
+        return true
+    }
+    if c == ';' && p.peek_at(1) == '&' {
+        return true
+    }
+    let w = p.reserved()
+    if w.len == 0 {
+        return false
+    }
+    one_of(w, ["then", "elif", "else", "fi", "do", "done", "esac", "}}"])
+}
+
+/// Parses a list of and-or lists separated by `;`, `&` and newlines, up to a terminator.
+fn list_until(p: *Parser, stop: str) -> *List ! Problem {
+    var items: Item[] = []
+    for {
+        p.skip_lines()?
+        if p.ends_list(stop) {
+            break
+        }
+        let body = p.and_or()?
+        p.skip_blanks()
+        let c = p.peek()
+        if c == '&' && p.peek_at(1) != '&' && p.peek_at(1) != '>' {
+            p.pos += 1
+            items.push(Item { body, background: true })
+            continue
+        }
+        items.push(Item { body, background: false })
+        if c == ';' && p.peek_at(1) != ';' && p.peek_at(1) != '&' {
+            p.pos += 1
+            continue
+        }
+        if c == '\n' {
+            p.newline()?
+            continue
+        }
+        if c == '#' {
+            p.skip_comment()
+            continue
+        }
+        break
+    }
+    new(List { items })
+}
+
+fn and_or(p: *Parser) -> AndOr ! Problem {
+    let first = p.pipeline()?
+    var ops: bool[] = []
+    var rest: Pipeline[] = []
+    for {
+        p.skip_blanks()
+        if p.looking_at("&&") {
+            p.pos += 2
+            ops.push(true)
+        } else if p.looking_at("||") {
+            p.pos += 2
+            ops.push(false)
+        } else {
+            break
+        }
+        p.skip_lines()?
+        rest.push(p.pipeline()?)
+    }
+    AndOr { first, ops, rest }
+}
+
+fn pipeline(p: *Parser) -> Pipeline ! Problem {
+    p.skip_blanks()
+    var negate = false
+    var timed = false
+    for {
+        let w = p.reserved()
+        if w == "!" {
+            p.pos += 1
+            negate = !negate
+        } else if w == "time" {
+            p.pos += 4
+            timed = true
+            p.skip_blanks()
+            if p.looking_at("-p") && (p.pos + 2 >= p.src.len || is_meta(p.src[p.pos + 2])) {
+                p.pos += 2
+            }
+        } else {
+            break
+        }
+        p.skip_blanks()
+    }
+    var commands: Command[] = [p.command()?]
+    var both: bool[] = []
+    for {
+        p.skip_blanks()
+        if p.peek() == '|' && p.peek_at(1) != '|' {
+            let amp = p.peek_at(1) == '&'
+            p.pos += 2 when amp else 1
+            both.push(amp)
+            p.skip_lines()?
+            commands.push(p.command()?)
+        } else {
+            break
+        }
+    }
+    Pipeline { negate, timed, commands, both }
+}
+
+fn command(p: *Parser) -> Command ! Problem {
+    p.skip_blanks()
+    if p.at_end() {
+        p.fail_here("expected a command")?
+    }
+    let c = p.peek()
+    if c == '(' {
+        if p.peek_at(1) == '(' {
+            let start = p.pos
+            let arith: Word? = p.arith_command() or none
+            match arith {
+                some(word) => return p.compound(Compound.Arith(word))
+                none => {
+                    p.pos = start
+                }
+            }
+        }
+        p.pos += 1
+        let body = p.list_until(")")?
+        p.skip_lines()?
+        if p.peek() != ')' {
+            p.fail_here("expected `)`")?
+        }
+        p.pos += 1
+        return p.compound(Compound.Subshell(body))
+    }
+    match p.reserved() {
+        "{{" => {
+            p.pos += 1
+            let body = p.list_until("}}")?
+            p.expect_word("}}")?
+            return p.compound(Compound.Brace(body))
+        }
+        "if" => return p.if_clause()
+        "while" => return p.while_clause(false)
+        "until" => return p.while_clause(true)
+        "for" => return p.for_clause()
+        "case" => return p.case_clause()
+        "[[" => return p.test_clause()
+        "function" => return p.function_keyword()
+        _ => {}
+    }
+    let w = p.reserved()
+    if w == "select" || w == "coproc" {
+        p.fail_here("`{w}` is not supported")?
+    }
+    if one_of(w, ["then", "elif", "else", "fi", "do", "done", "esac", "}}", "in", "]]"]) {
+        p.fail_here("syntax error near unexpected token `{w}`")?
+    }
+    p.simple()
+}
+
+fn compound(p: *Parser, c: Compound) -> Command ! Problem {
+    var redirs: Redir[] = []
+    for {
+        p.skip_blanks()
+        let r = p.redirection()? ?? break
+        redirs.push(r)
+    }
+    Command.Compound(new(c), redirs)
+}
+
+/// Reads `((...))` and returns its text, or fails when it is not balanced as arithmetic.
+fn arith_command(p: *Parser) -> Word ! Problem {
+    p.pos += 2
+    let parts = p.parts(Mode.Arith, "")?
+    if p.peek() != ')' || p.peek_at(1) != ')' {
+        p.fail_here("expected `))`")?
+    }
+    p.pos += 2
+    Word { parts }
+}
+
+fn if_clause(p: *Parser) -> Command ! Problem {
+    p.pos += 2
+    var clauses: Clause[] = []
+    var otherwise: *List? = none
+    for {
+        let cond = p.list_until("then")?
+        p.expect_word("then")?
+        let body = p.list_until("fi")?
+        clauses.push(Clause { cond, body })
+        p.skip_lines()?
+        let w = p.reserved()
+        if w == "elif" {
+            p.pos += 4
+            continue
+        }
+        if w == "else" {
+            p.pos += 4
+            otherwise = p.list_until("fi")?
+        }
+        p.expect_word("fi")?
+        break
+    }
+    p.compound(Compound.If(clauses, otherwise))
+}
+
+fn while_clause(p: *Parser, until: bool) -> Command ! Problem {
+    p.pos += 5
+    let cond = p.list_until("do")?
+    let body = p.do_group()?
+    p.compound(Compound.While(cond, body, until))
+}
+
+fn do_group(p: *Parser) -> *List ! Problem {
+    p.skip_lines()?
+    if p.reserved() == "{{" {
+        p.pos += 1
+        let body = p.list_until("}}")?
+        p.expect_word("}}")?
+        return body
+    }
+    p.expect_word("do")?
+    let body = p.list_until("done")?
+    p.expect_word("done")?
+    body
+}
+
+fn for_clause(p: *Parser) -> Command ! Problem {
+    p.pos += 3
+    p.skip_blanks()
+    if p.looking_at("((") {
+        p.pos += 2
+        let init = Word { parts: p.parts(Mode.Brace, ";")? }
+        p.pos += 1
+        let test = Word { parts: p.parts(Mode.Brace, ";")? }
+        p.pos += 1
+        let step = Word { parts: p.parts(Mode.Arith, "")? }
+        if !p.looking_at("))") {
+            p.fail_here("expected `))`")?
+        }
+        p.pos += 2
+        p.skip_blanks()
+        if p.peek() == ';' {
+            p.pos += 1
+        }
+        let body = p.do_group()?
+        return p.compound(Compound.ArithFor(init, test, step, body))
+    }
+    let start = p.pos
+    for p.pos < p.src.len && is_name_char(p.peek()) {
+        p.pos += 1
+    }
+    let name = p.src[start..p.pos]
+    if !is_name(name) {
+        p.fail_here("`{name}`: not a valid identifier")?
+    }
+    p.skip_blanks()
+    var words: Word[]? = none
+    var probe = p.pos
+    for probe < p.src.len && (is_blank(p.src[probe]) || p.src[probe] == '\n') {
+        probe += 1
+    }
+    let saved = p.pos
+    p.pos = probe
+    if p.reserved() == "in" {
+        p.skip_lines()?
+        p.pos += 2
+        var list: Word[] = []
+        for {
+            p.skip_blanks()
+            let c = p.peek()
+            if c == ';' || c == '\n' || c == 0 {
+                if c == ';' {
+                    p.pos += 1
+                }
+                break
+            }
+            list.push(p.word(Mode.Bare)? ?? break)
+        }
+        words = some(list)
+    } else {
+        p.pos = saved
+        if p.peek() == ';' {
+            p.pos += 1
+        }
+    }
+    let body = p.do_group()?
+    p.compound(Compound.For(name, words, body))
+}
+
+fn case_clause(p: *Parser) -> Command ! Problem {
+    p.pos += 4
+    p.skip_blanks()
+    let subject = p.word(Mode.Bare)? ?? fail Syntax("expected a word after `case`", p.line())
+    p.expect_word("in")?
+    var arms: Arm[] = []
+    for {
+        p.skip_lines()?
+        if p.reserved() == "esac" {
+            p.pos += 4
+            break
+        }
+        if p.peek() == '(' {
+            p.pos += 1
+        }
+        var patterns: Word[] = []
+        for {
+            p.skip_blanks()
+            patterns.push(p.word(Mode.Bare)? ?? fail Syntax("expected a pattern", p.line()))
+            p.skip_blanks()
+            if p.peek() == '|' {
+                p.pos += 1
+                continue
+            }
+            break
+        }
+        if p.peek() != ')' {
+            p.fail_here("expected `)` after a case pattern")?
+        }
+        p.pos += 1
+        let body = p.list_until("esac")?
+        p.skip_lines()?
+        var next = 0
+        if p.looking_at(";;&") {
+            p.pos += 3
+            next = 2
+        } else if p.looking_at(";;") {
+            p.pos += 2
+        } else if p.looking_at(";&") {
+            p.pos += 2
+            next = 1
+        } else if p.reserved() != "esac" {
+            p.fail_here("expected `;;` or `esac`")?
+        }
+        arms.push(Arm { patterns, body, next })
+    }
+    p.compound(Compound.Case(subject, arms))
+}
+
+fn function_keyword(p: *Parser) -> Command ! Problem {
+    p.pos += 8
+    p.skip_blanks()
+    let start = p.pos
+    for p.pos < p.src.len && !is_meta(p.peek()) {
+        p.pos += 1
+    }
+    let name = p.src[start..p.pos]
+    p.skip_blanks()
+    if p.peek() == '(' {
+        p.pos += 1
+        p.skip_blanks()
+        if p.peek() != ')' {
+            p.fail_here("expected `)`")?
+        }
+        p.pos += 1
+    }
+    p.function_body(name)
+}
+
+fn function_body(p: *Parser, name: str) -> Command ! Problem {
+    p.skip_lines()?
+    let body = p.command()?
+    match body {
+        Compound(_, _) => {}
+        _ => p.fail_here("expected a compound command as the body of `{name}`")?
+    }
+    Command.Define(new(Function { name, body: new(body) }))
+}
+
+fn test_clause(p: *Parser) -> Command ! Problem {
+    p.pos += 2
+    let c = p.cond_or()?
+    p.skip_blanks()
+    if !p.looking_at("]]") {
+        p.fail_here("expected `]]`")?
+    }
+    p.pos += 2
+    p.compound(Compound.Test(c))
+}
+
+fn cond_or(p: *Parser) -> *Cond ! Problem {
+    var left = p.cond_and()?
+    for {
+        p.skip_cond_space()?
+        if !p.looking_at("||") {
+            return left
+        }
+        p.pos += 2
+        let right = p.cond_and()?
+        left = new(Cond.Or(left, right))
+    }
+}
+
+fn cond_and(p: *Parser) -> *Cond ! Problem {
+    var left = p.cond_not()?
+    for {
+        p.skip_cond_space()?
+        if !p.looking_at("&&") {
+            return left
+        }
+        p.pos += 2
+        let right = p.cond_not()?
+        left = new(Cond.And(left, right))
+    }
+}
+
+fn skip_cond_space(p: *Parser) ! Problem {
+    for {
+        p.skip_blanks()
+        if p.peek() == '\n' {
+            p.newline()?
+            continue
+        }
+        return
+    }
+}
+
+fn cond_not(p: *Parser) -> *Cond ! Problem {
+    p.skip_cond_space()?
+    if p.peek() == '!' && (is_blank(p.peek_at(1)) || p.peek_at(1) == '(') {
+        p.pos += 1
+        let inner = p.cond_not()?
+        return new(Cond.Not(inner))
+    }
+    if p.peek() == '(' {
+        p.pos += 1
+        let inner = p.cond_or()?
+        p.skip_cond_space()?
+        if p.peek() != ')' {
+            p.fail_here("expected `)` in conditional expression")?
+        }
+        p.pos += 1
+        return inner
+    }
+    let first = p.cond_word()?
+    let first_text = plain(first)
+    p.skip_blanks()
+    if first_text.len == 2 && first_text[0] == '-' && is_unary(first_text) && !p.looking_at("]]") && !p.looking_at("&&") && !p.looking_at("||") && p.peek() != ')' {
+        let arg = p.cond_word()?
+        return new(Cond.Unary(first_text, arg))
+    }
+    let op = p.cond_operator()
+    if op.len == 0 {
+        return new(Cond.Word(first))
+    }
+    p.skip_blanks()
+    let right = if op == "=~" { p.word(Mode.Regex)? ?? fail Syntax("expected a regular expression", p.line()) } else { p.cond_word()? }
+    new(Cond.Binary(op, first, right))
+}
+
+fn cond_word(p: *Parser) -> Word ! Problem {
+    p.skip_blanks()
+    p.word(Mode.Test)? ?? fail Syntax("expected a conditional operand", p.line())
+}
+
+fn cond_operator(p: *Parser) -> str {
+    for op in ["==", "!=", "=~", "<", ">", "=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"] {
+        if p.looking_at(op) {
+            let after = p.peek_at(op.len)
+            if after == ' ' || after == '\t' || after == '\n' || (op != "=" && op != "==" && op != "!=" && op != "=~" && after == 0) {
+                p.pos += op.len
+                return op
+            }
+        }
+    }
+    ""
+}
+
+fn is_unary(op: str) -> bool {
+    text.index_byte("abcdefghknoprstuvwxzGLNOS", op[1]) >= 0
+}
+
+/// The text of a word made of one literal part, or the empty string.
+pub fn plain(w: Word) -> str {
+    if w.parts.len != 1 {
+        return ""
+    }
+    match w.parts[0] {
+        Lit(t) => t
+        _ => ""
+    }
+}
+
+fn simple(p: *Parser) -> Command ! Problem {
+    var assigns: Assign[] = []
+    var words: Word[] = []
+    var decls: Assign[] = []
+    var redirs: Redir[] = []
+    for {
+        p.skip_blanks()
+        if p.at_end() {
+            break
+        }
+        let c = p.peek()
+        if c == '\n' || c == ';' || c == '|' || c == ')' || (c == '&' && p.peek_at(1) != '>') {
+            break
+        }
+        match p.redirection()? {
+            some(r) => {
+                redirs.push(r)
+                continue
+            }
+            none => {}
+        }
+        if c == '(' {
+            if words.len == 1 && assigns.len == 0 && redirs.len == 0 {
+                let name = plain(words[0])
+                p.pos += 1
+                p.skip_blanks()
+                if p.peek() != ')' {
+                    p.fail_here("expected `)` in the definition of `{name}`")?
+                }
+                p.pos += 1
+                return p.function_body(name)
+            }
+            p.fail_here("syntax error near unexpected token `(`")?
+        }
+        if words.len == 0 && p.expand_alias() {
+            continue
+        }
+        if words.len == 0 || is_declaration(plain(words[0])) {
+            match p.assignment()? {
+                some(a) => {
+                    if words.len == 0 {
+                        assigns.push(a)
+                    } else {
+                        decls.push(a)
+                    }
+                    continue
+                }
+                none => {}
+            }
+        }
+        let w = p.word(Mode.Bare)? ?? break
+        words.push(w)
+    }
+    if assigns.len == 0 && words.len == 0 && redirs.len == 0 {
+        p.fail_here("syntax error near unexpected token `{p.describe()}`")?
+    }
+    Command.Simple(new(Simple { assigns, words, decls, redirs }))
+}
+
+fn expand_alias(p: *Parser) -> bool {
+    if !p.expand_aliases || p.aliases.len == 0 {
+        return false
+    }
+    var end = p.pos
+    for end < p.src.len && !is_meta(p.src[end]) {
+        end += 1
+    }
+    let name = p.src[p.pos..end]
+    let value = p.aliases[name] ?? return false
+    let guard = p.guards[name] ?? -1
+    if p.pos < guard {
+        return false
+    }
+    p.src = p.src[..p.pos] + value + p.src[end..]
+    p.guards[name] = p.pos + value.len
+    true
+}
+
+fn assignment(p: *Parser) -> Assign? ! Problem {
+    let start = p.pos
+    for p.pos < p.src.len && is_name_char(p.peek()) {
+        p.pos += 1
+    }
+    let name = p.src[start..p.pos]
+    if !is_name(name) {
+        p.pos = start
+        return none
+    }
+    var index: Word? = none
+    if p.peek() == '[' {
+        p.pos += 1
+        index = some(Word { parts: p.parts(Mode.Brace, "]")? })
+        if p.peek() != ']' {
+            p.pos = start
+            return none
+        }
+        p.pos += 1
+    }
+    var append = false
+    if p.looking_at("+=") {
+        append = true
+        p.pos += 2
+    } else if p.peek() == '=' {
+        p.pos += 1
+    } else {
+        p.pos = start
+        return none
+    }
+    if p.peek() == '(' && index == none {
+        p.pos += 1
+        let elements = p.array_elements()?
+        return Assign { name, index, append, value: Word { parts: [] }, array: some(elements) }
+    }
+    let value = p.word(Mode.Bare)? ?? Word { parts: [] }
+    Assign { name, index, append, value, array: none }
+}
+
+fn array_elements(p: *Parser) -> Element[] ! Problem {
+    var out: Element[] = []
+    for {
+        p.skip_lines()?
+        if p.peek() == ')' {
+            p.pos += 1
+            return out
+        }
+        if p.at_end() {
+            p.fail_here("expected `)` to close the array")?
+        }
+        var key: Word? = none
+        if p.peek() == '[' {
+            let start = p.pos
+            p.pos += 1
+            let k = p.parts(Mode.Brace, "]")?
+            if p.peek() == ']' && p.peek_at(1) == '=' {
+                p.pos += 2
+                key = some(Word { parts: k })
+            } else {
+                p.pos = start
+            }
+        }
+        let value = p.word(Mode.Bare)? ?? Word { parts: [] }
+        out.push(Element { key, value })
+    }
+}
+
+fn redirection(p: *Parser) -> Redir? ! Problem {
+    let start = p.pos
+    var fd: i64 = -1
+    var var_name = ""
+    if p.peek() == '{' {
+        var end = p.pos + 1
+        for end < p.src.len && is_name_char(p.src[end]) {
+            end += 1
+        }
+        if end < p.src.len && p.src[end] == '}' && end + 1 < p.src.len && (p.src[end + 1] == '<' || p.src[end + 1] == '>') && end > p.pos + 1 {
+            var_name = p.src[p.pos + 1..end]
+            p.pos = end + 1
+        }
+    } else {
+        var end = p.pos
+        for end < p.src.len && p.src[end] >= '0' && p.src[end] <= '9' {
+            end += 1
+        }
+        if end > p.pos && end < p.src.len && (p.src[end] == '<' || p.src[end] == '>') {
+            fd = text.parse_int(p.src[p.pos..end]) or -1
+            p.pos = end
+        }
+    }
+    let c = p.peek()
+    var op = RedirOp.In
+    if p.looking_at("&>>") {
+        op = RedirOp.BothAppend
+        p.pos += 3
+    } else if p.looking_at("&>") {
+        op = RedirOp.Both
+        p.pos += 2
+    } else if p.looking_at("<<<") {
+        op = RedirOp.String
+        p.pos += 3
+    } else if p.looking_at("<<") {
+        op = RedirOp.Here
+        p.pos += 2
+    } else if p.looking_at("<&") {
+        op = RedirOp.DupIn
+        p.pos += 2
+    } else if p.looking_at("<>") {
+        op = RedirOp.ReadWrite
+        p.pos += 2
+    } else if p.looking_at(">>") {
+        op = RedirOp.Append
+        p.pos += 2
+    } else if p.looking_at(">&") {
+        op = RedirOp.DupOut
+        p.pos += 2
+    } else if p.looking_at(">|") {
+        op = RedirOp.Clobber
+        p.pos += 2
+    } else if c == '<' && p.peek_at(1) != '(' {
+        op = RedirOp.In
+        p.pos += 1
+    } else if c == '>' && p.peek_at(1) != '(' {
+        op = RedirOp.Out
+        p.pos += 1
+    } else {
+        p.pos = start
+        return none
+    }
+    if op == RedirOp.Here {
+        let strip = p.peek() == '-'
+        if strip {
+            p.pos += 1
+        }
+        p.skip_blanks()
+        let w = p.word(Mode.Bare)? ?? fail Syntax("expected a here-document delimiter", p.line())
+        let quoted = !all_lit(w)
+        let h = new(Heredoc { delimiter: delimiter_text(w), strip, expand: !quoted, body: Word { parts: [] } })
+        p.pending.push(h)
+        return Redir { fd, name: var_name, op, target: w, here: some(h) }
+    }
+    p.skip_blanks()
+    let target = p.word(Mode.Bare)? ?? fail Syntax("expected a file name after a redirection", p.line())
+    Redir { fd, name: var_name, op, target, here: none }
+}
+
+fn all_lit(w: Word) -> bool {
+    for part in w.parts {
+        match part {
+            Lit(_) => {}
+            _ => return false
+        }
+    }
+    true
+}
+
+fn delimiter_text(w: Word) -> str {
+    var out = ""
+    for part in w.parts {
+        out += literal_text(part)
+    }
+    out
+}
+
+fn literal_text(part: Part) -> str {
+    match part {
+        Lit(t) => t
+        Quoted(t) => t
+        Double(inner) => {
+            var s = ""
+            for q in inner {
+                s += literal_text(q)
+            }
+            s
+        }
+        Param(prm) => "$" + prm.name
+        _ => ""
+    }
+}
+
+/// Reads one word in `mode`, or returns `none` when no word starts here.
+fn word(p: *Parser, mode: Mode) -> Word? ! Problem {
+    let start = p.pos
+    let parts = p.parts(mode, "")?
+    if p.pos == start {
+        return none
+    }
+    Word { parts }
+}
+
+/// Reads the parts of a word until the mode's end, leaving the position on the character that ended it.
+fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
+    var out: Part[] = []
+    var lit: u8[] = []
+    var depth = 0
+    let quoted_mode = mode == Mode.BraceQuoted
+    for !p.at_end() {
+        let c = p.peek()
+        match mode {
+            Bare => {
+                if is_meta(c) {
+                    if (c == '<' || c == '>') && p.peek_at(1) == '(' && lit.len == 0 && out.len == 0 {
+                        out.push(p.process_substitution()?)
+                        continue
+                    }
+                    break
+                }
+            }
+            Test => {
+                if c == '(' || c == ')' {
+                    if depth == 0 && c == ')' {
+                        break
+                    }
+                    if c == '(' && lit.len == 0 && out.len == 0 {
+                        break
+                    }
+                }
+                if is_blank(c) || c == '\n' || c == ';' || c == '<' || c == '>' || (c == '&' && p.peek_at(1) == '&') || (c == '|' && p.peek_at(1) == '|') {
+                    if depth == 0 {
+                        break
+                    }
+                }
+                if c == '(' {
+                    depth += 1
+                } else if c == ')' {
+                    depth -= 1
+                }
+            }
+            Regex => {
+                if depth == 0 && (is_blank(c) || c == '\n' || (c == '&' && p.peek_at(1) == '&') || (c == '|' && p.peek_at(1) == '|') || c == ';') {
+                    break
+                }
+                if c == '(' {
+                    depth += 1
+                } else if c == ')' {
+                    if depth == 0 {
+                        break
+                    }
+                    depth -= 1
+                }
+                if c == '(' || c == ')' || c == '|' || c == '<' || c == '>' {
+                    lit.push(c)
+                    p.pos += 1
+                    continue
+                }
+            }
+            Arith => {
+                if c == '(' {
+                    depth += 1
+                } else if c == ')' {
+                    if depth == 0 {
+                        break
+                    }
+                    depth -= 1
+                }
+                if c == '\'' {
+                    lit.push(c)
+                    p.pos += 1
+                    continue
+                }
+            }
+            _ => {
+                if text.index_byte(stops, c) >= 0 && depth == 0 {
+                    break
+                }
+                if c == '{' {
+                    depth += 1
+                } else if c == '}' {
+                    depth -= 1
+                }
+            }
+        }
+        if c == '\\' {
+            let d = p.peek_at(1)
+            if d == '\n' {
+                p.pos += 2
+                continue
+            }
+            if d == 0 {
+                lit.push(c)
+                p.pos += 1
+                continue
+            }
+            if quoted_mode && d != '$' && d != '`' && d != '"' && d != '\\' && d != '}' {
+                lit.push(c)
+                p.pos += 1
+                continue
+            }
+            flush_lit(mut out, mut lit)
+            out.push(Part.Quoted(p.src[p.pos + 1..p.pos + 2]))
+            p.pos += 2
+            continue
+        }
+        if c == '\'' && !quoted_mode {
+            flush_lit(mut out, mut lit)
+            out.push(p.single_quoted()?)
+            continue
+        }
+        if c == '"' {
+            flush_lit(mut out, mut lit)
+            out.push(p.double_quoted()?)
+            continue
+        }
+        if c == '$' || c == '`' {
+            if c == '$' && p.peek_at(1) == '\'' && !quoted_mode {
+                flush_lit(mut out, mut lit)
+                p.pos += 1
+                out.push(p.ansi_quoted()?)
+                continue
+            }
+            if c == '$' && p.peek_at(1) == '"' && !quoted_mode {
+                flush_lit(mut out, mut lit)
+                p.pos += 1
+                out.push(p.double_quoted()?)
+                continue
+            }
+            flush_lit(mut out, mut lit)
+            out.push(p.dollar_or_backquote(quoted_mode)?)
+            continue
+        }
+        if mode == Mode.Bare && (c == '@' || c == '*' || c == '+' || c == '?' || c == '!') && p.peek_at(1) == '(' {
+            p.extglob(mut lit)?
+            continue
+        }
+        if mode == Mode.Bare && c == '=' && lit.len > 0 && p.peek_at(1) == '(' {
+            lit.push(c)
+            p.pos += 1
+            continue
+        }
+        lit.push(c)
+        p.pos += 1
+    }
+    if quoted_mode {
+        flush_quoted(mut out, mut lit)
+    } else {
+        flush_lit(mut out, mut lit)
+    }
+    out
+}
+
+fn extglob(p: *Parser, mut lit: u8[]) ! Problem {
+    var depth = 0
+    for !p.at_end() {
+        let c = p.peek()
+        lit.push(c)
+        p.pos += 1
+        if c == '\\' && !p.at_end() {
+            lit.push(p.peek())
+            p.pos += 1
+        } else if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            depth -= 1
+            if depth == 0 {
+                return
+            }
+        }
+    }
+    p.fail_here("unterminated extended glob")?
+}
+
+fn process_substitution(p: *Parser) -> Part ! Problem {
+    let output = p.peek() == '>'
+    p.pos += 2
+    let body = p.list_until(")")?
+    p.skip_lines()?
+    if p.peek() != ')' {
+        p.fail_here("expected `)` to close process substitution")?
+    }
+    p.pos += 1
+    Part.Process(body, output)
+}
+
+fn single_quoted(p: *Parser) -> Part ! Problem {
+    p.pos += 1
+    let start = p.pos
+    for !p.at_end() && p.peek() != '\'' {
+        p.pos += 1
+    }
+    if p.at_end() {
+        p.fail_here("unexpected end of file while looking for matching `''")?
+    }
+    let t = p.src[start..p.pos]
+    p.pos += 1
+    Part.Quoted(t)
+}
+
+fn ansi_quoted(p: *Parser) -> Part ! Problem {
+    p.pos += 1
+    var out: u8[] = []
+    for {
+        if p.at_end() {
+            p.fail_here("unexpected end of file while looking for matching `''")?
+        }
+        let c = p.peek()
+        if c == '\'' {
+            p.pos += 1
+            break
+        }
+        if c != '\\' {
+            out.push(c)
+            p.pos += 1
+            continue
+        }
+        p.pos += 1
+        p.pos = escape(p.src, p.pos, mut out, true)
+    }
+    Part.Quoted(str(out))
+}
+
+/// Decodes the escape after a backslash at `at` into `out` and returns the position after it. `ansi` adds `\'` and `\"` and `\cX`.
+pub fn escape(s: str, at: i64, mut out: u8[], ansi: bool) -> i64 {
+    if at >= s.len {
+        out.push('\\')
+        return at
+    }
+    let c = s[at]
+    match c {
+        'n' => out.push('\n')
+        't' => out.push('\t')
+        'r' => out.push('\r')
+        'a' => out.push(7)
+        'b' => out.push(8)
+        'e' => out.push(27)
+        'E' => out.push(27)
+        'f' => out.push(12)
+        'v' => out.push(11)
+        '\\' => out.push('\\')
+        '\'' => {
+            if !ansi {
+                out.push('\\')
+            }
+            out.push('\'')
+        }
+        '"' => {
+            if !ansi {
+                out.push('\\')
+            }
+            out.push('"')
+        }
+        '?' => out.push('?')
+        'c' => {
+            if at + 1 < s.len {
+                out.push(s[at + 1] & 31)
+                return at + 2
+            }
+            out.push('\\')
+            out.push('c')
+        }
+        'x' => {
+            var v: i64 = 0
+            var k = at + 1
+            var n = 0
+            for k < s.len && n < 2 && hex_value(s[k]) >= 0 {
+                v = v * 16 + hex_value(s[k])
+                k += 1
+                n += 1
+            }
+            if n == 0 {
+                out.push('\\')
+                out.push('x')
+                return at + 1
+            }
+            out.push(u8(v))
+            return k
+        }
+        _ => {
+            if c == 'u' || c == 'U' {
+                return unicode_escape(s, at, c, mut out)
+            }
+            if c >= '0' && c <= '7' {
+                var v: i64 = 0
+                var k = at
+                var n = 0
+                for k < s.len && n < 3 && s[k] >= '0' && s[k] <= '7' {
+                    v = v * 8 + i64(s[k] - '0')
+                    k += 1
+                    n += 1
+                }
+                out.push(u8(v))
+                return k
+            }
+            out.push('\\')
+            out.push(c)
+        }
+    }
+    at + 1
+}
+
+fn unicode_escape(s: str, at: i64, c: u8, mut out: u8[]) -> i64 {
+    let limit = 4 when c == 'u' else 8
+    var v: i64 = 0
+    var k = at + 1
+    var n = 0
+    for k < s.len && n < limit && hex_value(s[k]) >= 0 {
+        v = v * 16 + hex_value(s[k])
+        k += 1
+        n += 1
+    }
+    if n == 0 {
+        out.push('\\')
+        out.push(c)
+        return at + 1
+    }
+    for b in bytes(text.from_char(u32(v))) {
+        out.push(b)
+    }
+    return k
+}
+
+fn hex_value(c: u8) -> i64 {
+    if c >= '0' && c <= '9' {
+        return i64(c - '0')
+    }
+    if c >= 'a' && c <= 'f' {
+        return i64(c - 'a') + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return i64(c - 'A') + 10
+    }
+    -1
+}
+
+fn double_quoted(p: *Parser) -> Part ! Problem {
+    p.pos += 1
+    var out: Part[] = []
+    var lit: u8[] = []
+    for {
+        if p.at_end() {
+            p.fail_here("unexpected end of file while looking for matching `\"'")?
+        }
+        let c = p.peek()
+        if c == '"' {
+            p.pos += 1
+            break
+        }
+        if c == '\\' {
+            let d = p.peek_at(1)
+            if d == '\n' {
+                p.pos += 2
+                continue
+            }
+            if d == '$' || d == '`' || d == '"' || d == '\\' {
+                lit.push(d)
+                p.pos += 2
+                continue
+            }
+            lit.push(c)
+            p.pos += 1
+            continue
+        }
+        if c == '$' || c == '`' {
+            flush_quoted(mut out, mut lit)
+            out.push(p.dollar_or_backquote(true)?)
+            continue
+        }
+        lit.push(c)
+        p.pos += 1
+    }
+    flush_quoted(mut out, mut lit)
+    Part.Double(out)
+}
+
+fn dollar_or_backquote(p: *Parser, quoted: bool) -> Part ! Problem {
+    if p.peek() == '`' {
+        return p.backquote()
+    }
+    let d = p.peek_at(1)
+    if d == '(' {
+        if p.peek_at(2) == '(' {
+            let start = p.pos
+            p.pos += 3
+            let parts = p.parts(Mode.Arith, "") or {
+                p.pos = start
+                return p.command_substitution()
+            }
+            if p.peek() == ')' && p.peek_at(1) == ')' {
+                p.pos += 2
+                return Part.Arith(Word { parts })
+            }
+            p.pos = start
+        }
+        return p.command_substitution()
+    }
+    if d == '{' {
+        p.pos += 2
+        return p.braced(quoted)
+    }
+    if d == '[' {
+        p.pos += 2
+        let parts = p.parts(Mode.Brace, "]")?
+        if p.peek() != ']' {
+            p.fail_here("expected `]`")?
+        }
+        p.pos += 1
+        return Part.Arith(Word { parts })
+    }
+    if is_name_start(d) {
+        p.pos += 1
+        let start = p.pos
+        for p.pos < p.src.len && is_name_char(p.peek()) {
+            p.pos += 1
+        }
+        return Part.Param(new(Param { name: p.src[start..p.pos], index: none, indirect: false, op: Op.Plain }))
+    }
+    if (d >= '0' && d <= '9') || d == '@' || d == '*' || d == '#' || d == '?' || d == '-' || d == '$' || d == '!' {
+        p.pos += 2
+        return Part.Param(new(Param { name: p.src[p.pos - 1..p.pos], index: none, indirect: false, op: Op.Plain }))
+    }
+    p.pos += 1
+    Part.Quoted("$") when quoted else Part.Lit("$")
+}
+
+fn command_substitution(p: *Parser) -> Part ! Problem {
+    p.pos += 2
+    let body = p.list_until(")")?
+    p.skip_lines()?
+    if p.peek() != ')' {
+        p.fail_here("unexpected end of file while looking for matching `)'")?
+    }
+    p.pos += 1
+    Part.Command(body)
+}
+
+fn backquote(p: *Parser) -> Part ! Problem {
+    p.pos += 1
+    var inner: u8[] = []
+    for {
+        if p.at_end() {
+            p.fail_here("unexpected end of file while looking for matching ``'")?
+        }
+        let c = p.peek()
+        if c == '`' {
+            p.pos += 1
+            break
+        }
+        if c == '\\' && (p.peek_at(1) == '`' || p.peek_at(1) == '\\' || p.peek_at(1) == '$') {
+            inner.push(p.peek_at(1))
+            p.pos += 2
+            continue
+        }
+        inner.push(c)
+        p.pos += 1
+    }
+    let sub = parser(str(inner))
+    sub.aliases = p.aliases
+    sub.expand_aliases = p.expand_aliases
+    sub.base_line = p.line()
+    Part.Command(sub.list_until("")?)
+}
+
+fn special_param(c: u8) -> bool {
+    c == '@' || c == '*' || c == '#' || c == '?' || c == '-' || c == '$' || c == '!' || (c >= '0' && c <= '9')
+}
+
+fn braced(p: *Parser, quoted: bool) -> Part ! Problem {
+    var indirect = false
+    if p.peek() == '#' && p.peek_at(1) != '}' && (is_name_start(p.peek_at(1)) || special_param(p.peek_at(1))) {
+        let save = p.pos
+        p.pos += 1
+        let name = p.param_name()
+        var index: Word? = none
+        if p.peek() == '[' {
+            index = some(p.subscript()?)
+        }
+        if p.peek() == '}' {
+            p.pos += 1
+            return Part.Param(new(Param { name, index, indirect: false, op: Op.Length }))
+        }
+        p.pos = save
+    }
+    if p.peek() == '!' && p.peek_at(1) != '}' {
+        p.pos += 1
+        indirect = true
+    }
+    let name = p.param_name()
+    if name.len == 0 {
+        p.fail_here("bad substitution")?
+    }
+    var index: Word? = none
+    if p.peek() == '[' {
+        index = some(p.subscript()?)
+    }
+    let op = p.param_op(quoted, indirect, index)?
+    if p.peek() != '}' {
+        p.fail_here("bad substitution")?
+    }
+    p.pos += 1
+    let final_indirect = indirect && !is_names_op(op)
+    Part.Param(new(Param { name, index, indirect: final_indirect, op }))
+}
+
+fn is_names_op(op: Op) -> bool {
+    match op {
+        Names(_) => true
+        Keys(_) => true
+        _ => false
+    }
+}
+
+fn param_name(p: *Parser) -> str {
+    let start = p.pos
+    let c = p.peek()
+    if is_name_start(c) {
+        for p.pos < p.src.len && is_name_char(p.peek()) {
+            p.pos += 1
+        }
+        return p.src[start..p.pos]
+    }
+    if c >= '0' && c <= '9' {
+        for p.pos < p.src.len && p.peek() >= '0' && p.peek() <= '9' {
+            p.pos += 1
+        }
+        return p.src[start..p.pos]
+    }
+    if special_param(c) {
+        p.pos += 1
+        return p.src[start..p.pos]
+    }
+    ""
+}
+
+fn subscript(p: *Parser) -> Word ! Problem {
+    p.pos += 1
+    let parts = p.parts(Mode.Brace, "]")?
+    if p.peek() != ']' {
+        p.fail_here("expected `]`")?
+    }
+    p.pos += 1
+    Word { parts }
+}
+
+fn op_word(p: *Parser, quoted: bool, stops: str) -> Word ! Problem {
+    Word { parts: p.parts(Mode.BraceQuoted when quoted else Mode.Brace, stops)? }
+}
+
+fn param_op(p: *Parser, quoted: bool, indirect: bool, index: Word?) -> Op ! Problem {
+    let c = p.peek()
+    if c == '}' {
+        if indirect && index != none {
+            let k = plain(index ?? Word { parts: [] })
+            if k == "@" || k == "*" {
+                return Op.Keys(k == "@")
+            }
+        }
+        return Op.Plain
+    }
+    if indirect && (c == '*' || c == '@') && p.peek_at(1) == '}' {
+        p.pos += 1
+        return Op.Names(c == '@')
+    }
+    if c == ':' {
+        let d = p.peek_at(1)
+        if d == '-' || d == '=' || d == '?' || d == '+' {
+            p.pos += 2
+            let w = p.op_word(quoted, "}}")?
+            return colon_op(d, true, w)
+        }
+        p.pos += 1
+        let offset = Word { parts: p.parts(Mode.Brace, ":}}")? }
+        if p.peek() == ':' {
+            p.pos += 1
+            let length = Word { parts: p.parts(Mode.Brace, "}}")? }
+            return Op.Slice(offset, some(length))
+        }
+        return Op.Slice(offset, none)
+    }
+    if c == '-' || c == '=' || c == '?' || c == '+' {
+        p.pos += 1
+        let w = p.op_word(quoted, "}}")?
+        return colon_op(c, false, w)
+    }
+    if c == '#' || c == '%' {
+        p.pos += 1
+        let longest = p.peek() == c
+        if longest {
+            p.pos += 1
+        }
+        let w = Word { parts: p.parts(Mode.Brace, "}}")? }
+        return Op.Prefix(longest, w) when c == '#' else Op.Suffix(longest, w)
+    }
+    if c == '/' {
+        p.pos += 1
+        var all = false
+        var anchor: u8 = 0
+        if p.peek() == '/' {
+            all = true
+            p.pos += 1
+        } else if p.peek() == '#' || p.peek() == '%' {
+            anchor = p.peek()
+            p.pos += 1
+        }
+        let pattern = Word { parts: p.parts(Mode.Brace, "/}}")? }
+        var with = Word { parts: [] }
+        if p.peek() == '/' {
+            p.pos += 1
+            with = p.op_word(quoted, "}}")?
+        }
+        return Op.Replace(all, anchor, pattern, with)
+    }
+    if c == '^' || c == ',' || c == '~' {
+        p.pos += 1
+        let all = p.peek() == c
+        if all {
+            p.pos += 1
+        }
+        let mode = CaseMode.Upper when c == '^' else (CaseMode.Lower when c == ',' else CaseMode.Toggle)
+        var pattern: Word? = none
+        if p.peek() != '}' {
+            pattern = some(Word { parts: p.parts(Mode.Brace, "}}")? })
+        }
+        return Op.Case(mode, all, pattern)
+    }
+    if c == '@' {
+        p.pos += 1
+        let t = p.peek()
+        p.pos += 1
+        return Op.Transform(t)
+    }
+    p.fail_here("bad substitution")?
+    Op.Plain
+}
+
+fn colon_op(c: u8, colon: bool, w: Word) -> Op {
+    match c {
+        '-' => Op.Default(colon, w)
+        '=' => Op.Assign(colon, w)
+        '?' => Op.Error(colon, w)
+        _ => Op.Alternative(colon, w)
+    }
+}
+
+fn one_of(w: str, options: str[]) -> bool {
+    for o in options {
+        if o == w {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_declaration(name: str) -> bool {
+    one_of(name, ["declare", "typeset", "local", "export", "readonly"])
+}
+
+/// The text of a word whose parts are all literal or quoted, such as a quoted here-document body.
+pub fn plain_text(w: Word) -> str {
+    var out = ""
+    for part in w.parts {
+        out += literal_text(part)
+    }
+    out
+}

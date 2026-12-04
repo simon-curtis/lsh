@@ -1,0 +1,40 @@
+import host
+import std/slices
+
+fn table() -> [str: fn(host.Io, str[]) -> i64] {
+    [
+        "basename": basename_main
+        "cat": cat_main
+        "comm": comm_main
+        "cut": cut_main
+        "dirname": dirname_main
+        "grep": grep_main
+        "head": head_main
+        "paste": paste_main
+        "rev": rev_main
+        "seq": seq_main
+        "sort": sort_main
+        "tac": tac_main
+        "tail": tail_main
+        "tee": tee_main
+        "tr": tr_main
+        "uniq": uniq_main
+        "wc": wc_main
+        "yes": yes_main
+    ]
+}
+
+/// The utility called `name`, which takes its arguments with the name first.
+pub fn find(name: str) -> (fn(host.Io, str[]) -> i64)? {
+    table()[name]
+}
+
+/// Every utility name, sorted.
+pub fn names() -> str[] {
+    var out: str[] = []
+    for name in table() {
+        out.push(name)
+    }
+    slices.sort(mut out)
+    out
+}

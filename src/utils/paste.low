@@ -1,0 +1,201 @@
+import host
+
+/// The delimiter list of `paste -d`, with `\0` standing for no delimiter.
+fn paste_delims(list: str) -> str[] {
+    var out: str[] = []
+    var i = 0
+    for i < list.len {
+        if list[i] == '\\' && i + 1 < list.len {
+            let c = list[i + 1]
+            out.push(match c {
+                'n' => "\n"
+                't' => "\t"
+                '\\' => "\\"
+                '0' => ""
+                _ => list[i + 1..i + 2]
+            })
+            i += 2
+            continue
+        }
+        out.push(list[i..i + 1])
+        i += 1
+    }
+    out
+}
+
+fn paste_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "paste")
+    let spec = Spec { shorts: "d:sz", longs: ["delimiters=/d", "serial/s", "zero-terminated/z"] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var delims = ["\t"]
+    var serial = false
+    var end: u8 = '\n'
+    for opt in parsed.list {
+        match opt.key {
+            "d" => {
+                delims = paste_delims(opt.value)
+            }
+            "s" => {
+                serial = true
+            }
+            "z" => {
+                end = 0
+            }
+            _ => {}
+        }
+    }
+    if delims.len == 0 {
+        delims = [""]
+    }
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    var readers: *Reader[] = []
+    var stdin_reader: *Reader? = none
+    for path in files {
+        if path == "-" {
+            let r = stdin_reader ?? reader(x.stdin, end)
+            stdin_reader = r
+            readers.push(r)
+            continue
+        }
+        let src = open_source(t, path) ?? return t.finish()
+        readers.push(reader(src.fd, end))
+    }
+    if serial {
+        for r in readers {
+            var i = 0
+            for !t.o.failed {
+                let l = r.next_line() ?? break
+                if i > 0 {
+                    t.o.put(delims[(i - 1) % delims.len])
+                }
+                t.o.put(l.text)
+                i += 1
+            }
+            t.o.put_bytes([end])
+        }
+        return t.finish()
+    }
+    for !t.o.failed {
+        var any = false
+        var row = ""
+        for i, r in readers {
+            if i > 0 {
+                row += delims[(i - 1) % delims.len]
+            }
+            match r.next_line() {
+                some(l) => {
+                    any = true
+                    row += l.text
+                }
+                none => {}
+            }
+        }
+        if !any {
+            break
+        }
+        t.o.put(row)
+        t.o.put_bytes([end])
+    }
+    t.finish()
+}
+
+fn comm_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "comm")
+    let spec = Spec {
+        shorts: "123z"
+        longs: ["check-order", "nocheck-order", "output-delimiter=", "total", "zero-terminated/z"]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var show = [true, true, true]
+    var delim = "\t"
+    var total = false
+    var check = 0
+    var end: u8 = '\n'
+    for opt in parsed.list {
+        match opt.key {
+            "1" => {
+                show[0] = false
+            }
+            "2" => {
+                show[1] = false
+            }
+            "3" => {
+                show[2] = false
+            }
+            "output-delimiter" => {
+                delim = opt.value
+            }
+            "total" => {
+                total = true
+            }
+            "check-order" => {
+                check = 1
+            }
+            "nocheck-order" => {
+                check = -1
+            }
+            "z" => {
+                end = 0
+            }
+            _ => {}
+        }
+    }
+    let ops = parsed.operands
+    if ops.len != 2 {
+        let problem = match ops.len {
+            0 => "missing operand"
+            1 => "missing operand after '{ops[0]}'"
+            _ => "extra operand '{ops[2]}'"
+        }
+        t.warn(problem)
+        return bad_usage(t, 1)
+    }
+    let a = records(slurp(t, ops[0]) ?? return t.finish(), end)
+    let b = records(slurp(t, ops[1]) ?? return t.finish(), end)
+    let lead = [
+        "",
+        delim when show[0] else "",
+        (delim when show[0] else "") + (delim when show[1] else "")
+    ]
+    var counts = [0, 0, 0]
+    var i = 0
+    var j = 0
+    var disorder = false
+    for i < a.len || j < b.len {
+        var column = 2
+        if j >= b.len || i < a.len && a[i] < b[j] {
+            column = 0
+        } else if i >= a.len || b[j] < a[i] {
+            column = 1
+        }
+        let line = b[j] when column == 1 else a[i]
+        if check >= 0 && column != 2 && !disorder {
+            let side = a when column == 0 else b
+            let at = i when column == 0 else j
+            if at > 0 && side[at - 1] > side[at] {
+                disorder = true
+                host.complain(x, "comm", "file {column + 1} is not in sorted order")
+            }
+        }
+        if column != 1 {
+            i += 1
+        }
+        if column != 0 {
+            j += 1
+        }
+        counts[column] += 1
+        if show[column] {
+            t.o.put(lead[column] + line)
+            t.o.put_bytes([end])
+        }
+    }
+    if total {
+        t.o.put("{counts[0]}{delim}{counts[1]}{delim}{counts[2]}{delim}total")
+        t.o.put_bytes([end])
+    }
+    if disorder {
+        t.o.flush()
+        return 1
+    }
+    t.finish()
+}

@@ -1,0 +1,684 @@
+import host
+import signals = std/os/signal
+import std/os
+import std/sys
+import std/slices
+import std/text
+import std/time
+import syntax
+
+/// Performs an assignment word. `local` puts it in the innermost function scope.
+pub fn assign(sh: *Shell, a: syntax.Assign, local: bool) ! Fault {
+    let target = sh.local(a.name) when local else sh.var_for(a.name)
+    sh.assign_into(target, a)?
+    if local && sh.frames.len == 0 {
+        sh.globals[a.name] = target
+    }
+}
+
+fn assign_into(sh: *Shell, target: *Var, a: syntax.Assign) ! Fault {
+    if target.readonly {
+        fail Fault.Error("{a.name}: readonly variable", 1, false)
+    }
+    match a.array {
+        some(elements) => {
+            sh.assign_array(target, elements, a.append)?
+            return
+        }
+        none => {}
+    }
+    match a.index {
+        some(ix) => {
+            let value = sh.expand_value(a.value)?
+            sh.store_element(a.name, target, ix, value, a.append)?
+            return
+        }
+        none => {}
+    }
+    let raw = sh.expand_value(a.value)?
+    var value = raw
+    if target.integer {
+        let n = sh.arith(raw)?
+        if a.append {
+            let old = sh.arith(scalar_of(target))?
+            value = "{old + n}"
+        } else {
+            value = "{n}"
+        }
+    } else if a.append {
+        value = scalar_of(target) + raw
+    }
+    value = shape(target, value)
+    match target.value {
+        Indexed(items) => {
+            items[0] = value
+        }
+        Assoc(items) => {
+            items["0"] = value
+        }
+        Scalar(_) => {
+            target.value = Value.Scalar(value)
+        }
+    }
+    target.unset = false
+    if sh.opts.allexport {
+        target.exported = true
+    }
+}
+
+fn scalar_of(v: *Var) -> str {
+    if v.unset {
+        return ""
+    }
+    match v.value {
+        Scalar(s) => s
+        Indexed(items) => items[0] ?? ""
+        Assoc(items) => items["0"] ?? ""
+    }
+}
+
+fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bool) ! Fault {
+    var assoc = false
+    match target.value {
+        Assoc(_) => {
+            assoc = true
+        }
+        _ => {}
+    }
+    if assoc {
+        var items: [str: str] = [:]
+        if append && !target.unset {
+            match target.value {
+                Assoc(old) => {
+                    items = old
+                }
+                _ => {}
+            }
+        }
+        var pending: str? = none
+        for e in elements {
+            match e.key {
+                some(k) => {
+                    let key = sh.expand_one(k)?
+                    items[key] = shape(target, sh.expand_value(e.value)?)
+                }
+                none => {
+                    let word = sh.expand_value(e.value)?
+                    match pending {
+                        some(key) => {
+                            items[key] = shape(target, word)
+                            pending = none
+                        }
+                        none => {
+                            pending = some(word)
+                        }
+                    }
+                }
+            }
+        }
+        match pending {
+            some(key) => {
+                items[key] = ""
+            }
+            none => {}
+        }
+        target.value = Value.Assoc(items)
+        target.unset = false
+        return
+    }
+    var items: [i64: str] = [:]
+    var next: i64 = 0
+    if append && !target.unset {
+        match target.value {
+            Indexed(old) => {
+                items = old
+                let ks = indices(old)
+                next = ks[ks.len - 1] + 1 when ks.len > 0 else 0
+            }
+            Scalar(s) => {
+                items[0] = s
+                next = 1
+            }
+            _ => {}
+        }
+    }
+    for e in elements {
+        match e.key {
+            some(k) => {
+                let index = sh.arith(sh.expand_one(k)?)?
+                items[index] = sh.element_value(target, sh.expand_value(e.value)?)?
+                next = index + 1
+            }
+            none => {
+                for w in sh.expand_words([e.value])? {
+                    items[next] = sh.element_value(target, w)?
+                    next += 1
+                }
+            }
+        }
+    }
+    target.value = Value.Indexed(items)
+    target.unset = false
+}
+
+fn element_value(sh: *Shell, target: *Var, raw: str) -> str ! Fault {
+    if target.integer {
+        return "{sh.arith(raw)?}"
+    }
+    shape(target, raw)
+}
+
+/// Assigns `value` to element `ix` of the array `name`, making it an array when needed.
+pub fn assign_element(sh: *Shell, name: str, ix: syntax.Word, value: str) ! Fault {
+    let target = sh.var_for(name)
+    if target.readonly {
+        fail Fault.Error("{name}: readonly variable", 1, false)
+    }
+    sh.store_element(name, target, ix, value, false)
+}
+
+fn store_element(sh: *Shell, name: str, target: *Var, ix: syntax.Word, value: str, append: bool) ! Fault {
+    match target.value {
+        Assoc(items) => {
+            let key = sh.expand_one(ix)?
+            let old = items[key] ?? ""
+            items[key] = shape(target, old + value when append else value)
+        }
+        Indexed(items) => {
+            var i = sh.arith(sh.expand_one(ix)?)?
+            if i < 0 {
+                let ks = indices(items)
+                i = (ks[ks.len - 1] + 1 when ks.len > 0 else 0) + i
+                if i < 0 {
+                    fail Fault.Error("{name}[{i}]: bad array subscript", 1, false)
+                }
+            }
+            let old = items[i] ?? ""
+            items[i] = sh.element_value(target, old + value when append else value)?
+        }
+        Scalar(s) => {
+            let i = sh.arith(sh.expand_one(ix)?)?
+            var items: [i64: str] = [:]
+            if !target.unset {
+                items[0] = s
+            }
+            let old = items[i] ?? ""
+            items[i] = sh.element_value(target, old + value when append else value)?
+            target.value = Value.Indexed(items)
+        }
+    }
+    target.unset = false
+}
+
+/// `declare`, `typeset`, `local`, `export` and `readonly`.
+pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
+    let command = argv[0]
+    var on = ""
+    var off = ""
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && (argv[i][0] == '-' || argv[i][0] == '+') {
+        if argv[i] == "--" {
+            i += 1
+            break
+        }
+        if argv[i][0] == '-' {
+            on += argv[i][1..]
+        } else {
+            off += argv[i][1..]
+        }
+        i += 1
+    }
+    let names = argv[i..]
+    if command == "export" {
+        on += "x"
+    }
+    if command == "readonly" {
+        on += "r"
+    }
+    let has = fn(f: u8) -> bool { text.index_byte(on, f) >= 0 }
+    if command == "local" && sh.frames.len == 0 {
+        sh.error("local: can only be used in a function")
+        return 1
+    }
+    if has('f') || has('F') {
+        return sh.declare_functions(names, has('F'))
+    }
+    if has('p') || (names.len == 0 && decls.len == 0) {
+        return sh.print_declarations(names, on, command)
+    }
+    let in_function = sh.frames.len > 0 && !has('g') && (command == "declare" || command == "typeset" || command == "local")
+    if command == "export" && text.index_byte(off, 'n') < 0 && has('n') {
+        for name in names {
+            match sh.lookup(name) {
+                some(v) => {
+                    v.exported = false
+                }
+                none => {}
+            }
+        }
+        return 0
+    }
+    var status = 0
+    for name in names {
+        if !syntax.is_name(name) {
+            sh.error("{command}: `{name}': not a valid identifier")
+            status = 1
+            continue
+        }
+        let v = sh.declared_var(name, in_function)
+        sh.apply_attributes(v, on, off)
+    }
+    for a in decls {
+        let v = sh.declared_var(a.name, in_function)
+        let readonly = v.readonly
+        v.readonly = false
+        sh.apply_attributes(v, text.replace(on, "r", ""), off)
+        if readonly {
+            sh.error("{a.name}: readonly variable")
+            v.readonly = true
+            status = 1
+            continue
+        }
+        sh.assign_into(v, a) catch {
+            f => {
+                status = sh.fault_status(f)
+                continue
+            }
+        }
+        if has('r') {
+            v.readonly = true
+        }
+    }
+    status
+}
+
+fn declared_var(sh: *Shell, name: str, in_function: bool) -> *Var {
+    if in_function {
+        return sh.local(name)
+    }
+    sh.var_for(name)
+}
+
+fn apply_attributes(sh: *Shell, v: *Var, on: str, off: str) {
+    for f in bytes(on) {
+        match f {
+            'a' => {
+                match v.value {
+                    Scalar(s) => {
+                        var items: [i64: str] = [:]
+                        if !v.unset {
+                            items[0] = s
+                        }
+                        v.value = Value.Indexed(items)
+                    }
+                    _ => {}
+                }
+            }
+            'A' => {
+                match v.value {
+                    Assoc(_) => {}
+                    _ => {
+                        v.value = Value.Assoc([:])
+                    }
+                }
+            }
+            'i' => {
+                v.integer = true
+            }
+            'l' => {
+                v.case = 1
+            }
+            'u' => {
+                v.case = 2
+            }
+            'x' => {
+                v.exported = true
+            }
+            'r' => {
+                v.readonly = true
+            }
+            _ => {}
+        }
+    }
+    for f in bytes(off) {
+        match f {
+            'i' => {
+                v.integer = false
+            }
+            'l' => {
+                v.case = 0
+            }
+            'u' => {
+                v.case = 0
+            }
+            'x' => {
+                v.exported = false
+            }
+            _ => {}
+        }
+    }
+}
+
+fn declare_functions(sh: *Shell, names: str[], only_names: bool) -> i64 {
+    if names.len == 0 {
+        var all: str[] = []
+        for k in sh.functions {
+            all.push(k)
+        }
+        sort_strs(mut all)
+        var s = ""
+        for k in all {
+            s += "declare -f {k}\n"
+        }
+        return sh.out(s)
+    }
+    var status = 0
+    for n in names {
+        if sh.functions[n] == none {
+            status = 1
+            continue
+        }
+        if only_names {
+            sh.out("{n}\n")
+        }
+    }
+    status
+}
+
+fn flag_text(v: *Var) -> str {
+    var s = ""
+    match v.value {
+        Indexed(_) => {
+            s += "a"
+        }
+        Assoc(_) => {
+            s += "A"
+        }
+        Scalar(_) => {}
+    }
+    if v.integer {
+        s += "i"
+    }
+    if v.case == 1 {
+        s += "l"
+    }
+    if v.readonly {
+        s += "r"
+    }
+    if v.case == 2 {
+        s += "u"
+    }
+    if v.exported {
+        s += "x"
+    }
+    "-" + s when s.len > 0 else "--"
+}
+
+/// `s` in double quotes, with the characters special inside them escaped.
+pub fn double_quote(s: str) -> str {
+    var out: u8[] = ['"']
+    for c in bytes(s) {
+        if c == '"' || c == '\\' || c == '$' || c == '`' {
+            out.push('\\')
+        }
+        out.push(c)
+    }
+    out.push('"')
+    str(out)
+}
+
+/// The `(...)` form of an array for `declare -p` and `set`.
+pub fn array_text(v: *Var) -> str {
+    match v.value {
+        Indexed(items) => {
+            var parts: str[] = []
+            for k in indices(items) {
+                let item = items[k] ?? ""
+                parts.push("[{k}]={double_quote(item)}")
+            }
+            "(" + text.join(parts, " ") + ")"
+        }
+        Assoc(items) => {
+            var s = "("
+            for k, x in items {
+                s += "[{assoc_key(k)}]={double_quote(x)} "
+            }
+            s + ")"
+        }
+        Scalar(x) => double_quote(x)
+    }
+}
+
+fn assoc_key(k: str) -> str {
+    for c in bytes(k) {
+        if !(syntax.is_name_char(c) || c == '.' || c == '-') {
+            return double_quote(k)
+        }
+    }
+    k
+}
+
+fn declaration(name: str, v: *Var) -> str {
+    if v.unset {
+        return "declare {flag_text(v)} {name}"
+    }
+    "declare {flag_text(v)} {name}={array_text(v)}"
+}
+
+fn print_declarations(sh: *Shell, names: str[], on: str, command: str) -> i64 {
+    if names.len > 0 {
+        var status = 0
+        var s = ""
+        for n in names {
+            match sh.lookup(n) {
+                some(v) => {
+                    s += declaration(n, v) + "\n"
+                }
+                none => {
+                    sh.error("declare: {n}: not found")
+                    status = 1
+                }
+            }
+        }
+        sh.out(s)
+        return status
+    }
+    var all: str[] = []
+    for k in sh.globals {
+        all.push(k)
+    }
+    sort_strs(mut all)
+    var s = ""
+    let exported_only = command == "export" || text.index_byte(on, 'x') >= 0
+    let readonly_only = command == "readonly" || text.index_byte(on, 'r') >= 0
+    for k in all {
+        let v = sh.globals[k] ?? continue
+        if exported_only && !v.exported {
+            continue
+        }
+        if readonly_only && !v.readonly {
+            continue
+        }
+        s += declaration(k, v) + "\n"
+    }
+    sh.out(s)
+}
+
+/// A variable whose value the shell computes when it is read, or `none`.
+pub fn dynamic(sh: *Shell, name: str) -> *Var? {
+    match name {
+        "RANDOM" => {
+            sh.seed = sh.seed * 1103515245 + 12345
+            scalar("{(sh.seed >> 16) & 32767}")
+        }
+        "SECONDS" => scalar("{time.now() - sh.started}")
+        "EPOCHSECONDS" => scalar("{time.now()}")
+        "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
+        "BASHPID" => scalar("{sh.pid + sh.subshell}")
+        "BASH_SUBSHELL" => scalar("{sh.subshell}")
+        "LINENO" => scalar("0")
+        "FUNCNAME" => {
+            if sh.frames.len == 0 {
+                return none
+            }
+            var items: [i64: str] = [:]
+            var k: i64 = 0
+            var i = sh.frames.len - 1
+            for i >= 0 {
+                items[k] = sh.frames[i].name
+                k += 1
+                i -= 1
+            }
+            items[k] = "main"
+            new(Var { value: Value.Indexed(items) })
+        }
+        _ => none
+    }
+}
+
+/// Makes a shell whose variables come from `env`, all exported, working in `cwd`.
+pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
+    var globals: [str: *Var] = [:]
+    for k, v in env {
+        if !syntax.is_name(k) {
+            continue
+        }
+        let x = scalar(v)
+        x.exported = true
+        globals[k] = x
+    }
+    let sh = new(Shell {
+        globals, frames: [], top_positional: [], functions: [:], aliases: [:], opts: Options {},
+        arg0: "lsh", cwd, fds: [0: 0, 1: 1, 2: 2], status: 0, flow: Flow.Normal, traps: [:], subshell: 0,
+        jobs: [], last_job: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, self_path,
+        optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [],
+        seed: time.now_nanos(), started: time.now(), pending: chan[str](16), watched: [], killed: false,
+    })
+    sh.set("PWD", cwd)
+    sh.export_name("PWD")
+    sh.set("OPTIND", "1")
+    sh.set("PS4", "+ ")
+    sh.set("BASH", self_path)
+    sh.set("BASH_VERSION", "5.3.0(1)-release")
+    let info: [i64: str] = [0: "5", 1: "3", 2: "0", 3: "1", 4: "release", 5: "x86_64-pc-linux-gnu"]
+    sh.globals["BASH_VERSINFO"] = new(Var { value: Value.Indexed(info), readonly: true })
+    sh.set("OSTYPE", "msys" when host.windows else "linux-gnu")
+    sh.set("HOSTTYPE", "x86_64")
+    sh.set("MACHTYPE", "x86_64-pc-msys" when host.windows else "x86_64-pc-linux-gnu")
+    sh.set("PPID", "{os.ppid()}")
+    sh.set("UID", "{os.uid()}")
+    sh.set("EUID", "{os.euid()}")
+    let level = text.parse_int(sh.get_or("SHLVL", "0")) or 0
+    sh.set("SHLVL", "{level + 1}")
+    sh.export_name("SHLVL")
+    sh.set_option_defaults()
+    sh
+}
+
+fn set_option_defaults(sh: *Shell) {
+    if !host.windows {
+        return
+    }
+    if sh.get("HOME") == none {
+        match sh.get("USERPROFILE") {
+            some(p) => {
+                sh.set("HOME", host.from_windows(p))
+                sh.export_name("HOME")
+            }
+            none => {}
+        }
+    }
+    match sh.get("PATH") {
+        some(p) => {
+            if text.index_byte(p, ';') >= 0 || (p.len > 1 && p[1] == ':') {
+                var dirs: str[] = []
+                for d in text.split(p, ';') {
+                    if d.len > 0 {
+                        dirs.push(host.from_windows(d))
+                    }
+                }
+                sh.set("PATH", text.join(dirs, ":"))
+            }
+        }
+        none => {}
+    }
+}
+
+/// Starts forwarding the operating system signal behind the trap `name` to the shell, once.
+pub fn watch_signal(sh: *Shell, name: str) {
+    let number = signal_number(name)
+    if number == 0 || number == 9 || number == 19 || sh.subshell > 0 || sh.watched.contains(name) {
+        return
+    }
+    let which = signal_of(number) ?? return
+    let watch = signals.notify_handle([which]) or return
+    sh.watched.push(name)
+    spawn forward(watch, name, sh.pending)
+}
+
+fn forward(watch: signals.WatchHandle, name: str, pending: chan[str]) {
+    for _ in watch.signals {
+        pending <- name
+    }
+}
+
+fn signal_of(n: i64) -> signals.Signal? {
+    match n {
+        1 => signals.Signal.Hangup
+        2 => signals.Signal.Interrupt
+        3 => signals.Signal.Quit
+        10 => signals.Signal.User1
+        12 => signals.Signal.User2
+        14 => signals.Signal.Alarm
+        15 => signals.Signal.Terminate
+        _ => none
+    }
+}
+
+/// Delivers a signal that `kill` sent to this shell.
+pub fn deliver(sh: *Shell, name: str) {
+    match sh.traps[name] {
+        some(action) => {
+            if action.len > 0 {
+                sh.pending <- name
+            }
+        }
+        none => {
+            if name == "CHLD" || name == "WINCH" || name == "CONT" {
+                return
+            }
+            sh.status = 128 + signal_number(name)
+            sh.flow = Flow.Exit
+            sh.killed = true
+        }
+    }
+}
+
+/// Runs the traps of signals that arrived since the last check.
+pub fn poll_signals(sh: *Shell) {
+    if sh.in_trap {
+        return
+    }
+    for {
+        let name = select {
+            n = <-sh.pending => n ?? ""
+            else => ""
+        }
+        if name.len == 0 {
+            return
+        }
+        match sh.traps[name] {
+            some(action) => {
+                if action.len > 0 {
+                    sh.run_trap(action)
+                }
+            }
+            none => {}
+        }
+    }
+}
+
+pub fn signal_process(sh: *Shell, pid: i64, number: i64) -> bool {
+    sys.kill(pid, number) or return false
+    true
+}

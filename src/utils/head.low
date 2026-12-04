@@ -1,0 +1,256 @@
+import host
+import std/io
+import std/text
+
+/// How many lines or bytes `head` and `tail` take, and from which end.
+struct Span {
+    count: i64
+    bytes: bool
+    from_start: bool
+    all_but: bool
+}
+
+fn span_value(t: *Tool, value: str, bytes: bool) -> Span? {
+    var v = value
+    var s = Span { count: 0, bytes, from_start: false, all_but: false }
+    if v.len > 0 && v[0] == '+' {
+        s.from_start = true
+        v = v[1..]
+    } else if v.len > 0 && v[0] == '-' {
+        s.all_but = true
+        v = v[1..]
+    }
+    s.count = size_value(v) ?? {
+        let what = "bytes" when bytes else "lines"
+        t.warn("invalid number of {what}: '{value}'")
+        return none
+    }
+    s
+}
+
+/// The legacy `-NUM[bcl]` form as a span, or `none` when `arg` is not one.
+fn legacy_span(arg: str) -> Span? {
+    if arg.len < 2 || (arg[0] != '-' && arg[0] != '+') || arg[1] < '0' || arg[1] > '9' {
+        return none
+    }
+    var i = 1
+    var n = 0
+    for i < arg.len && arg[i] >= '0' && arg[i] <= '9' {
+        n = n * 10 + i64(arg[i] - '0')
+        i += 1
+    }
+    let unit = arg[i..]
+    let bytes = unit == "c" || unit == "b" || unit == "k" || unit == "m"
+    if unit.len > 1 || !(bytes || unit == "l" || unit == "") {
+        return none
+    }
+    let scale: i64 = match unit {
+        "b" => 512
+        "k" => 1024
+        "m" => 1024 * 1024
+        _ => 1
+    }
+    Span { count: n * scale, bytes, from_start: arg[0] == '+', all_but: false }
+}
+
+fn display_name(path: str) -> str {
+    "standard input" when path == "-" else path
+}
+
+struct Framing {
+    headers: bool
+    delim: u8
+}
+
+fn framing(t: *Tool, parsed: Opts, files: str[]) -> Framing {
+    var quiet = false
+    var verbose = false
+    var delim: u8 = '\n'
+    for opt in parsed.list {
+        match opt.key {
+            "q" => {
+                quiet = true
+                verbose = false
+            }
+            "v" => {
+                verbose = true
+                quiet = false
+            }
+            "z" => {
+                delim = 0
+            }
+            _ => {}
+        }
+    }
+    Framing { headers: verbose || files.len > 1 && !quiet, delim }
+}
+
+fn put_header(t: *Tool, f: Framing, path: str, first: bool) {
+    if !f.headers {
+        return
+    }
+    if !first {
+        t.o.put("\n")
+    }
+    t.o.put("==> {shell_quote(display_name(path))} <==\n")
+}
+
+fn head_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "head")
+    var rest = args[1..]
+    var s = Span { count: 10, bytes: false, from_start: false, all_but: false }
+    if rest.len > 0 && text.starts_with(rest[0], "-") {
+        match legacy_span(rest[0]) {
+            some(legacy) => {
+                s = legacy
+                rest = rest[1..]
+            }
+            none => {}
+        }
+    }
+    let spec = Spec {
+        shorts: "c:n:qvz"
+        longs: ["bytes=/c", "lines=/n", "quiet/q", "silent/q", "verbose/v", "zero-terminated/z"]
+    }
+    let parsed = options(t, rest, spec) ?? return bad_usage(t, 1)
+    for opt in parsed.list {
+        if opt.key == "c" || opt.key == "n" {
+            s = span_value(t, opt.value, opt.key == "c") ?? return t.finish()
+        }
+    }
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    let f = framing(t, parsed, files)
+    for i, path in files {
+        let src = open_source(t, path) ?? continue
+        put_header(t, f, path, i == 0)
+        if s.all_but {
+            head_all_but(t, s, f, path, src.fd)
+        } else if s.bytes {
+            head_bytes(t, s.count, path, src.fd)
+        } else {
+            head_lines(t, s.count, f.delim, path, src.fd)
+        }
+        close_source(src)
+    }
+    t.finish()
+}
+
+fn head_lines(t: *Tool, count: i64, delim: u8, path: str, fd: i64) {
+    let r = reader(fd, delim)
+    var n = 0
+    for n < count && !t.o.failed {
+        let l = r.next_line() ?? break
+        t.put_line(l, delim)
+        n += 1
+    }
+    report_failure(t, path, r)
+}
+
+fn head_bytes(t: *Tool, count: i64, path: str, fd: i64) {
+    let buf = io.buffer(65536)
+    var left = count
+    for left > 0 && !t.o.failed {
+        let want = left when left < buf.len else buf.len
+        let n = read_chunk(t, path, fd, buf[..want])
+        if n == 0 {
+            return
+        }
+        t.o.put_bytes(buf[..n])
+        left -= n
+    }
+}
+
+fn head_all_but(t: *Tool, s: Span, f: Framing, path: str, fd: i64) {
+    let data = whole(t, path, fd) ?? return
+    if s.bytes {
+        t.o.put(data[..(data.len - s.count) when data.len > s.count else 0])
+        return
+    }
+    let starts = line_starts(data, f.delim)
+    let keep = starts.len - s.count
+    if keep <= 0 {
+        return
+    }
+    let end = starts[keep] when keep < starts.len else data.len
+    t.o.put(data[..end])
+}
+
+/// The offset where each record of `data` starts.
+fn line_starts(data: str, delim: u8) -> i64[] {
+    var starts: i64[] = []
+    var at = 0
+    for at < data.len {
+        starts.push(at)
+        var i = at
+        for i < data.len && data[i] != delim {
+            i += 1
+        }
+        at = i + 1
+    }
+    starts
+}
+
+fn whole(t: *Tool, path: str, fd: i64) -> str? {
+    let data = host.read_all(fd) catch {
+        e => {
+            t.warn("{path}: {host.reason(e)}")
+            return none
+        }
+    }
+    str(data)
+}
+
+fn tail_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "tail")
+    var rest = args[1..]
+    var s = Span { count: 10, bytes: false, from_start: false, all_but: false }
+    if rest.len > 0 && rest.len <= 2 && (rest.len == 1 || rest[1] == "-" || !text.starts_with(rest[1], "-")) {
+        match legacy_span(rest[0]) {
+            some(legacy) => {
+                s = legacy
+                rest = rest[1..]
+            }
+            none => {}
+        }
+    }
+    let spec = Spec {
+        shorts: "c:n:qvz"
+        longs: ["bytes=/c", "lines=/n", "quiet/q", "silent/q", "verbose/v", "zero-terminated/z"]
+    }
+    let parsed = options(t, rest, spec) ?? return bad_usage(t, 1)
+    for opt in parsed.list {
+        if opt.key == "c" || opt.key == "n" {
+            s = span_value(t, opt.value, opt.key == "c") ?? return t.finish()
+        }
+    }
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    let f = framing(t, parsed, files)
+    for i, path in files {
+        let src = open_source(t, path) ?? continue
+        put_header(t, f, path, i == 0)
+        let data = whole(t, path, src.fd)
+        close_source(src)
+        let d = data ?? continue
+        t.o.put(tail_part(s, f.delim, d))
+    }
+    t.finish()
+}
+
+fn tail_part(s: Span, delim: u8, data: str) -> str {
+    if s.bytes {
+        if s.from_start {
+            let from = s.count - 1 when s.count > 0 else 0
+            return data[from..] when from < data.len else ""
+        }
+        return data[data.len - s.count..] when s.count < data.len else data
+    }
+    let starts = line_starts(data, delim)
+    let index = s.count - 1 when s.from_start else starts.len - s.count
+    if s.from_start && s.count == 0 {
+        return data
+    }
+    if index >= starts.len {
+        return ""
+    }
+    data[starts[index]..] when index > 0 else data
+}

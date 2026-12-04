@@ -1,0 +1,156 @@
+import host
+import std/io
+
+struct CatOptions {
+    number: bool = false
+    nonblank: bool = false
+    squeeze: bool = false
+    ends: bool = false
+    tabs: bool = false
+    nonprinting: bool = false
+}
+
+struct CatState {
+    line: i64
+    blanks: i64
+    fresh: bool
+}
+
+fn cat_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "cat")
+    let spec = Spec {
+        shorts: "AbeEnstTuv"
+        longs: ["show-all/A", "number-nonblank/b", "show-ends/E", "number/n", "squeeze-blank/s", "show-tabs/T", "show-nonprinting/v"]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var c = CatOptions {}
+    for opt in parsed.list {
+        match opt.key {
+            "A" => {
+                c.nonprinting = true
+                c.ends = true
+                c.tabs = true
+            }
+            "b" => {
+                c.nonblank = true
+            }
+            "e" => {
+                c.nonprinting = true
+                c.ends = true
+            }
+            "E" => {
+                c.ends = true
+            }
+            "n" => {
+                c.number = true
+            }
+            "s" => {
+                c.squeeze = true
+            }
+            "t" => {
+                c.nonprinting = true
+                c.tabs = true
+            }
+            "T" => {
+                c.tabs = true
+            }
+            "v" => {
+                c.nonprinting = true
+            }
+            _ => {}
+        }
+    }
+    let plain = !(c.number || c.nonblank || c.squeeze || c.ends || c.tabs || c.nonprinting)
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    let state = new(CatState { line: 0, blanks: 0, fresh: true })
+    for path in files {
+        let src = open_source(t, path) ?? continue
+        if plain {
+            cat_copy(t, path, src.fd)
+        } else {
+            cat_lines(t, c, state, path, src.fd)
+        }
+        close_source(src)
+        if t.o.failed {
+            break
+        }
+    }
+    t.finish()
+}
+
+fn cat_copy(t: *Tool, path: str, fd: i64) {
+    t.o.flush()
+    let buf = io.buffer(65536)
+    for !t.o.failed {
+        let n = read_chunk(t, path, fd, buf)
+        if n == 0 {
+            return
+        }
+        t.o.put_bytes(buf[..n])
+        t.o.flush()
+    }
+}
+
+fn cat_lines(t: *Tool, c: CatOptions, state: *CatState, path: str, fd: i64) {
+    let r = reader(fd, '\n')
+    for !t.o.failed {
+        let l = r.next_line() ?? break
+        let blank = l.text.len == 0 && state.fresh
+        if blank {
+            state.blanks += 1
+            if c.squeeze && state.blanks > 1 {
+                continue
+            }
+        } else {
+            state.blanks = 0
+        }
+        if state.fresh && (c.nonblank && !blank || c.number && !c.nonblank) {
+            state.line += 1
+            t.o.put("{state.line,6}\t")
+        }
+        t.o.put(cat_visible(c, l.text))
+        if l.ended {
+            if c.ends {
+                t.o.put("$")
+            }
+            t.o.put("\n")
+        }
+        state.fresh = l.ended
+    }
+    report_failure(t, path, r)
+}
+
+fn cat_visible(c: CatOptions, s: str) -> str {
+    if !c.tabs && !c.nonprinting {
+        return s
+    }
+    var out: u8[] = []
+    for i in 0..s.len {
+        var b = s[i]
+        if b == '\t' {
+            if c.tabs {
+                io.append(mut out, bytes("^I"))
+            } else {
+                out.push(b)
+            }
+            continue
+        }
+        if !c.nonprinting {
+            out.push(b)
+            continue
+        }
+        if b >= 128 {
+            io.append(mut out, bytes("M-"))
+            b -= 128
+        }
+        if b < 32 {
+            out.push('^')
+            out.push(b + 64)
+        } else if b == 127 {
+            io.append(mut out, bytes("^?"))
+        } else {
+            out.push(b)
+        }
+    }
+    str(out)
+}

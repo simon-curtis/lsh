@@ -1,0 +1,129 @@
+import std/slices
+import std/text
+
+fn sort_names(mut names: str[]) {
+    slices.sort(mut names)
+}
+
+fn fold_byte(c: u8, fold: bool) -> u8 {
+    text.lower_byte(c) when fold else c
+}
+
+struct ClassMatch {
+    matched: bool
+    next: i64
+}
+
+/// Matches `c` against the bracket expression opening at `at` in `p`, or returns `next < 0` when the bracket is not closed.
+fn glob_class(p: str, at: i64, c: u8, fold: bool) -> ClassMatch {
+    var i = at + 1
+    var negate = false
+    if i < p.len && (p[i] == '!' || p[i] == '^') {
+        negate = true
+        i += 1
+    }
+    var matched = false
+    var first = true
+    for i < p.len {
+        if p[i] == ']' && !first {
+            return ClassMatch { matched: matched != negate, next: i + 1 }
+        }
+        first = false
+        if p[i] == '[' && i + 1 < p.len && p[i + 1] == ':' {
+            let close = text.index(p[i + 2..], ":]")
+            if close >= 0 {
+                let members = class_members(p[i + 2..i + 2 + close]) ?? []
+                for m in members {
+                    if fold_byte(m, fold) == fold_byte(c, fold) {
+                        matched = true
+                    }
+                }
+                i += close + 4
+                continue
+            }
+        }
+        var lo = p[i]
+        if lo == '\\' && i + 1 < p.len {
+            i += 1
+            lo = p[i]
+        }
+        i += 1
+        if i + 1 < p.len && p[i] == '-' && p[i + 1] != ']' {
+            var hi = p[i + 1]
+            i += 2
+            if hi == '\\' && i < p.len {
+                hi = p[i]
+                i += 1
+            }
+            let x = fold_byte(c, fold)
+            if c >= lo && c <= hi || x >= fold_byte(lo, fold) && x <= fold_byte(hi, fold) {
+                matched = true
+            }
+            continue
+        }
+        if fold_byte(lo, fold) == fold_byte(c, fold) {
+            matched = true
+        }
+    }
+    ClassMatch { matched: false, next: -1 }
+}
+
+/// Whether `name` matches the shell pattern `p`, as fnmatch does without flags; `fold` ignores case.
+fn glob_match(p: str, name: str, fold: bool) -> bool {
+    var pi = 0
+    var ni = 0
+    var star_p = -1
+    var star_n = 0
+    for ni < name.len {
+        if pi < p.len {
+            let c = p[pi]
+            if c == '*' {
+                star_p = pi
+                star_n = ni
+                pi += 1
+                continue
+            }
+            if c == '?' {
+                pi += 1
+                ni += 1
+                continue
+            }
+            if c == '[' {
+                let m = glob_class(p, pi, name[ni], fold)
+                if m.next >= 0 {
+                    if m.matched {
+                        pi = m.next
+                        ni += 1
+                        continue
+                    }
+                } else if name[ni] == '[' {
+                    pi += 1
+                    ni += 1
+                    continue
+                }
+            } else {
+                var lit = c
+                var width = 1
+                if c == '\\' && pi + 1 < p.len {
+                    lit = p[pi + 1]
+                    width = 2
+                }
+                if fold_byte(lit, fold) == fold_byte(name[ni], fold) {
+                    pi += width
+                    ni += 1
+                    continue
+                }
+            }
+        }
+        if star_p < 0 {
+            return false
+        }
+        star_n += 1
+        ni = star_n
+        pi = star_p + 1
+    }
+    for pi < p.len && p[pi] == '*' {
+        pi += 1
+    }
+    pi == p.len
+}

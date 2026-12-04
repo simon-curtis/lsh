@@ -1,0 +1,2248 @@
+import host
+import std/io
+import std/sys
+import std/text
+import syntax
+import utils
+
+/// The builtin called `name`, or `none`.
+pub fn builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
+    match name {
+        ":" => colon
+        "true" => colon
+        "false" => false_builtin
+        "echo" => echo
+        "printf" => printf
+        "cd" => cd
+        "pwd" => pwd
+        "exit" => exit_builtin
+        "return" => return_builtin
+        "break" => break_builtin
+        "continue" => continue_builtin
+        "shift" => shift
+        "set" => set_builtin
+        "shopt" => shopt
+        "unset" => unset_builtin
+        "let" => let_builtin
+        "eval" => eval
+        "source" => source
+        "." => source
+        "read" => read
+        "mapfile" => mapfile
+        "readarray" => mapfile
+        "getopts" => getopts
+        "trap" => trap
+        "wait" => wait
+        "kill" => kill
+        "exec" => exec
+        "command" => command
+        "type" => type_builtin
+        "hash" => hash
+        "alias" => alias
+        "unalias" => unalias
+        "builtin" => builtin_builtin
+        "test" => test_builtin
+        "[" => test_builtin
+        "pushd" => pushd
+        "popd" => popd
+        "dirs" => dirs
+        "umask" => umask
+        "times" => times
+        "jobs" => jobs
+        "disown" => colon
+        "ulimit" => ulimit
+        "caller" => caller
+        _ => none
+    }
+}
+
+fn is_keyword(name: str) -> bool {
+    for k in ["if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until", "do", "done", "in", "function", "time", "{", "}", "!", "[[", "]]", "coproc"] {
+        if k == name {
+            return true
+        }
+    }
+    false
+}
+
+fn out(sh: *Shell, s: str) -> i64 {
+    let fd = sh.fd(1)
+    if fd < 0 {
+        sh.error("write error: Bad file descriptor")
+        return 1
+    }
+    sys.write_all(fd, bytes(s)) catch {
+        _ => {
+            sh.error("write error: Broken pipe")
+            return 1
+        }
+    }
+    0
+}
+
+fn colon(sh: *Shell, argv: str[]) -> i64 {
+    0
+}
+
+fn false_builtin(sh: *Shell, argv: str[]) -> i64 {
+    1
+}
+
+fn echo(sh: *Shell, argv: str[]) -> i64 {
+    var newline = true
+    var escapes = sh.opts.xpg_echo
+    var i = 1
+    for i < argv.len {
+        let a = argv[i]
+        if a.len < 2 || a[0] != '-' {
+            break
+        }
+        var ok = true
+        for k in 1..a.len {
+            if a[k] != 'n' && a[k] != 'e' && a[k] != 'E' {
+                ok = false
+            }
+        }
+        if !ok {
+            break
+        }
+        for k in 1..a.len {
+            match a[k] {
+                'n' => {
+                    newline = false
+                }
+                'e' => {
+                    escapes = true
+                }
+                _ => {
+                    escapes = false
+                }
+            }
+        }
+        i += 1
+    }
+    var buf: u8[] = []
+    for k in i..argv.len {
+        if k > i {
+            buf.push(' ')
+        }
+        if escapes {
+            if echo_escapes(argv[k], mut buf) {
+                return sh.out(str(buf))
+            }
+        } else {
+            for c in bytes(argv[k]) {
+                buf.push(c)
+            }
+        }
+    }
+    if newline {
+        buf.push('\n')
+    }
+    sh.out(str(buf))
+}
+
+/// Appends `s` with `echo -e` escapes decoded. Returns `true` at `\c`, which ends all output.
+fn echo_escapes(s: str, mut buf: u8[]) -> bool {
+    var i = 0
+    for i < s.len {
+        let c = s[i]
+        if c != '\\' || i + 1 >= s.len {
+            buf.push(c)
+            i += 1
+            continue
+        }
+        let d = s[i + 1]
+        if d == 'c' {
+            return true
+        }
+        if d == '0' {
+            var v: i64 = 0
+            var k = i + 2
+            var n = 0
+            for k < s.len && n < 3 && s[k] >= '0' && s[k] <= '7' {
+                v = v * 8 + i64(s[k] - '0')
+                k += 1
+                n += 1
+            }
+            buf.push(u8(v))
+            i = k
+            continue
+        }
+        if d >= '1' && d <= '7' {
+            buf.push(c)
+            buf.push(d)
+            i += 2
+            continue
+        }
+        i = syntax.escape(s, i + 1, mut buf, false)
+    }
+    false
+}
+
+fn printf(sh: *Shell, argv: str[]) -> i64 {
+    var args = argv[1..]
+    var target = ""
+    if args.len >= 2 && args[0] == "-v" {
+        target = args[1]
+        args = args[2..]
+    }
+    if args.len > 0 && args[0] == "--" {
+        args = args[1..]
+    }
+    if args.len == 0 {
+        sh.error("printf: usage: printf [-v var] format [arguments]")
+        return 2
+    }
+    let f = new(Formatter { sh, args: args[1..], next: 0, status: 0, stop: false, out: [] })
+    let format = args[0]
+    for {
+        let before = f.next
+        f.once(format)
+        if f.stop || f.next >= f.args.len || f.next == before {
+            break
+        }
+    }
+    let result = str(f.out)
+    if target.len > 0 {
+        if !sh.assign_target(target, result) {
+            return 1
+        }
+        return f.status
+    }
+    let s = sh.out(result)
+    f.status when s == 0 else s
+}
+
+struct Formatter {
+    sh: *Shell
+    args: str[]
+    next: i64
+    status: i64
+    stop: bool
+    out: u8[]
+}
+
+fn put(f: *Formatter, s: str) {
+    for c in bytes(s) {
+        f.out.push(c)
+    }
+}
+
+fn take_arg(f: *Formatter) -> str? {
+    if f.next >= f.args.len {
+        return none
+    }
+    let a = f.args[f.next]
+    f.next += 1
+    a
+}
+
+fn once(f: *Formatter, format: str) {
+    var i = 0
+    for i < format.len {
+        if f.stop {
+            return
+        }
+        let c = format[i]
+        if c == '\\' {
+            var tmp: u8[] = []
+            i = printf_escape(format, i + 1, mut tmp)
+            for b in tmp {
+                f.out.push(b)
+            }
+            continue
+        }
+        if c != '%' {
+            f.out.push(c)
+            i += 1
+            continue
+        }
+        if i + 1 < format.len && format[i + 1] == '%' {
+            f.out.push('%')
+            i += 2
+            continue
+        }
+        i = f.spec(format, i + 1)
+    }
+}
+
+fn printf_escape(s: str, at: i64, mut out: u8[]) -> i64 {
+    if at < s.len && s[at] >= '0' && s[at] <= '7' {
+        var v: i64 = 0
+        var k = at
+        var n = 0
+        if s[k] == '0' {
+            k += 1
+        }
+        for k < s.len && n < 3 && s[k] >= '0' && s[k] <= '7' {
+            v = v * 8 + i64(s[k] - '0')
+            k += 1
+            n += 1
+        }
+        out.push(u8(v))
+        return k
+    }
+    syntax.escape(s, at, mut out, false)
+}
+
+struct Spec {
+    left: bool
+    zero: bool
+    plus: bool
+    space: bool
+    alt: bool
+    width: i64
+    precision: i64
+}
+
+fn spec(f: *Formatter, format: str, start: i64) -> i64 {
+    var i = start
+    var sp = Spec { left: false, zero: false, plus: false, space: false, alt: false, width: 0, precision: -1 }
+    for i < format.len {
+        let c = format[i]
+        if c == '-' {
+            sp.left = true
+        } else if c == '0' {
+            sp.zero = true
+        } else if c == '+' {
+            sp.plus = true
+        } else if c == ' ' {
+            sp.space = true
+        } else if c == '#' {
+            sp.alt = true
+        } else {
+            break
+        }
+        i += 1
+    }
+    if i < format.len && format[i] == '*' {
+        sp.width = f.int_arg()
+        if sp.width < 0 {
+            sp.left = true
+            sp.width = -sp.width
+        }
+        i += 1
+    } else {
+        for i < format.len && format[i] >= '0' && format[i] <= '9' {
+            sp.width = sp.width * 10 + i64(format[i] - '0')
+            i += 1
+        }
+    }
+    if i < format.len && format[i] == '.' {
+        i += 1
+        sp.precision = 0
+        if i < format.len && format[i] == '*' {
+            sp.precision = f.int_arg()
+            i += 1
+        } else {
+            for i < format.len && format[i] >= '0' && format[i] <= '9' {
+                sp.precision = sp.precision * 10 + i64(format[i] - '0')
+                i += 1
+            }
+        }
+    }
+    for i < format.len && text.index_byte("hlLqjzt", format[i]) >= 0 {
+        i += 1
+    }
+    if i >= format.len {
+        f.put("%" + format[start..])
+        return i
+    }
+    let conv = format[i]
+    f.convert(conv, sp)
+    i + 1
+}
+
+fn int_arg(f: *Formatter) -> i64 {
+    let a = f.take_arg() ?? return 0
+    f.to_int(a)
+}
+
+fn to_int(f: *Formatter, a: str) -> i64 {
+    let t = text.trim(a)
+    if t.len == 0 {
+        return 0
+    }
+    if t.len >= 2 && (t[0] == '\'' || t[0] == '"') {
+        var v: i64 = 0
+        for _, ch in t[1..] {
+            v = i64(ch)
+            break
+        }
+        return v
+    }
+    var neg = false
+    var body = t
+    if body[0] == '-' || body[0] == '+' {
+        neg = body[0] == '-'
+        body = body[1..]
+    }
+    match parse_number(body) {
+        some(v) => -v when neg else v
+        none => {
+            f.sh.error("printf: {a}: invalid number")
+            f.status = 1
+            var k = 0
+            for k < body.len && body[k] >= '0' && body[k] <= '9' {
+                k += 1
+            }
+            let v = text.parse_int(body[..k]) or 0
+            -v when neg else v
+        }
+    }
+}
+
+fn to_float(f: *Formatter, a: str) -> f64 {
+    let t = text.trim(a)
+    if t.len == 0 {
+        return 0.0
+    }
+    if t.len >= 2 && (t[0] == '\'' || t[0] == '"') {
+        return f64(f.to_int(t))
+    }
+    text.parse_float(t) catch {
+        _ => {
+            f.sh.error("printf: {a}: invalid number")
+            f.status = 1
+            0.0
+        }
+    }
+}
+
+fn pad(s: str, sp: Spec, numeric: bool) -> str {
+    let n = char_count(s)
+    if n >= sp.width {
+        return s
+    }
+    let fill = sp.width - n
+    if sp.left {
+        return s + text.repeat(" ", fill)
+    }
+    if numeric && sp.zero {
+        var sign = ""
+        var body = s
+        if body.len > 0 && (body[0] == '-' || body[0] == '+' || body[0] == ' ') {
+            sign = body[..1]
+            body = body[1..]
+        }
+        if body.len > 1 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X') {
+            sign += body[..2]
+            body = body[2..]
+        }
+        return sign + text.repeat("0", fill) + body
+    }
+    text.repeat(" ", fill) + s
+}
+
+fn convert(f: *Formatter, conv: u8, sp: Spec) {
+    match conv {
+        's' => {
+            let a = f.take_arg() ?? ""
+            let v = a[..sp.precision] when sp.precision >= 0 && sp.precision < a.len else a
+            f.put(pad(v, sp, false))
+        }
+        'b' => {
+            let a = f.take_arg() ?? ""
+            var buf: u8[] = []
+            if echo_escapes(a, mut buf) {
+                f.stop = true
+            }
+            let v = str(buf)
+            let cut = v[..sp.precision] when sp.precision >= 0 && sp.precision < v.len else v
+            f.put(pad(cut, sp, false))
+        }
+        'q' => {
+            let a = f.take_arg() ?? ""
+            f.put(pad(backslash_quote(a), sp, false))
+        }
+        'c' => {
+            let a = f.take_arg() ?? ""
+            f.put(pad(a[..1] when a.len > 0 else "", sp, false))
+        }
+        'd' => f.put(pad(signed_text(f.int_arg(), sp), sp, sp.precision < 0))
+        'i' => f.put(pad(signed_text(f.int_arg(), sp), sp, sp.precision < 0))
+        'u' => f.put(pad(unsigned_text(f.int_arg(), 10, false, sp), sp, sp.precision < 0))
+        'o' => f.put(pad(unsigned_text(f.int_arg(), 8, false, sp), sp, sp.precision < 0))
+        'x' => f.put(pad(unsigned_text(f.int_arg(), 16, false, sp), sp, sp.precision < 0))
+        'X' => f.put(pad(unsigned_text(f.int_arg(), 16, true, sp), sp, sp.precision < 0))
+        'f' => f.put(pad(float_text(f.float_arg(), conv, sp), sp, true))
+        'F' => f.put(pad(float_text(f.float_arg(), conv, sp), sp, true))
+        'e' => f.put(pad(float_text(f.float_arg(), conv, sp), sp, true))
+        'E' => f.put(pad(float_text(f.float_arg(), conv, sp), sp, true))
+        'g' => f.put(pad(float_text(f.float_arg(), conv, sp), sp, true))
+        'G' => f.put(pad(float_text(f.float_arg(), conv, sp), sp, true))
+        _ => {
+            f.sh.error("printf: `{text.from_char(u32(conv))}': invalid format character")
+            f.status = 1
+            f.stop = true
+        }
+    }
+}
+
+fn float_arg(f: *Formatter) -> f64 {
+    let a = f.take_arg() ?? return 0.0
+    f.to_float(a)
+}
+
+fn signed_text(v: i64, sp: Spec) -> str {
+    var digits = "{v}"
+    var sign = ""
+    if v < 0 {
+        sign = "-"
+        digits = digits[1..]
+    } else if sp.plus {
+        sign = "+"
+    } else if sp.space {
+        sign = " "
+    }
+    if sp.precision >= 0 {
+        for digits.len < sp.precision {
+            digits = "0" + digits
+        }
+        if sp.precision == 0 && v == 0 {
+            digits = ""
+        }
+    }
+    sign + digits
+}
+
+fn unsigned_text(v: i64, base: i64, upper: bool, sp: Spec) -> str {
+    var u = u64(v)
+    var digits: u8[] = []
+    let table = "0123456789ABCDEF" when upper else "0123456789abcdef"
+    if u == 0 {
+        digits.push('0')
+    }
+    for u > 0 {
+        digits.push(table[i64(u % u64(base))])
+        u = u / u64(base)
+    }
+    var out: u8[] = []
+    var i = digits.len - 1
+    for i >= 0 {
+        out.push(digits[i])
+        i -= 1
+    }
+    var s = str(out)
+    if sp.precision >= 0 {
+        for s.len < sp.precision {
+            s = "0" + s
+        }
+    }
+    if sp.alt && v != 0 {
+        if base == 16 {
+            s = ("0X" when upper else "0x") + s
+        } else if base == 8 && s[0] != '0' {
+            s = "0" + s
+        }
+    }
+    s
+}
+
+fn float_text(v: f64, conv: u8, sp: Spec) -> str {
+    let precision = sp.precision when sp.precision >= 0 else 6
+    var sign = ""
+    var x = v
+    if x < 0.0 || (x == 0.0 && 1.0 / x < 0.0) {
+        sign = "-"
+        x = -x
+    } else if sp.plus {
+        sign = "+"
+    } else if sp.space {
+        sign = " "
+    }
+    if x != x {
+        return sign + "nan"
+    }
+    if x > 1.7976931348623157e308 {
+        return sign + "inf"
+    }
+    let upper = conv == 'E' || conv == 'G' || conv == 'F'
+    var body = ""
+    if conv == 'f' || conv == 'F' {
+        body = text.fixed(x, precision)
+    } else if conv == 'e' || conv == 'E' {
+        body = exponent_text(x, precision)
+    } else {
+        let p = precision when precision > 0 else 1
+        let e = decimal_exponent(x, p)
+        if e < -4 || e >= p {
+            body = exponent_text(x, p - 1)
+            if !sp.alt {
+                body = strip_exponent_zeros(body)
+            }
+        } else {
+            body = text.fixed(x, p - 1 - e)
+            if !sp.alt {
+                body = strip_zeros(body)
+            }
+        }
+    }
+    if upper {
+        body = text.upper(body)
+    }
+    sign + body
+}
+
+/// The exponent `x` has after rounding to `digits` significant digits.
+fn decimal_exponent(x: f64, digits: i64) -> i64 {
+    if x == 0.0 {
+        return 0
+    }
+    let shown = exponent_text(x, digits - 1)
+    let at = text.index_byte(shown, 'e')
+    text.parse_int(shown[at + 1..]) or 0
+}
+
+fn exponent_text(x: f64, precision: i64) -> str {
+    if x == 0.0 {
+        return text.fixed(0.0, precision) + "e+00"
+    }
+    var e: i64 = 0
+    var m = x
+    for m >= 10.0 {
+        m = m / 10.0
+        e += 1
+    }
+    for m < 1.0 {
+        m = m * 10.0
+        e -= 1
+    }
+    var digits = text.fixed(m, precision)
+    if text.starts_with(digits, "10") {
+        m = m / 10.0
+        e += 1
+        digits = text.fixed(m, precision)
+    }
+    let es = "{-e when e < 0 else e}"
+    let padded = "0" + es when es.len < 2 else es
+    digits + ("e-" when e < 0 else "e+") + padded
+}
+
+fn strip_zeros(s: str) -> str {
+    if text.index_byte(s, '.') < 0 {
+        return s
+    }
+    var end = s.len
+    for end > 0 && s[end - 1] == '0' {
+        end -= 1
+    }
+    if end > 0 && s[end - 1] == '.' {
+        end -= 1
+    }
+    s[..end]
+}
+
+fn strip_exponent_zeros(s: str) -> str {
+    let at = text.index_byte(s, 'e')
+    strip_zeros(s[..at]) + s[at..]
+}
+
+/// Quotes `s` with backslashes, as `printf %q` does.
+pub fn backslash_quote(s: str) -> str {
+    if s.len == 0 {
+        return "''"
+    }
+    var needs_ansi = false
+    for i in 0..s.len {
+        if s[i] < 32 || s[i] == 127 {
+            needs_ansi = true
+        }
+    }
+    if needs_ansi {
+        var out = "$'"
+        for i in 0..s.len {
+            let c = s[i]
+            match c {
+                '\n' => {
+                    out += "\\n"
+                }
+                '\t' => {
+                    out += "\\t"
+                }
+                '\r' => {
+                    out += "\\r"
+                }
+                '\'' => {
+                    out += "\\'"
+                }
+                '\\' => {
+                    out += "\\\\"
+                }
+                _ => {
+                    if c < 32 || c == 127 {
+                        out += "\\{text.pad_left(octal(i64(c)), 3, '0')}"
+                    } else {
+                        out += s[i..i + 1]
+                    }
+                }
+            }
+        }
+        return out + "'"
+    }
+    var out: u8[] = []
+    for i in 0..s.len {
+        let c = s[i]
+        if !(syntax.is_name_char(c) || text.index_byte("-./_:=+,@%^", c) >= 0 || c >= 128) {
+            out.push('\\')
+        }
+        out.push(c)
+    }
+    str(out)
+}
+
+fn octal(v: i64) -> str {
+    if v == 0 {
+        return "0"
+    }
+    var out = ""
+    var x = v
+    for x > 0 {
+        out = text.from_char(u32('0' + u8(x % 8))) + out
+        x = x / 8
+    }
+    out
+}
+
+/// Assigns `value` to `target`, which may be `name` or `name[index]`.
+fn assign_target(sh: *Shell, target: str, value: str) -> bool {
+    let open = text.index_byte(target, '[')
+    if open > 0 && target[target.len - 1] == ']' {
+        sh.assign_element(target[..open], syntax.lit(target[open + 1..target.len - 1]), value) catch {
+            f => {
+                sh.fault_status(f)
+                return false
+            }
+        }
+        return true
+    }
+    if !syntax.is_name(target) {
+        sh.error("`{target}': not a valid identifier")
+        return false
+    }
+    if !sh.set(target, value) {
+        sh.error("{target}: readonly variable")
+        return false
+    }
+    true
+}
+
+fn cd(sh: *Shell, argv: str[]) -> i64 {
+    var args = argv[1..]
+    for args.len > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "-e" || args[0] == "--") {
+        let done = args[0] == "--"
+        args = args[1..]
+        if done {
+            break
+        }
+    }
+    var dir = ""
+    var show = false
+    if args.len == 0 {
+        dir = sh.get("HOME") ?? {
+            sh.error("cd: HOME not set")
+            return 1
+        }
+    } else if args[0] == "-" {
+        dir = sh.get("OLDPWD") ?? {
+            sh.error("cd: OLDPWD not set")
+            return 1
+        }
+        show = true
+    } else {
+        dir = args[0]
+    }
+    if host.windows {
+        dir = host.from_windows(dir)
+    }
+    var target = host.absolute(sh.io_quick(), dir)
+    let relative = dir.len > 0 && dir[0] != '/' && !text.starts_with(dir, "./") && !text.starts_with(dir, "../") && dir != "." && dir != ".."
+    if relative && !show {
+        match sh.get("CDPATH") {
+            some(cdpath) => {
+                for base in text.split(cdpath, ':') {
+                    if base.len == 0 {
+                        continue
+                    }
+                    let candidate = host.clean("{base}/{dir}")
+                    if sh.is_directory(candidate) {
+                        target = candidate
+                        show = true
+                        break
+                    }
+                }
+            }
+            none => {}
+        }
+    }
+    if !sh.is_directory(target) {
+        let st: sys.Stat? = sys.stat(host.native(sh.io_quick(), target), true) or none
+        let reason = "Not a directory" when st != none else "No such file or directory"
+        sh.error("cd: {dir}: {reason}")
+        return 1
+    }
+    sh.change_directory(target)
+    if show {
+        return sh.out(target + "\n")
+    }
+    0
+}
+
+fn is_directory(sh: *Shell, path: str) -> bool {
+    let st = sys.stat(host.native(sh.io_quick(), path), true) or return false
+    st.kind == sys.Kind.Dir
+}
+
+fn change_directory(sh: *Shell, target: str) {
+    sh.set("OLDPWD", sh.cwd)
+    sh.cwd = target
+    sh.set("PWD", target)
+}
+
+fn pwd(sh: *Shell, argv: str[]) -> i64 {
+    sh.out(sh.cwd + "\n")
+}
+
+fn number_arg(sh: *Shell, argv: str[], fallback: i64) -> i64? {
+    if argv.len < 2 {
+        return fallback
+    }
+    let parsed: i64? = text.parse_int(text.trim(argv[1])) or none
+    match parsed {
+        some(n) => n
+        none => {
+            sh.error("{argv[0]}: {argv[1]}: numeric argument required")
+            none
+        }
+    }
+}
+
+fn exit_builtin(sh: *Shell, argv: str[]) -> i64 {
+    let n = sh.number_arg(argv, sh.status) ?? 2
+    sh.status = n & 255
+    sh.flow = Flow.Exit
+    sh.status
+}
+
+fn return_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if sh.frames.len == 0 && sh.sources == 0 {
+        sh.error("return: can only `return' from a function or sourced script")
+        return 1
+    }
+    let n = sh.number_arg(argv, sh.status) ?? 2
+    sh.status = n & 255
+    sh.flow = Flow.Return
+    sh.status
+}
+
+fn break_builtin(sh: *Shell, argv: str[]) -> i64 {
+    sh.loop_control(argv, true)
+}
+
+fn continue_builtin(sh: *Shell, argv: str[]) -> i64 {
+    sh.loop_control(argv, false)
+}
+
+fn loop_control(sh: *Shell, argv: str[], is_break: bool) -> i64 {
+    let n = sh.number_arg(argv, 1) ?? return 1
+    if n < 1 {
+        sh.error("{argv[0]}: {n}: loop count out of range")
+        return 1
+    }
+    if sh.loops == 0 {
+        return 0
+    }
+    let levels = n when n <= sh.loops else sh.loops
+    sh.flow = Flow.Break(levels) when is_break else Flow.Continue(levels)
+    0
+}
+
+fn shift(sh: *Shell, argv: str[]) -> i64 {
+    let n = sh.number_arg(argv, 1) ?? return 1
+    let args = sh.positional()
+    if n < 0 || n > args.len {
+        return 1
+    }
+    sh.set_positional(args[n..])
+    0
+}
+
+fn option_names() -> str[] {
+    ["allexport", "braceexpand", "emacs", "errexit", "errtrace", "functrace", "hashall", "histexpand", "history", "ignoreeof", "interactive-comments", "keyword", "monitor", "noclobber", "noexec", "noglob", "nolog", "notify", "nounset", "onecmd", "physical", "pipefail", "posix", "privileged", "verbose", "vi", "xtrace"]
+}
+
+pub fn option_value(sh: *Shell, name: str) -> bool? {
+    match name {
+        "errexit" => sh.opts.errexit
+        "nounset" => sh.opts.nounset
+        "pipefail" => sh.opts.pipefail
+        "noglob" => sh.opts.noglob
+        "noclobber" => sh.opts.noclobber
+        "xtrace" => sh.opts.xtrace
+        "allexport" => sh.opts.allexport
+        "noexec" => sh.opts.noexec
+        "verbose" => sh.opts.verbose
+        "braceexpand" => true
+        "hashall" => true
+        "interactive-comments" => true
+        _ => {
+            for n in option_names() {
+                if n == name {
+                    return false
+                }
+            }
+            none
+        }
+    }
+}
+
+fn set_option(sh: *Shell, name: str, on: bool) -> bool {
+    match name {
+        "errexit" => {
+            sh.opts.errexit = on
+        }
+        "nounset" => {
+            sh.opts.nounset = on
+        }
+        "pipefail" => {
+            sh.opts.pipefail = on
+        }
+        "noglob" => {
+            sh.opts.noglob = on
+        }
+        "noclobber" => {
+            sh.opts.noclobber = on
+        }
+        "xtrace" => {
+            sh.opts.xtrace = on
+        }
+        "allexport" => {
+            sh.opts.allexport = on
+        }
+        "noexec" => {
+            sh.opts.noexec = on
+        }
+        "verbose" => {
+            sh.opts.verbose = on
+        }
+        _ => {
+            return sh.option_value(name) != none
+        }
+    }
+    true
+}
+
+fn letter_option(c: u8) -> str {
+    match c {
+        'e' => "errexit"
+        'u' => "nounset"
+        'x' => "xtrace"
+        'f' => "noglob"
+        'C' => "noclobber"
+        'a' => "allexport"
+        'n' => "noexec"
+        'v' => "verbose"
+        'h' => "hashall"
+        'B' => "braceexpand"
+        'm' => "monitor"
+        'b' => "notify"
+        'H' => "histexpand"
+        'E' => "errtrace"
+        'T' => "functrace"
+        'P' => "physical"
+        'k' => "keyword"
+        't' => "onecmd"
+        _ => ""
+    }
+}
+
+fn set_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len == 1 {
+        return sh.print_variables()
+    }
+    var i = 1
+    var positional = false
+    for i < argv.len {
+        let a = argv[i]
+        if a == "--" {
+            positional = true
+            i += 1
+            break
+        }
+        if a == "-" {
+            sh.opts.xtrace = false
+            sh.opts.verbose = false
+            positional = true
+            i += 1
+            break
+        }
+        if a.len < 2 || (a[0] != '-' && a[0] != '+') {
+            positional = true
+            break
+        }
+        let on = a[0] == '-'
+        for k in 1..a.len {
+            let c = a[k]
+            if c == 'o' {
+                i += 1
+                if i >= argv.len {
+                    return sh.print_options(on)
+                }
+                if !sh.set_option(argv[i], on) {
+                    sh.error("set: {argv[i]}: invalid option name")
+                    return 2
+                }
+                continue
+            }
+            let name = letter_option(c)
+            if name.len == 0 {
+                sh.error("set: -{text.from_char(u32(c))}: invalid option")
+                return 2
+            }
+            sh.set_option(name, on)
+        }
+        i += 1
+    }
+    if positional {
+        sh.set_positional(argv[i..])
+    }
+    0
+}
+
+fn print_options(sh: *Shell, on: bool) -> i64 {
+    var s = ""
+    for name in option_names() {
+        let v = sh.option_value(name) ?? false
+        if on {
+            let state = "on" when v else "off"
+            s += "{name,-15}\t{state}\n"
+        } else {
+            let flag = "-o" when v else "+o"
+            s += "set {flag} {name}\n"
+        }
+    }
+    sh.out(s)
+}
+
+fn print_variables(sh: *Shell) -> i64 {
+    var names: str[] = []
+    for k in sh.globals {
+        names.push(k)
+    }
+    sort_strs(mut names)
+    var s = ""
+    for name in names {
+        let v = sh.globals[name] ?? continue
+        if v.unset {
+            continue
+        }
+        match v.value {
+            Scalar(x) => {
+                s += "{name}={value_quote(x)}\n"
+            }
+            _ => {
+                s += "{name}={array_text(v)}\n"
+            }
+        }
+    }
+    sh.out(s)
+}
+
+fn value_quote(x: str) -> str {
+    for i in 0..x.len {
+        let c = x[i]
+        if !(syntax.is_name_char(c) || text.index_byte("-./_:=+,@%^/", c) >= 0) {
+            return shell_quote(x)
+        }
+    }
+    x
+}
+
+fn shopt_names() -> str[] {
+    ["dotglob", "expand_aliases", "extglob", "failglob", "globstar", "inherit_errexit", "lastpipe", "nocaseglob", "nocasematch", "nullglob", "xpg_echo"]
+}
+
+fn shopt_value(sh: *Shell, name: str) -> bool? {
+    match name {
+        "nullglob" => sh.opts.nullglob
+        "failglob" => sh.opts.failglob
+        "dotglob" => sh.opts.dotglob
+        "globstar" => sh.opts.globstar
+        "extglob" => sh.opts.extglob
+        "nocaseglob" => sh.opts.nocaseglob
+        "nocasematch" => sh.opts.nocasematch
+        "expand_aliases" => sh.opts.expand_aliases
+        "lastpipe" => sh.opts.lastpipe
+        "xpg_echo" => sh.opts.xpg_echo
+        "inherit_errexit" => sh.opts.inherit_errexit
+        "checkwinsize" => false
+        "cmdhist" => true
+        "histappend" => false
+        "progcomp" => true
+        "promptvars" => true
+        "sourcepath" => true
+        "globskipdots" => true
+        "patsub_replacement" => true
+        "extquote" => true
+        "interactive_comments" => true
+        "hostcomplete" => true
+        "complete_fullquote" => true
+        "force_fignore" => true
+        "nounset" => sh.opts.nounset
+        _ => none
+    }
+}
+
+fn set_shopt(sh: *Shell, name: str, on: bool) -> bool {
+    match name {
+        "nullglob" => {
+            sh.opts.nullglob = on
+        }
+        "failglob" => {
+            sh.opts.failglob = on
+        }
+        "dotglob" => {
+            sh.opts.dotglob = on
+        }
+        "globstar" => {
+            sh.opts.globstar = on
+        }
+        "extglob" => {
+            sh.opts.extglob = on
+        }
+        "nocaseglob" => {
+            sh.opts.nocaseglob = on
+        }
+        "nocasematch" => {
+            sh.opts.nocasematch = on
+        }
+        "expand_aliases" => {
+            sh.opts.expand_aliases = on
+        }
+        "lastpipe" => {
+            sh.opts.lastpipe = on
+        }
+        "xpg_echo" => {
+            sh.opts.xpg_echo = on
+        }
+        "inherit_errexit" => {
+            sh.opts.inherit_errexit = on
+        }
+        _ => {
+            return sh.shopt_value(name) != none
+        }
+    }
+    true
+}
+
+fn shopt(sh: *Shell, argv: str[]) -> i64 {
+    var mode: u8 = 0
+    var quiet = false
+    var options = false
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        for k in 1..argv[i].len {
+            match argv[i][k] {
+                's' => {
+                    mode = 's'
+                }
+                'u' => {
+                    mode = 'u'
+                }
+                'q' => {
+                    quiet = true
+                }
+                'o' => {
+                    options = true
+                }
+                _ => {}
+            }
+        }
+        i += 1
+    }
+    let names = argv[i..]
+    if mode != 0 {
+        var status = 0
+        for name in names {
+            let ok = sh.set_option(name, mode == 's') when options else sh.set_shopt(name, mode == 's')
+            if !ok {
+                sh.error("shopt: {name}: invalid shell option name")
+                status = 1
+            }
+        }
+        return status
+    }
+    let listed = names when names.len > 0 else shopt_names()
+    var status = 0
+    var s = ""
+    for name in listed {
+        let value = sh.option_value(name) when options else sh.shopt_value(name)
+        match value {
+            some(on) => {
+                if !on {
+                    status = 1
+                }
+                if !quiet {
+                    let state = "on" when on else "off"
+                    s += "{name,-15}\t{state}\n"
+                }
+            }
+            none => {
+                sh.error("shopt: {name}: invalid shell option name")
+                status = 1
+            }
+        }
+    }
+    sh.out(s)
+    status
+}
+
+fn unset_builtin(sh: *Shell, argv: str[]) -> i64 {
+    var functions = false
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        if argv[i] == "-f" {
+            functions = true
+        }
+        i += 1
+    }
+    var status = 0
+    for name in argv[i..] {
+        if functions {
+            sh.functions.delete(name)
+            continue
+        }
+        let open = text.index_byte(name, '[')
+        if open > 0 && name[name.len - 1] == ']' {
+            sh.unset_element(name[..open], name[open + 1..name.len - 1])
+            continue
+        }
+        if !syntax.is_name(name) {
+            sh.error("unset: `{name}': not a valid identifier")
+            status = 1
+            continue
+        }
+        if !sh.unset(name) {
+            sh.error("unset: {name}: cannot unset: readonly variable")
+            status = 1
+        } else if sh.lookup(name) == none && sh.functions[name] != none && !functions {
+            continue
+        }
+    }
+    status
+}
+
+fn unset_element(sh: *Shell, name: str, key: str) {
+    let v = sh.lookup(name) ?? return
+    if key == "@" || key == "*" {
+        sh.unset(name)
+        return
+    }
+    match v.value {
+        Assoc(items) => {
+            var m = items
+            m.delete(key)
+        }
+        Indexed(items) => {
+            var i = sh.arith(key) or return
+            if i < 0 {
+                let ks = indices(items)
+                if ks.len == 0 {
+                    return
+                }
+                i = ks[ks.len - 1] + 1 + i
+            }
+            var m = items
+            m.delete(i)
+        }
+        Scalar(_) => {
+            if key == "0" {
+                sh.unset(name)
+            }
+        }
+    }
+}
+
+fn let_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len < 2 {
+        sh.error("let: expression expected")
+        return 1
+    }
+    var v: i64 = 0
+    for a in argv[1..] {
+        v = sh.arith(a) catch {
+            f => return sh.fault_status(f)
+        }
+    }
+    0 when v != 0 else 1
+}
+
+fn eval(sh: *Shell, argv: str[]) -> i64 {
+    sh.eval_text(text.join(argv[1..], " "))
+}
+
+fn source(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len < 2 {
+        sh.error("{argv[0]}: filename argument required")
+        return 2
+    }
+    let name = argv[1]
+    var path = name
+    if text.index_byte(name, '/') < 0 {
+        match sh.find_program(name) {
+            some(p) => {
+                path = p
+            }
+            none => {
+                path = host.native(sh.io_quick(), name)
+            }
+        }
+    } else {
+        path = host.native(sh.io_quick(), name)
+    }
+    let src = file_text(path) ?? {
+        sh.error("{name}: No such file or directory")
+        return 1
+    }
+    let saved = sh.positional()
+    if argv.len > 2 {
+        sh.set_positional(argv[2..])
+    }
+    sh.sources += 1
+    sh.run_source(src)
+    sh.sources -= 1
+    if argv.len > 2 {
+        sh.set_positional(saved)
+    }
+    if sh.flow == Flow.Return {
+        sh.flow = Flow.Normal
+    }
+    sh.status
+}
+
+struct ReadOptions {
+    raw: bool
+    array: str
+    delim: i64
+    count: i64
+    exact: bool
+    prompt: str
+    fd: i64
+    timeout: f64
+}
+
+fn read(sh: *Shell, argv: str[]) -> i64 {
+    var o = ReadOptions { raw: false, array: "", delim: '\n', count: -1, exact: false, prompt: "", fd: 0, timeout: -1.0 }
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        let a = argv[i]
+        if a == "--" {
+            i += 1
+            break
+        }
+        var k = 1
+        for k < a.len {
+            let c = a[k]
+            k += 1
+            if c == 'r' || c == 's' || c == 'e' {
+                if c == 'r' {
+                    o.raw = true
+                }
+                continue
+            }
+            var value = a[k..]
+            if value.len == 0 {
+                i += 1
+                value = argv[i] when i < argv.len else ""
+            }
+            k = a.len
+            match c {
+                'a' => {
+                    o.array = value
+                }
+                'd' => {
+                    o.delim = i64(value[0]) when value.len > 0 else 0
+                }
+                'n' => {
+                    o.count = text.parse_int(value) or -1
+                }
+                'N' => {
+                    o.count = text.parse_int(value) or -1
+                    o.exact = true
+                }
+                'p' => {
+                    o.prompt = value
+                }
+                'u' => {
+                    o.fd = text.parse_int(value) or 0
+                }
+                't' => {
+                    o.timeout = text.parse_float(value) or 0.0
+                }
+                _ => {
+                    sh.error("read: -{text.from_char(u32(c))}: invalid option")
+                    return 2
+                }
+            }
+        }
+        i += 1
+    }
+    let names = argv[i..]
+    let fd = sh.fd(o.fd)
+    if fd < 0 {
+        sh.error("read: {o.fd}: invalid file descriptor: Bad file descriptor")
+        return 1
+    }
+    if o.prompt.len > 0 && sys.is_terminal(sh.fd(0)) {
+        sys.write_all(sh.fd(2), bytes(o.prompt)) or {}
+    }
+    let line = read_line(fd, o)
+    var chars = line.chars
+    let escaped = line.escaped
+    if o.array.len > 0 {
+        let fields = split_read(sh, str(chars), escaped, -1)
+        var items: [i64: str] = [:]
+        for k, f in fields {
+            items[k] = f
+        }
+        let v = sh.var_for(o.array)
+        if v.readonly {
+            sh.error("{o.array}: readonly variable")
+            return 1
+        }
+        v.value = Value.Indexed(items)
+        v.unset = false
+        return 0 when line.complete else 1
+    }
+    if names.len == 0 {
+        sh.set("REPLY", str(chars))
+        return 0 when line.complete else 1
+    }
+    let fields = split_read(sh, str(chars), escaped, names.len)
+    for k, name in names {
+        let value = fields[k] when k < fields.len else ""
+        if !sh.assign_target(name, value) {
+            return 1
+        }
+    }
+    0 when line.complete else 1
+}
+
+struct Line {
+    chars: u8[]
+    escaped: bool[]
+    complete: bool
+}
+
+fn read_line(fd: i64, o: ReadOptions) -> Line {
+    var chars: u8[] = []
+    var escaped: bool[] = []
+    let one = io.buffer(1)
+    var pending_escape = false
+    for {
+        if o.count >= 0 && chars.len >= o.count {
+            return Line { chars, escaped, complete: true }
+        }
+        let n = sys.read(fd, one) or 0
+        if n == 0 {
+            return Line { chars, escaped, complete: false }
+        }
+        let c = one[0]
+        if pending_escape {
+            pending_escape = false
+            if c == '\n' {
+                continue
+            }
+            chars.push(c)
+            escaped.push(true)
+            continue
+        }
+        if !o.exact && i64(c) == o.delim {
+            return Line { chars, escaped, complete: true }
+        }
+        if c == '\\' && !o.raw {
+            pending_escape = true
+            continue
+        }
+        chars.push(c)
+        escaped.push(false)
+    }
+}
+
+/// Splits a line that `read` took into at most `max` fields at IFS characters. The last field keeps the rest of the line.
+fn split_read(sh: *Shell, line: str, escaped: bool[], max: i64) -> str[] {
+    let ifs = sh.ifs()
+    var out: str[] = []
+    var i = 0
+    let n = line.len
+    let is_sep = fn(k: i64) -> bool { !escaped[k] && text.index_byte(ifs, line[k]) >= 0 }
+    let is_white = fn(k: i64) -> bool { is_sep(k) && is_ifs_space(line[k]) }
+    for i < n && is_white(i) {
+        i += 1
+    }
+    for i < n {
+        if max > 0 && out.len == max - 1 {
+            var end = n
+            for end > i && is_white(end - 1) {
+                end -= 1
+            }
+            out.push(line[i..end])
+            return out
+        }
+        let start = i
+        for i < n && !is_sep(i) {
+            i += 1
+        }
+        out.push(line[start..i])
+        for i < n && is_white(i) {
+            i += 1
+        }
+        if i < n && is_sep(i) && !is_white(i) {
+            i += 1
+            for i < n && is_white(i) {
+                i += 1
+            }
+        }
+    }
+    out
+}
+
+fn mapfile(sh: *Shell, argv: str[]) -> i64 {
+    var strip = false
+    var delim: u8 = '\n'
+    var count: i64 = 0
+    var skip: i64 = 0
+    var origin: i64 = 0
+    var fd_number: i64 = 0
+    var keep = false
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        let a = argv[i]
+        let c = a[1]
+        if c == 't' {
+            strip = true
+            i += 1
+            continue
+        }
+        var value = a[2..]
+        if value.len == 0 {
+            i += 1
+            value = argv[i] when i < argv.len else ""
+        }
+        match c {
+            'd' => {
+                delim = value[0] when value.len > 0 else 0
+            }
+            'n' => {
+                count = text.parse_int(value) or 0
+            }
+            's' => {
+                skip = text.parse_int(value) or 0
+            }
+            'O' => {
+                origin = text.parse_int(value) or 0
+                keep = true
+            }
+            'u' => {
+                fd_number = text.parse_int(value) or 0
+            }
+            _ => {}
+        }
+        i += 1
+    }
+    let name = argv[i] when i < argv.len else "MAPFILE"
+    let data = host.read_all(sh.fd(fd_number)) or []
+    var items: [i64: str] = [:]
+    let v = sh.var_for(name)
+    if keep {
+        match v.value {
+            Indexed(old) => {
+                items = old
+            }
+            _ => {}
+        }
+    }
+    var start = 0
+    var index = origin
+    var seen: i64 = 0
+    var taken: i64 = 0
+    for k in 0..data.len + 1 {
+        if k < data.len && data[k] != delim {
+            continue
+        }
+        if k == data.len && start == data.len {
+            break
+        }
+        let end = k when strip || k == data.len else k + 1
+        let piece = str(data[start..end])
+        start = k + 1
+        seen += 1
+        if seen <= skip {
+            continue
+        }
+        if count > 0 && taken >= count {
+            break
+        }
+        items[index] = piece
+        index += 1
+        taken += 1
+    }
+    v.value = Value.Indexed(items)
+    v.unset = false
+    0
+}
+
+fn getopts(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len < 3 {
+        sh.error("getopts: usage: getopts optstring name [arg ...]")
+        return 2
+    }
+    var spec = argv[1]
+    let name = argv[2]
+    let args = argv[3..] when argv.len > 3 else sh.positional()
+    let silent = spec.len > 0 && spec[0] == ':'
+    if silent {
+        spec = spec[1..]
+    }
+    var ind = text.parse_int(sh.get_or("OPTIND", "1")) or 1
+    if ind != sh.optind || ind < 1 {
+        sh.optchar = 0
+    }
+    if ind < 1 {
+        ind = 1
+    }
+    if sh.optchar == 0 {
+        if ind > args.len {
+            return sh.getopts_end(name, ind)
+        }
+        let arg = args[ind - 1]
+        if arg.len < 2 || arg[0] != '-' {
+            return sh.getopts_end(name, ind)
+        }
+        if arg == "--" {
+            return sh.getopts_end(name, ind + 1)
+        }
+        sh.optchar = 1
+    }
+    let arg = args[ind - 1]
+    let c = arg[sh.optchar]
+    sh.optchar += 1
+    let at = text.index_byte(spec, c)
+    let letter = text.from_char(u32(c))
+    if at < 0 || c == ':' {
+        if silent {
+            sh.set("OPTARG", letter)
+        } else {
+            sh.error("illegal option -- {letter}")
+            sh.unset("OPTARG")
+        }
+        if sh.optchar >= arg.len {
+            ind += 1
+            sh.optchar = 0
+        }
+        sh.set_optind(ind)
+        sh.set(name, "?")
+        return 0
+    }
+    let wants = at + 1 < spec.len && spec[at + 1] == ':'
+    if !wants {
+        if sh.optchar >= arg.len {
+            ind += 1
+            sh.optchar = 0
+        }
+        sh.unset("OPTARG")
+        sh.set_optind(ind)
+        sh.set(name, letter)
+        return 0
+    }
+    if sh.optchar < arg.len {
+        sh.set("OPTARG", arg[sh.optchar..])
+        ind += 1
+    } else if ind < args.len {
+        sh.set("OPTARG", args[ind])
+        ind += 2
+    } else {
+        ind += 1
+        sh.optchar = 0
+        sh.set_optind(ind)
+        if silent {
+            sh.set(name, ":")
+            sh.set("OPTARG", letter)
+        } else {
+            sh.error("option requires an argument -- {letter}")
+            sh.set(name, "?")
+            sh.unset("OPTARG")
+        }
+        return 0
+    }
+    sh.optchar = 0
+    sh.set_optind(ind)
+    sh.set(name, letter)
+    0
+}
+
+fn set_optind(sh: *Shell, ind: i64) {
+    sh.optind = ind
+    sh.set("OPTIND", "{ind}")
+}
+
+fn getopts_end(sh: *Shell, name: str, ind: i64) -> i64 {
+    sh.optchar = 0
+    sh.set_optind(ind)
+    sh.set(name, "?")
+    1
+}
+
+/// The trap name of a signal given by name or number.
+pub fn signal_name(s: str) -> str? {
+    var upper = text.upper(s)
+    if text.starts_with(upper, "SIG") {
+        upper = upper[3..]
+    }
+    let number: i64? = text.parse_int(upper) or none
+    match number {
+        some(n) => {
+            return match n {
+                0 => "EXIT"
+                1 => "HUP"
+                2 => "INT"
+                3 => "QUIT"
+                6 => "ABRT"
+                9 => "KILL"
+                10 => "USR1"
+                12 => "USR2"
+                13 => "PIPE"
+                14 => "ALRM"
+                15 => "TERM"
+                17 => "CHLD"
+                _ => none
+            }
+        }
+        none => {}
+    }
+    for known in ["EXIT", "ERR", "DEBUG", "RETURN", "HUP", "INT", "QUIT", "ABRT", "KILL", "USR1", "USR2", "PIPE", "ALRM", "TERM", "CHLD", "CONT", "STOP", "TSTP", "WINCH"] {
+        if known == upper {
+            return known
+        }
+    }
+    none
+}
+
+pub fn signal_number(name: str) -> i64 {
+    match name {
+        "HUP" => 1
+        "INT" => 2
+        "QUIT" => 3
+        "ABRT" => 6
+        "KILL" => 9
+        "USR1" => 10
+        "USR2" => 12
+        "PIPE" => 13
+        "ALRM" => 14
+        "TERM" => 15
+        "CHLD" => 17
+        "CONT" => 18
+        "STOP" => 19
+        "TSTP" => 20
+        "WINCH" => 28
+        _ => 0
+    }
+}
+
+fn trap(sh: *Shell, argv: str[]) -> i64 {
+    var args = argv[1..]
+    if args.len > 0 && args[0] == "--" {
+        args = args[1..]
+    }
+    if args.len == 0 || (args.len >= 1 && args[0] == "-p") {
+        let only = args[1..] when args.len > 0 else []
+        var s = ""
+        for name, action in sh.traps {
+            var wanted = only.len == 0
+            for o in only {
+                if signal_name(o) == some(name) {
+                    wanted = true
+                }
+            }
+            if wanted {
+                s += "trap -- {shell_quote(action)} {name}\n"
+            }
+        }
+        return sh.out(s)
+    }
+    if args[0] == "-l" {
+        return sh.out(" 1) SIGHUP\t 2) SIGINT\t 3) SIGQUIT\t 6) SIGABRT\t 9) SIGKILL\n10) SIGUSR1\t12) SIGUSR2\t13) SIGPIPE\t14) SIGALRM\t15) SIGTERM\n")
+    }
+    var action = args[0]
+    var names = args[1..]
+    let numeric: i64? = text.parse_int(action) or none
+    let reset = numeric != none && signal_name(action) != none
+    if reset || args.len == 1 {
+        names = args
+        action = "-"
+    }
+    var status = 0
+    for n in names {
+        let name = signal_name(n) ?? {
+            sh.error("trap: {n}: invalid signal specification")
+            status = 1
+            continue
+        }
+        if action == "-" {
+            sh.traps.delete(name)
+        } else {
+            sh.traps[name] = action
+        }
+        sh.watch_signal(name)
+    }
+    status
+}
+
+fn wait(sh: *Shell, argv: str[]) -> i64 {
+    var status = 0
+    if argv.len < 2 {
+        for k in 0..sh.jobs.len {
+            sh.finish_job(k)
+        }
+        return 0
+    }
+    for a in argv[1..] {
+        if a == "-n" {
+            continue
+        }
+        let id = text.parse_int(text.trim_prefix(a, "%")) or {
+            sh.error("wait: `{a}': not a pid or valid job spec")
+            status = 1
+            continue
+        }
+        var found = false
+        for k in 0..sh.jobs.len {
+            if sh.jobs[k].id == id || (a[0] == '%' && k + 1 == id) {
+                status = sh.finish_job(k)
+                found = true
+            }
+        }
+        if !found {
+            status = 127
+        }
+    }
+    status
+}
+
+fn finish_job(sh: *Shell, k: i64) -> i64 {
+    let job = sh.jobs[k]
+    match job.status {
+        some(s) => return s
+        none => {}
+    }
+    let s = (<-job.done) ?? 0
+    job.status = some(s)
+    s
+}
+
+fn kill(sh: *Shell, argv: str[]) -> i64 {
+    var sig = "TERM"
+    var i = 1
+    if i < argv.len && argv[i] == "-l" {
+        return sh.out("HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM\n")
+    }
+    if i < argv.len && (argv[i] == "-s" || argv[i] == "-n") {
+        sig = signal_name(argv[i + 1] when i + 1 < argv.len else "") ?? "TERM"
+        i += 2
+    } else if i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        sig = signal_name(argv[i][1..]) ?? {
+            if argv[i] == "-0" {
+                "0"
+            } else {
+                sh.error("kill: {argv[i]}: invalid signal specification")
+                return 1
+            }
+        }
+        i += 1
+    }
+    var status = 0
+    for a in argv[i..] {
+        let pid = text.parse_int(a) or {
+            sh.error("kill: {a}: arguments must be process or job IDs")
+            status = 1
+            continue
+        }
+        if sig == "0" {
+            continue
+        }
+        if pid == sh.pid {
+            sh.deliver(sig)
+            continue
+        }
+        var job = false
+        for j in sh.jobs {
+            if j.id == pid {
+                job = true
+            }
+        }
+        if job {
+            continue
+        }
+        if !sh.signal_process(pid, signal_number(sig)) {
+            sh.error("kill: ({pid}) - No such process")
+            status = 1
+        }
+    }
+    status
+}
+
+fn exec(sh: *Shell, argv: str[]) -> i64 {
+    var args = argv[1..]
+    for args.len > 0 && args[0].len > 1 && args[0][0] == '-' {
+        if args[0] == "--" {
+            args = args[1..]
+            break
+        }
+        args = args[1..]
+    }
+    if args.len == 0 {
+        return 0
+    }
+    let status = sh.run_program(args, [:])
+    sh.status = status
+    sh.flow = Flow.Exit
+    status
+}
+
+fn command(sh: *Shell, argv: str[]) -> i64 {
+    var i = 1
+    var verbose: u8 = 0
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        if argv[i] == "--" {
+            i += 1
+            break
+        }
+        for k in 1..argv[i].len {
+            let c = argv[i][k]
+            if c == 'v' || c == 'V' {
+                verbose = c
+            }
+        }
+        i += 1
+    }
+    if i >= argv.len {
+        return 0
+    }
+    let args = argv[i..]
+    if verbose != 0 {
+        var status = 0
+        for name in args {
+            let kind = sh.describe(name)
+            if kind.kind.len == 0 {
+                if verbose == 'V' {
+                    sh.error("command: {name}: not found")
+                }
+                status = 1
+                continue
+            }
+            if verbose == 'V' {
+                sh.out(describe_line(name, kind))
+            } else {
+                sh.out((kind.path when kind.kind == "file" else name) + "\n")
+            }
+        }
+        return status
+    }
+    match builtin(args[0]) {
+        some(b) => return b(sh, args)
+        none => {}
+    }
+    if syntax.is_declaration(args[0]) {
+        return sh.declare(args, [])
+    }
+    sh.run_program(args, [:])
+}
+
+struct Kind {
+    kind: str
+    path: str
+}
+
+fn describe(sh: *Shell, name: str) -> Kind {
+    if sh.aliases[name] != none {
+        return Kind { kind: "alias", path: "" }
+    }
+    if is_keyword(name) {
+        return Kind { kind: "keyword", path: "" }
+    }
+    if sh.functions[name] != none {
+        return Kind { kind: "function", path: "" }
+    }
+    if builtin(name) != none || syntax.is_declaration(name) {
+        return Kind { kind: "builtin", path: "" }
+    }
+    match sh.find_program(name) {
+        some(p) => return Kind { kind: "file", path: shell_path(p) }
+        none => {}
+    }
+    if utils.find(name) != none && sh.utils_enabled() {
+        return Kind { kind: "file", path: "/usr/bin/{name}" }
+    }
+    Kind { kind: "", path: "" }
+}
+
+fn shell_path(p: str) -> str {
+    host.from_windows(p) when host.windows else p
+}
+
+fn describe_line(name: str, k: Kind) -> str {
+    match k.kind {
+        "alias" => "{name} is aliased\n"
+        "keyword" => "{name} is a shell keyword\n"
+        "function" => "{name} is a function\n"
+        "builtin" => "{name} is a shell builtin\n"
+        _ => "{name} is {k.path}\n"
+    }
+}
+
+fn type_builtin(sh: *Shell, argv: str[]) -> i64 {
+    var mode: u8 = 0
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        for k in 1..argv[i].len {
+            mode = argv[i][k]
+        }
+        i += 1
+    }
+    var status = 0
+    for name in argv[i..] {
+        let k = sh.describe(name)
+        if k.kind.len == 0 {
+            if mode != 't' && mode != 'p' && mode != 'P' {
+                sh.error("type: {name}: not found")
+            }
+            status = 1
+            continue
+        }
+        match mode {
+            't' => sh.out(k.kind + "\n")
+            'p' => {
+                if k.kind == "file" {
+                    sh.out(k.path + "\n")
+                }
+            }
+            'P' => {
+                if k.kind == "file" {
+                    sh.out(k.path + "\n")
+                }
+            }
+            _ => {
+                if k.kind == "alias" {
+                    let value = sh.aliases[name] ?? ""
+                    sh.out("{name} is aliased to `{value}'\n")
+                } else {
+                    sh.out(describe_line(name, k))
+                }
+            }
+        }
+    }
+    status
+}
+
+fn hash(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len > 1 && argv[1] == "-r" {
+        sh.hash = [:]
+        return 0
+    }
+    if argv.len == 1 {
+        if sh.hash.len == 0 {
+            sh.error("hash: hash table empty")
+        }
+        return 0
+    }
+    var status = 0
+    for name in argv[1..] {
+        if sh.find_program(name) == none {
+            sh.error("hash: {name}: not found")
+            status = 1
+        }
+    }
+    status
+}
+
+fn alias(sh: *Shell, argv: str[]) -> i64 {
+    var args = argv[1..]
+    if args.len > 0 && args[0] == "-p" {
+        args = args[1..]
+    }
+    if args.len == 0 {
+        var names: str[] = []
+        for k in sh.aliases {
+            names.push(k)
+        }
+        sort_strs(mut names)
+        var s = ""
+        for n in names {
+            let value = sh.aliases[n] ?? ""
+            s += "alias {n}={shell_quote(value)}\n"
+        }
+        return sh.out(s)
+    }
+    var status = 0
+    for a in args {
+        let eq = text.index_byte(a, '=')
+        if eq > 0 {
+            sh.aliases[a[..eq]] = a[eq + 1..]
+            continue
+        }
+        match sh.aliases[a] {
+            some(v) => {
+                sh.out("alias {a}={shell_quote(v)}\n")
+            }
+            none => {
+                sh.error("alias: {a}: not found")
+                status = 1
+            }
+        }
+    }
+    status
+}
+
+fn unalias(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len > 1 && argv[1] == "-a" {
+        sh.aliases = [:]
+        return 0
+    }
+    var status = 0
+    for a in argv[1..] {
+        if sh.aliases[a] == none {
+            sh.error("unalias: {a}: not found")
+            status = 1
+        }
+        sh.aliases.delete(a)
+    }
+    status
+}
+
+fn builtin_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len < 2 {
+        return 0
+    }
+    match builtin(argv[1]) {
+        some(b) => b(sh, argv[1..])
+        none => {
+            if syntax.is_declaration(argv[1]) {
+                return sh.declare(argv[1..], [])
+            }
+            sh.error("builtin: {argv[1]}: not a shell builtin")
+            1
+        }
+    }
+}
+
+fn dirs_text(sh: *Shell) -> str {
+    var parts: str[] = [sh.tilde_path(sh.cwd)]
+    var i = sh.dirstack.len - 1
+    for i >= 0 {
+        parts.push(sh.tilde_path(sh.dirstack[i]))
+        i -= 1
+    }
+    text.join(parts, " ") + "\n"
+}
+
+fn tilde_path(sh: *Shell, p: str) -> str {
+    let home = sh.get("HOME") ?? return p
+    if home.len > 0 && (p == home || text.starts_with(p, home + "/")) {
+        return "~" + p[home.len..]
+    }
+    p
+}
+
+fn pushd(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len < 2 {
+        if sh.dirstack.len == 0 {
+            sh.error("pushd: no other directory")
+            return 1
+        }
+        let top = sh.dirstack[sh.dirstack.len - 1]
+        sh.dirstack[sh.dirstack.len - 1] = sh.cwd
+        sh.change_directory(top)
+        return sh.out(sh.dirs_text())
+    }
+    let old = sh.cwd
+    let status = cd(sh, ["cd", argv[1]])
+    if status != 0 {
+        return status
+    }
+    sh.dirstack.push(old)
+    sh.out(sh.dirs_text())
+}
+
+fn popd(sh: *Shell, argv: str[]) -> i64 {
+    if sh.dirstack.len == 0 {
+        sh.error("popd: directory stack empty")
+        return 1
+    }
+    let top = sh.dirstack[sh.dirstack.len - 1]
+    sh.dirstack.truncate(sh.dirstack.len - 1)
+    sh.change_directory(top)
+    sh.out(sh.dirs_text())
+}
+
+fn dirs(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len > 1 && argv[1] == "-c" {
+        sh.dirstack = []
+        return 0
+    }
+    if argv.len > 1 && argv[1] == "-v" {
+        var s = " 0  {sh.tilde_path(sh.cwd)}\n"
+        var n = 1
+        var i = sh.dirstack.len - 1
+        for i >= 0 {
+            s += " {n}  {sh.tilde_path(sh.dirstack[i])}\n"
+            n += 1
+            i -= 1
+        }
+        return sh.out(s)
+    }
+    sh.out(sh.dirs_text())
+}
+
+fn umask(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len < 2 {
+        return sh.out("0022\n")
+    }
+    if argv[1] == "-S" {
+        return sh.out("u=rwx,g=rx,o=rx\n")
+    }
+    0
+}
+
+fn times(sh: *Shell, argv: str[]) -> i64 {
+    sh.out("0m0.000s 0m0.000s\n0m0.000s 0m0.000s\n")
+}
+
+fn jobs(sh: *Shell, argv: str[]) -> i64 {
+    var s = ""
+    for k, j in sh.jobs {
+        let state = "Running" when j.status == none else "Done"
+        s += "[{k + 1}]  {state}\n"
+    }
+    sh.out(s)
+}
+
+fn ulimit(sh: *Shell, argv: str[]) -> i64 {
+    sh.out("unlimited\n")
+}
+
+fn caller(sh: *Shell, argv: str[]) -> i64 {
+    if sh.frames.len == 0 {
+        return 1
+    }
+    sh.out("0 main\n")
+}
+
+
+/// Sets an option named by its `set` letter or its long name, for the command line.
+pub fn set_builtin_option(sh: *Shell, name: str, on: bool) {
+    let long = letter_option(name[0]) when name.len == 1 else name
+    if long.len > 0 {
+        sh.set_option(long, on)
+    }
+}

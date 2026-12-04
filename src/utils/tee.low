@@ -1,0 +1,79 @@
+import host
+import std/io
+import std/sys
+import std/text
+
+fn yes_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "yes")
+    let parsed = options(t, args[1..], Spec {}) ?? return bad_usage(t, 1)
+    let word = text.join(parsed.operands, " ") when parsed.operands.len > 0 else "y"
+    var block = ""
+    for block.len < 8192 {
+        block += word + "\n"
+    }
+    for !t.o.failed {
+        t.o.put(block)
+        t.o.flush()
+    }
+    1
+}
+
+struct TeeTarget {
+    path: str
+    handle: sys.FdHandle
+    failed: bool
+}
+
+fn tee_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "tee")
+    let spec = Spec { shorts: "aip", longs: ["append/a", "ignore-interrupts/i", "output-error?"] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var append = false
+    for opt in parsed.list {
+        if opt.key == "a" {
+            append = true
+        }
+    }
+    let how = sys.Open.Append when append else sys.Open.Truncate
+    var targets: TeeTarget[] = []
+    for path in parsed.operands {
+        let h = sys.open(host.native(x, path), how, 0o666) catch {
+            e => {
+                t.warn("{path}: {host.reason(e)}")
+                continue
+            }
+        }
+        targets.push(TeeTarget { path, handle: h, failed: false })
+    }
+    let buf = io.buffer(65536)
+    var stdout_ok = true
+    for {
+        let n = read_chunk(t, "standard input", x.stdin, buf)
+        if n == 0 {
+            break
+        }
+        if stdout_ok {
+            sys.write_all(x.stdout, buf[..n]) catch {
+                _ => {
+                    stdout_ok = false
+                    t.status = 1
+                }
+            }
+        }
+        for i, target in targets {
+            if target.failed {
+                continue
+            }
+            sys.write_all(target.handle.fd, buf[..n]) catch {
+                e => {
+                    t.warn("{target.path}: {host.reason(e)}")
+                    targets[i].failed = true
+                }
+            }
+        }
+    }
+    for target in targets {
+        sys.close_on(target.handle)
+    }
+    t.finish()
+}

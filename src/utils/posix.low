@@ -1,0 +1,258 @@
+import std/regex
+import std/text
+
+/// A POSIX regular expression rewritten in `std/regex` syntax, or the reason it cannot be.
+struct Translation {
+    pattern: str
+    problem: str
+}
+
+/// How a POSIX pattern is read: basic or extended, sed's escapes, and whether `^` and `$` match at embedded newlines.
+struct Dialect {
+    extended: bool = false
+    sed: bool = false
+    multiline: bool = false
+}
+
+fn literal_text(c: u8) -> str {
+    if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 128 || c == ' ' {
+        return str([c])
+    }
+    if c > 32 && c < 127 {
+        return "\\" + str([c])
+    }
+    "\\x{i64(c):x2}"
+}
+
+fn class_text(name: str) -> str? {
+    match name {
+        "alpha" => "a-zA-Z"
+        "digit" => "0-9"
+        "alnum" => "0-9A-Za-z"
+        "upper" => "A-Z"
+        "lower" => "a-z"
+        "space" => " \\t\\n\\r\\x0b\\x0c"
+        "blank" => " \\t"
+        "punct" => "!-/:-@\\[-`{{-~"
+        "print" => " -~"
+        "graph" => "!-~"
+        "cntrl" => "\\x00-\\x1f\\x7f"
+        "xdigit" => "0-9A-Fa-f"
+        _ => none
+    }
+}
+
+struct Bracket {
+    text: str
+    next: i64
+    problem: str
+}
+
+/// Translates the bracket expression that opens at `at`.
+fn bracket(src: str, at: i64, d: Dialect) -> Bracket {
+    var out = "["
+    var i = at + 1
+    if i < src.len && src[i] == '^' {
+        out += "^"
+        i += 1
+    }
+    var first = true
+    for {
+        if i >= src.len {
+            return Bracket { text: "", next: i, problem: "unterminated [" }
+        }
+        let c = src[i]
+        if c == ']' && !first {
+            return Bracket { text: out + "]", next: i + 1, problem: "" }
+        }
+        first = false
+        if c == '[' && i + 1 < src.len && (src[i + 1] == ':' || src[i + 1] == '=' || src[i + 1] == '.') {
+            let kind = src[i + 1]
+            let close = text.index(src[i + 2..], str([kind, ']']))
+            if close < 0 {
+                return Bracket { text: "", next: i, problem: "unterminated [" }
+            }
+            let inner = src[i + 2..i + 2 + close]
+            i += close + 4
+            if kind == ':' {
+                out += class_text(inner) ?? return Bracket { text: "", next: i, problem: "invalid character class" }
+            } else {
+                for k in 0..inner.len {
+                    out += literal_text(inner[k])
+                }
+            }
+            continue
+        }
+        var low = c
+        var step = 1
+        if d.sed && c == '\\' && i + 1 < src.len && (src[i + 1] == 'n' || src[i + 1] == 't' || src[i + 1] == '\\' || src[i + 1] == ']') {
+            low = match src[i + 1] {
+                'n' => '\n'
+                't' => '\t'
+                _ => src[i + 1]
+            }
+            step = 2
+        }
+        i += step
+        if i + 1 < src.len && src[i] == '-' && src[i + 1] != ']' {
+            out += literal_text(low) + "-" + literal_text(src[i + 1])
+            i += 2
+            continue
+        }
+        out += literal_text(low)
+    }
+}
+
+struct Interval {
+    text: str
+    next: i64
+}
+
+/// Reads `m,n}` (or `m,n\}` in a basic pattern) after the opening brace at `at`.
+fn interval(src: str, at: i64, extended: bool) -> Interval? {
+    var i = at
+    let close = "}}" when extended else "\\}}"
+    let end = text.index(src[i..], close)
+    if end < 0 {
+        return none
+    }
+    let body = src[i..i + end]
+    for k in 0..body.len {
+        if !(body[k] >= '0' && body[k] <= '9' || body[k] == ',') {
+            return none
+        }
+    }
+    let comma = text.index_byte(body, ',')
+    if comma >= 0 && text.index_byte(body[comma + 1..], ',') >= 0 || body.len == 0 {
+        return none
+    }
+    i += end + close.len
+    if comma == 0 {
+        return Interval { text: "{{0{body}}}", next: i }
+    }
+    Interval { text: "{{{body}}}", next: i }
+}
+
+/// Rewrites the POSIX pattern `src` for `std/regex`.
+fn translate(src: str, d: Dialect) -> Translation {
+    var out = ""
+    var at_start = true
+    var quantified = false
+    var i = 0
+    let start_anchor = "(?m:^)" when d.multiline else "^"
+    let end_anchor = "(?m:$)" when d.multiline else "\\z"
+    for i < src.len {
+        let c = src[i]
+        var emitted = ""
+        var quantifier = false
+        var opens = false
+        if c == '\\' {
+            if i + 1 >= src.len {
+                return Translation { pattern: "", problem: "trailing backslash (\\)" }
+            }
+            let e = src[i + 1]
+            i += 2
+            if !d.extended && (e == '(' || e == ')' || e == '|' || e == '{' || e == '+' || e == '?') {
+                match e {
+                    '(' => {
+                        emitted = "("
+                        opens = true
+                    }
+                    ')' => {
+                        emitted = ")"
+                    }
+                    '|' => {
+                        emitted = "|"
+                        opens = true
+                    }
+                    '{' => {
+                        let iv = interval(src, i, false) ?? return Translation { pattern: "", problem: "unmatched \\{{" }
+                        emitted = iv.text
+                        i = iv.next
+                        quantifier = true
+                    }
+                    _ => {
+                        emitted = "\\" + str([e]) when at_start else str([e])
+                        quantifier = !at_start
+                    }
+                }
+            } else if e >= '1' && e <= '9' {
+                return Translation { pattern: "", problem: "back-references are not supported" }
+            } else {
+                emitted = match e {
+                    '<' => "\\b"
+                    '>' => "\\b"
+                    'b' => "\\b"
+                    'B' => "\\B"
+                    'w' => "[A-Za-z0-9_]"
+                    'W' => "[^A-Za-z0-9_]"
+                    's' => "\\s"
+                    'S' => "\\S"
+                    '`' => "\\A"
+                    '\'' => "\\z"
+                    'n' => "\\n"
+                    't' => "\\t" when d.sed else "t"
+                    _ => literal_text(e)
+                }
+            }
+        } else if c == '[' {
+            let b = bracket(src, i, d)
+            if b.problem.len > 0 {
+                return Translation { pattern: "", problem: b.problem }
+            }
+            emitted = b.text
+            i = b.next
+        } else {
+            i += 1
+            if c == '*' || d.extended && (c == '+' || c == '?') {
+                emitted = literal_text(c) when at_start else str([c])
+                quantifier = !at_start
+            } else if d.extended && c == '{' {
+                match interval(src, i, true) {
+                    some(iv) => {
+                        emitted = iv.text
+                        i = iv.next
+                        quantifier = !at_start
+                    }
+                    none => {
+                        emitted = "\\{{"
+                    }
+                }
+            } else if d.extended && (c == '(' || c == '|') {
+                emitted = str([c])
+                opens = true
+            } else if d.extended && c == ')' {
+                emitted = ")"
+            } else if c == '^' && (d.extended || at_start) {
+                out += start_anchor
+                continue
+            } else if c == '$' && (d.extended || i == src.len || text.starts_with(src[i..], "\\)") || text.starts_with(src[i..], "\\|")) {
+                emitted = end_anchor
+            } else if c == '.' {
+                emitted = "."
+            } else {
+                emitted = literal_text(c)
+            }
+        }
+        if quantifier && quantified {
+            continue
+        }
+        out += emitted
+        quantified = quantifier
+        at_start = opens
+    }
+    Translation { pattern: out, problem: "" }
+}
+
+/// `s` as a pattern that matches it literally.
+fn literal_pattern(s: str) -> str {
+    var out = ""
+    for i in 0..s.len {
+        out += literal_text(s[i])
+    }
+    out
+}
+
+fn compile_pattern(pattern: str, ignore_case: bool, dot_all: bool) -> regex.Regex ! regex.Error {
+    regex.compile_with(pattern, regex.Flags { ignore_case, dot_all })?
+}

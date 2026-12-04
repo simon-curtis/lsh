@@ -1,8 +1,120 @@
 import host
+import signals = std/os/signal
+import std/os
+import std/sys
+import std/text
+import shell
+
+fn usage() {
+    sys.write_all(2, bytes("usage: lsh [-eux] [-o option] [-c command [name [args...]] | script [args...] | -s [args...]]\n")) or {}
+    os.exit(2)
+}
 
 fn main() {
-    let o = host.out(1)
-    o.line(host.clean("/a/./b/../c//d"))
-    o.line(host.to_windows("/c/Users/x", ["TEMP": "D:\\tmp"]))
-    o.flush()
+    using _pipe = signals.notify([signals.Signal.Pipe]) or {
+        os.exit(1)
+        return
+    }
+    let args = os.args()
+    let self = os.executable() or args[0]
+    let raw_cwd = os.getcwd() or "/"
+    let cwd = host.from_windows(raw_cwd) when host.windows else raw_cwd
+    let sh = shell.new_shell(host.from_windows(self) when host.windows else self, os.environment(), cwd)
+    var command: str? = none
+    var read_stdin = false
+    var i = 1
+    for i < args.len {
+        let a = args[i]
+        if a == "--" {
+            i += 1
+            break
+        }
+        if a == "--version" {
+            print("lsh 0.1.0 (GNU bash 5.3 compatible)")
+            return
+        }
+        if a == "--help" {
+            usage()
+        }
+        if a == "--norc" || a == "--noprofile" || a == "--login" || a == "--posix" {
+            i += 1
+            continue
+        }
+        if a.len < 2 || (a[0] != '-' && a[0] != '+') {
+            break
+        }
+        let on = a[0] == '-'
+        var k = 1
+        for k < a.len {
+            let c = a[k]
+            k += 1
+            match c {
+                'c' => {
+                    i += 1
+                    if i >= args.len {
+                        sys.write_all(2, bytes("lsh: -c: option requires an argument\n")) or {}
+                        os.exit(2)
+                    }
+                    command = some(args[i])
+                }
+                's' => {
+                    read_stdin = true
+                }
+                'o' => {
+                    i += 1
+                    if i < args.len {
+                        sh.set_builtin_option(args[i], on)
+                    }
+                }
+                'l' => {}
+                'i' => {
+                    sh.opts.interactive = true
+                }
+                _ => {
+                    sh.set_builtin_option(text.from_char(u32(c)), on)
+                }
+            }
+        }
+        i += 1
+    }
+    var src = ""
+    match command {
+        some(c) => {
+            src = c
+            if i < args.len {
+                sh.arg0 = args[i]
+                sh.top_positional = args[i + 1..]
+            } else {
+                sh.arg0 = "lsh"
+            }
+        }
+        none => {
+            if i < args.len && !read_stdin {
+                let script = args[i]
+                sh.arg0 = script
+                sh.top_positional = args[i + 1..]
+                let path = host.native(sh.io_quick(), script)
+                let data = host.read_input(sh.io_quick(), path) catch {
+                    e => {
+                        sys.write_all(2, bytes("lsh: {script}: {host.reason(e)}\n")) or {}
+                        os.exit(127)
+                        return
+                    }
+                }
+                src = str(data)
+            } else {
+                sh.top_positional = args[i..]
+                if sys.is_terminal(0) && !read_stdin {
+                    sh.opts.interactive = true
+                    shell.interactive(sh)
+                    os.exit(sh.status)
+                }
+                src = str(host.read_all(0) or [])
+            }
+        }
+    }
+    sh.run_source(src)
+    sh.flow = shell.Flow.Normal
+    sh.run_exit_trap()
+    os.exit(sh.status)
 }

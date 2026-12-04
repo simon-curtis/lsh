@@ -1,0 +1,132 @@
+import host
+import std/io
+import std/os
+import std/sys
+import syntax
+
+/// Reads commands from the terminal on standard input and runs each complete one, until end of input or `exit`.
+pub fn interactive(sh: *Shell) {
+    var buffer = ""
+    let one = io.buffer(1)
+    for {
+        let prompt = sh.prompt(buffer.len == 0)
+        sys.write_all(sh.fd(2), bytes(prompt)) or {}
+        var line: u8[] = []
+        var ended = false
+        for {
+            let n = sys.read(0, one) or 0
+            if n == 0 {
+                ended = true
+                break
+            }
+            if one[0] == '\n' {
+                break
+            }
+            line.push(one[0])
+        }
+        if ended && line.len == 0 && buffer.len == 0 {
+            sys.write_all(sh.fd(2), bytes("exit\n")) or {}
+            break
+        }
+        buffer += str(line) + "\n"
+        let complete = syntax.parse(buffer) catch {
+            Incomplete(_) => {
+                if ended {
+                    sh.error("syntax error: unexpected end of file")
+                    buffer = ""
+                }
+                continue
+            }
+            _ => syntax.empty_list()
+        }
+        let _ = complete
+        sh.run_source(buffer)
+        buffer = ""
+        if sh.flow == Flow.Exit {
+            break
+        }
+        sh.flow = Flow.Normal
+        if ended {
+            break
+        }
+    }
+    sh.flow = Flow.Normal
+    sh.run_exit_trap()
+}
+
+fn prompt(sh: *Shell, first: bool) -> str {
+    if !first {
+        return sh.get("PS2") ?? "> "
+    }
+    let ps1 = sh.get("PS1") ?? "\\s-\\v\\$ "
+    var out = ""
+    var i = 0
+    for i < ps1.len {
+        let c = ps1[i]
+        if c != '\\' || i + 1 >= ps1.len {
+            out += ps1[i..i + 1]
+            i += 1
+            continue
+        }
+        let d = ps1[i + 1]
+        i += 2
+        match d {
+            'w' => {
+                out += sh.tilde_path(sh.cwd)
+            }
+            'W' => {
+                let slash = last_slash(sh.cwd)
+                out += sh.cwd[slash + 1..] when slash >= 0 && sh.cwd.len > 1 else sh.cwd
+            }
+            '$' => {
+                out += "#" when os.euid() == 0 && !host.windows else "$"
+            }
+            'u' => {
+                out += sh.get("USER") ?? sh.get("USERNAME") ?? "user"
+            }
+            'h' => {
+                let full = os.hostname() or "localhost"
+                let dot = index_dot(full)
+                out += full[..dot] when dot >= 0 else full
+            }
+            's' => {
+                out += "lsh"
+            }
+            'v' => {
+                out += "5.3"
+            }
+            'n' => {
+                out += "\n"
+            }
+            '[' => {}
+            ']' => {}
+            'e' => {
+                out += "\x1b"
+            }
+            _ => {
+                out += "\\" + ps1[i - 1..i]
+            }
+        }
+    }
+    out
+}
+
+fn last_slash(s: str) -> i64 {
+    var i = s.len - 1
+    for i >= 0 {
+        if s[i] == '/' {
+            return i
+        }
+        i -= 1
+    }
+    -1
+}
+
+fn index_dot(s: str) -> i64 {
+    for i in 0..s.len {
+        if s[i] == '.' {
+            return i
+        }
+    }
+    -1
+}

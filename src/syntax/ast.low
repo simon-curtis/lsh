@@ -1,0 +1,198 @@
+/// One piece of a word, kept with its quoting so expansion knows what to split and glob.
+pub enum Part {
+    /// Unquoted text, open to brace expansion, splitting of what it expands to and globbing.
+    Lit(text: str)
+    /// Text that was quoted with `'...'`, `$'...'` or a backslash.
+    Quoted(text: str)
+    /// The parts inside `"..."`.
+    Double(parts: Part[])
+    /// `$name` or `${...}`.
+    Param(p: *Param)
+    /// `$(...)` or a backquoted command.
+    Command(body: *List)
+    /// `$((...))`, kept as text because it expands before it is parsed.
+    Arith(text: Word)
+    /// `<(...)` or `>(...)`.
+    Process(body: *List, output: bool)
+}
+
+pub struct Word {
+    pub parts: Part[]
+}
+
+pub enum CaseMode {
+    Lower = 0
+    Upper = 1
+    Toggle = 2
+}
+
+pub enum Op {
+    Plain
+    Length
+    /// `-`, `=`, `?` and `+`, with or without `:`.
+    Default(colon: bool, word: Word)
+    Assign(colon: bool, word: Word)
+    Error(colon: bool, word: Word)
+    Alternative(colon: bool, word: Word)
+    /// `#`, `##`, `%` and `%%`.
+    Prefix(longest: bool, pattern: Word)
+    Suffix(longest: bool, pattern: Word)
+    /// `/`, `//`, `/#` and `/%`.
+    Replace(all: bool, anchor: u8, pattern: Word, with: Word)
+    Slice(offset: Word, length: Word?)
+    Case(mode: CaseMode, all: bool, pattern: Word?)
+    Transform(op: u8)
+    /// `${!prefix*}` and `${!prefix@}`.
+    Names(at: bool)
+    /// `${!a[@]}` and `${!a[*]}`.
+    Keys(at: bool)
+}
+
+pub struct Param {
+    pub name: str
+    /// The subscript of `a[...]`, or `none`. `@` and `*` are words of one literal part.
+    pub index: Word?
+    pub indirect: bool
+    pub op: Op
+}
+
+pub enum RedirOp {
+    /// `<`
+    In = 0
+    /// `>`
+    Out = 1
+    /// `>>`
+    Append = 2
+    /// `>|`
+    Clobber = 3
+    /// `<>`
+    ReadWrite = 4
+    /// `<&`
+    DupIn = 5
+    /// `>&`
+    DupOut = 6
+    /// `&>` sends standard output and standard error.
+    Both = 7
+    /// `&>>`
+    BothAppend = 8
+    /// `<<` and `<<-`
+    Here = 9
+    /// `<<<`
+    String = 10
+}
+
+pub struct Heredoc {
+    pub delimiter: str
+    pub strip: bool
+    pub expand: bool
+    pub body: Word
+}
+
+pub struct Redir {
+    /// The descriptor written before the operator, or -1 for the operator's default.
+    pub fd: i64
+    /// The name of `{name}>`, which receives a fresh descriptor.
+    pub name: str
+    pub op: RedirOp
+    pub target: Word
+    pub here: *Heredoc?
+}
+
+pub struct Assign {
+    pub name: str
+    pub index: Word?
+    pub append: bool
+    pub value: Word
+    /// The elements of `name=(...)`, or `none` for a scalar.
+    pub array: Element[]?
+}
+
+pub struct Element {
+    /// `[key]=` before the value, or `none`.
+    pub key: Word?
+    pub value: Word
+}
+
+pub struct Simple {
+    pub assigns: Assign[]
+    pub words: Word[]
+    /// The assignment arguments of `declare`, `local`, `export`, `readonly` and `typeset`.
+    pub decls: Assign[]
+    pub redirs: Redir[]
+}
+
+pub struct Clause {
+    pub cond: *List
+    pub body: *List
+}
+
+pub struct Arm {
+    pub patterns: Word[]
+    pub body: *List
+    /// `;;` is 0, `;&` is 1 and `;;&` is 2.
+    pub next: i64
+}
+
+pub enum Cond {
+    Word(w: Word)
+    Unary(op: str, arg: Word)
+    Binary(op: str, left: Word, right: Word)
+    Not(c: *Cond)
+    And(a: *Cond, b: *Cond)
+    Or(a: *Cond, b: *Cond)
+}
+
+pub enum Compound {
+    Brace(body: *List)
+    Subshell(body: *List)
+    If(clauses: Clause[], otherwise: *List?)
+    While(cond: *List, body: *List, until: bool)
+    For(name: str, words: Word[]?, body: *List)
+    ArithFor(init: Word, test: Word, step: Word, body: *List)
+    Case(subject: Word, arms: Arm[])
+    Arith(expr: Word)
+    Test(c: *Cond)
+}
+
+pub struct Function {
+    pub name: str
+    pub body: *Command
+}
+
+pub enum Command {
+    Simple(s: *Simple)
+    Compound(c: *Compound, redirs: Redir[])
+    Define(f: *Function)
+}
+
+pub struct Pipeline {
+    pub negate: bool
+    pub timed: bool
+    pub commands: Command[]
+    /// Whether link `i`, between command `i` and `i + 1`, is `|&`.
+    pub both: bool[]
+}
+
+pub struct AndOr {
+    pub first: Pipeline
+    /// `&&` is `true` and `||` is `false`, one per pipeline after the first.
+    pub ops: bool[]
+    pub rest: Pipeline[]
+}
+
+pub struct Item {
+    pub body: AndOr
+    pub background: bool
+}
+
+pub struct List {
+    pub items: Item[]
+}
+
+pub fn lit(text: str) -> Word {
+    Word { parts: [Part.Lit(text)] }
+}
+
+pub fn empty_list() -> *List {
+    new(List { items: [] })
+}

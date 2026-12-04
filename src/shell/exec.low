@@ -1,0 +1,1293 @@
+import host
+import std/io
+import std/os
+import std/process
+import signals = std/os/signal
+import std/slices
+import std/sys
+import std/text
+import syntax
+import utils
+
+/// Runs every item of `l` in order and returns the status of the last.
+pub fn run_list(sh: *Shell, l: *syntax.List) -> i64 {
+    for item in l.items {
+        if item.background {
+            sh.background(item.body)
+        } else {
+            sh.run_and_or(item.body)
+        }
+        if sh.subshell == 0 {
+            sh.poll_signals()
+        }
+        if sh.flow != Flow.Normal {
+            break
+        }
+    }
+    sh.status
+}
+
+fn background(sh: *Shell, body: syntax.AndOr) {
+    let child = sh.fork_state()
+    child.opts.interactive = false
+    let done = chan[i64](1)
+    sh.last_job += 1
+    let id = sh.pid * 0 + 1000 + sh.last_job
+    sh.last_job = id
+    sh.jobs.push(new(Job { id, done, status: none, command: "" }))
+    spawn run_background(child, body, done)
+    sh.status = 0
+}
+
+fn run_background(sh: *Shell, body: syntax.AndOr, done: chan[i64]) {
+    sh.run_and_or(body)
+    if sh.flow == Flow.Exit {
+        sh.flow = Flow.Normal
+    }
+    sh.run_exit_trap()
+    done <- sh.status
+}
+
+/// Runs an and-or list. `set -e` applies only to the last pipeline, and only when it runs.
+pub fn run_and_or(sh: *Shell, a: syntax.AndOr) -> i64 {
+    if a.rest.len == 0 {
+        let status = sh.run_pipeline(a.first)
+        if sh.flow == Flow.Normal {
+            sh.check_errexit(a.first, status)
+        }
+        return status
+    }
+    sh.quiet_errexit += 1
+    var quiet = true
+    var status = sh.run_pipeline(a.first)
+    for i, p in a.rest {
+        if sh.flow != Flow.Normal {
+            break
+        }
+        let and = a.ops[i]
+        if (and && status != 0) || (!and && status == 0) {
+            continue
+        }
+        let last = i == a.rest.len - 1
+        if last {
+            sh.quiet_errexit -= 1
+            quiet = false
+        }
+        status = sh.run_pipeline(p)
+        if last && sh.flow == Flow.Normal {
+            sh.check_errexit(p, status)
+        }
+    }
+    if quiet {
+        sh.quiet_errexit -= 1
+    }
+    sh.status = status
+    status
+}
+
+fn check_errexit(sh: *Shell, p: syntax.Pipeline, status: i64) {
+    if status == 0 || p.negate {
+        return
+    }
+    if sh.quiet_errexit > 0 {
+        return
+    }
+    if p.commands.len == 1 && !is_leaf(p.commands[0]) {
+        return
+    }
+    sh.run_err_trap()
+    if sh.opts.errexit {
+        sh.flow = Flow.Exit
+    }
+}
+
+fn is_leaf(c: syntax.Command) -> bool {
+    match c {
+        Simple(_) => true
+        Compound(body, _) => {
+            match *body {
+                Subshell(_) => true
+                Arith(_) => true
+                Test(_) => true
+                _ => false
+            }
+        }
+        Define(_) => false
+    }
+}
+
+fn run_err_trap(sh: *Shell) {
+    let action = sh.traps["ERR"] ?? return
+    if action.len == 0 || sh.in_trap {
+        return
+    }
+    sh.run_trap(action)
+}
+
+pub fn run_trap(sh: *Shell, action: str) {
+    let saved = sh.status
+    sh.in_trap = true
+    sh.eval_text(action)
+    sh.in_trap = false
+    if sh.flow != Flow.Exit {
+        sh.status = saved
+    }
+}
+
+pub fn run_exit_trap(sh: *Shell) {
+    let action = sh.traps["EXIT"] ?? return
+    sh.traps.delete("EXIT")
+    if action.len == 0 {
+        return
+    }
+    let saved = sh.status
+    let flow = sh.flow
+    sh.flow = Flow.Normal
+    sh.in_trap = true
+    sh.eval_text(action)
+    sh.in_trap = false
+    if sh.flow != Flow.Exit {
+        sh.status = saved
+    }
+    sh.flow = flow
+}
+
+/// Parses and runs `src` in the current shell, as `eval` and traps do.
+pub fn eval_text(sh: *Shell, src: str) -> i64 {
+    let p = syntax.parser(src)
+    p.aliases = sh.aliases
+    p.expand_aliases = sh.opts.expand_aliases
+    for {
+        let l = p.next() catch {
+            e => {
+                sh.syntax_error(e)
+                sh.status = 2
+                return 2
+            }
+        }
+        match l {
+            some(list) => {
+                sh.run_list(list)
+                if sh.flow != Flow.Normal {
+                    break
+                }
+            }
+            none => break
+        }
+    }
+    sh.status
+}
+
+pub fn syntax_error(sh: *Shell, e: syntax.Problem) {
+    match e {
+        Syntax(message, line) => sh.error("line {line}: {message}")
+        Incomplete(message) => sh.error(message)
+    }
+}
+
+fn run_pipeline(sh: *Shell, p: syntax.Pipeline) -> i64 {
+    var status = 0
+    if p.commands.len == 1 {
+        if p.negate {
+            sh.quiet_errexit += 1
+        }
+        status = sh.run_command(p.commands[0])
+        if p.negate {
+            sh.quiet_errexit -= 1
+        }
+        sh.set_pipestatus([status])
+    } else {
+        status = sh.run_stages(p)
+    }
+    if p.negate {
+        status = 1 when status == 0 else 0
+    }
+    sh.status = status
+    status
+}
+
+fn set_pipestatus(sh: *Shell, statuses: i64[]) {
+    var items: [i64: str] = [:]
+    for i, s in statuses {
+        items[i] = "{s}"
+    }
+    let v = sh.global_var("PIPESTATUS")
+    v.value = Value.Indexed(items)
+    v.unset = false
+}
+
+struct Stage {
+    sh: *Shell
+    command: syntax.Command
+    /// Pipe ends this stage owns and closes when it ends.
+    ends: i64[]
+}
+
+fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
+    let n = p.commands.len
+    var reads: i64[] = []
+    var writes: i64[] = []
+    for _ in 0..n - 1 {
+        let pair = sys.pipe(false) catch {
+            e => {
+                sh.error("pipe: {host.reason(e)}")
+                return 1
+            }
+        }
+        reads.push(pair.first)
+        writes.push(pair.second)
+    }
+    var dones: chan[i64][] = []
+    for i, c in p.commands {
+        let child = sh.fork_state()
+        var ends: i64[] = []
+        if i > 0 {
+            child.fds[0] = reads[i - 1]
+            ends.push(reads[i - 1])
+        }
+        if i < n - 1 {
+            child.fds[1] = writes[i]
+            if p.both[i] {
+                child.fds[2] = writes[i]
+            }
+            ends.push(writes[i])
+        }
+        let done = chan[i64](1)
+        dones.push(done)
+        spawn run_stage(Stage { sh: child, command: c, ends }, done)
+    }
+    var statuses: i64[] = []
+    for d in dones {
+        statuses.push((<-d) ?? 1)
+    }
+    sh.set_pipestatus(statuses)
+    var status = statuses[n - 1]
+    if sh.opts.pipefail {
+        for s in statuses {
+            if s != 0 {
+                status = s
+            }
+        }
+    }
+    status
+}
+
+fn run_stage(st: Stage, done: chan[i64]) {
+    st.sh.run_command(st.command)
+    if st.sh.flow == Flow.Exit {
+        st.sh.flow = Flow.Normal
+    }
+    st.sh.run_exit_trap()
+    for fd in st.ends {
+        sys.close_on(sys.wrap(fd))
+    }
+    done <- st.sh.status
+}
+
+/// Runs one command in the current shell.
+pub fn run_command(sh: *Shell, c: syntax.Command) -> i64 {
+    match c {
+        Simple(s) => sh.run_simple(s)
+        Compound(body, redirs) => sh.run_compound(body, redirs)
+        Define(f) => {
+            sh.functions[f.name] = f
+            sh.status = 0
+            0
+        }
+    }
+}
+
+fn fault_status(sh: *Shell, f: Fault) -> i64 {
+    match f {
+        Error(message, status, fatal) => {
+            sh.error(message)
+            sh.status = status
+            if fatal && !sh.opts.interactive {
+                sh.flow = Flow.Exit
+            }
+            status
+        }
+    }
+}
+
+fn run_compound(sh: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -> i64 {
+    let saved = sh.apply_redirs(redirs) catch {
+        f => return sh.fault_status(f)
+    }
+    let status = sh.run_compound_body(body)
+    sh.restore(saved)
+    sh.status = status
+    status
+}
+
+fn run_compound_body(sh: *Shell, body: *syntax.Compound) -> i64 {
+    match *body {
+        Brace(l) => sh.run_list(l)
+        Subshell(l) => sh.subshell(l)
+        If(clauses, otherwise) => {
+            for cl in clauses {
+                sh.quiet_errexit += 1
+                let s = sh.run_list(cl.cond)
+                sh.quiet_errexit -= 1
+                if sh.flow != Flow.Normal {
+                    return s
+                }
+                if s == 0 {
+                    return sh.run_list(cl.body)
+                }
+            }
+            match otherwise {
+                some(l) => sh.run_list(l)
+                none => {
+                    sh.status = 0
+                    0
+                }
+            }
+        }
+        While(cond, l, until) => sh.run_while(cond, l, until)
+        For(name, words, l) => sh.run_for(name, words, l)
+        ArithFor(init, test, step, l) => sh.run_arith_for(init, test, step, l)
+        Case(subject, arms) => sh.run_case(subject, arms)
+        Arith(w) => {
+            let expr = sh.expand_one(w) catch {
+                f => return sh.fault_status(f)
+            }
+            let v = sh.arith(expr) catch {
+                f => return sh.fault_status(f)
+            }
+            sh.status = 0 when v != 0 else 1
+            sh.status
+        }
+        Test(c) => {
+            let ok = sh.cond(c) catch {
+                f => {
+                    sh.fault_status(f)
+                    sh.status = 2
+                    return 2
+                }
+            }
+            sh.status = 0 when ok else 1
+            sh.status
+        }
+    }
+}
+
+/// Runs `l` in a copy of the shell, so that its changes stay inside.
+pub fn subshell(sh: *Shell, l: *syntax.List) -> i64 {
+    let child = sh.fork_state()
+    child.run_list(l)
+    if child.flow == Flow.Exit {
+        child.flow = Flow.Normal
+    }
+    child.run_exit_trap()
+    child.close_owned()
+    sh.status = child.status
+    child.status
+}
+
+fn loop_flow(sh: *Shell) -> bool {
+    match sh.flow {
+        Break(n) => {
+            sh.flow = Flow.Break(n - 1) when n > 1 else Flow.Normal
+            true
+        }
+        Continue(n) => {
+            if n > 1 {
+                sh.flow = Flow.Continue(n - 1)
+                return true
+            }
+            sh.flow = Flow.Normal
+            false
+        }
+        Normal => false
+        _ => true
+    }
+}
+
+fn run_while(sh: *Shell, cond: *syntax.List, body: *syntax.List, until: bool) -> i64 {
+    var status = 0
+    sh.loops += 1
+    for {
+        sh.quiet_errexit += 1
+        let c = sh.run_list(cond)
+        sh.quiet_errexit -= 1
+        if sh.flow != Flow.Normal {
+            if sh.loop_flow() {
+                break
+            }
+            continue
+        }
+        if (c == 0) == until {
+            break
+        }
+        status = sh.run_list(body)
+        if sh.flow != Flow.Normal && sh.loop_flow() {
+            break
+        }
+    }
+    sh.loops -= 1
+    sh.status = status
+    status
+}
+
+fn run_for(sh: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+    let items = match words {
+        some(ws) => sh.expand_words(ws) catch {
+            f => return sh.fault_status(f)
+        }
+        none => sh.positional()
+    }
+    var status = 0
+    sh.loops += 1
+    for item in items {
+        if !sh.set(name, item) {
+            sh.error("{name}: readonly variable")
+            status = 1
+            break
+        }
+        status = sh.run_list(body)
+        if sh.flow != Flow.Normal && sh.loop_flow() {
+            break
+        }
+    }
+    sh.loops -= 1
+    sh.status = status
+    status
+}
+
+fn run_arith_for(sh: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.Word, body: *syntax.List) -> i64 {
+    let first = sh.expand_one(init) catch {
+        f => return sh.fault_status(f)
+    }
+    sh.arith(first) catch {
+        f => return sh.fault_status(f)
+    }
+    var status = 0
+    sh.loops += 1
+    for {
+        let t = sh.expand_one(test) catch {
+            f => {
+                status = sh.fault_status(f)
+                break
+            }
+        }
+        if text.trim(t).len > 0 {
+            let v = sh.arith(t) catch {
+                f => {
+                    status = sh.fault_status(f)
+                    break
+                }
+            }
+            if v == 0 {
+                break
+            }
+        }
+        status = sh.run_list(body)
+        if sh.flow != Flow.Normal && sh.loop_flow() {
+            break
+        }
+        let s = sh.expand_one(step) catch {
+            f => {
+                status = sh.fault_status(f)
+                break
+            }
+        }
+        sh.arith(s) catch {
+            f => {
+                status = sh.fault_status(f)
+                break
+            }
+        }
+    }
+    sh.loops -= 1
+    sh.status = status
+    status
+}
+
+fn run_case(sh: *Shell, subject: syntax.Word, arms: syntax.Arm[]) -> i64 {
+    let value = sh.expand_one(subject) catch {
+        f => return sh.fault_status(f)
+    }
+    var i = 0
+    var status = 0
+    var fall = false
+    for i < arms.len {
+        let arm = arms[i]
+        var hit = fall
+        if !hit {
+            for pw in arm.patterns {
+                let pat = sh.expand_pattern(pw) catch {
+                    f => return sh.fault_status(f)
+                }
+                if matches(pat, value, sh.opts.extglob, sh.opts.nocasematch) {
+                    hit = true
+                    break
+                }
+            }
+        }
+        if !hit {
+            i += 1
+            continue
+        }
+        status = sh.run_list(arm.body)
+        if sh.flow != Flow.Normal {
+            break
+        }
+        if arm.next == 1 {
+            fall = true
+            i += 1
+            continue
+        }
+        if arm.next == 2 {
+            fall = false
+            i += 1
+            continue
+        }
+        break
+    }
+    sh.status = status
+    status
+}
+
+/// What redirections changed, so `restore` can undo it.
+pub struct Saved {
+    previous: [i64: i64]
+    opened: i64[]
+    absent: i64[]
+}
+
+fn remember(mut s: Saved, sh: *Shell, n: i64) {
+    if s.previous[n] != none || s.absent.contains(n) {
+        return
+    }
+    match sh.fds[n] {
+        some(fd) => {
+            s.previous[n] = fd
+        }
+        none => s.absent.push(n)
+    }
+}
+
+/// Applies `redirs` to the descriptor table and returns what they replaced.
+pub fn apply_redirs(sh: *Shell, redirs: syntax.Redir[]) -> Saved ! Fault {
+    var s = Saved { previous: [:], opened: [], absent: [] }
+    for r in redirs {
+        sh.apply_redir(r, mut s) catch {
+            f => {
+                sh.restore(s)
+                fail f
+            }
+        }
+    }
+    s
+}
+
+/// Applies `redirs` for good, as `exec` with no command does.
+pub fn apply_permanent(sh: *Shell, redirs: syntax.Redir[]) ! Fault {
+    var s = Saved { previous: [:], opened: [], absent: [] }
+    for r in redirs {
+        sh.apply_redir(r, mut s)?
+    }
+    for fd in s.opened {
+        sh.owned.push(fd)
+    }
+}
+
+pub fn restore(sh: *Shell, s: Saved) {
+    for n, fd in s.previous {
+        sh.fds[n] = fd
+    }
+    for n in s.absent {
+        sh.fds.delete(n)
+    }
+    for fd in s.opened {
+        sys.close_on(sys.wrap(fd))
+    }
+}
+
+pub fn close_owned(sh: *Shell) {
+    for fd in sh.owned {
+        sys.close_on(sys.wrap(fd))
+    }
+    sh.owned = []
+}
+
+fn open_path(sh: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
+    if path.len == 0 {
+        fail fault("{path}: No such file or directory")
+    }
+    let native = host.native(sh.io_quick(), path)
+    let h = sys.open(native, how, 0o666) catch {
+        e => fail fault("{path}: {host.reason(e)}")
+    }
+    h.fd
+}
+
+fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
+    var n = r.fd
+    if n < 0 {
+        n = 0 when r.op == syntax.RedirOp.In || r.op == syntax.RedirOp.ReadWrite || r.op == syntax.RedirOp.DupIn || r.op == syntax.RedirOp.Here || r.op == syntax.RedirOp.String else 1
+    }
+    if r.name.len > 0 {
+        var free: i64 = 10
+        for sh.fds[free] != none {
+            free += 1
+        }
+        n = free
+    }
+    match r.op {
+        Here => {
+            let h = r.here ?? fail fault("missing here-document")
+            let body = sh.expand_heredoc(h)?
+            let fd = sh.feed(body)?
+            s.opened.push(fd)
+            remember(mut s, sh, n)
+            sh.fds[n] = fd
+        }
+        String => {
+            let body = sh.expand_one(r.target)? + "\n"
+            let fd = sh.feed(body)?
+            s.opened.push(fd)
+            remember(mut s, sh, n)
+            sh.fds[n] = fd
+        }
+        DupIn => sh.duplicate(r, n, mut s)?
+        DupOut => sh.duplicate(r, n, mut s)?
+        _ => {
+            let target = sh.redirect_target(r.target)?
+            if r.op == syntax.RedirOp.Out && sh.opts.noclobber {
+                let st: sys.Stat? = sys.stat(host.native(sh.io_quick(), target), true) or none
+                match st {
+                    some(info) => {
+                        if info.kind == sys.Kind.Regular {
+                            fail fault("{target}: cannot overwrite existing file")
+                        }
+                    }
+                    none => {}
+                }
+            }
+            let how = match r.op {
+                In => sys.Open.Read
+                Append => sys.Open.Append
+                BothAppend => sys.Open.Append
+                ReadWrite => sys.Open.Update
+                _ => sys.Open.Truncate
+            }
+            let fd = sh.open_path(target, how)?
+            s.opened.push(fd)
+            if r.op == syntax.RedirOp.Both || r.op == syntax.RedirOp.BothAppend {
+                remember(mut s, sh, 1)
+                remember(mut s, sh, 2)
+                sh.fds[1] = fd
+                sh.fds[2] = fd
+            } else {
+                remember(mut s, sh, n)
+                sh.fds[n] = fd
+            }
+        }
+    }
+    if r.name.len > 0 {
+        sh.set(r.name, "{n}")
+    }
+}
+
+fn redirect_target(sh: *Shell, w: syntax.Word) -> str ! Fault {
+    let fields = sh.expand_words([w])?
+    if fields.len != 1 {
+        fail fault("{sh.expand_one(w)?}: ambiguous redirect")
+    }
+    fields[0]
+}
+
+fn duplicate(sh: *Shell, r: syntax.Redir, n: i64, mut s: Saved) ! Fault {
+    let target = sh.expand_one(r.target)?
+    if target == "-" {
+        remember(mut s, sh, n)
+        sh.fds.delete(n)
+        return
+    }
+    var spec = target
+    var move = false
+    if spec.len > 1 && spec[spec.len - 1] == '-' {
+        spec = spec[..spec.len - 1]
+        move = true
+    }
+    let number: i64? = text.parse_int(spec) or none
+    match number {
+        some(from) => {
+            let fd = sh.fds[from] ?? fail fault("{from}: Bad file descriptor")
+            remember(mut s, sh, n)
+            sh.fds[n] = fd
+            if move {
+                remember(mut s, sh, from)
+                sh.fds.delete(from)
+            }
+        }
+        none => {
+            if r.op == syntax.RedirOp.DupIn {
+                fail fault("{target}: ambiguous redirect")
+            }
+            let fd = sh.open_path(target, sys.Open.Truncate)?
+            s.opened.push(fd)
+            remember(mut s, sh, 1)
+            remember(mut s, sh, 2)
+            sh.fds[1] = fd
+            sh.fds[2] = fd
+        }
+    }
+}
+
+fn expand_heredoc(sh: *Shell, h: *syntax.Heredoc) -> str ! Fault {
+    if !h.expand {
+        return syntax.plain_text(h.body)
+    }
+    sh.expand_one(h.body)
+}
+
+/// Returns a descriptor that reads `body`. A green thread writes it into a pipe.
+fn feed(sh: *Shell, body: str) -> i64 ! Fault {
+    let pair = sys.pipe(false) catch {
+        e => fail fault("pipe: {host.reason(e)}")
+    }
+    spawn feed_pipe(pair.second, body)
+    pair.first
+}
+
+fn feed_pipe(fd: i64, body: str) {
+    sys.write_all(fd, bytes(body)) or {}
+    sys.close_on(sys.wrap(fd))
+}
+
+/// Runs `body` in a subshell and returns everything it writes to standard output.
+pub fn capture(sh: *Shell, body: *syntax.List) -> str ! Fault {
+    let pair = sys.pipe(false) catch {
+        e => fail fault("pipe: {host.reason(e)}")
+    }
+    let child = sh.fork_state()
+    child.fds[1] = pair.second
+    let done = chan[i64](1)
+    spawn run_capture(child, body, pair.second, done)
+    let data = host.read_all(pair.first) or []
+    sys.close_on(sys.wrap(pair.first))
+    sh.status = (<-done) ?? 1
+    str(data)
+}
+
+fn run_capture(sh: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
+    sh.run_list(body)
+    if sh.flow == Flow.Exit {
+        sh.flow = Flow.Normal
+    }
+    sh.run_exit_trap()
+    sh.close_owned()
+    sys.close_on(sys.wrap(out))
+    done <- sh.status
+}
+
+/// Starts `body` with a pipe on its standard output or input and returns a path that opens the other end.
+pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
+    if host.windows {
+        fail fault("process substitution is not supported on Windows")
+    }
+    let pair = sys.pipe(false) catch {
+        e => fail fault("pipe: {host.reason(e)}")
+    }
+    let child = sh.fork_state()
+    let mine = pair.first when !output else pair.second
+    let theirs = pair.second when !output else pair.first
+    child.fds[1 when !output else 0] = theirs
+    let done = chan[i64](1)
+    spawn run_capture(child, body, theirs, done)
+    sh.owned.push(mine)
+    "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
+}
+
+fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
+    sh.status = 0
+    let argv = if s.words.len > 0 {
+        sh.expand_words(s.words) catch {
+            f => return sh.fault_status(f)
+        }
+    } else {
+        []
+    }
+    if argv.len == 0 {
+        let sub_status = sh.status
+        for a in s.assigns {
+            sh.assign(a, false) catch {
+                f => return sh.fault_status(f)
+            }
+        }
+        let saved = sh.apply_redirs(s.redirs) catch {
+            f => return sh.fault_status(f)
+        }
+        sh.restore(saved)
+        sh.status = sub_status
+        return sub_status
+    }
+    if sh.opts.xtrace {
+        sh.trace(argv)
+    }
+    let name = argv[0]
+    if name == "exec" && s.assigns.len == 0 && argv.len == 1 {
+        sh.apply_permanent(s.redirs) catch {
+            f => return sh.fault_status(f)
+        }
+        sh.status = 0
+        return 0
+    }
+    var temps: Temp[] = []
+    var extra: [str: str] = [:]
+    for a in s.assigns {
+        let value = sh.expand_value(a.value) catch {
+            f => return sh.fault_status(f)
+        }
+        extra[a.name] = value
+        temps.push(sh.set_temporary(a.name, value))
+    }
+    let saved = sh.apply_redirs(s.redirs) catch {
+        f => {
+            sh.drop_temporaries(temps)
+            return sh.fault_status(f)
+        }
+    }
+    let status = sh.dispatch_with(argv, extra, s.decls)
+    sh.restore(saved)
+    sh.drop_temporaries(temps)
+    sh.status = status
+    status
+}
+
+fn trace(sh: *Shell, argv: str[]) {
+    var shown: str[] = []
+    for a in argv {
+        shown.push(trace_word(a))
+    }
+    let ps4 = sh.get("PS4") ?? "+ "
+    sys.write_all(sh.fd(2), bytes(ps4 + text.join(shown, " ") + "\n")) or {}
+}
+
+fn trace_word(a: str) -> str {
+    for i in 0..a.len {
+        let c = a[i]
+        if !(syntax.is_name_char(c) || text.index_byte("-./_:=+,@%^/", c) >= 0) {
+            return shell_quote(a)
+        }
+    }
+    a when a.len > 0 else "''"
+}
+
+struct Temp {
+    name: str
+    old: *Var?
+}
+
+fn set_temporary(sh: *Shell, name: str, value: str) -> Temp {
+    let old = sh.lookup(name)
+    let saved: *Var? = match old {
+        some(v) => new(*v)
+        none => none
+    }
+    let v = sh.var_for(name)
+    v.value = Value.Scalar(value)
+    v.unset = false
+    v.exported = true
+    Temp { name, old: saved }
+}
+
+fn drop_temporaries(sh: *Shell, temps: Temp[]) {
+    var i = temps.len - 1
+    for i >= 0 {
+        let t = temps[i]
+        match t.old {
+            some(o) => {
+                let v = sh.var_for(t.name)
+                *v = *o
+            }
+            none => {
+                sh.unset(t.name)
+            }
+        }
+        i -= 1
+    }
+}
+
+/// Runs a command from its words: a function, a builtin, an in-process utility or a program.
+pub fn dispatch(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+    sh.dispatch_with(argv, extra, [])
+}
+
+fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[]) -> i64 {
+    let name = argv[0]
+    if syntax.is_declaration(name) && sh.functions[name] == none {
+        return sh.declare(argv, decls)
+    }
+    match sh.functions[name] {
+        some(f) => return sh.call_function(f, argv)
+        none => {}
+    }
+    match builtin(name) {
+        some(b) => return b(sh, argv)
+        none => {}
+    }
+    sh.run_program(argv, extra)
+}
+
+/// Runs a program or in-process utility, skipping functions and builtins, as `command` does.
+pub fn run_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+    let name = argv[0]
+    if text.index_byte(name, '/') < 0 && (!host.windows || text.index_byte(name, '\\') < 0) && sh.utils_enabled() {
+        match utils.find(name) {
+            some(u) => return sh.run_util(u, argv)
+            none => {}
+        }
+    }
+    sh.run_external(argv, extra)
+}
+
+fn utils_enabled(sh: *Shell) -> bool {
+    sh.get("LSH_UTILS") != some("0")
+}
+
+fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[]) -> i64 {
+    u(sh.io(), argv)
+}
+
+pub fn call_function(sh: *Shell, f: *syntax.Function, argv: str[]) -> i64 {
+    if sh.frames.len > 1000 {
+        sh.error("{f.name}: maximum function nesting level exceeded (1000)")
+        sh.flow = Flow.Exit
+        return 1
+    }
+    sh.frames.push(Frame { vars: [:], positional: argv[1..], name: f.name })
+    let loops = sh.loops
+    sh.loops = 0
+    sh.run_command(*f.body)
+    sh.loops = loops
+    sh.frames.truncate(sh.frames.len - 1)
+    if sh.flow == Flow.Return {
+        sh.flow = Flow.Normal
+    }
+    let returning = sh.traps["RETURN"] ?? ""
+    if returning.len > 0 && !sh.in_trap {
+        sh.run_trap(returning)
+    }
+    sh.status
+}
+
+/// Runs a command line given as words, for utilities such as `xargs` that start commands.
+pub fn run_argv(sh: *Shell, x: host.Io, argv: str[]) -> i64 {
+    if argv.len == 0 {
+        return 0
+    }
+    let child = sh.fork_state()
+    child.fds[0] = x.stdin
+    child.fds[1] = x.stdout
+    child.fds[2] = x.stderr
+    child.cwd = x.cwd
+    var extra: [str: str] = [:]
+    for k, v in x.env {
+        if child.get(k) != some(v) {
+            extra[k] = v
+            child.set_temporary(k, v)
+        }
+    }
+    child.dispatch(argv, extra)
+}
+
+/// The path of the program `name` found through `PATH`, or `none`.
+pub fn find_program(sh: *Shell, name: str) -> str? {
+    if text.index_byte(name, '/') >= 0 || (host.windows && text.index_byte(name, '\\') >= 0) {
+        let path = host.native(sh.io_quick(), name)
+        if host.windows {
+            if is_file(path) {
+                return path
+            }
+            return windows_with_extension(path, sh.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD"))
+        }
+        return path when is_file(path)
+    }
+    match sh.hash[name] {
+        some(p) => {
+            if is_file(p) {
+                return p
+            }
+            sh.hash.delete(name)
+        }
+        none => {}
+    }
+    let found = search_path(sh, name) ?? return none
+    sh.hash[name] = found
+    found
+}
+
+fn search_path(sh: *Shell, name: str) -> str? {
+    let path = sh.get_or("PATH", "")
+    for dir in path_entries(path) {
+        let d = dir when dir.len > 0 else "."
+        let base = host.native(sh.io_quick(), d) + "/" + name
+        if host.windows {
+            match windows_with_extension(base, sh.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD")) {
+                some(p) => return p
+                none => {}
+            }
+            if is_file(base) {
+                return base
+            }
+            continue
+        }
+        if is_file(base) && sys.access(base, sys.Access.Executable) {
+            return base
+        }
+    }
+    none
+}
+
+/// Splits `PATH` at `:`, or at `;` when it holds a Windows drive path such as `C:\x`.
+pub fn path_entries(path: str) -> str[] {
+    if host.windows && (text.index_byte(path, ';') >= 0 || (path.len > 1 && path[1] == ':')) {
+        return text.split(path, ';')
+    }
+    text.split(path, ':')
+}
+
+fn windows_with_extension(base: str, pathext: str) -> str? {
+    for ext in text.split(pathext, ';') {
+        if ext.len == 0 {
+            continue
+        }
+        let candidate = base + text.lower(ext)
+        if is_file(candidate) {
+            return candidate
+        }
+    }
+    none
+}
+
+fn is_file(path: str) -> bool {
+    let st = sys.stat(path, true) or return false
+    st.kind != sys.Kind.Dir
+}
+
+fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+    let name = argv[0]
+    let path = sh.find_program(name) ?? {
+        sh.error("{name}: command not found")
+        return 127
+    }
+    match script_interpreter(path) {
+        some(interp) => {
+            if interp.inline {
+                return sh.run_script_inline(path, argv)
+            }
+            var full: str[] = [interp.program]
+            for a in interp.args {
+                full.push(a)
+            }
+            full.push(path)
+            for a in argv[1..] {
+                full.push(a)
+            }
+            let program = sh.find_program(interp.program) ?? {
+                sh.error("{path}: {interp.program}: bad interpreter: No such file or directory")
+                return 126
+            }
+            return sh.start_program(program, full, extra)
+        }
+        none => {}
+    }
+    sh.start_program(path, argv, extra)
+}
+
+struct Interpreter {
+    program: str
+    args: str[]
+    /// The script is for a POSIX shell, so lsh runs it itself.
+    inline: bool
+}
+
+/// How to run the file at `path` when it is a script: its `#!` line, or this shell for a text file without one.
+fn script_interpreter(path: str) -> Interpreter? {
+    let lower = text.lower(path)
+    if text.ends_with(lower, ".exe") || text.ends_with(lower, ".com") || text.ends_with(lower, ".bat") || text.ends_with(lower, ".cmd") {
+        return none
+    }
+    let h = sys.open(path, sys.Open.Read, 0) or return none
+    defer sys.close_on(h)
+    let buf = io.buffer(256)
+    let n = sys.read(h.fd, buf) or 0
+    if n < 2 {
+        return none when !host.windows else Interpreter { program: "", args: [], inline: true }
+    }
+    if buf[0] == 0x7F && n >= 4 && buf[1] == 'E' {
+        return none
+    }
+    if buf[0] == 'M' && buf[1] == 'Z' {
+        return none
+    }
+    if buf[0] != '#' || buf[1] != '!' {
+        if host.windows {
+            return Interpreter { program: "", args: [], inline: true }
+        }
+        return none
+    }
+    var end = 2
+    for end < n && buf[end] != '\n' {
+        end += 1
+    }
+    let line = text.trim(str(buf[2..end]))
+    let words = text.fields(line)
+    if words.len == 0 {
+        return Interpreter { program: "", args: [], inline: true }
+    }
+    var program = words[0]
+    var args: str[] = words[1..]
+    if base_name(program) == "env" && args.len > 0 {
+        program = args[0]
+        args = args[1..]
+    }
+    let short = base_name(program)
+    if short == "sh" || short == "bash" || short == "lsh" || short == "dash" {
+        return Interpreter { program, args, inline: true }
+    }
+    if !host.windows {
+        return none
+    }
+    Interpreter { program: short, args, inline: false }
+}
+
+fn base_name(p: str) -> str {
+    let slash = text.last_index_byte(p, '/')
+    p[slash + 1..] when slash >= 0 else p
+}
+
+/// Runs the shell script at `path` inside this process, as a child shell that sees only exported variables.
+pub fn run_script_inline(sh: *Shell, path: str, argv: str[]) -> i64 {
+    let src = file_text(path) ?? {
+        sh.error("{argv[0]}: cannot read")
+        return 126
+    }
+    let child = new_shell(sh.self_path, sh.environment(), sh.cwd)
+    child.fds = [:]
+    for k, v in sh.fds {
+        child.fds[k] = v
+    }
+    child.arg0 = argv[0]
+    child.top_positional = argv[1..]
+    child.pid = sh.pid
+    child.run_source(src)
+    if child.flow == Flow.Exit {
+        child.flow = Flow.Normal
+    }
+    child.run_exit_trap()
+    child.close_owned()
+    child.status
+}
+
+fn file_text(path: str) -> str? {
+    let h = sys.open(path, sys.Open.Read, 0) or return none
+    defer sys.close_on(h)
+    let data = host.read_all(h.fd) or return none
+    str(data)
+}
+
+/// Parses `src` one command line at a time and runs each, so aliases and options set by one line apply to the next.
+pub fn run_source(sh: *Shell, src: str) -> i64 {
+    let p = syntax.parser(src)
+    for {
+        p.aliases = sh.aliases
+        p.expand_aliases = sh.opts.expand_aliases
+        let l = p.next() catch {
+            e => {
+                sh.syntax_error(e)
+                sh.status = 2
+                sh.flow = Flow.Exit
+                return 2
+            }
+        }
+        match l {
+            some(list) => {
+                if !sh.opts.noexec {
+                    sh.run_list(list)
+                }
+                if sh.flow != Flow.Normal {
+                    break
+                }
+            }
+            none => break
+        }
+    }
+    sh.status
+}
+
+fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i64 {
+    var env = sh.environment()
+    for k, v in extra {
+        env[k] = v
+    }
+    var args: str[] = []
+    for a in argv[1..] {
+        args.push(native_argument(a) when host.windows else a)
+    }
+    if host.windows {
+        env = windows_environment(env)
+    }
+    var cmd = process.command(program, args)
+    cmd.arg0 = argv[0]
+    cmd.env = some(env)
+    cmd.dir = host.native(sh.io_quick(), sh.cwd) when host.windows else sh.cwd
+    cmd.stdin = stdio(sh.fd(0))
+    cmd.stdout = stdio(sh.fd(1))
+    cmd.stderr = stdio(sh.fd(2))
+    using child = process.start(cmd) catch {
+        e => {
+            sh.error("{argv[0]}: {host.reason(e)}")
+            return 126 when e == io.Error.Denied else 127
+        }
+    }
+    let exit = process.wait(child) catch {
+        _ => return 1
+    }
+    match exit {
+        Exited(code) => code
+        Signaled(sig) => 128 + signals.number(sig)
+    }
+}
+
+fn stdio(fd: i64) -> process.Stdio {
+    if fd < 0 {
+        return process.Stdio.Null
+    }
+    process.Stdio.Descriptor(fd)
+}
+
+/// The Windows spelling of an argument that is a shell path such as `/c/x` or `/tmp/x`, and the argument itself otherwise.
+fn native_argument(a: str) -> str {
+    if a.len < 2 || a[0] != '/' {
+        return a
+    }
+    if a.len >= 2 && is_letter(a[1]) && (a.len == 2 || a[2] == '/') {
+        return host.to_windows(a, [:])
+    }
+    a
+}
+
+fn is_letter(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+fn windows_environment(env: [str: str]) -> [str: str] {
+    var out: [str: str] = [:]
+    for k, v in env {
+        if k == "PATH" {
+            var dirs: str[] = []
+            for d in path_entries(v) {
+                dirs.push(host.to_windows(d, env) when d.len > 0 && d[0] == '/' else d)
+            }
+            out[k] = text.join(dirs, ";")
+        } else {
+            out[k] = v
+        }
+    }
+    out
+}

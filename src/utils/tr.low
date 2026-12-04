@@ -1,0 +1,290 @@
+import host
+import std/io
+import std/text
+
+/// A parsed tr set: its bytes in order, and where a `[c*]` fill sits when it has one.
+struct TrSet {
+    chars: u8[]
+    fill_at: i64
+    fill: u8
+}
+
+fn class_members(name: str) -> u8[]? {
+    var out: u8[] = []
+    for b in 0..256 {
+        let c = u8(b)
+        let lower = c >= 'a' && c <= 'z'
+        let upper = c >= 'A' && c <= 'Z'
+        let digit = c >= '0' && c <= '9'
+        let graph = c > 32 && c < 127
+        let member = match name {
+            "alnum" => lower || upper || digit
+            "alpha" => lower || upper
+            "blank" => c == ' ' || c == '\t'
+            "cntrl" => c < 32 || c == 127
+            "digit" => digit
+            "graph" => graph
+            "lower" => lower
+            "print" => graph || c == ' '
+            "punct" => graph && !(lower || upper || digit)
+            "space" => c == ' ' || c >= '\t' && c <= '\r'
+            "upper" => upper
+            "xdigit" => digit || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+            _ => return none
+        }
+        if member {
+            out.push(c)
+        }
+    }
+    out
+}
+
+struct Escaped {
+    value: u8
+    next: i64
+}
+
+fn escaped(s: str, at: i64) -> Escaped {
+    if s[at] != '\\' || at + 1 >= s.len {
+        return Escaped { value: s[at], next: at + 1 }
+    }
+    let c = s[at + 1]
+    if c >= '0' && c <= '7' {
+        var v = 0
+        var i = at + 1
+        for i < s.len && i < at + 4 && s[i] >= '0' && s[i] <= '7' && v * 8 + i64(s[i] - '0') < 256 {
+            v = v * 8 + i64(s[i] - '0')
+            i += 1
+        }
+        return Escaped { value: u8(v), next: i }
+    }
+    let value: u8 = match c {
+        'n' => '\n'
+        't' => '\t'
+        'r' => '\r'
+        'a' => 7
+        'b' => 8
+        'f' => 12
+        'v' => 11
+        _ => c
+    }
+    Escaped { value, next: at + 2 }
+}
+
+fn tr_set(t: *Tool, s: str, translating: bool) -> TrSet? {
+    var set = TrSet { chars: [], fill_at: -1, fill: 0 }
+    var i = 0
+    for i < s.len {
+        if s[i] == '[' && i + 1 < s.len && s[i + 1] == ':' {
+            let close = text.index(s[i + 2..], ":]")
+            if close >= 0 {
+                let name = s[i + 2..i + 2 + close]
+                if translating && name != "upper" && name != "lower" {
+                    t.warn("when translating, the only character classes that may appear in string2 are 'upper' and 'lower'")
+                    return none
+                }
+                let members = class_members(name) ?? {
+                    t.warn("invalid character class '{name}'")
+                    return none
+                }
+                io.append(mut set.chars, members)
+                i += close + 4
+                continue
+            }
+        }
+        if s[i] == '[' && i + 3 < s.len && s[i + 1] == '=' {
+            let e = escaped(s, i + 2)
+            if e.next + 1 < s.len && s[e.next] == '=' && s[e.next + 1] == ']' {
+                if translating {
+                    t.warn("[=c=] expressions may not appear in string2 when translating")
+                    return none
+                }
+                set.chars.push(e.value)
+                i = e.next + 2
+                continue
+            }
+        }
+        if s[i] == '[' && i + 2 < s.len {
+            let e = escaped(s, i + 1)
+            if e.next < s.len && s[e.next] == '*' {
+                let close = text.index_byte(s[e.next..], ']')
+                if close >= 0 {
+                    let count_text = s[e.next + 1..e.next + close]
+                    if count_text.len == 0 {
+                        set.fill_at = set.chars.len
+                        set.fill = e.value
+                    } else {
+                        let base = 8 when count_text[0] == '0' else 10
+                        let n = text.parse_radix(count_text, base) or {
+                            t.warn("invalid repeat count '{count_text}' in [c*n] construct")
+                            return none
+                        }
+                        for _ in 0..n {
+                            set.chars.push(e.value)
+                        }
+                        if n == 0 {
+                            set.fill_at = set.chars.len
+                            set.fill = e.value
+                        }
+                    }
+                    i = e.next + close + 1
+                    continue
+                }
+            }
+        }
+        let e = escaped(s, i)
+        if e.next + 1 < s.len && s[e.next] == '-' {
+            let hi = escaped(s, e.next + 1)
+            if hi.value < e.value {
+                t.warn("range-endpoints of '{s[i..hi.next]}' are in reverse collating sequence order")
+                return none
+            }
+            for c in i64(e.value)..i64(hi.value) + 1 {
+                set.chars.push(u8(c))
+            }
+            i = hi.next
+            continue
+        }
+        set.chars.push(e.value)
+        i = e.next
+    }
+    set
+}
+
+fn tr_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "tr")
+    let spec = Spec { shorts: "cCdst", longs: ["complement/c", "delete/d", "squeeze-repeats/s", "truncate-set1/t"] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var complement = false
+    var delete = false
+    var squeeze = false
+    var truncate = false
+    for opt in parsed.list {
+        match opt.key {
+            "c" => {
+                complement = true
+            }
+            "C" => {
+                complement = true
+            }
+            "d" => {
+                delete = true
+            }
+            "s" => {
+                squeeze = true
+            }
+            "t" => {
+                truncate = true
+            }
+            _ => {}
+        }
+    }
+    let ops = parsed.operands
+    let wanted = 2 when !delete && !squeeze || delete && squeeze else 1
+    let allowed = 2 when squeeze else wanted
+    if ops.len < wanted || ops.len > allowed {
+        t.warn("missing operand" when ops.len < wanted else "extra operand '{ops[allowed]}'")
+        return bad_usage(t, 1)
+    }
+    let first = tr_set(t, ops[0], false) ?? return t.finish()
+    var set1 = first.chars
+    if complement {
+        var inside: bool[] = []
+        for _ in 0..256 {
+            inside.push(false)
+        }
+        for c in set1 {
+            inside[c] = true
+        }
+        set1 = []
+        for b in 0..256 {
+            if !inside[b] {
+                set1.push(u8(b))
+            }
+        }
+    }
+    var map: u8[] = []
+    var deleted: bool[] = []
+    var squeezable: bool[] = []
+    for b in 0..256 {
+        map.push(u8(b))
+        deleted.push(false)
+        squeezable.push(false)
+    }
+    if ops.len == 2 {
+        let second = tr_set(t, ops[1], !delete) ?? return t.finish()
+        let set2 = tr_expand(second, set1.len)
+        if delete {
+            for c in set2 {
+                squeezable[c] = true
+            }
+        } else {
+            if set2.len == 0 && set1.len > 0 {
+                t.warn("when not truncating set1, string2 must be non-empty")
+                return t.finish()
+            }
+            let n = set1.len when !truncate || set1.len < set2.len else set2.len
+            for i in 0..n {
+                map[set1[i]] = set2[i] when i < set2.len else set2[set2.len - 1]
+            }
+            if squeeze {
+                for c in set2 {
+                    squeezable[c] = true
+                }
+            }
+        }
+    } else if squeeze && !delete {
+        for c in set1 {
+            squeezable[c] = true
+        }
+    }
+    if delete {
+        for c in set1 {
+            deleted[c] = true
+        }
+    }
+    tr_stream(t, map, deleted, squeezable, squeeze)
+    t.finish()
+}
+
+fn tr_expand(s: TrSet, target: i64) -> u8[] {
+    if s.fill_at < 0 {
+        return s.chars
+    }
+    var out: u8[] = []
+    for i in 0..s.fill_at {
+        out.push(s.chars[i])
+    }
+    let extra = target - s.chars.len
+    for _ in 0..extra {
+        out.push(s.fill)
+    }
+    for i in s.fill_at..s.chars.len {
+        out.push(s.chars[i])
+    }
+    out
+}
+
+fn tr_stream(t: *Tool, map: u8[], deleted: bool[], squeezable: bool[], squeeze: bool) {
+    let buf = io.buffer(65536)
+    var last = -1
+    for !t.o.failed {
+        let n = read_chunk(t, "standard input", t.x.stdin, buf)
+        if n == 0 {
+            return
+        }
+        var out: u8[] = []
+        for b in buf[..n] {
+            if deleted[b] {
+                continue
+            }
+            let c = map[b]
+            if squeeze && squeezable[c] && i64(c) == last {
+                continue
+            }
+            last = i64(c)
+            out.push(c)
+        }
+        t.o.put_bytes(out)
+    }
+}

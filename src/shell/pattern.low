@@ -1,0 +1,464 @@
+import host
+import std/sys
+import std/text
+
+/// Whether the glob `p` matches all of `s`. A backslash in `p` quotes the next character.
+pub fn matches(p: str, s: str, extglob: bool, nocase: bool) -> bool {
+    glob_at(p, 0, s, 0, extglob, nocase)
+}
+
+/// Whether `p` holds an unquoted `*`, `?`, `[` or extended glob.
+pub fn has_glob(p: str) -> bool {
+    var i = 0
+    for i < p.len {
+        let c = p[i]
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '*' || c == '?' || c == '[' {
+            return true
+        }
+        if (c == '@' || c == '+' || c == '!') && i + 1 < p.len && p[i + 1] == '(' {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+/// `p` without its quoting backslashes.
+pub fn unescape(p: str) -> str {
+    if text.index_byte(p, '\\') < 0 {
+        return p
+    }
+    var out: u8[] = []
+    var i = 0
+    for i < p.len {
+        if p[i] == '\\' && i + 1 < p.len {
+            i += 1
+        }
+        out.push(p[i])
+        i += 1
+    }
+    str(out)
+}
+
+/// `s` with every glob character quoted by a backslash.
+pub fn quote(s: str) -> str {
+    var out: u8[] = []
+    for i in 0..s.len {
+        let c = s[i]
+        if c == '*' || c == '?' || c == '[' || c == ']' || c == '\\' || c == '(' || c == ')' || c == '|' || c == '@' || c == '!' || c == '+' {
+            out.push('\\')
+        }
+        out.push(c)
+    }
+    str(out)
+}
+
+fn lower(c: u8) -> u8 {
+    c + 32 when c >= 'A' && c <= 'Z' else c
+}
+
+fn char_len(s: str, i: i64) -> i64 {
+    let c = s[i]
+    var n = 1
+    if c >= 0xF0 {
+        n = 4
+    } else if c >= 0xE0 {
+        n = 3
+    } else if c >= 0xC0 {
+        n = 2
+    }
+    n when i + n <= s.len else 1
+}
+
+fn glob_at(p: str, pi_start: i64, s: str, si_start: i64, extglob: bool, nocase: bool) -> bool {
+    var pi = pi_start
+    var si = si_start
+    for {
+        if pi >= p.len {
+            return si == s.len
+        }
+        let c = p[pi]
+        if extglob && pi + 1 < p.len && p[pi + 1] == '(' && (c == '@' || c == '*' || c == '+' || c == '?' || c == '!') {
+            let close = group_end(p, pi + 1)
+            if close > 0 {
+                return extended(p, pi, close, s, si, extglob, nocase)
+            }
+        }
+        if c == '*' {
+            for pi < p.len && p[pi] == '*' && !(extglob && pi + 1 < p.len && p[pi + 1] == '(') {
+                pi += 1
+            }
+            if pi >= p.len {
+                return true
+            }
+            var k = si
+            for k <= s.len {
+                if glob_at(p, pi, s, k, extglob, nocase) {
+                    return true
+                }
+                if k == s.len {
+                    break
+                }
+                k += char_len(s, k)
+            }
+            return false
+        }
+        if si >= s.len {
+            return false
+        }
+        if c == '?' {
+            pi += 1
+            si += char_len(s, si)
+            continue
+        }
+        if c == '[' {
+            let r = bracket(p, pi, s[si], nocase)
+            if r.end > 0 {
+                if !r.hit {
+                    return false
+                }
+                pi = r.end
+                si += 1
+                continue
+            }
+        }
+        var want = c
+        if c == '\\' && pi + 1 < p.len {
+            pi += 1
+            want = p[pi]
+        }
+        let got = s[si]
+        if want != got && !(nocase && lower(want) == lower(got)) {
+            return false
+        }
+        pi += 1
+        si += 1
+    }
+}
+
+/// The index of the `)` that closes the group opened at `open`, or -1.
+fn group_end(p: str, open: i64) -> i64 {
+    var depth = 0
+    var i = open
+    for i < p.len {
+        let c = p[i]
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            depth -= 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i += 1
+    }
+    -1
+}
+
+fn alternatives(body: str) -> str[] {
+    var out: str[] = []
+    var depth = 0
+    var start = 0
+    var i = 0
+    for i < body.len {
+        let c = body[i]
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == '(' {
+            depth += 1
+        } else if c == ')' {
+            depth -= 1
+        } else if c == '|' && depth == 0 {
+            out.push(body[start..i])
+            start = i + 1
+        }
+        i += 1
+    }
+    out.push(body[start..])
+    out
+}
+
+fn any_alt(alts: str[], s: str, extglob: bool, nocase: bool) -> bool {
+    for a in alts {
+        if glob_at(a, 0, s, 0, extglob, nocase) {
+            return true
+        }
+    }
+    false
+}
+
+fn extended(p: str, at: i64, close: i64, s: str, si: i64, extglob: bool, nocase: bool) -> bool {
+    let kind = p[at]
+    let alts = alternatives(p[at + 2..close])
+    let rest = p[close + 1..]
+    match kind {
+        '@' => {
+            for k in si..s.len + 1 {
+                if any_alt(alts, s[si..k], extglob, nocase) && glob_at(rest, 0, s, k, extglob, nocase) {
+                    return true
+                }
+            }
+            false
+        }
+        '?' => {
+            if glob_at(rest, 0, s, si, extglob, nocase) {
+                return true
+            }
+            for k in si..s.len + 1 {
+                if any_alt(alts, s[si..k], extglob, nocase) && glob_at(rest, 0, s, k, extglob, nocase) {
+                    return true
+                }
+            }
+            false
+        }
+        '!' => {
+            for k in si..s.len + 1 {
+                if !any_alt(alts, s[si..k], extglob, nocase) && glob_at(rest, 0, s, k, extglob, nocase) {
+                    return true
+                }
+            }
+            false
+        }
+        _ => {
+            if kind == '*' && glob_at(rest, 0, s, si, extglob, nocase) {
+                return true
+            }
+            let again = "*(" + p[at + 2..close] + ")" + rest
+            for k in si + 1..s.len + 1 {
+                if any_alt(alts, s[si..k], extglob, nocase) && glob_at(again, 0, s, k, extglob, nocase) {
+                    return true
+                }
+            }
+            false
+        }
+    }
+}
+
+struct Bracket {
+    /// The index after the closing `]`, or 0 when the bracket is not well formed.
+    end: i64
+    hit: bool
+}
+
+fn bracket(p: str, open: i64, c: u8, nocase: bool) -> Bracket {
+    var i = open + 1
+    var negate = false
+    if i < p.len && (p[i] == '!' || p[i] == '^') {
+        negate = true
+        i += 1
+    }
+    var hit = false
+    var first = true
+    for i < p.len {
+        var ch = p[i]
+        if ch == ']' && !first {
+            return Bracket { end: i + 1, hit: hit != negate }
+        }
+        first = false
+        if ch == '[' && i + 1 < p.len && p[i + 1] == ':' {
+            let close = text.index(p[i + 2..], ":]")
+            if close >= 0 {
+                let name = p[i + 2..i + 2 + close]
+                if in_class(name, c) || (nocase && (in_class(name, lower(c)) || in_class(name, c - 32 when c >= 'a' && c <= 'z' else c))) {
+                    hit = true
+                }
+                i += close + 4
+                continue
+            }
+        }
+        if ch == '\\' && i + 1 < p.len {
+            i += 1
+            ch = p[i]
+        }
+        if i + 2 < p.len && p[i + 1] == '-' && p[i + 2] != ']' {
+            var hi = p[i + 2]
+            var skip = 3
+            if hi == '\\' && i + 3 < p.len {
+                hi = p[i + 3]
+                skip = 4
+            }
+            if (c >= ch && c <= hi) || (nocase && lower(c) >= lower(ch) && lower(c) <= lower(hi)) {
+                hit = true
+            }
+            i += skip
+            continue
+        }
+        if ch == c || (nocase && lower(ch) == lower(c)) {
+            hit = true
+        }
+        i += 1
+    }
+    Bracket { end: 0, hit: false }
+}
+
+fn in_class(name: str, c: u8) -> bool {
+    match name {
+        "alpha" => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        "digit" => c >= '0' && c <= '9'
+        "alnum" => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        "upper" => c >= 'A' && c <= 'Z'
+        "lower" => c >= 'a' && c <= 'z'
+        "space" => c == ' ' || (c >= 9 && c <= 13)
+        "blank" => c == ' ' || c == '\t'
+        "punct" => (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+        "print" => c >= 32 && c < 127
+        "graph" => c > 32 && c < 127
+        "cntrl" => c < 32 || c == 127
+        "xdigit" => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        "word" => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        _ => false
+    }
+}
+
+pub struct GlobOptions {
+    pub dotglob: bool
+    pub globstar: bool
+    pub extglob: bool
+    pub nocase: bool
+}
+
+/// The paths that `pattern` names, sorted, spelled as the shell spells them. Relative paths are resolved against `x.cwd`.
+pub fn expand_paths(x: host.Io, pattern: str, o: GlobOptions) -> str[] {
+    var parts = split_components(pattern)
+    var bases: str[] = [""]
+    if pattern.len > 0 && pattern[0] == '/' {
+        bases = ["/"]
+    }
+    for ci, part in parts {
+        let last = ci == parts.len - 1
+        var next: str[] = []
+        if !has_glob(part) {
+            let name = unescape(part)
+            for b in bases {
+                let path = join(b, name)
+                if last || is_dir(x, path) {
+                    if !last || exists(x, path) {
+                        next.push(path)
+                    }
+                }
+            }
+        } else if o.globstar && part == "**" {
+            for b in bases {
+                next.push(b)
+                descend(x, b, o, mut next)
+            }
+            if last {
+                var files: str[] = []
+                for n in next {
+                    if n.len > 0 {
+                        files.push(n)
+                    }
+                }
+                next = files
+            }
+        } else {
+            for b in bases {
+                let names = list(x, b)
+                for name in names {
+                    if name[0] == '.' && !o.dotglob && part[0] != '.' && !(part.len > 1 && part[0] == '\\' && part[1] == '.') {
+                        continue
+                    }
+                    if !matches(part, name, o.extglob, o.nocase) {
+                        continue
+                    }
+                    let path = join(b, name)
+                    if last || is_dir(x, path) {
+                        next.push(path)
+                    }
+                }
+            }
+        }
+        bases = next
+        if bases.len == 0 {
+            break
+        }
+    }
+    if pattern.len > 0 && pattern[pattern.len - 1] == '/' {
+        var dirs: str[] = []
+        for b in bases {
+            dirs.push(b + "/")
+        }
+        bases = dirs
+    }
+    sort_strs(mut bases)
+    bases
+}
+
+fn descend(x: host.Io, base: str, o: GlobOptions, mut out: str[]) {
+    for name in list(x, base) {
+        if name[0] == '.' && !o.dotglob {
+            continue
+        }
+        let path = join(base, name)
+        out.push(path)
+        let st = sys.stat(host.native(x, path), false) or continue
+        if st.kind == sys.Kind.Dir {
+            descend(x, path, o, mut out)
+        }
+    }
+}
+
+fn split_components(pattern: str) -> str[] {
+    var out: str[] = []
+    var start = 0
+    var i = 0
+    for i < pattern.len {
+        if pattern[i] == '\\' {
+            i += 2
+            continue
+        }
+        if pattern[i] == '/' {
+            if i > start {
+                out.push(pattern[start..i])
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < pattern.len {
+        out.push(pattern[start..])
+    }
+    out
+}
+
+fn join(base: str, name: str) -> str {
+    if base.len == 0 {
+        return name
+    }
+    if base[base.len - 1] == '/' {
+        return base + name
+    }
+    "{base}/{name}"
+}
+
+fn list(x: host.Io, dir: str) -> str[] {
+    let target = dir when dir.len > 0 else "."
+    let entries = sys.list_dir(host.native(x, target)) or return []
+    var names: str[] = []
+    for e in entries {
+        if e.name != "." && e.name != ".." {
+            names.push(e.name)
+        }
+    }
+    names
+}
+
+fn is_dir(x: host.Io, path: str) -> bool {
+    let st = sys.stat(host.native(x, path), true) or return false
+    st.kind == sys.Kind.Dir
+}
+
+fn exists(x: host.Io, path: str) -> bool {
+    let _ = sys.stat(host.native(x, path), false) or return false
+    true
+}

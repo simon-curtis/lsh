@@ -1,0 +1,545 @@
+import std/text
+import syntax
+
+pub enum Fault {
+    /// An error that ends the command with `status`. `fatal` ends a non-interactive shell too.
+    Error(message: str, status: i64, fatal: bool)
+}
+
+pub fn fault(message: str) -> Fault {
+    Fault.Error(message, 1, false)
+}
+
+struct Arith {
+    sh: *Shell
+    s: str
+    pos: i64
+    depth: i64
+}
+
+/// Evaluates the arithmetic expression `expr`, assigning variables as it goes.
+pub fn arith(sh: *Shell, expr: str) -> i64 ! Fault {
+    arith_depth(sh, expr, 0)
+}
+
+fn arith_depth(sh: *Shell, expr: str, depth: i64) -> i64 ! Fault {
+    if depth > 64 {
+        fail Fault.Error("{expr}: expression recursion level exceeded", 1, false)
+    }
+    let a = new(Arith { sh, s: expr, pos: 0, depth })
+    a.skip()
+    if a.pos >= a.s.len {
+        return 0
+    }
+    let v = a.comma(true)?
+    a.skip()
+    if a.pos < a.s.len {
+        fail a.syntax_fault()
+    }
+    v
+}
+
+fn syntax_fault(a: *Arith) -> Fault {
+    let token = text.trim(a.s[a.pos..])
+    Fault.Error("{text.trim(a.s)}: syntax error in expression (error token is \"{token}\")", 1, false)
+}
+
+fn skip(a: *Arith) {
+    for a.pos < a.s.len && (a.s[a.pos] == ' ' || a.s[a.pos] == '\t' || a.s[a.pos] == '\n' || a.s[a.pos] == '\r') {
+        a.pos += 1
+    }
+}
+
+fn at(a: *Arith, op: str) -> bool {
+    a.skip()
+    a.pos + op.len <= a.s.len && a.s[a.pos..a.pos + op.len] == op
+}
+
+/// Takes `op` when it is next and is not the start of a longer operator in `longer`.
+fn take(a: *Arith, op: str, longer: str[]) -> bool {
+    if !a.at(op) {
+        return false
+    }
+    for l in longer {
+        if a.at(l) {
+            return false
+        }
+    }
+    a.pos += op.len
+    true
+}
+
+fn comma(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.assign_level(ev)?
+    for a.take(",", []) {
+        v = a.assign_level(ev)?
+    }
+    v
+}
+
+struct Place {
+    name: str
+    index: str?
+}
+
+fn lvalue(a: *Arith) -> Place? ! Fault {
+    a.skip()
+    let start = a.pos
+    if a.pos >= a.s.len || !syntax.is_name_start(a.s[a.pos]) {
+        return none
+    }
+    for a.pos < a.s.len && syntax.is_name_char(a.s[a.pos]) {
+        a.pos += 1
+    }
+    let name = a.s[start..a.pos]
+    if a.pos < a.s.len && a.s[a.pos] == '[' {
+        let close = matching_bracket(a.s, a.pos)
+        if close < 0 {
+            fail Fault.Error("{a.s}: bad array subscript", 1, false)
+        }
+        let index = a.s[a.pos + 1..close]
+        a.pos = close + 1
+        return Place { name, index: some(index) }
+    }
+    Place { name, index: none }
+}
+
+fn matching_bracket(s: str, open: i64) -> i64 {
+    var depth = 0
+    for i in open..s.len {
+        if s[i] == '[' {
+            depth += 1
+        } else if s[i] == ']' {
+            depth -= 1
+            if depth == 0 {
+                return i
+            }
+        }
+    }
+    -1
+}
+
+fn read_place(a: *Arith, p: Place) -> i64 ! Fault {
+    let raw = a.place_text(p)?
+    a.number_of(raw, p.name)
+}
+
+fn place_text(a: *Arith, p: Place) -> str ! Fault {
+    match p.index {
+        some(ix) => {
+            let v = a.sh.lookup(p.name) ?? return ""
+            match v.value {
+                Assoc(items) => items[ix] ?? ""
+                Indexed(items) => {
+                    let i = arith_depth(a.sh, ix, a.depth + 1)?
+                    items[i] ?? ""
+                }
+                Scalar(s) => {
+                    let i = arith_depth(a.sh, ix, a.depth + 1)?
+                    s when i == 0 else ""
+                }
+            }
+        }
+        none => {
+            match a.sh.get(p.name) {
+                some(v) => v
+                none => {
+                    if a.sh.opts.nounset {
+                        fail Fault.Error("{p.name}: unbound variable", 1, true)
+                    }
+                    ""
+                }
+            }
+        }
+    }
+}
+
+fn number_of(a: *Arith, raw: str, name: str) -> i64 ! Fault {
+    let t = text.trim(raw)
+    if t.len == 0 {
+        return 0
+    }
+    match parse_number(t) {
+        some(n) => n
+        none => arith_depth(a.sh, t, a.depth + 1)?
+    }
+}
+
+fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
+    let value = "{v}"
+    match p.index {
+        some(ix) => {
+            let target = a.sh.var_for(p.name)
+            if target.readonly {
+                fail Fault.Error("{p.name}: readonly variable", 1, false)
+            }
+            match target.value {
+                Assoc(items) => {
+                    items[ix] = value
+                }
+                Indexed(items) => {
+                    items[arith_depth(a.sh, ix, a.depth + 1)?] = value
+                }
+                Scalar(s) => {
+                    var items: [i64: str] = [:]
+                    if !target.unset {
+                        items[0] = s
+                    }
+                    items[arith_depth(a.sh, ix, a.depth + 1)?] = value
+                    target.value = Value.Indexed(items)
+                }
+            }
+            target.unset = false
+        }
+        none => {
+            if !a.sh.set(p.name, value) {
+                fail Fault.Error("{p.name}: readonly variable", 1, false)
+            }
+        }
+    }
+}
+
+fn assign_level(a: *Arith, ev: bool) -> i64 ! Fault {
+    let start = a.pos
+    let place = a.lvalue()?
+    match place {
+        some(p) => {
+            a.skip()
+            for op in ["=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="] {
+                if a.at(op) && !(op == "=" && a.at("==")) {
+                    a.pos += op.len
+                    let rhs = a.assign_level(ev)?
+                    if !ev {
+                        return rhs
+                    }
+                    var v = rhs
+                    if op != "=" {
+                        let old = a.read_place(p)?
+                        v = apply(op[..op.len - 1], old, rhs)?
+                    }
+                    a.write_place(p, v)?
+                    return v
+                }
+            }
+            a.pos = start
+        }
+        none => {}
+    }
+    a.ternary(ev)
+}
+
+fn ternary(a: *Arith, ev: bool) -> i64 ! Fault {
+    let cond = a.logical_or(ev)?
+    if !a.take("?", []) {
+        return cond
+    }
+    let yes = a.assign_level(ev && cond != 0)?
+    if !a.take(":", []) {
+        fail Fault.Error("{a.s}: `:' expected for conditional expression", 1, false)
+    }
+    let no = a.assign_level(ev && cond == 0)?
+    yes when cond != 0 else no
+}
+
+fn logical_or(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.logical_and(ev)?
+    for a.take("||", []) {
+        let r = a.logical_and(ev && v == 0)?
+        v = 1 when v != 0 || r != 0 else 0
+    }
+    v
+}
+
+fn logical_and(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.bit_or(ev)?
+    for a.take("&&", []) {
+        let r = a.bit_or(ev && v != 0)?
+        v = 1 when v != 0 && r != 0 else 0
+    }
+    v
+}
+
+fn bit_or(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.bit_xor(ev)?
+    for a.take("|", ["||", "|="]) {
+        v = v | a.bit_xor(ev)?
+    }
+    v
+}
+
+fn bit_xor(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.bit_and(ev)?
+    for a.take("^", ["^="]) {
+        v = v ^ a.bit_and(ev)?
+    }
+    v
+}
+
+fn bit_and(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.equality(ev)?
+    for a.take("&", ["&&", "&="]) {
+        v = v & a.equality(ev)?
+    }
+    v
+}
+
+fn equality(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.relational(ev)?
+    for {
+        if a.take("==", []) {
+            v = 1 when v == a.relational(ev)? else 0
+        } else if a.take("!=", []) {
+            v = 1 when v != a.relational(ev)? else 0
+        } else {
+            return v
+        }
+    }
+}
+
+fn relational(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.shift_level(ev)?
+    for {
+        if a.take("<=", []) {
+            v = 1 when v <= a.shift_level(ev)? else 0
+        } else if a.take(">=", []) {
+            v = 1 when v >= a.shift_level(ev)? else 0
+        } else if a.take("<", ["<<"]) {
+            v = 1 when v < a.shift_level(ev)? else 0
+        } else if a.take(">", [">>"]) {
+            v = 1 when v > a.shift_level(ev)? else 0
+        } else {
+            return v
+        }
+    }
+}
+
+fn shift_level(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.additive(ev)?
+    for {
+        if a.take("<<", ["<<="]) {
+            v = v << (a.additive(ev)? & 63)
+        } else if a.take(">>", [">>="]) {
+            v = v >> (a.additive(ev)? & 63)
+        } else {
+            return v
+        }
+    }
+}
+
+fn additive(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.multiplicative(ev)?
+    for {
+        if a.take("+", ["++", "+="]) {
+            v = v + a.multiplicative(ev)?
+        } else if a.take("-", ["--", "-="]) {
+            v = v - a.multiplicative(ev)?
+        } else {
+            return v
+        }
+    }
+}
+
+fn multiplicative(a: *Arith, ev: bool) -> i64 ! Fault {
+    var v = a.power(ev)?
+    for {
+        if a.take("*", ["**", "*="]) {
+            v = v * a.power(ev)?
+        } else if a.take("/", ["/="]) {
+            let d = a.power(ev)?
+            v = divide(v, d, ev)?
+        } else if a.take("%", ["%="]) {
+            let d = a.power(ev)?
+            v = modulo(v, d, ev)?
+        } else {
+            return v
+        }
+    }
+}
+
+fn divide(v: i64, d: i64, ev: bool) -> i64 ! Fault {
+    if !ev {
+        return 0
+    }
+    if d == 0 {
+        fail Fault.Error("division by 0 (error token is \"{d}\")", 1, false)
+    }
+    if d == -1 {
+        return -v
+    }
+    v / d
+}
+
+fn modulo(v: i64, d: i64, ev: bool) -> i64 ! Fault {
+    if !ev {
+        return 0
+    }
+    if d == 0 {
+        fail Fault.Error("division by 0 (error token is \"{d}\")", 1, false)
+    }
+    if d == -1 {
+        return 0
+    }
+    v % d
+}
+
+fn power(a: *Arith, ev: bool) -> i64 ! Fault {
+    let base = a.unary(ev)?
+    if a.take("**", ["**="]) {
+        let e = a.power(ev)?
+        if e < 0 {
+            if !ev {
+                return 0
+            }
+            fail Fault.Error("exponent less than 0", 1, false)
+        }
+        var r: i64 = 1
+        for _ in 0..e {
+            r = r * base
+        }
+        return r
+    }
+    base
+}
+
+fn unary(a: *Arith, ev: bool) -> i64 ! Fault {
+    if a.at("++") || a.at("--") {
+        let up = a.at("++")
+        a.pos += 2
+        let p = a.lvalue()? ?? fail Fault.Error("{a.s}: syntax error: operand expected", 1, false)
+        if !ev {
+            return 0
+        }
+        let v = a.read_place(p)? + (1 when up else -1)
+        a.write_place(p, v)?
+        return v
+    }
+    if a.take("-", []) {
+        return -a.unary(ev)?
+    }
+    if a.take("+", []) {
+        return a.unary(ev)?
+    }
+    if a.take("!", ["!="]) {
+        return 1 when a.unary(ev)? == 0 else 0
+    }
+    if a.take("~", []) {
+        return ~a.unary(ev)?
+    }
+    a.postfix(ev)
+}
+
+fn postfix(a: *Arith, ev: bool) -> i64 ! Fault {
+    a.skip()
+    let start = a.pos
+    let place = a.lvalue()?
+    match place {
+        some(p) => {
+            if a.take("++", []) || a.take("--", []) {
+                if !ev {
+                    return 0
+                }
+                let up = a.s[a.pos - 1] == '+'
+                let old = a.read_place(p)?
+                a.write_place(p, old + (1 when up else -1))?
+                return old
+            }
+            if !ev {
+                return 0
+            }
+            return a.read_place(p)
+        }
+        none => {}
+    }
+    a.pos = start
+    if a.take("(", []) {
+        let v = a.comma(ev)?
+        if !a.take(")", []) {
+            fail Fault.Error("{a.s}: missing `)'", 1, false)
+        }
+        return v
+    }
+    a.skip()
+    var end = a.pos
+    for end < a.s.len && (syntax.is_name_char(a.s[end]) || a.s[end] == '#' || a.s[end] == '@') {
+        end += 1
+    }
+    if end == a.pos {
+        fail Fault.Error("{text.trim(a.s)}: syntax error: operand expected (error token is \"{text.trim(a.s[a.pos..])}\")", 1, false)
+    }
+    let token = a.s[a.pos..end]
+    let n = parse_number(token) ?? fail Fault.Error("{text.trim(a.s)}: value too great for base (error token is \"{token}\")", 1, false)
+    a.pos = end
+    n
+}
+
+fn apply(op: str, x: i64, y: i64) -> i64 ! Fault {
+    match op {
+        "+" => x + y
+        "-" => x - y
+        "*" => x * y
+        "/" => divide(x, y, true)?
+        "%" => modulo(x, y, true)?
+        "<<" => x << (y & 63)
+        ">>" => x >> (y & 63)
+        "&" => x & y
+        "^" => x ^ y
+        _ => x | y
+    }
+}
+
+fn digit_value(c: u8) -> i64 {
+    if c >= '0' && c <= '9' {
+        return i64(c - '0')
+    }
+    if c >= 'a' && c <= 'z' {
+        return i64(c - 'a') + 10
+    }
+    if c >= 'A' && c <= 'Z' {
+        return i64(c - 'A') + 36
+    }
+    if c == '@' {
+        return 62
+    }
+    if c == '_' {
+        return 63
+    }
+    99
+}
+
+/// Reads an integer constant in bash notation: decimal, `0x` hexadecimal, `0` octal or `base#digits`.
+pub fn parse_number(t: str) -> i64? {
+    if t.len == 0 {
+        return none
+    }
+    var base: i64 = 10
+    var digits = t
+    let hash = text.index_byte(t, '#')
+    if hash > 0 {
+        base = text.parse_int(t[..hash]) or return none
+        if base < 2 || base > 64 {
+            return none
+        }
+        digits = t[hash + 1..]
+    } else if t.len > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X') {
+        base = 16
+        digits = t[2..]
+    } else if t.len > 1 && t[0] == '0' {
+        base = 8
+        digits = t[1..]
+    }
+    if digits.len == 0 {
+        return none
+    }
+    var v: i64 = 0
+    for i in 0..digits.len {
+        var d = digit_value(digits[i])
+        if base <= 36 && d >= 36 && d < 62 {
+            d -= 26
+        }
+        if d >= base {
+            return none
+        }
+        v = v * base + d
+    }
+    v
+}
