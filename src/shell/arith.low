@@ -10,6 +10,13 @@ pub fn fault(message: str) -> Fault {
     Fault.Error(message, 1, false)
 }
 
+/// The fault as reported by the command `name`, which bash puts before the message.
+pub fn within(f: Fault, name: str) -> Fault {
+    match f {
+        Error(message, status, fatal) => Fault.Error("{name}: {message}", status, fatal)
+    }
+}
+
 struct Arith {
     sh: *Shell
     s: str
@@ -17,6 +24,33 @@ struct Arith {
     depth: i64
     /// Where the token read last starts, which bash's errors quote from.
     last: i64
+}
+
+/// An arithmetic expression parsed once and kept by its text, so a loop does not parse it again.
+struct Compiled {
+    node: *Node
+    /// Where text that is not part of the expression starts, reported after evaluating it as bash does, or -1.
+    trailing: i64
+}
+
+enum Node {
+    Number(v: i64)
+    Read(p: Place)
+    /// `p = rhs`, or `p op= rhs` with `op` the operator before `=`.
+    Store(p: Place, op: str, rhs: *Node, from: i64)
+    /// `++p` and `--p`, or with `post` `p++` and `p--`.
+    Step(p: Place, delta: i64, post: bool)
+    Negate(x: *Node)
+    Not(x: *Node)
+    Complement(x: *Node)
+    /// `from` is where the right operand starts, which a division by 0 quotes.
+    Binary(op: str, l: *Node, r: *Node, from: i64)
+    Both(l: *Node, r: *Node)
+    Either(l: *Node, r: *Node)
+    Choose(c: *Node, yes: *Node, no: *Node)
+    Sequence(l: *Node, r: *Node)
+    /// `at` is where the exponent's last token starts, which a negative exponent quotes.
+    Power(base: *Node, exponent: *Node, at: i64)
 }
 
 /// Evaluates the arithmetic expression `expr`, assigning variables as it goes.
@@ -29,16 +63,84 @@ fn arith_depth(sh: *Shell, expr: str, depth: i64) -> i64 ! Fault {
         fail Fault.Error("{expr}: expression recursion level exceeded", 1, false)
     }
     let a = new(Arith { sh, s: expr, pos: 0, depth, last: 0 })
-    a.skip()
-    if a.pos >= a.s.len {
-        return 0
-    }
-    let v = a.comma(true)?
-    a.skip()
-    if a.pos < a.s.len {
+    let c = sh.arith_cache[expr] ?? a.compile()?
+    let v = a.evaluate(c.node)?
+    if c.trailing >= 0 {
+        a.pos = c.trailing
         fail a.syntax_fault()
     }
     v
+}
+
+/// Parses the whole expression, keeping it in the shell's cache.
+fn compile(a: *Arith) -> *Compiled ! Fault {
+    a.skip()
+    var node = new(Node.Number(0))
+    var trailing: i64 = -1
+    if a.pos < a.s.len {
+        node = a.comma()?
+        a.skip()
+        if a.pos < a.s.len {
+            trailing = a.pos
+        }
+    }
+    let c = new(Compiled { node, trailing })
+    if a.sh.arith_cache.len >= 4096 {
+        a.sh.arith_cache = [:]
+    }
+    a.sh.arith_cache[a.s] = c
+    c
+}
+
+fn evaluate(a: *Arith, n: *Node) -> i64 ! Fault {
+    match *n {
+        Number(v) => v
+        Read(p) => a.read_place(p)?
+        Store(p, op, rhs, from) => {
+            var v = a.evaluate(rhs)?
+            if op.len > 0 {
+                v = a.apply(op, a.read_place(p)?, v, from)?
+            }
+            a.write_place(p, v)?
+            v
+        }
+        Step(p, delta, post) => {
+            let old = a.read_place(p)?
+            a.write_place(p, old + delta)?
+            old when post else old + delta
+        }
+        Negate(x) => -a.evaluate(x)?
+        Not(x) => 1 when a.evaluate(x)? == 0 else 0
+        Complement(x) => ~a.evaluate(x)?
+        Binary(op, l, r, from) => {
+            let x = a.evaluate(l)?
+            a.combine(op, x, a.evaluate(r)?, from)?
+        }
+        Both(l, r) => 1 when a.evaluate(l)? != 0 && a.evaluate(r)? != 0 else 0
+        Either(l, r) => 1 when a.evaluate(l)? != 0 || a.evaluate(r)? != 0 else 0
+        Choose(c, yes, no) => {
+            if a.evaluate(c)? != 0 {
+                return a.evaluate(yes)
+            }
+            a.evaluate(no)?
+        }
+        Sequence(l, r) => {
+            let _ = a.evaluate(l)?
+            a.evaluate(r)?
+        }
+        Power(base, exponent, at) => {
+            let b = a.evaluate(base)?
+            let e = a.evaluate(exponent)?
+            if e < 0 {
+                fail a.fault_at("exponent less than 0", at)
+            }
+            var r: i64 = 1
+            for _ in 0..e {
+                r = r * b
+            }
+            r
+        }
+    }
 }
 
 fn syntax_fault(a: *Arith) -> Fault {
@@ -86,12 +188,12 @@ fn take(a: *Arith, op: str, longer: str[]) -> bool {
     true
 }
 
-fn comma(a: *Arith, ev: bool) -> i64 ! Fault {
-    var v = a.assign_level(ev)?
+fn comma(a: *Arith) -> *Node ! Fault {
+    var n = a.assign_level()?
     for a.take(",", []) {
-        v = a.assign_level(ev)?
+        n = new(Node.Sequence(n, a.assign_level()?))
     }
-    v
+    n
 }
 
 struct Place {
@@ -219,7 +321,7 @@ fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
     }
 }
 
-fn assign_level(a: *Arith, ev: bool) -> i64 ! Fault {
+fn assign_level(a: *Arith) -> *Node ! Fault {
     let start = a.pos
     let place = a.lvalue()?
     match place {
@@ -231,64 +333,53 @@ fn assign_level(a: *Arith, ev: bool) -> i64 ! Fault {
                     a.pos += op.len
                     a.skip()
                     let from = a.pos
-                    let rhs = a.assign_level(ev)?
-                    if !ev {
-                        return rhs
-                    }
-                    var v = rhs
-                    if op != "=" {
-                        let old = a.read_place(p)?
-                        v = a.apply(op[..op.len - 1], old, rhs, from)?
-                    }
-                    a.write_place(p, v)?
-                    return v
+                    let rhs = a.assign_level()?
+                    return new(Node.Store(p, op[..op.len - 1], rhs, from))
                 }
             }
             a.pos = start
         }
         none => {}
     }
-    a.ternary(ev)
+    a.ternary()
 }
 
-fn ternary(a: *Arith, ev: bool) -> i64 ! Fault {
-    let cond = a.binary_level(1, ev)?
+fn ternary(a: *Arith) -> *Node ! Fault {
+    let cond = a.binary_level(1)?
     if !a.take("?", []) {
         return cond
     }
     if a.at(":") {
         fail a.fault_at("expression expected", a.pos)
     }
-    let yes = a.assign_level(ev && cond != 0)?
+    let yes = a.assign_level()?
     if !a.take(":", []) {
         fail a.fault_at("`:' expected for conditional expression", a.token_start())
     }
-    let no = a.assign_level(ev && cond == 0)?
-    yes when cond != 0 else no
+    let no = a.assign_level()?
+    new(Node.Choose(cond, yes, no))
 }
 
 /// Reads binary operators of precedence `min` and above by precedence climbing.
-fn binary_level(a: *Arith, min: i64, ev: bool) -> i64 ! Fault {
-    var v = a.power(ev)?
+fn binary_level(a: *Arith, min: i64) -> *Node ! Fault {
+    var n = a.power()?
     for {
         let op = a.binary_op()
         let p = precedence(op)
         if p < min {
-            return v
+            return n
         }
         a.last = a.pos
         a.pos += op.len
         a.skip()
         let from = a.pos
+        let r = a.binary_level(p + 1)?
         if op == "||" {
-            let r = a.binary_level(p + 1, ev && v == 0)?
-            v = 1 when v != 0 || r != 0 else 0
+            n = new(Node.Either(n, r))
         } else if op == "&&" {
-            let r = a.binary_level(p + 1, ev && v != 0)?
-            v = 1 when v != 0 && r != 0 else 0
+            n = new(Node.Both(n, r))
         } else {
-            let r = a.binary_level(p + 1, ev)?
-            v = a.combine(op, v, r, ev, from)?
+            n = new(Node.Binary(op, n, r, from))
         }
     }
 }
@@ -344,7 +435,7 @@ fn precedence(op: str) -> i64 {
     }
 }
 
-fn combine(a: *Arith, op: str, x: i64, y: i64, ev: bool, from: i64) -> i64 ! Fault {
+fn combine(a: *Arith, op: str, x: i64, y: i64, from: i64) -> i64 ! Fault {
     match op {
         "==" => 1 when x == y else 0
         "!=" => 1 when x != y else 0
@@ -352,16 +443,11 @@ fn combine(a: *Arith, op: str, x: i64, y: i64, ev: bool, from: i64) -> i64 ! Fau
         "<=" => 1 when x <= y else 0
         ">" => 1 when x > y else 0
         ">=" => 1 when x >= y else 0
-        "/" => a.divide(x, y, ev, from)?
-        "%" => a.modulo(x, y, ev, from)?
         _ => a.apply(op, x, y, from)?
     }
 }
 
-fn divide(a: *Arith, v: i64, d: i64, ev: bool, from: i64) -> i64 ! Fault {
-    if !ev {
-        return 0
-    }
+fn divide(a: *Arith, v: i64, d: i64, from: i64) -> i64 ! Fault {
     if d == 0 {
         fail a.fault_at("division by 0", from)
     }
@@ -371,10 +457,7 @@ fn divide(a: *Arith, v: i64, d: i64, ev: bool, from: i64) -> i64 ! Fault {
     v / d
 }
 
-fn modulo(a: *Arith, v: i64, d: i64, ev: bool, from: i64) -> i64 ! Fault {
-    if !ev {
-        return 0
-    }
+fn modulo(a: *Arith, v: i64, d: i64, from: i64) -> i64 ! Fault {
     if d == 0 {
         fail a.fault_at("division by 0", from)
     }
@@ -384,82 +467,59 @@ fn modulo(a: *Arith, v: i64, d: i64, ev: bool, from: i64) -> i64 ! Fault {
     v % d
 }
 
-fn power(a: *Arith, ev: bool) -> i64 ! Fault {
-    let base = a.unary(ev)?
+fn power(a: *Arith) -> *Node ! Fault {
+    let base = a.unary()?
     if a.take("**", ["**="]) {
-        let e = a.power(ev)?
-        if e < 0 {
-            if !ev {
-                return 0
-            }
-            fail a.fault_at("exponent less than 0", a.last)
-        }
-        var r: i64 = 1
-        for _ in 0..e {
-            r = r * base
-        }
-        return r
+        let exponent = a.power()?
+        return new(Node.Power(base, exponent, a.last))
     }
     base
 }
 
-fn unary(a: *Arith, ev: bool) -> i64 ! Fault {
+fn unary(a: *Arith) -> *Node ! Fault {
     if a.at("++") || a.at("--") {
         let up = a.at("++")
         a.last = a.pos + 1
         a.pos += 2
         let p = a.lvalue()? ?? fail a.fault_at("arithmetic syntax error: operand expected", a.token_start())
-        if !ev {
-            return 0
-        }
-        let v = a.read_place(p)? + (1 when up else -1)
-        a.write_place(p, v)?
-        return v
+        return new(Node.Step(p, 1 when up else -1, false))
     }
     if a.take("-", []) {
-        return -a.unary(ev)?
+        return new(Node.Negate(a.unary()?))
     }
     if a.take("+", []) {
-        return a.unary(ev)?
+        return a.unary()
     }
     if a.take("!", ["!="]) {
-        return 1 when a.unary(ev)? == 0 else 0
+        return new(Node.Not(a.unary()?))
     }
     if a.take("~", []) {
-        return ~a.unary(ev)?
+        return new(Node.Complement(a.unary()?))
     }
-    a.postfix(ev)
+    a.postfix()
 }
 
-fn postfix(a: *Arith, ev: bool) -> i64 ! Fault {
+fn postfix(a: *Arith) -> *Node ! Fault {
     a.skip()
     let start = a.pos
     let place = a.lvalue()?
     match place {
         some(p) => {
             if a.take("++", []) || a.take("--", []) {
-                if !ev {
-                    return 0
-                }
                 let up = a.s[a.pos - 1] == '+'
-                let old = a.read_place(p)?
-                a.write_place(p, old + (1 when up else -1))?
-                return old
+                return new(Node.Step(p, 1 when up else -1, true))
             }
-            if !ev {
-                return 0
-            }
-            return a.read_place(p)
+            return new(Node.Read(p))
         }
         none => {}
     }
     a.pos = start
     if a.take("(", []) {
-        let v = a.comma(ev)?
+        let n = a.comma()?
         if !a.take(")", []) {
             fail Fault.Error("{a.s}: missing `)'", 1, false)
         }
-        return v
+        return n
     }
     a.skip()
     var end = a.pos
@@ -473,7 +533,7 @@ fn postfix(a: *Arith, ev: bool) -> i64 ! Fault {
     a.last = a.pos
     let n = parse_number(token) ?? fail Fault.Error("{token}: value too great for base (error token is \"{token}\")", 1, false)
     a.pos = end
-    n
+    new(Node.Number(n))
 }
 
 fn apply(a: *Arith, op: str, x: i64, y: i64, from: i64) -> i64 ! Fault {
@@ -481,8 +541,8 @@ fn apply(a: *Arith, op: str, x: i64, y: i64, from: i64) -> i64 ! Fault {
         "+" => x + y
         "-" => x - y
         "*" => x * y
-        "/" => a.divide(x, y, true, from)?
-        "%" => a.modulo(x, y, true, from)?
+        "/" => a.divide(x, y, from)?
+        "%" => a.modulo(x, y, from)?
         "<<" => x << (y & 63)
         ">>" => x >> (y & 63)
         "&" => x & y

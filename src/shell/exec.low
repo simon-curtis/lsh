@@ -108,8 +108,8 @@ fn is_leaf(c: syntax.Command) -> bool {
         Compound(body, _) => {
             match *body {
                 Subshell(_) => true
-                Arith(_) => true
-                Test(_) => true
+                Arith(_, _) => true
+                Test(_, _) => true
                 _ => false
             }
         }
@@ -154,6 +154,14 @@ pub fn run_exit_trap(sh: *Shell) {
     sh.flow = flow
 }
 
+/// Ends an abandoned command line at its top-level command, `eval` or sourced file, with status 1.
+fn end_abandon(sh: *Shell) {
+    if sh.flow == Flow.Abandon {
+        sh.flow = Flow.Normal
+        sh.status = 1
+    }
+}
+
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
 pub fn eval_text(sh: *Shell, src: str, origin: str) -> i64 {
     let p = syntax.parser(src)
@@ -171,6 +179,7 @@ pub fn eval_text(sh: *Shell, src: str, origin: str) -> i64 {
         match l {
             some(list) => {
                 let _ = sh.run_list(list)
+                sh.end_abandon()
                 if sh.flow != Flow.Normal {
                     break
                 }
@@ -494,22 +503,27 @@ fn run_compound_body(sh: *Shell, body: *syntax.Compound) -> i64 {
         For(name, words, l) => sh.run_for(name, words, l)
         Select(name, words, l) => sh.run_select(name, words, l)
         Coproc(name, body) => sh.start_coproc(name, body)
-        ArithFor(init, test, step, l) => sh.run_arith_for(init, test, step, l)
+        ArithFor(init, test, step, l, line) => {
+            sh.lineno = line
+            sh.run_arith_for(init, test, step, l)
+        }
         Case(subject, arms) => sh.run_case(subject, arms)
-        Arith(w) => {
+        Arith(w, line) => {
+            sh.lineno = line
             let expr = sh.expand_one(w) catch {
                 f => return sh.fault_status(f)
             }
             let v = sh.arith(expr) catch {
-                f => return sh.fault_status(f)
+                f => return sh.fault_status(f.within("(("))
             }
             sh.status = 0 when v != 0 else 1
             sh.status
         }
-        Test(c) => {
+        Test(c, line) => {
+            sh.lineno = line
             let ok = sh.cond(c) catch {
                 f => {
-                    let _ = sh.fault_status(f)
+                    let _ = sh.fault_status(f when sh.flow == Flow.Abandon else f.within("[["))
                     sh.status = 2
                     return 2
                 }
@@ -734,7 +748,7 @@ fn run_arith_for(sh: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.
         f => return sh.fault_status(f)
     }
     sh.arith(first) catch {
-        f => return sh.fault_status(f)
+        f => return sh.fault_status(f.within("(("))
     }
     var status = 0
     sh.loops += 1
@@ -748,7 +762,7 @@ fn run_arith_for(sh: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.
         if text.trim(t).len > 0 {
             let v = sh.arith(t) catch {
                 f => {
-                    status = sh.fault_status(f)
+                    status = sh.fault_status(f.within("(("))
                     break
                 }
             }
@@ -768,7 +782,7 @@ fn run_arith_for(sh: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.
         }
         sh.arith(s) catch {
             f => {
-                status = sh.fault_status(f)
+                status = sh.fault_status(f.within("(("))
                 break
             }
         }
@@ -1754,6 +1768,7 @@ pub fn run_text(sh: *Shell, src: str) -> bool {
                 if !sh.opts.noexec {
                     sh.run_list(list)
                 }
+                sh.end_abandon()
                 if sh.flow != Flow.Normal {
                     break
                 }

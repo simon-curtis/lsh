@@ -1429,7 +1429,7 @@ fn let_builtin(sh: *Shell, argv: str[]) -> i64 {
     var v: i64 = 0
     for a in argv[1..] {
         v = sh.arith(a) catch {
-            f => return sh.fault_status(f)
+            f => return sh.fault_status(f.within("let"))
         }
     }
     0 when v != 0 else 1

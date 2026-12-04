@@ -159,10 +159,10 @@ pub enum Compound {
     Select(name: str, words: Word[]?, body: *List)
     /// `coproc name command`: the command runs in the background with pipes to its standard input and output.
     Coproc(name: str, body: *Command)
-    ArithFor(init: Word, test: Word, step: Word, body: *List)
+    ArithFor(init: Word, test: Word, step: Word, body: *List, line: i64)
     Case(subject: Word, arms: Arm[])
-    Arith(expr: Word)
-    Test(c: *Cond)
+    Arith(expr: Word, line: i64)
+    Test(c: *Cond, line: i64)
 }
 
 pub struct Function {

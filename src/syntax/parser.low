@@ -535,9 +535,10 @@ fn command_body(p: *Parser) -> Command ! Problem {
     if c == '(' {
         if p.peek_at(1) == '(' {
             let start = p.pos
+            let line = p.line()
             let arith: Word? = p.arith_command() or none
             match arith {
-                some(word) => return p.compound(Compound.Arith(word))
+                some(word) => return p.compound(Compound.Arith(word, line))
                 none => {
                     p.pos = start
                 }
@@ -657,6 +658,7 @@ fn for_clause(p: *Parser, menu: bool) -> Command ! Problem {
     p.pos += 6 when menu else 3
     p.skip_blanks()
     if !menu && p.looking_at("((") {
+        let line = p.line()
         p.pos += 2
         let init = Word { parts: p.parts(Mode.Brace, ";")? }
         p.pos += 1
@@ -672,7 +674,7 @@ fn for_clause(p: *Parser, menu: bool) -> Command ! Problem {
             p.pos += 1
         }
         let body = p.do_group()?
-        return p.compound(Compound.ArithFor(init, test, step, body))
+        return p.compound(Compound.ArithFor(init, test, step, body, line))
     }
     let start = p.pos
     for p.pos < p.src.len && is_name_char(p.peek()) {
@@ -819,6 +821,7 @@ fn function_body(p: *Parser, name: str) -> Command ! Problem {
 }
 
 fn test_clause(p: *Parser) -> Command ! Problem {
+    let line = p.line()
     p.pos += 2
     let c = p.cond_or()?
     p.skip_blanks()
@@ -826,7 +829,7 @@ fn test_clause(p: *Parser) -> Command ! Problem {
         p.fail_here("expected `]]`")?
     }
     p.pos += 2
-    p.compound(Compound.Test(c))
+    p.compound(Compound.Test(c, line))
 }
 
 fn cond_or(p: *Parser) -> *Cond ! Problem {

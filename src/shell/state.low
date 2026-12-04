@@ -47,6 +47,8 @@ pub enum Flow {
     Exit
     /// Ctrl+C at an interactive prompt abandons the command.
     Interrupt
+    /// An arithmetic error in an expansion abandons the command line, up to the nearest `eval`, subshell or top-level command.
+    Abandon
 }
 
 pub struct Options {
@@ -107,6 +109,8 @@ pub struct Shell {
     pub frames: Frame[]
     pub top_positional: str[]
     pub functions: [str: *syntax.Function]
+    /// Parsed arithmetic expressions by their text.
+    arith_cache: [str: *Compiled] = [:]
     /// The functions `export -f` marks, passed to programs as `BASH_FUNC_name%%`.
     pub exported_functions: [str: bool] = [:]
     /// Environment entries whose names are not shell names, as `ProgramFiles(x86)`, passed on to programs unchanged.

@@ -386,7 +386,7 @@ fn part_into(sh: *Shell, b: *Builder, part: syntax.Part, quoted: bool) ! Fault {
         }
         Arith(w) => {
             let expr = sh.expand_one(w)?
-            let v = sh.arith(expr)?
+            let v = sh.expansion_arith(expr)?
             sh.emit(b, "{v}", quoted)
         }
         Process(body, output) => {
@@ -496,7 +496,7 @@ fn lookup_element(sh: *Shell, name: str, ix: syntax.Word) -> Got ! Fault {
             single(items[key])
         }
         Indexed(items) => {
-            var i = sh.arith(sh.expand_one(ix)?)?
+            var i = sh.expansion_arith(sh.expand_one(ix)?)?
             if i < 0 {
                 let ks = indices(items)
                 if ks.len == 0 {
@@ -507,7 +507,7 @@ fn lookup_element(sh: *Shell, name: str, ix: syntax.Word) -> Got ! Fault {
             single(items[i])
         }
         Scalar(s) => {
-            let i = sh.arith(sh.expand_one(ix)?)?
+            let i = sh.expansion_arith(sh.expand_one(ix)?)?
             single(s when i == 0 || i == -1)
         }
     }
@@ -552,6 +552,16 @@ fn lookup_name(sh: *Shell, name: str) -> Got ! Fault {
             }
         }
         none => single(none)
+    }
+}
+
+/// Evaluates arithmetic inside a word, where bash abandons the whole command line on an error.
+fn expansion_arith(sh: *Shell, expr: str) -> i64 ! Fault {
+    sh.arith(expr) catch {
+        f => {
+            sh.flow = Flow.Abandon
+            fail f
+        }
     }
 }
 
@@ -659,11 +669,22 @@ fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
             sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { change_case(sh, v, pat, mode, all) }), quoted)
         }
         Slice(ow, lw) => {
-            let offset = sh.arith(sh.expand_one(ow)?)?
+            if !got.isset && !got.multi && sh.opts.nounset {
+                fail Fault.Error("{p.name}: unbound variable", 1, true)
+            }
+            if !got.isset || (got.multi && got.vals.len == 0) {
+                if got.multi {
+                    sh.emit_list(b, got, quoted)
+                } else {
+                    sh.emit(b, "", quoted)
+                }
+                return
+            }
+            let offset = sh.expansion_arith(sh.expand_one(ow)?)?
             var length: i64? = none
             match lw {
                 some(w) => {
-                    length = some(sh.arith(sh.expand_one(w)?)?)
+                    length = some(sh.expansion_arith(sh.expand_one(w)?)?)
                 }
                 none => {}
             }

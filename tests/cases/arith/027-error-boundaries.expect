@@ -1,0 +1,11 @@
+status 0
+after-arith-command
+after-let
+after-subshell 1
+after-cmdsub []
+after-eval
+
+after-offset
+after-pipe
+status 0
+end
