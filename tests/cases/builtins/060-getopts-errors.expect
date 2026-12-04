@@ -1,0 +1,5 @@
+status 0
+illegal option -- x
+o=?
+option requires an argument -- b
+o=?

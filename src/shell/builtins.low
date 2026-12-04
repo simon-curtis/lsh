@@ -1804,7 +1804,7 @@ fn getopts(sh: *Shell, argv: str[]) -> i64 {
         if silent {
             sh.set("OPTARG", letter)
         } else {
-            sh.error("illegal option -- {letter}")
+            host.complain(sh.io_quick(), sh.error_name(), "illegal option -- {letter}")
             sh.unset("OPTARG")
         }
         if sh.optchar >= arg.len {
@@ -1840,7 +1840,7 @@ fn getopts(sh: *Shell, argv: str[]) -> i64 {
             let _ = sh.set(name, ":")
             sh.set("OPTARG", letter)
         } else {
-            sh.error("option requires an argument -- {letter}")
+            host.complain(sh.io_quick(), sh.error_name(), "option requires an argument -- {letter}")
             let _ = sh.set(name, "?")
             sh.unset("OPTARG")
         }

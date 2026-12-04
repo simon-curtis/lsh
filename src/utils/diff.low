@@ -26,6 +26,8 @@ struct DiffOptions {
     report_same: bool = false
     text: bool = false
     switches: str = ""
+    /// `-p`: each hunk header names the last line before it that starts a C function.
+    functions: bool = false
 }
 
 /// One side of a comparison: its header text and its lines with their terminators.
@@ -37,11 +39,11 @@ struct DiffSide {
 fn diff_main(x: host.Io, args: str[]) -> i64 {
     let t = tool(x, "diff")
     let spec = Spec {
-        shorts: "abBC:cdEiNqrsTtU:uwyZ"
+        shorts: "abBC:cdEiNpqrsTtU:uwyZ"
         longs: [
             "text/a", "ignore-space-change/b", "ignore-blank-lines/B", "context?/c", "minimal/d", "ignore-tab-expansion/E", "ignore-case/i",
             "new-file/N", "brief/q", "recursive/r", "report-identical-files/s", "initial-tab/T", "expand-tabs/t", "unified?/u",
-            "ignore-all-space/w", "side-by-side/y", "ignore-trailing-space/Z", "label=", "normal", "strip-trailing-cr", "no-dereference",
+            "ignore-all-space/w", "show-c-function/p", "side-by-side/y", "ignore-trailing-space/Z", "label=", "normal", "strip-trailing-cr", "no-dereference",
             "speed-large-files", "horizon-lines="
         ]
     }
@@ -67,6 +69,12 @@ fn diff_main(x: host.Io, args: str[]) -> i64 {
             "T" => return unsupported(t, opt.key, 2)
             "i" => {
                 o.ignore_case = true
+            }
+            "p" => {
+                o.functions = true
+                if o.format == DiffFormat.Normal {
+                    o.format = DiffFormat.Context
+                }
             }
             "q" => {
                 o.format = Brief
@@ -538,7 +546,7 @@ fn diff_unified(t: *Tool, o: DiffOptions, left: DiffSide, right: DiffSide, edits
     t.o.line("--- {left.title}")
     t.o.line("+++ {right.title}")
     for h in diff.hunks(edits, o.context) {
-        t.o.line(diff.hunk_header(h))
+        t.o.line(diff.hunk_header(h) + function_before(o, left, h.old_start))
         for e in h.edits {
             match e.op {
                 Equal => diff_put(t, " ", left.lines[e.old_at])
@@ -553,7 +561,7 @@ fn diff_context(t: *Tool, o: DiffOptions, left: DiffSide, right: DiffSide, edits
     t.o.line("*** {left.title}")
     t.o.line("--- {right.title}")
     for h in diff.hunks(edits, o.context) {
-        t.o.line("***************")
+        t.o.line("***************" + function_before(o, left, h.old_start))
         let marks = diff_marks(h.edits)
         t.o.line("*** {diff_range(h.old_start, h.old_count, ",")} ****")
         if h.old_count > 0 && diff_has(h.edits, diff.Op.Delete) {
@@ -572,6 +580,25 @@ fn diff_context(t: *Tool, o: DiffOptions, left: DiffSide, right: DiffSide, edits
             }
         }
     }
+}
+
+/// With `-p`, a space and the last line before the 0-based line `start` that begins with a letter, `$` or `_`, cut to 40 bytes as GNU diff does.
+fn function_before(o: DiffOptions, side: DiffSide, start: i64) -> str {
+    if !o.functions {
+        return ""
+    }
+    var i = start - 1
+    for i >= 0 {
+        let line = text.trim_end(side.lines[i])
+        if line.len > 0 {
+            let c = line[0]
+            if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '$' || c == '_' {
+                return " " + line[..(40 when line.len > 40 else line.len)]
+            }
+        }
+        i -= 1
+    }
+    ""
 }
 
 fn diff_has(edits: diff.Edit[], op: diff.Op) -> bool {

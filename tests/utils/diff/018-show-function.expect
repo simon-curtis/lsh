@@ -1,0 +1,50 @@
+status 0
+*************** int main(void)
+*** 2,12 ****
+  {
+    a();
+    b();
+!   c();
+    d();
+    e();
+  }
+  static int helper_with_a_really_long_name_here(int x)
+  {
+!   return x;
+  }
+--- 2,12 ----
+  {
+    a();
+    b();
+!   C();
+    d();
+    e();
+  }
+  static int helper_with_a_really_long_name_here(int x)
+  {
+!   return x+1;
+  }
+@@ -2,11 +2,11 @@ int main(void)
+ {
+   a();
+   b();
+-  c();
++  C();
+   d();
+   e();
+ }
+ static int helper_with_a_really_long_name_here(int x)
+ {
+-  return x;
++  return x+1;
+ }
+@@ -4,3 +4,3 @@ int main(void)
+   b();
+-  c();
++  C();
+   d();
+@@ -10,3 +10,3 @@ static int helper_with_a_really_long_nam
+ {
+-  return x;
++  return x+1;
+ }
