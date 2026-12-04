@@ -1,0 +1,10 @@
+status 0
+1 0
+file: 2
+a b
+ab-c
+concat 1 2 12
+-1-2
+1 2
+12
+xy

@@ -23,7 +23,8 @@ const awk_rt = 16
 const awk_ignorecase = 17
 const awk_procinfo = 18
 const awk_special_count = 19
-const awk_max_depth = 3000
+const awk_max_depth = 20000
+const awk_thread_depth = 100
 
 /// A value: uninitialised (`kind` 0), a number (1), a string (2), or a string read from input that compares as a number when it looks like one (3). `arr` is set on a variable that holds an array.
 struct AwkCell {
@@ -421,7 +422,7 @@ fn awk_new(t: *Tool, prog: AwkProgram) -> *Awk {
     a.globals[awk_convfmt] = awk_str("%.6g")
     a.globals[awk_ofmt] = awk_str("%.6g")
     a.globals[awk_rstart] = awk_num(0.0)
-    a.globals[awk_rlength] = awk_num(-1.0)
+    a.globals[awk_rlength] = awk_num(0.0)
     a.globals[awk_filename] = awk_str("")
     a.globals[awk_rt] = awk_str("")
     a.globals[awk_ignorecase] = awk_num(0.0)
@@ -683,7 +684,7 @@ fn ak_field(a: *Awk, k: i64) -> AwkCell {
     }
     a.ak_ensure_split()
     if k > a.nf {
-        return AwkCell {}
+        return awk_strnum("")
     }
     awk_strnum(a.fields[k - 1])
 }
@@ -944,7 +945,21 @@ fn ak_argument(a: *Awk, e: AwkExpr) -> AwkCell {
     }
 }
 
+/// Calls a user function. Every `awk_thread_depth` levels the call runs on a new green thread, whose fresh stack lets recursion go deeper than one thread's stack allows.
 fn ak_call(a: *Awk, slot: i64, args: AwkExpr[]) -> AwkCell {
+    if a.depth > 0 && a.depth % awk_thread_depth == 0 {
+        let done = chan[AwkCell](1)
+        spawn awk_call_thread(a, slot, args, done)
+        return (<-done) ?? AwkCell {}
+    }
+    a.ak_invoke(slot, args)
+}
+
+fn awk_call_thread(a: *Awk, slot: i64, args: AwkExpr[], done: chan[AwkCell]) {
+    done <- a.ak_invoke(slot, args)
+}
+
+fn ak_invoke(a: *Awk, slot: i64, args: AwkExpr[]) -> AwkCell {
     let f = a.prog.funcs[slot]
     if args.len > f.params.len {
         a.ak_fatal("function `{f.name}' called with more arguments than declared")
@@ -1135,19 +1150,22 @@ fn ak_switch(a: *Awk, subject: AwkExpr, cases: AwkCase[]) {
 fn ak_print(a: *Awk, args: AwkExpr[], out: AwkRedirect[]) {
     let st = a.ak_output(out) ?? return
     if args.len == 0 {
-        st.o.put(a.ak_record_text())
-    } else {
-        for k, e in args {
-            if k > 0 {
-                st.o.put(a.ofs)
-            }
-            st.o.put(a.ak_out_text(a.ak_eval(e)))
+        a.ak_emit(st, a.ak_record_text() + a.ors)
+        return
+    }
+    if args.len == 1 {
+        a.ak_emit(st, a.ak_out_text(a.ak_eval(args[0])) + a.ors)
+        return
+    }
+    var line: u8[] = []
+    for k, e in args {
+        if k > 0 {
+            text.append(mut line, a.ofs)
         }
+        text.append(mut line, a.ak_out_text(a.ak_eval(e)))
     }
-    st.o.put(a.ors)
-    if st.kind == 'e' {
-        st.o.flush()
-    }
+    text.append(mut line, a.ors)
+    a.ak_emit(st, str(line))
 }
 
 fn ak_printf(a: *Awk, args: AwkExpr[], out: AwkRedirect[]) {
@@ -1156,7 +1174,15 @@ fn ak_printf(a: *Awk, args: AwkExpr[], out: AwkRedirect[]) {
     for k in 1..args.len {
         values.push(a.ak_eval(args[k]))
     }
-    st.o.put(a.ak_format(a.ak_text(a.ak_eval(args[0])), values))
+    a.ak_emit(st, a.ak_format(a.ak_text(a.ak_eval(args[0])), values))
+}
+
+/// Writes finished output, unless evaluating it hit a fatal error.
+fn ak_emit(a: *Awk, st: *AwkStream, s: str) {
+    if a.flow == 'F' {
+        return
+    }
+    st.o.put(s)
     if st.kind == 'e' {
         st.o.flush()
     }

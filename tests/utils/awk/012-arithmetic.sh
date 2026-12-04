@@ -1,0 +1,11 @@
+# arithmetic operators, precedence, increments and compound assignment
+awk 'BEGIN{print 1+2*3, (1+2)*3, 7/2, 7%3, -7%3, 2^3^2, 2**4, -2^2, 10-2-3}'
+awk 'BEGIN{x=5; print x++, x, ++x, x--, --x, x}'
+awk 'BEGIN{x=10; x+=5; print x; x-=3; print x; x*=2; print x; x/=4; print x; x%=4; print x; x^=3; print x}'
+awk 'BEGIN{print 1e3, 0.1+0.2, 1/3, 100000*100000, 2^53, 2^53+1, -0}'
+awk 'BEGIN{print 5 " " -3, 1 - -1, !0, !1, !"", !"a"}'
+awk 'BEGIN{a = b = 4; print a, b; c = (d = 2) + 1; print c, d}'
+awk 'BEGIN{print 011, 0x1f, .5, 5., 1e-3}'
+echo '3 4' | awk '{print $1 * $2, $1 / $2, $1 ^ $2, $2 % $1}'
+echo '10' | awk '{$1 += 5; print; $1++; print $1}'
+awk 'BEGIN{x = "3x"; print x + 0, "abc" + 1, " 12 " + 1, "1e2" * 1, "+4" - 1, ".5" + 0}'

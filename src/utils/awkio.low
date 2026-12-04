@@ -308,14 +308,17 @@ fn ak_getline(a: *Awk, kind: u8, target: AwkExpr[], source: AwkExpr[]) -> AwkCel
         return awk_num(1.0)
     }
     let name = a.ak_text(a.ak_eval(source[0]))
-    let found = a.ak_input_file(name) when kind == '<' else a.ak_input_command(name)
-    let r = found ?? return awk_num(-1.0)
+    let r = a.ak_input(kind, name) ?? return awk_num(-1.0)
     let rec = a.ak_read_record(r) ?? return awk_num(0.0)
-    if kind == '|' {
-        a.nr += 1.0
-    }
     a.ak_take_line(target, rec)
     awk_num(1.0)
+}
+
+fn ak_input(a: *Awk, kind: u8, name: str) -> *AwkReader? {
+    if kind == '|' {
+        return a.ak_input_command(name)
+    }
+    a.ak_input_file(name)
 }
 
 fn ak_take_line(a: *Awk, target: AwkExpr[], rec: str) {

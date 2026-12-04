@@ -1,0 +1,16 @@
+status 0
+1
+3
+f 1
+g p
+1
+2
+end ran
+end after begin exit
+status 3
+status 5
+status 7
+end
+status 0
+2
+3

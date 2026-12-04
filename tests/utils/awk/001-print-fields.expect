@@ -1,0 +1,32 @@
+status 0
+alpha
+one
+
+last
+gamma 3
+two 2
+ 0
+last 1
+betaalpha
+twoone
+
+last
+beta
+one
+alpha beta gamma
+one two
+
+last
+alpha beta gamma
+one two
+
+last
+alpha beta
+alpha-beta
+one two
+one-two
+ 
+-
+last 
+last-
+b c 0 2

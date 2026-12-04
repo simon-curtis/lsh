@@ -85,6 +85,11 @@ fn awk_parse_format(fmt: str) -> AwkPiece[] {
         for i < fmt.len && (fmt[i] == 'h' || fmt[i] == 'l' || fmt[i] == 'L' || fmt[i] == 'q' || fmt[i] == 'j' || fmt[i] == 'z' || fmt[i] == 't') {
             i += 1
         }
+        if i < fmt.len && fmt[i] == '%' {
+            lit.push('%')
+            i += 1
+            continue
+        }
         if i >= fmt.len || !text.contains("diouxXcseEfFgGaA", fmt[i..i + 1]) {
             for k in start..i {
                 lit.push(fmt[k])
@@ -1056,7 +1061,7 @@ fn awk_main(x: host.Io, args: str[]) -> i64 {
     var assigns: str[] = []
     for opt in parsed.list {
         match opt.key {
-            "F" => assigns.push("FS=" + ("\\t" when opt.value == "t" else opt.value))
+            "F" => assigns.push("FS=" + opt.value)
             "v" => assigns.push(opt.value)
             "f" => {
                 let data = slurp(t, opt.value) ?? {
@@ -1125,7 +1130,7 @@ fn awk_joined_len(texts: str[]) -> i64 {
 }
 
 fn awk_usage(t: *Tool) -> i64 {
-    awk_usage_to(t, t.x.stderr, 2)
+    awk_usage_to(t, t.x.stderr, 1)
 }
 
 fn awk_usage_to(t: *Tool, fd: i64, status: i64) -> i64 {
