@@ -1092,6 +1092,14 @@ pub fn run_argv(sh: *Shell, x: host.Io, argv: str[]) -> i64 {
     child.fds[1] = x.stdout
     child.fds[2] = x.stderr
     child.cwd = x.cwd
+    for k, _ in child.environment() {
+        if x.env[k] == none {
+            let _ = child.unset(k)
+        }
+    }
+    if x.env["PATH"] == none {
+        let _ = child.set("PATH", default_path())
+    }
     let extra: [str: str] = [:]
     for k, v in x.env {
         if child.get(k) != some(v) {
@@ -1100,6 +1108,11 @@ pub fn run_argv(sh: *Shell, x: host.Io, argv: str[]) -> i64 {
         }
     }
     child.dispatch(argv, extra)
+}
+
+/// The search path `execvp` uses for a command run without `PATH`, as `env -i` does.
+fn default_path() -> str {
+    "/c/Windows/System32:/c/Windows:/usr/bin" when host.windows else "/bin:/usr/bin"
 }
 
 /// The path of the program `name` found through `PATH`, or `none`.

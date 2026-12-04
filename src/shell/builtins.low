@@ -2,6 +2,7 @@ import host
 import std/io
 import std/sys
 import std/text
+import std/time
 import syntax
 import utils
 
@@ -378,6 +379,14 @@ fn spec(f: *Formatter, format: str, start: i64) -> i64 {
             }
         }
     }
+    if i < format.len && format[i] == '(' {
+        let close = i + 1 + text.index_byte(format[i + 1..], ')')
+        if close > i && close + 1 < format.len && format[close + 1] == 'T' {
+            let shown = f.time_arg(format[i + 1..close])
+            f.put(pad(shown[..sp.precision] when sp.precision >= 0 && sp.precision < shown.len else shown, sp, false))
+            return close + 2
+        }
+    }
     for i < format.len && text.index_byte("hlLjzt", format[i]) >= 0 {
         i += 1
     }
@@ -388,6 +397,18 @@ fn spec(f: *Formatter, format: str, start: i64) -> i64 {
     let conv = format[i]
     f.convert(conv, sp)
     i + 1
+}
+
+/// The time of `%(format)T`'s argument: seconds since the epoch, with `-1` or no argument for now and `-2` for when the shell started.
+fn time_arg(f: *Formatter, format: str) -> str {
+    let a = f.take_arg() ?? ""
+    var epoch = time.now() when a.len == 0 else f.to_int(a)
+    if epoch == -1 {
+        epoch = time.now()
+    } else if epoch == -2 {
+        epoch = f.sh.started
+    }
+    utils.format_time(f.sh.io(), format, epoch)
 }
 
 fn int_arg(f: *Formatter) -> i64 {
