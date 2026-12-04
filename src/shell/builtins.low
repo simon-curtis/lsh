@@ -2224,7 +2224,7 @@ fn describe(sh: *Shell, name: str) -> Kind {
         return Kind { kind: "builtin", path: "" }
     }
     match sh.find_program(name) {
-        some(p) => return Kind { kind: "file", path: shell_path(p) }
+        some(p) => return Kind { kind: "file", path: sh.shown_program(p) }
         none => {}
     }
     if utils.find(name) != none && sh.utils_enabled() {
@@ -2233,8 +2233,13 @@ fn describe(sh: *Shell, name: str) -> Kind {
     Kind { kind: "", path: "" }
 }
 
-fn shell_path(p: str) -> str {
-    host.from_windows(p) when host.windows else p
+/// `p` as bash on Git for Windows shows a program: in mount form, without `.exe`.
+fn shown_program(sh: *Shell, p: str) -> str {
+    if !host.windows {
+        return p
+    }
+    let bare = p[..p.len - 4] when p.len > 4 && text.lower(p[p.len - 4..]) == ".exe" else p
+    host.shell_path(bare, sh.mounts)
 }
 
 fn describe_line(name: str, k: Kind) -> str {
