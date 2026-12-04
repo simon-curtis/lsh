@@ -33,6 +33,7 @@ pub struct Options {
     pub errexit: bool = false
     pub nounset: bool = false
     pub pipefail: bool = false
+    pub errtrace: bool = false
     pub noglob: bool = false
     pub noclobber: bool = false
     pub xtrace: bool = false
@@ -82,6 +83,9 @@ pub struct Shell {
     pub substitutions: i64 = 0
     pub flow: Flow
     pub traps: [str: str]
+    /// The traps of the shell this subshell copies, which `trap -p` prints until the subshell sets its own.
+    pub parent_traps: [str: str] = [:]
+    pub own_traps: bool = true
     pub subshell: i64
     pub jobs: *Job[]
     pub last_job: i64
@@ -158,6 +162,8 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.aliases = aliases
     child.fds = fds
     child.traps = traps
+    child.parent_traps = sh.traps when sh.own_traps else sh.parent_traps
+    child.own_traps = false
     child.hash = hash
     child.subshell = sh.subshell + 1
     child.flow = Flow.Normal

@@ -1135,13 +1135,34 @@ fn regroup(atoms: Atom[]) -> syntax.Part[] {
                 }
                 out.push(p)
             }
-            none => lit.push(a.c)
+            none => {
+                if lit.len > 0 || !syntax.is_name_char(a.c) || !extend_bare(mut out, a.c) {
+                    lit.push(a.c)
+                }
+            }
         }
     }
     if lit.len > 0 {
         out.push(syntax.Part.Lit(str(lit)))
     }
     out
+}
+
+/// Joins `c` to a `$name` that ends `out`, as `$v{a,b}` makes `$va $vb`.
+fn extend_bare(mut out: syntax.Part[], c: u8) -> bool {
+    if out.len == 0 {
+        return false
+    }
+    match out[out.len - 1] {
+        Param(p) => {
+            if !p.bare {
+                return false
+            }
+            out[out.len - 1] = syntax.Part.Param(new(syntax.Param { name: p.name + str([c]), index: none, indirect: false, op: syntax.Op.Plain, bare: true }))
+            true
+        }
+        _ => false
+    }
 }
 
 fn braces(atoms: Atom[]) -> Atom[][] {

@@ -118,7 +118,7 @@ fn is_leaf(c: syntax.Command) -> bool {
 
 fn run_err_trap(sh: *Shell) {
     let action = sh.traps["ERR"] ?? return
-    if action.len == 0 || sh.in_trap {
+    if action.len == 0 || sh.in_trap || (sh.frames.len > 0 && !sh.opts.errtrace) {
         return
     }
     sh.run_trap(action)
@@ -606,10 +606,15 @@ pub fn restore(sh: *Shell, s: Saved) {
 }
 
 pub fn close_owned(sh: *Shell) {
-    for fd in sh.owned {
+    sh.close_owned_from(0)
+}
+
+/// Closes the descriptors that process substitutions opened after the first `mark`.
+fn close_owned_from(sh: *Shell, mark: i64) {
+    for fd in sh.owned[mark..] {
         sys.close_on(sys.wrap(fd))
     }
-    sh.owned = []
+    sh.owned.truncate(mark)
 }
 
 fn open_path(sh: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
@@ -841,6 +846,15 @@ pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str
 }
 
 fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
+    let mark = sh.owned.len
+    let status = sh.run_simple_command(s)
+    if sh.owned.len > mark {
+        sh.close_owned_from(mark)
+    }
+    status
+}
+
+fn run_simple_command(sh: *Shell, s: *syntax.Simple) -> i64 {
     sh.lineno = s.line
     let substitutions = sh.substitutions
     let argv = if s.words.len > 0 {
@@ -1111,6 +1125,26 @@ fn is_file(path: str) -> bool {
 
 fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
+    if !host.windows && text.index_byte(name, '/') >= 0 {
+        let native = host.native(sh.io_quick(), name)
+        let st: sys.Stat? = sys.stat(native, true) or none
+        match st {
+            some(info) => {
+                if info.kind == sys.Kind.Dir {
+                    sh.error("{name}: Is a directory")
+                    return 126
+                }
+                if !sys.access(native, sys.Access.Executable) {
+                    sh.error("{name}: Permission denied")
+                    return 126
+                }
+            }
+            none => {
+                sh.error("{name}: No such file or directory")
+                return 127
+            }
+        }
+    }
     let path = sh.find_program(name) ?? {
         sh.error("{name}: command not found")
         return 127
