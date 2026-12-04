@@ -72,12 +72,22 @@ fn out(sh: *Shell, s: str) -> i64 {
         return 1
     }
     sys.write_all(fd, bytes(s)) catch {
-        _ => {
-            sh.error("write error: Broken pipe")
+        e => {
+            if e == io.Error.BrokenPipe {
+                return sh.broken_pipe()
+            }
+            sh.error("write error: {host.reason(e)}")
             return 1
         }
     }
     0
+}
+
+/// Ends the shell or the pipeline stage as SIGPIPE ends a process that writes to a closed pipe.
+pub fn broken_pipe(sh: *Shell) -> i64 {
+    sh.status = 141
+    sh.flow = Flow.Exit
+    141
 }
 
 fn colon(sh: *Shell, argv: str[]) -> i64 {
@@ -880,6 +890,7 @@ pub fn option_value(sh: *Shell, name: str) -> bool? {
         "errexit" => sh.opts.errexit
         "nounset" => sh.opts.nounset
         "pipefail" => sh.opts.pipefail
+        "errtrace" => sh.opts.errtrace
         "noglob" => sh.opts.noglob
         "noclobber" => sh.opts.noclobber
         "xtrace" => sh.opts.xtrace
@@ -910,6 +921,9 @@ fn set_option(sh: *Shell, name: str, on: bool) -> bool {
         }
         "pipefail" => {
             sh.opts.pipefail = on
+        }
+        "errtrace" => {
+            sh.opts.errtrace = on
         }
         "noglob" => {
             sh.opts.noglob = on
@@ -1784,7 +1798,7 @@ fn trap(sh: *Shell, argv: str[]) -> i64 {
     if args.len == 0 || (args.len >= 1 && args[0] == "-p") {
         let only = args[1..] when args.len > 0 else []
         var s = ""
-        for name, action in sh.traps {
+        for name, action in sh.traps when sh.own_traps else sh.parent_traps {
             var wanted = only.len == 0
             for o in only {
                 if signal_name(o) == some(name) {
@@ -1792,7 +1806,8 @@ fn trap(sh: *Shell, argv: str[]) -> i64 {
                 }
             }
             if wanted {
-                s += "trap -- {shell_quote(action)} {name}\n"
+                let shown = name when syntax.one_of(name, ["EXIT", "ERR", "DEBUG", "RETURN"]) else "SIG" + name
+                s += "trap -- {shell_quote(action)} {shown}\n"
             }
         }
         return sh.out(s)
@@ -1809,6 +1824,7 @@ fn trap(sh: *Shell, argv: str[]) -> i64 {
         action = "-"
     }
     var status = 0
+    sh.own_traps = true
     for n in names {
         let name = signal_name(n) ?? {
             sh.error("trap: {n}: invalid signal specification")

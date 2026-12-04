@@ -1543,7 +1543,7 @@ fn dollar_or_backquote(p: *Parser, quoted: bool) -> Part ! Problem {
         for p.pos < p.src.len && is_name_char(p.peek()) {
             p.pos += 1
         }
-        return Part.Param(new(Param { name: p.src[start..p.pos], index: none, indirect: false, op: Op.Plain }))
+        return Part.Param(new(Param { name: p.src[start..p.pos], index: none, indirect: false, op: Op.Plain, bare: true }))
     }
     if (d >= '0' && d <= '9') || d == '@' || d == '*' || d == '#' || d == '?' || d == '-' || d == '$' || d == '!' {
         p.pos += 2
@@ -1800,7 +1800,7 @@ fn colon_op(c: u8, colon: bool, w: Word) -> Op {
     }
 }
 
-fn one_of(w: str, options: str[]) -> bool {
+pub fn one_of(w: str, options: str[]) -> bool {
     for o in options {
         if o == w {
             return true
