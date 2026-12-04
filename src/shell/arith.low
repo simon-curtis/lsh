@@ -181,7 +181,7 @@ fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
                     items[from_end(items, arith_depth(a.sh, ix, a.depth + 1)?)] = value
                 }
                 Scalar(s) => {
-                    var items: [i64: str] = [:]
+                    let items: [i64: str] = [:]
                     if !target.unset {
                         items[0] = s
                     }
@@ -497,13 +497,11 @@ fn digit_value(c: u8) -> i64 {
     if c >= 'A' && c <= 'Z' {
         return i64(c - 'A') + 36
     }
-    if c == '@' {
-        return 62
+    match c {
+        '@' => 62
+        '_' => 63
+        _ => 99
     }
-    if c == '_' {
-        return 63
-    }
-    99
 }
 
 /// Reads an integer constant in bash notation: decimal, `0x` hexadecimal, `0` octal or `base#digits`.

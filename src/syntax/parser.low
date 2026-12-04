@@ -202,14 +202,10 @@ fn skip_comment(p: *Parser) {
 fn skip_lines(p: *Parser) ! Problem {
     for {
         p.skip_blanks()
-        let c = p.peek()
-        if c == '#' {
-            p.skip_comment()
-        } else if c == '\n' {
-            p.newline()?
-        } else {
+        if p.peek() != '\n' {
             return
         }
+        p.newline()?
     }
 }
 
@@ -409,19 +405,20 @@ fn pipeline(p: *Parser) -> Pipeline ! Problem {
     var negate = false
     var timed = false
     for {
-        let w = p.reserved()
-        if w == "!" {
-            p.pos += 1
-            negate = !negate
-        } else if w == "time" {
-            p.pos += 4
-            timed = true
-            p.skip_blanks()
-            if p.looking_at("-p") && (p.pos + 2 >= p.src.len || is_meta(p.src[p.pos + 2])) {
-                p.pos += 2
+        match p.reserved() {
+            "!" => {
+                p.pos += 1
+                negate = !negate
             }
-        } else {
-            break
+            "time" => {
+                p.pos += 4
+                timed = true
+                p.skip_blanks()
+                if p.looking_at("-p") && (p.pos + 2 >= p.src.len || is_meta(p.src[p.pos + 2])) {
+                    p.pos += 2
+                }
+            }
+            _ => break
         }
         p.skip_blanks()
     }

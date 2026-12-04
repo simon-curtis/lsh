@@ -31,7 +31,7 @@ fn binary_cond(sh: *Shell, op: str, l: syntax.Word, r: syntax.Word) -> bool ! Fa
             _ => fail Fault.Error("invalid regular expression `{source}'", 2, false)
         }
         let found = regex.find(re, left)
-        var items: [i64: str] = [:]
+        let items: [i64: str] = [:]
         match found {
             some(m) => {
                 for g in 0..regex.group_count(re) + 1 {

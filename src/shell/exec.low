@@ -40,7 +40,7 @@ fn background(sh: *Shell, body: syntax.AndOr) {
 }
 
 fn run_background(sh: *Shell, body: syntax.AndOr, done: chan[i64]) {
-    sh.run_and_or(body)
+    let _ = sh.run_and_or(body)
     if sh.flow == Flow.Exit {
         sh.flow = Flow.Normal
     }
@@ -127,7 +127,7 @@ fn run_err_trap(sh: *Shell) {
 pub fn run_trap(sh: *Shell, action: str) {
     let saved = sh.status
     sh.in_trap = true
-    sh.eval_text(action)
+    let _ = sh.eval_text(action)
     sh.in_trap = false
     if sh.flow != Flow.Exit {
         sh.status = saved
@@ -144,7 +144,7 @@ pub fn run_exit_trap(sh: *Shell) {
     let flow = sh.flow
     sh.flow = Flow.Normal
     sh.in_trap = true
-    sh.eval_text(action)
+    let _ = sh.eval_text(action)
     sh.in_trap = false
     if sh.flow != Flow.Exit {
         sh.status = saved
@@ -167,7 +167,7 @@ pub fn eval_text(sh: *Shell, src: str) -> i64 {
         }
         match l {
             some(list) => {
-                sh.run_list(list)
+                let _ = sh.run_list(list)
                 if sh.flow != Flow.Normal {
                     break
                 }
@@ -207,7 +207,7 @@ fn run_pipeline(sh: *Shell, p: syntax.Pipeline) -> i64 {
 }
 
 fn set_pipestatus(sh: *Shell, statuses: i64[]) {
-    var items: [i64: str] = [:]
+    let items: [i64: str] = [:]
     for i, s in statuses {
         items[i] = "{s}"
     }
@@ -273,7 +273,7 @@ fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
 }
 
 fn run_stage(st: Stage, done: chan[i64]) {
-    st.sh.run_command(st.command)
+    let _ = st.sh.run_command(st.command)
     if st.sh.flow == Flow.Exit {
         st.sh.flow = Flow.Normal
     }
@@ -361,7 +361,7 @@ fn run_compound_body(sh: *Shell, body: *syntax.Compound) -> i64 {
         Test(c) => {
             let ok = sh.cond(c) catch {
                 f => {
-                    sh.fault_status(f)
+                    let _ = sh.fault_status(f)
                     sh.status = 2
                     return 2
                 }
@@ -375,7 +375,7 @@ fn run_compound_body(sh: *Shell, body: *syntax.Compound) -> i64 {
 /// Runs `l` in a copy of the shell, so that its changes stay inside.
 pub fn subshell(sh: *Shell, l: *syntax.List) -> i64 {
     let child = sh.fork_state()
-    child.run_list(l)
+    let _ = child.run_list(l)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
     }
@@ -821,7 +821,7 @@ pub fn capture(sh: *Shell, body: *syntax.List) -> str ! Fault {
 }
 
 fn run_capture(sh: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
-    sh.run_list(body)
+    let _ = sh.run_list(body)
     if sh.flow == Flow.Exit {
         sh.flow = Flow.Normal
     }
@@ -894,7 +894,7 @@ fn run_simple_command(sh: *Shell, s: *syntax.Simple) -> i64 {
         return 0
     }
     var temps: Temp[] = []
-    var extra: [str: str] = [:]
+    let extra: [str: str] = [:]
     for a in s.assigns {
         let value = sh.expand_value(a.value) catch {
             f => return sh.fault_status(f)
@@ -1020,7 +1020,7 @@ pub fn call_function(sh: *Shell, f: *syntax.Function, argv: str[]) -> i64 {
     sh.frames.push(Frame { vars: [:], positional: argv[1..], name: f.name })
     let loops = sh.loops
     sh.loops = 0
-    sh.run_command(*f.body)
+    let _ = sh.run_command(*f.body)
     sh.loops = loops
     sh.frames.truncate(sh.frames.len - 1)
     if sh.flow == Flow.Return {
@@ -1043,7 +1043,7 @@ pub fn run_argv(sh: *Shell, x: host.Io, argv: str[]) -> i64 {
     child.fds[1] = x.stdout
     child.fds[2] = x.stderr
     child.cwd = x.cwd
-    var extra: [str: str] = [:]
+    let extra: [str: str] = [:]
     for k, v in x.env {
         if child.get(k) != some(v) {
             extra[k] = v
@@ -1254,7 +1254,7 @@ pub fn run_script_inline(sh: *Shell, path: str, argv: str[]) -> i64 {
     child.files = [argv[0]]
     child.top_positional = argv[1..]
     child.pid = sh.pid
-    child.run_source(src)
+    let _ = child.run_source(src)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
     }
@@ -1363,7 +1363,7 @@ fn is_letter(c: u8) -> bool {
 }
 
 fn windows_environment(env: [str: str]) -> [str: str] {
-    var out: [str: str] = [:]
+    let out: [str: str] = [:]
     for k, v in env {
         if k == "PATH" {
             var dirs: str[] = []

@@ -198,7 +198,7 @@ fn store_element(sh: *Shell, name: str, target: *Var, ix: syntax.Word, value: st
         }
         Scalar(s) => {
             let i = sh.arith(sh.expand_one(ix)?)?
-            var items: [i64: str] = [:]
+            let items: [i64: str] = [:]
             if !target.unset {
                 items[0] = s
             }
@@ -324,7 +324,7 @@ fn apply_attributes(sh: *Shell, v: *Var, on: str, off: str) {
             'a' => {
                 match v.value {
                     Scalar(s) => {
-                        var items: [i64: str] = [:]
+                        let items: [i64: str] = [:]
                         if !v.unset {
                             items[0] = s
                         }
@@ -505,7 +505,7 @@ fn print_declarations(sh: *Shell, names: str[], on: str, command: str) -> i64 {
                 }
             }
         }
-        sh.out(s)
+        let _ = sh.out(s)
         return status
     }
     var all: str[] = []
@@ -547,7 +547,7 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
             if sh.files.len == 0 {
                 return none
             }
-            var items: [i64: str] = [:]
+            let items: [i64: str] = [:]
             for i, f in sh.files {
                 items[sh.files.len - 1 - i] = f
             }
@@ -557,7 +557,7 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
             if sh.frames.len == 0 {
                 return none
             }
-            var items: [i64: str] = [:]
+            let items: [i64: str] = [:]
             var k: i64 = 0
             var i = sh.frames.len - 1
             for i >= 0 {
@@ -574,7 +574,7 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
 
 /// Makes a shell whose variables come from `env`, all exported, working in `cwd`.
 pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
-    var globals: [str: *Var] = [:]
+    let globals: [str: *Var] = [:]
     for k, v in env {
         if !syntax.is_name(k) || k == "_" {
             continue
@@ -590,22 +590,22 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [],
         seed: time.now_nanos(), started: time.now(), pending: chan[str](16), watched: [], killed: false,
     })
-    sh.set("PWD", cwd)
+    let _ = sh.set("PWD", cwd)
     sh.export_name("PWD")
-    sh.set("OPTIND", "1")
-    sh.set("PS4", "+ ")
-    sh.set("BASH", self_path)
-    sh.set("BASH_VERSION", "5.3.0(1)-release")
+    let _ = sh.set("OPTIND", "1")
+    let _ = sh.set("PS4", "+ ")
+    let _ = sh.set("BASH", self_path)
+    let _ = sh.set("BASH_VERSION", "5.3.0(1)-release")
     let info: [i64: str] = [0: "5", 1: "3", 2: "0", 3: "1", 4: "release", 5: "x86_64-pc-linux-gnu"]
     sh.globals["BASH_VERSINFO"] = new(Var { value: Value.Indexed(info), readonly: true })
-    sh.set("OSTYPE", "msys" when host.windows else "linux-gnu")
-    sh.set("HOSTTYPE", "x86_64")
-    sh.set("MACHTYPE", "x86_64-pc-msys" when host.windows else "x86_64-pc-linux-gnu")
-    sh.set("PPID", "{os.ppid()}")
-    sh.set("UID", "{os.uid()}")
-    sh.set("EUID", "{os.euid()}")
+    let _ = sh.set("OSTYPE", "msys" when host.windows else "linux-gnu")
+    let _ = sh.set("HOSTTYPE", "x86_64")
+    let _ = sh.set("MACHTYPE", "x86_64-pc-msys" when host.windows else "x86_64-pc-linux-gnu")
+    let _ = sh.set("PPID", "{os.ppid()}")
+    let _ = sh.set("UID", "{os.uid()}")
+    let _ = sh.set("EUID", "{os.euid()}")
     let level = text.parse_int(sh.get_or("SHLVL", "0")) or 0
-    sh.set("SHLVL", "{level + 1}")
+    let _ = sh.set("SHLVL", "{level + 1}")
     sh.export_name("SHLVL")
     sh.set_option_defaults()
     sh
@@ -618,7 +618,7 @@ fn set_option_defaults(sh: *Shell) {
     if sh.get("HOME") == none {
         match sh.get("USERPROFILE") {
             some(p) => {
-                sh.set("HOME", host.from_windows(p))
+                let _ = sh.set("HOME", host.from_windows(p))
                 sh.export_name("HOME")
             }
             none => {}
