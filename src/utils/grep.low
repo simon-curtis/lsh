@@ -1,0 +1,564 @@
+import host
+import std/regex
+import std/sys
+import std/text
+
+enum Syntax {
+    Basic
+    Extended
+    Fixed
+    Perl
+}
+
+struct GrepConfig {
+    syntax: Syntax = Basic
+    patterns: str[] = []
+    ignore_case: bool = false
+    invert: bool = false
+    count: bool = false
+    files_with: bool = false
+    files_without: bool = false
+    numbers: bool = false
+    names: i64 = 0
+    only: bool = false
+    quiet: bool = false
+    silent: bool = false
+    words: bool = false
+    lines: bool = false
+    recursive: bool = false
+    follow: bool = false
+    after: i64 = 0
+    before: i64 = 0
+    max: i64 = -1
+    byte_offset: bool = false
+    end: u8 = '\n'
+    null_names: bool = false
+    label: str = "(standard input)"
+    includes: str[] = []
+    excludes: str[] = []
+    exclude_dirs: str[] = []
+}
+
+/// A compiled grep pattern set. A whole-word search keeps a second form that needs no line start before the match.
+struct Matcher {
+    re: regex.Regex
+    inner: regex.Regex?
+    words: bool
+}
+
+struct GrepRun {
+    t: *Tool
+    c: GrepConfig
+    m: Matcher
+    matched: bool
+    errors: bool
+    files: i64
+    last_file: i64
+    last_number: i64
+}
+
+fn grep_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "grep")
+    var rest: str[] = []
+    for a in args[1..] {
+        if a.len > 1 && a[0] == '-' && text.is_digits(a[1..]) {
+            rest.push("--context=" + a[1..])
+        } else {
+            rest.push(a)
+        }
+    }
+    let spec = Spec {
+        shorts: "A:B:C:EFGPHIabcd:e:f:hiLlm:noqRrsTUvwxyZz"
+        longs: [
+            "after-context=/A", "before-context=/B", "context=/C", "extended-regexp/E", "fixed-strings/F", "basic-regexp/G",
+            "perl-regexp/P", "with-filename/H", "byte-offset/b", "count/c", "regexp=/e", "file=/f", "no-filename/h",
+            "ignore-case/i", "no-ignore-case", "files-without-match/L", "files-with-matches/l", "max-count=/m",
+            "line-number/n", "only-matching/o", "quiet/q", "silent/q", "dereference-recursive/R", "recursive/r",
+            "no-messages/s", "invert-match/v", "word-regexp/w", "line-regexp/x", "null/Z", "null-data/z", "text/a",
+            "binary-files=", "color?", "colour?", "include=", "exclude=", "exclude-dir=", "label=", "line-buffered",
+            "initial-tab/T", "directories=", "devices=/D", "binary/U"
+        ]
+    }
+    let parsed = options(t, rest, spec) ?? return bad_usage(t, 2)
+    var c = GrepConfig {}
+    var given = false
+    var names = 0
+    for opt in parsed.list {
+        match opt.key {
+            "E" => {
+                c.syntax = Extended
+            }
+            "F" => {
+                c.syntax = Fixed
+            }
+            "G" => {
+                c.syntax = Basic
+            }
+            "P" => {
+                c.syntax = Perl
+            }
+            "e" => {
+                given = true
+                for p in text.split(opt.value, '\n') {
+                    c.patterns.push(p)
+                }
+            }
+            "f" => {
+                given = true
+                let data = slurp(t, opt.value) ?? return t.give_up(2)
+                for p in records(data, '\n') {
+                    c.patterns.push(p)
+                }
+            }
+            "i" => {
+                c.ignore_case = true
+            }
+            "y" => {
+                c.ignore_case = true
+            }
+            "no-ignore-case" => {
+                c.ignore_case = false
+            }
+            "v" => {
+                c.invert = true
+            }
+            "c" => {
+                c.count = true
+            }
+            "l" => {
+                c.files_with = true
+            }
+            "L" => {
+                c.files_without = true
+            }
+            "n" => {
+                c.numbers = true
+            }
+            "H" => {
+                names = 1
+            }
+            "h" => {
+                names = -1
+            }
+            "o" => {
+                c.only = true
+            }
+            "q" => {
+                c.quiet = true
+            }
+            "s" => {
+                c.silent = true
+            }
+            "w" => {
+                c.words = true
+            }
+            "x" => {
+                c.lines = true
+            }
+            "r" => {
+                c.recursive = true
+            }
+            "R" => {
+                c.recursive = true
+                c.follow = true
+            }
+            "b" => {
+                c.byte_offset = true
+            }
+            "z" => {
+                c.end = 0
+            }
+            "Z" => {
+                c.null_names = true
+            }
+            "label" => {
+                c.label = opt.value
+            }
+            "include" => {
+                c.includes.push(opt.value)
+            }
+            "exclude" => {
+                c.excludes.push(opt.value)
+            }
+            "exclude-dir" => {
+                c.exclude_dirs.push(opt.value)
+            }
+            _ => {
+                if opt.key == "A" || opt.key == "B" || opt.key == "C" || opt.key == "m" {
+                    let n = integer(opt.value) ?? {
+                        t.warn("{opt.value}: invalid context length argument" when opt.key != "m" else "invalid max count")
+                        return t.give_up(2)
+                    }
+                    match opt.key {
+                        "A" => {
+                            c.after = n
+                        }
+                        "B" => {
+                            c.before = n
+                        }
+                        "C" => {
+                            c.after = n
+                            c.before = n
+                        }
+                        _ => {
+                            c.max = n
+                        }
+                    }
+                }
+            }
+        }
+    }
+    var operands = parsed.operands
+    if !given {
+        if operands.len == 0 {
+            host.complain(x, "Usage", "grep [OPTION]... PATTERNS [FILE]...")
+            return bad_usage(t, 2)
+        }
+        for p in text.split(operands[0], '\n') {
+            c.patterns.push(p)
+        }
+        operands = operands[1..]
+    }
+    let m = grep_matcher(t, c) ?? return t.give_up(2)
+    if operands.len == 0 {
+        operands = ["."] when c.recursive else ["-"]
+    }
+    let implicit = c.recursive && parsed.operands.len == (0 when given else 1)
+    c.names = names
+    if names == 0 && (operands.len > 1 || c.recursive) {
+        c.names = 1
+    }
+    let run = new(GrepRun { t, c, m, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
+    for path in operands {
+        if c.recursive && path != "-" {
+            grep_tree(run, path, implicit, true)
+        } else {
+            grep_file(run, path, path)
+        }
+        if run.matched && c.quiet {
+            break
+        }
+    }
+    t.o.flush()
+    if run.errors && !(c.quiet && run.matched) {
+        return 2
+    }
+    if t.o.failed {
+        return 2
+    }
+    0 when run.matched else 1
+}
+
+fn grep_matcher(t: *Tool, c: GrepConfig) -> Matcher? {
+    var parts: str[] = []
+    for p in c.patterns {
+        let pattern = match c.syntax {
+            Fixed => literal_pattern(p)
+            Perl => p
+            _ => {
+                let tr = translate(p, Dialect { extended: c.syntax == Extended })
+                if tr.problem.len > 0 {
+                    t.warn(tr.problem)
+                    return none
+                }
+                tr.pattern
+            }
+        }
+        parts.push("(?:{pattern})")
+    }
+    var joined = text.join(parts, "|")
+    if c.lines {
+        joined = "^(?:{joined})\\z"
+    }
+    var inner: regex.Regex? = none
+    if c.words {
+        let word = "[A-Za-z0-9_]"
+        let not_word = "[^A-Za-z0-9_]"
+        let tail = "(?:{not_word}|\\z)"
+        inner = compile_pattern("{not_word}({joined}){tail}", c.ignore_case, false) catch {
+            Invalid(_, message) => {
+                t.warn(message)
+                return none
+            }
+        }
+        joined = "(?:^|{not_word})({joined}){tail}"
+        let _ = word
+    }
+    let re = compile_pattern(joined, c.ignore_case, false) catch {
+        Invalid(_, message) => {
+            t.warn(message)
+            return none
+        }
+    }
+    Matcher { re, inner, words: c.words }
+}
+
+struct Hit {
+    start: i64
+    end: i64
+}
+
+/// The matches of `m` in `line` from left to right, as grep -o reports them.
+fn grep_hits(m: Matcher, line: str) -> Hit[] {
+    var hits: Hit[] = []
+    if !m.words {
+        for found in regex.find_all(m.re, line) {
+            hits.push(Hit { start: regex.start(found), end: regex.end(found) })
+        }
+        return hits
+    }
+    var from = 0
+    for from <= line.len {
+        let re = m.re when from == 0 else m.inner ?? m.re
+        let base = 0 when from == 0 else from - 1
+        let found = regex.find(re, line[base..]) ?? break
+        let span = regex.span(found, 1) ?? break
+        let hit = Hit { start: base + span.start, end: base + span.end }
+        hits.push(hit)
+        from = hit.end when hit.end > hit.start else hit.end + 1
+    }
+    hits
+}
+
+fn grep_selects(run: *GrepRun, line: str) -> bool {
+    regex.is_match(run.m.re, line) != run.c.invert
+}
+
+fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
+    let st = sys.stat(host.native(run.t.x, path), top || run.c.follow) catch {
+        e => {
+            grep_problem(run, "{path}: {host.reason(e)}")
+            return
+        }
+    }
+    if st.kind == sys.Kind.Symlink {
+        return
+    }
+    if st.kind != sys.Kind.Dir {
+        let shown = path[2..] when implicit && text.starts_with(path, "./") else path
+        if top || grep_included(run.c, base_name(path)) {
+            grep_file(run, path, shown)
+        }
+        return
+    }
+    if !top && glob_any(run.c.exclude_dirs, base_name(path)) {
+        return
+    }
+    let entries = sys.list_dir(host.native(run.t.x, path)) catch {
+        e => {
+            grep_problem(run, "{path}: {host.reason(e)}")
+            return
+        }
+    }
+    var children: str[] = []
+    for e in entries {
+        if e.name != "." && e.name != ".." {
+            children.push(e.name)
+        }
+    }
+    sort_names(mut children)
+    for name in children {
+        grep_tree(run, join_path(path, name), implicit, false)
+        if run.matched && run.c.quiet {
+            return
+        }
+    }
+}
+
+fn grep_included(c: GrepConfig, name: str) -> bool {
+    if glob_any(c.excludes, name) {
+        return false
+    }
+    c.includes.len == 0 || glob_any(c.includes, name)
+}
+
+fn glob_any(globs: str[], name: str) -> bool {
+    for g in globs {
+        if glob_match(g, name, false) {
+            return true
+        }
+    }
+    false
+}
+
+fn grep_problem(run: *GrepRun, message: str) {
+    run.errors = true
+    if !run.c.silent {
+        host.complain(run.t.x, "grep", message)
+    }
+}
+
+struct GrepFile {
+    name: str
+    index: i64
+    count: i64
+    after_left: i64
+    pending: str[]
+    pending_start: i64
+    pending_offsets: i64[]
+}
+
+fn grep_file(run: *GrepRun, path: str, shown: str) {
+    let t = run.t
+    let c = run.c
+    let name = c.label when path == "-" else shown
+    if path != "-" {
+        let st = sys.stat(host.native(t.x, path), true) catch {
+            e => {
+                grep_problem(run, "{path}: {host.reason(e)}")
+                return
+            }
+        }
+        if st.kind == sys.Kind.Dir {
+            grep_problem(run, "{path}: Is a directory")
+            return
+        }
+    }
+    var src = Source { fd: t.x.stdin, handle: none }
+    if path != "-" {
+        let h = sys.open(host.native(t.x, path), sys.Open.Read, 0) catch {
+            e => {
+                grep_problem(run, "{path}: {host.reason(e)}")
+                return
+            }
+        }
+        src = Source { fd: h.fd, handle: h }
+    }
+    let r = reader(src.fd, c.end)
+    run.files += 1
+    let f = new(GrepFile { name, index: run.files, count: 0, after_left: 0, pending: [], pending_start: 0, pending_offsets: [] })
+    let listing = c.files_with || c.files_without
+    let silent = c.quiet || listing || c.count
+    var number = 0
+    var offset = 0
+    var binary = false
+    for !t.o.failed {
+        if c.max >= 0 && f.count >= c.max && f.after_left == 0 {
+            break
+        }
+        let l = r.next_line() ?? break
+        number += 1
+        let line_offset = offset
+        offset += l.text.len + 1
+        if !binary && text.index_byte(l.text, 0) >= 0 && c.end != 0 {
+            binary = true
+        }
+        let limited = c.max >= 0 && f.count >= c.max
+        let selected = !limited && grep_selects(run, l.text)
+        if selected {
+            f.count += 1
+            run.matched = true
+            if c.quiet {
+                break
+            }
+            if listing && !c.count {
+                break
+            }
+            if silent {
+                continue
+            }
+            if binary {
+                continue
+            }
+            grep_flush_before(run, f)
+            grep_line(run, f, l.text, number, line_offset, ':')
+            f.after_left = c.after
+            continue
+        }
+        if silent || binary {
+            continue
+        }
+        if f.after_left > 0 {
+            f.after_left -= 1
+            grep_line(run, f, l.text, number, line_offset, '-')
+            continue
+        }
+        if c.before > 0 {
+            f.pending.push(l.text)
+            f.pending_offsets.push(line_offset)
+            if f.pending.len > c.before {
+                f.pending = f.pending[1..]
+                f.pending_offsets = f.pending_offsets[1..]
+            }
+            f.pending_start = number - f.pending.len + 1
+        }
+    }
+    report_failure(t, path, r)
+    close_source(src)
+    grep_finish_file(run, f, binary)
+}
+
+fn grep_finish_file(run: *GrepRun, f: *GrepFile, binary: bool) {
+    let t = run.t
+    let c = run.c
+    let terminator = "\0" when c.null_names else "\n"
+    if c.quiet {
+        return
+    }
+    if c.count {
+        if c.files_with && f.count == 0 || c.files_without && f.count > 0 {
+            return
+        }
+        if c.names > 0 {
+            t.o.put(f.name + (":" when !c.null_names else "\0"))
+        }
+        t.o.put("{f.count}\n")
+        return
+    }
+    if c.files_with && f.count > 0 || c.files_without && f.count == 0 {
+        t.o.put(f.name + terminator)
+        return
+    }
+    if binary && f.count > 0 && !c.files_with && !c.files_without {
+        t.o.flush()
+        host.complain(t.x, "grep", "{f.name}: binary file matches")
+    }
+}
+
+fn grep_flush_before(run: *GrepRun, f: *GrepFile) {
+    for i, line in f.pending {
+        grep_line(run, f, line, f.pending_start + i, f.pending_offsets[i], '-')
+    }
+    f.pending = []
+    f.pending_offsets = []
+}
+
+fn grep_line(run: *GrepRun, f: *GrepFile, line: str, number: i64, offset: i64, sep: u8) {
+    let t = run.t
+    let c = run.c
+    let context = c.before > 0 || c.after > 0
+    if context && run.last_file >= 0 && !(run.last_file == f.index && run.last_number + 1 == number) {
+        t.o.put("--\n")
+    }
+    run.last_file = f.index
+    run.last_number = number
+    var prefix = ""
+    if c.names > 0 {
+        prefix += f.name + ("\0" when c.null_names else str([sep]))
+    }
+    if c.numbers {
+        prefix += "{number}" + str([sep])
+    }
+    if !c.only || c.invert {
+        if c.only {
+            return
+        }
+        if c.byte_offset {
+            prefix += "{offset}" + str([sep])
+        }
+        t.o.put(prefix + line)
+        t.o.put_bytes([c.end])
+        return
+    }
+    for h in grep_hits(run.m, line) {
+        if h.end == h.start {
+            continue
+        }
+        var p = prefix
+        if c.byte_offset {
+            p += "{offset + h.start}:"
+        }
+        t.o.put(p + line[h.start..h.end])
+        t.o.put_bytes([c.end])
+    }
+}

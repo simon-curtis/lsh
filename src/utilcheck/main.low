@@ -1,0 +1,79 @@
+import host
+import std/os
+import signals = std/os/signal
+import std/process
+import std/sys
+import std/text
+import utils
+
+/// utilcheck runs one in-process utility as its own program, so the utilities can be compared with GNU coreutils outside the shell.
+///
+/// It runs the utility named by its own file name, without `.exe`, or else `utilcheck NAME ARGS...`. `utilcheck --list` prints every name.
+
+fn program_name(path: str) -> str {
+    var p = text.replace(path, "\\", "/")
+    let slash = text.last_index_byte(p, '/')
+    if slash >= 0 {
+        p = p[slash + 1..]
+    }
+    text.trim_suffix(p, ".exe")
+}
+
+fn launch(x: host.Io, argv: str[]) -> i64 {
+    var cmd = process.command(argv[0], argv[1..])
+    cmd.env = some(x.env)
+    cmd.dir = host.native(x, x.cwd)
+    cmd.stdin = process.Stdio.Descriptor(x.stdin)
+    cmd.stdout = process.Stdio.Descriptor(x.stdout)
+    cmd.stderr = process.Stdio.Descriptor(x.stderr)
+    using child = process.start(cmd) catch {
+        NotFound => {
+            host.complain(x, argv[0], "command not found")
+            return 127
+        }
+        e => {
+            host.complain(x, argv[0], host.reason(e))
+            return 126
+        }
+    }
+    let exit = process.wait(child) catch {
+        _ => return 1
+    }
+    match exit {
+        Exited(code) => code
+        Signaled(s) => 128 + signals.number(s)
+    }
+}
+
+fn main() {
+    let args = os.args()
+    var argv = args
+    argv[0] = program_name(args[0])
+    if utils.find(argv[0]) == none {
+        if args.len < 2 {
+            sys.write_all(2, bytes("usage: utilcheck NAME [ARG]...\n")) or {}
+            os.exit(2)
+        }
+        if args[1] == "--list" {
+            print(text.join(utils.names(), "\n"))
+            return
+        }
+        argv = args[1..]
+    }
+    let run = utils.find(argv[0]) ?? {
+        sys.write_all(2, bytes("utilcheck: {argv[0]}: not a utility\n")) or {}
+        os.exit(2)
+        return
+    }
+    let cwd = os.getcwd() or "."
+    let x = host.Io {
+        stdin: 0
+        stdout: 1
+        stderr: 2
+        cwd: host.from_windows(cwd) when host.windows else cwd
+        env: os.environment()
+        run: launch
+    }
+    os.chdir("/") or {}
+    os.exit(run(x, argv))
+}

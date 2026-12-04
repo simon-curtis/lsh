@@ -1,0 +1,653 @@
+import host
+import std/slices
+import std/sys
+import std/text
+
+enum Order {
+    Bytes
+    Numeric
+    General
+    Human
+    Month
+    Version
+}
+
+/// One `-k` key, or the whole line under the global options.
+struct SortKey {
+    start_field: i64 = 0
+    start_char: i64 = 0
+    end_field: i64 = -1
+    end_char: i64 = 0
+    skip_start_blanks: bool = false
+    skip_end_blanks: bool = false
+    order: Order = Bytes
+    fold: bool = false
+    dictionary: bool = false
+    printable: bool = false
+    reverse: bool = false
+}
+
+struct SortConfig {
+    keys: SortKey[]
+    tab: i64
+    reverse: bool
+    unique: bool
+    stable: bool
+    delim: u8
+}
+
+struct SortEntry {
+    line: str
+    fields: str[]
+}
+
+/// Applies the key letters in `letters` to `k`, and reports whether any was given. `b` sets `blank`.
+fn key_letters(mut k: SortKey, letters: str, mut blank: bool) -> bool {
+    for i in 0..letters.len {
+        match letters[i] {
+            'b' => {
+                blank = true
+            }
+            'd' => {
+                k.dictionary = true
+            }
+            'f' => {
+                k.fold = true
+            }
+            'g' => {
+                k.order = General
+            }
+            'h' => {
+                k.order = Human
+            }
+            'i' => {
+                k.printable = true
+            }
+            'M' => {
+                k.order = Month
+            }
+            'n' => {
+                k.order = Numeric
+            }
+            'r' => {
+                k.reverse = true
+            }
+            'V' => {
+                k.order = Version
+            }
+            _ => return false
+        }
+    }
+    true
+}
+
+fn digits_at(s: str, at: i64) -> i64 {
+    var i = at
+    for i < s.len && s[i] >= '0' && s[i] <= '9' {
+        i += 1
+    }
+    i
+}
+
+fn has_options(k: SortKey) -> bool {
+    k.order != Bytes || k.fold || k.dictionary || k.printable || k.reverse || k.skip_start_blanks || k.skip_end_blanks
+}
+
+fn parse_key(spec: str) -> SortKey? {
+    var k = SortKey {}
+    var i = digits_at(spec, 0)
+    let field = text.parse_int(spec[..i]) or return none
+    if field < 1 {
+        return none
+    }
+    k.start_field = field - 1
+    if i < spec.len && spec[i] == '.' {
+        let j = digits_at(spec, i + 1)
+        let c = text.parse_int(spec[i + 1..j]) or return none
+        if c < 1 {
+            return none
+        }
+        k.start_char = c - 1
+        i = j
+    }
+    var comma = text.index_byte(spec[i..], ',')
+    let first_letters = spec[i..i + comma] when comma >= 0 else spec[i..]
+    var blank = false
+    if !key_letters(mut k, first_letters, mut blank) {
+        return none
+    }
+    k.skip_start_blanks = blank
+    if comma < 0 {
+        return k
+    }
+    i += comma + 1
+    let j = digits_at(spec, i)
+    let end_field = text.parse_int(spec[i..j]) or return none
+    if end_field < 1 {
+        return none
+    }
+    k.end_field = end_field - 1
+    i = j
+    if i < spec.len && spec[i] == '.' {
+        let m = digits_at(spec, i + 1)
+        k.end_char = text.parse_int(spec[i + 1..m]) or return none
+        i = m
+    }
+    var end_blank = false
+    if !key_letters(mut k, spec[i..], mut end_blank) {
+        return none
+    }
+    k.skip_end_blanks = end_blank
+    k
+}
+
+fn sort_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "sort")
+    let spec = Spec {
+        shorts: "bcCdfghik:mMno:rRsS:t:T:uVz"
+        longs: [
+            "ignore-leading-blanks/b", "check?/c", "dictionary-order/d", "ignore-case/f", "general-numeric-sort/g",
+            "human-numeric-sort/h", "ignore-nonprinting/i", "key=/k", "merge/m", "month-sort/M", "numeric-sort/n",
+            "output=/o", "reverse/r", "random-sort/R", "stable/s", "buffer-size=/S", "field-separator=/t",
+            "temporary-directory=/T", "unique/u", "version-sort/V", "zero-terminated/z", "parallel=", "sort=",
+            "files0-from=", "debug", "batch-size=", "compress-program=", "random-source="
+        ]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 2)
+    var global = SortKey {}
+    var global_blank = false
+    var keys: SortKey[] = []
+    var tab = -1
+    var check = ""
+    var output = ""
+    var merge = false
+    var config = SortConfig { keys: [], tab: -1, reverse: false, unique: false, stable: false, delim: '\n' }
+    for opt in parsed.list {
+        match opt.key {
+            "k" => {
+                let k = parse_key(opt.value) ?? {
+                    t.warn("invalid number at field start: invalid count at start of '{opt.value}'")
+                    return bad_usage(t, 2)
+                }
+                keys.push(k)
+            }
+            "t" => {
+                if opt.value.len != 1 && opt.value != "\\0" {
+                    t.warn("multi-character tab '{opt.value}'" when opt.value.len > 1 else "empty tab")
+                    return t.give_up(2)
+                }
+                tab = 0 when opt.value == "\\0" else i64(opt.value[0])
+            }
+            "c" => {
+                check = "quiet" when opt.value == "quiet" || opt.value == "silent" else "diagnose"
+            }
+            "C" => {
+                check = "quiet"
+            }
+            "m" => {
+                merge = true
+            }
+            "o" => {
+                output = opt.value
+            }
+            "s" => {
+                config.stable = true
+            }
+            "u" => {
+                config.unique = true
+            }
+            "z" => {
+                config.delim = 0
+            }
+            "sort" => {
+                let letter = match opt.value {
+                    "general-numeric" => "g"
+                    "human-numeric" => "h"
+                    "month" => "M"
+                    "numeric" => "n"
+                    "version" => "V"
+                    _ => ""
+                }
+                let _ = key_letters(mut global, letter, mut global_blank)
+            }
+            _ => {
+                if opt.key.len == 1 && text.contains("bdfghiMnrV", opt.key) {
+                    let _ = key_letters(mut global, opt.key, mut global_blank)
+                }
+            }
+        }
+    }
+    global.skip_start_blanks = global_blank
+    global.skip_end_blanks = global_blank
+    config.reverse = global.reverse
+    config.tab = tab
+    if keys.len == 0 {
+        keys.push(global)
+    }
+    for i, k in keys {
+        if !has_options(k) {
+            var inherited = global
+            inherited.start_field = k.start_field
+            inherited.start_char = k.start_char
+            inherited.end_field = k.end_field
+            inherited.end_char = k.end_char
+            keys[i] = inherited
+        }
+    }
+    config.keys = keys
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    if check.len > 0 {
+        return sort_check(t, config, files, check == "quiet")
+    }
+    var inputs: SortEntry[][] = []
+    for path in files {
+        let data = slurp(t, path) ?? return t.give_up(2)
+        var entries: SortEntry[] = []
+        for line in records(data, config.delim) {
+            entries.push(sort_entry(config, line))
+        }
+        inputs.push(entries)
+    }
+    let cfg = config
+    var entries: SortEntry[] = []
+    if merge {
+        entries = sort_merge(cfg, inputs)
+    } else {
+        for input in inputs {
+            for e in input {
+                entries.push(e)
+            }
+        }
+        slices.sort_stable_by(mut entries, fn(a: SortEntry, b: SortEntry) -> bool { sort_compare(cfg, a, b) < 0 })
+    }
+    if output.len > 0 {
+        sort_to_file(t, cfg, entries, output)
+        return t.finish()
+    }
+    sort_emit(t, cfg, entries)
+    t.finish()
+}
+
+fn sort_merge(config: SortConfig, inputs: SortEntry[][]) -> SortEntry[] {
+    var heads: i64[] = []
+    for _ in inputs {
+        heads.push(0)
+    }
+    var out: SortEntry[] = []
+    for {
+        var best = -1
+        for i, input in inputs {
+            if heads[i] < input.len && (best < 0 || sort_compare(config, input[heads[i]], inputs[best][heads[best]]) < 0) {
+                best = i
+            }
+        }
+        if best < 0 {
+            return out
+        }
+        out.push(inputs[best][heads[best]])
+        heads[best] += 1
+    }
+}
+
+fn sort_emit(t: *Tool, config: SortConfig, entries: SortEntry[]) {
+    for i, e in entries {
+        if config.unique && i > 0 && sort_keys_compare(config, entries[i - 1], e) == 0 {
+            continue
+        }
+        t.put_record(e.line, config.delim)
+    }
+}
+
+fn sort_to_file(t: *Tool, config: SortConfig, entries: SortEntry[], output: str) {
+    let h = sys.open(host.native(t.x, output), sys.Open.Truncate, 0o666) catch {
+        e => {
+            t.warn("open failed: {output}: {host.reason(e)}")
+            t.status = 2
+            return
+        }
+    }
+    let saved = t.o
+    t.o = host.out(h.fd)
+    sort_emit(t, config, entries)
+    t.o.flush()
+    sys.close_on(h)
+    t.o = saved
+}
+
+fn sort_check(t: *Tool, config: SortConfig, files: str[], quiet: bool) -> i64 {
+    if files.len > 1 {
+        t.warn("extra operand '{files[1]}' not allowed with -c")
+        return bad_usage(t, 2)
+    }
+    let data = slurp(t, files[0]) ?? return 2
+    let lines = records(data, config.delim)
+    for i in 1..lines.len {
+        let c = sort_compare(config, sort_entry(config, lines[i - 1]), sort_entry(config, lines[i]))
+        if c > 0 || config.unique && c == 0 {
+            if !quiet {
+                host.complain(t.x, t.name, "{files[0]}:{i + 1}: disorder: {lines[i]}")
+            }
+            t.o.flush()
+            return 1
+        }
+    }
+    t.finish()
+}
+
+fn sort_entry(config: SortConfig, line: str) -> SortEntry {
+    var fields: str[] = []
+    for k in config.keys {
+        fields.push(key_text(config.tab, k, line))
+    }
+    SortEntry { line, fields }
+}
+
+fn is_blank(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n'
+}
+
+fn key_start(tab: i64, k: SortKey, line: str) -> i64 {
+    var p = 0
+    let n = line.len
+    for _ in 0..k.start_field {
+        if p >= n {
+            break
+        }
+        if tab >= 0 {
+            for p < n && i64(line[p]) != tab {
+                p += 1
+            }
+            if p < n {
+                p += 1
+            }
+        } else {
+            for p < n && is_blank(line[p]) {
+                p += 1
+            }
+            for p < n && !is_blank(line[p]) {
+                p += 1
+            }
+        }
+    }
+    if k.skip_start_blanks {
+        for p < n && is_blank(line[p]) {
+            p += 1
+        }
+    }
+    p + k.start_char when p + k.start_char < n else n
+}
+
+fn key_limit(tab: i64, k: SortKey, line: str) -> i64 {
+    let n = line.len
+    if k.end_field < 0 {
+        return n
+    }
+    var p = 0
+    var words = k.end_field + 1 when k.end_char == 0 else k.end_field
+    for p < n && words > 0 {
+        words -= 1
+        if tab >= 0 {
+            for p < n && i64(line[p]) != tab {
+                p += 1
+            }
+            if p < n && (words > 0 || k.end_char != 0) {
+                p += 1
+            }
+        } else {
+            for p < n && is_blank(line[p]) {
+                p += 1
+            }
+            for p < n && !is_blank(line[p]) {
+                p += 1
+            }
+        }
+    }
+    if k.end_char != 0 {
+        if k.skip_end_blanks {
+            for p < n && is_blank(line[p]) {
+                p += 1
+            }
+        }
+        p = p + k.end_char when p + k.end_char < n else n
+    }
+    p
+}
+
+fn key_text(tab: i64, k: SortKey, line: str) -> str {
+    if k.start_field == 0 && k.start_char == 0 && k.end_field < 0 && !k.skip_start_blanks {
+        return line
+    }
+    let from = key_start(tab, k, line)
+    let to = key_limit(tab, k, line)
+    line[from..to] when from < to else ""
+}
+
+fn sort_compare(config: SortConfig, a: SortEntry, b: SortEntry) -> i64 {
+    let diff = sort_keys_compare(config, a, b)
+    if diff != 0 || config.unique || config.stable {
+        return diff
+    }
+    let last = byte_compare(a.line, b.line)
+    -last when config.reverse else last
+}
+
+fn sort_keys_compare(config: SortConfig, a: SortEntry, b: SortEntry) -> i64 {
+    for i, k in config.keys {
+        let diff = key_compare(k, a.fields[i], b.fields[i])
+        if diff != 0 {
+            return -diff when k.reverse else diff
+        }
+    }
+    0
+}
+
+fn byte_compare(a: str, b: str) -> i64 {
+    if a < b {
+        return -1
+    }
+    if a > b {
+        return 1
+    }
+    0
+}
+
+fn key_compare(k: SortKey, a: str, b: str) -> i64 {
+    match k.order {
+        Numeric => numeric_compare(a, b)
+        General => general_compare(a, b)
+        Human => human_compare(a, b)
+        Month => month_of(a) - month_of(b)
+        Version => version_compare(a, b)
+        Bytes => {
+            if k.fold || k.dictionary || k.printable {
+                filtered_compare(k, a, b)
+            } else {
+                byte_compare(a, b)
+            }
+        }
+    }
+}
+
+fn ignored(k: SortKey, c: u8) -> bool {
+    let alnum = c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+    k.dictionary && !(alnum || c == ' ' || c == '\t') || k.printable && (c < 32 || c >= 127)
+}
+
+fn filtered_compare(k: SortKey, a: str, b: str) -> i64 {
+    var i = 0
+    var j = 0
+    for {
+        for i < a.len && ignored(k, a[i]) {
+            i += 1
+        }
+        for j < b.len && ignored(k, b[j]) {
+            j += 1
+        }
+        if i >= a.len || j >= b.len {
+            break
+        }
+        let ca = text.upper_byte(a[i]) when k.fold else a[i]
+        let cb = text.upper_byte(b[j]) when k.fold else b[j]
+        if ca != cb {
+            return i64(ca) - i64(cb)
+        }
+        i += 1
+        j += 1
+    }
+    (1 when i < a.len else 0) - (1 when j < b.len else 0)
+}
+
+struct Decimal {
+    negative: bool
+    whole: str
+    fraction: str
+    end: i64
+}
+
+fn decimal_of(s: str) -> Decimal {
+    var i = 0
+    for i < s.len && is_blank(s[i]) {
+        i += 1
+    }
+    var negative = false
+    if i < s.len && s[i] == '-' {
+        negative = true
+        i += 1
+    }
+    for i < s.len && s[i] == '0' {
+        i += 1
+    }
+    let w = i
+    i = digits_at(s, i)
+    let whole = s[w..i]
+    var fraction = ""
+    if i < s.len && s[i] == '.' {
+        let f = i + 1
+        i = digits_at(s, f)
+        var e = i
+        for e > f && s[e - 1] == '0' {
+            e -= 1
+        }
+        fraction = s[f..e]
+    }
+    Decimal { negative: negative && (whole.len > 0 || fraction.len > 0), whole, fraction, end: i }
+}
+
+fn numeric_compare(a: str, b: str) -> i64 {
+    let x = decimal_of(a)
+    let y = decimal_of(b)
+    if x.negative != y.negative {
+        return -1 when x.negative else 1
+    }
+    var diff = x.whole.len - y.whole.len
+    if diff == 0 {
+        diff = byte_compare(x.whole, y.whole)
+    }
+    if diff == 0 {
+        diff = byte_compare(x.fraction, y.fraction)
+    }
+    -diff when x.negative else diff
+}
+
+fn unit_order(s: str) -> i64 {
+    let d = decimal_of(s)
+    if d.end >= s.len {
+        return 0
+    }
+    let units = "KMGTPEZYRQ"
+    var order = text.index_byte(units, s[d.end]) + 1
+    if s[d.end] == 'k' {
+        order = 1
+    }
+    -order when d.negative else order
+}
+
+fn human_compare(a: str, b: str) -> i64 {
+    let diff = unit_order(a) - unit_order(b)
+    diff when diff != 0 else numeric_compare(a, b)
+}
+
+/// The longest prefix of `s`, after blanks, that strtod reads as a number, or `none`.
+fn leading_float(s: str) -> f64? {
+    var i = 0
+    for i < s.len && (is_blank(s[i]) || s[i] == '\r' || s[i] == 11 || s[i] == 12) {
+        i += 1
+    }
+    let start = i
+    if i < s.len && (s[i] == '+' || s[i] == '-') {
+        i += 1
+    }
+    let lower = text.lower(s[i..])
+    for word in ["infinity", "inf", "nan"] {
+        if text.starts_with(lower, word) {
+            return text.parse_float(s[start..i + word.len]) or none
+        }
+    }
+    let digits_from = i
+    i = digits_at(s, i)
+    var count = i - digits_from
+    if i < s.len && s[i] == '.' {
+        let f = i + 1
+        i = digits_at(s, f)
+        count += i - f
+    }
+    if count == 0 {
+        return none
+    }
+    if i < s.len && (s[i] == 'e' || s[i] == 'E') {
+        var j = i + 1
+        if j < s.len && (s[j] == '+' || s[j] == '-') {
+            j += 1
+        }
+        let k = digits_at(s, j)
+        if k > j {
+            i = k
+        }
+    }
+    text.parse_float(s[start..i]) or none
+}
+
+fn general_compare(a: str, b: str) -> i64 {
+    let x = leading_float(a)
+    let y = leading_float(b)
+    match x {
+        none => return 0 when y == none else -1
+        some(u) => {
+            let v = y ?? return 1
+            if u < v {
+                return -1
+            }
+            if u > v {
+                return 1
+            }
+            if u == v {
+                return 0
+            }
+            if v == v {
+                return -1
+            }
+            if u == u {
+                return 1
+            }
+            0
+        }
+    }
+}
+
+fn month_of(s: str) -> i64 {
+    var i = 0
+    for i < s.len && is_blank(s[i]) {
+        i += 1
+    }
+    if i + 3 > s.len {
+        return 0
+    }
+    let name = text.upper(s[i..i + 3])
+    let months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+    for m, month in months {
+        if name == month {
+            return m + 1
+        }
+    }
+    0
+}

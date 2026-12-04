@@ -1,0 +1,430 @@
+import host
+import std/io
+import std/sys
+import std/text
+
+/// One running utility: its streams, its name for messages, its buffered output and the status it will return.
+struct Tool {
+    x: host.Io
+    name: str
+    o: *host.Out
+    status: i64
+}
+
+fn tool(x: host.Io, name: str) -> *Tool {
+    new(Tool { x, name, o: host.out(x.stdout), status: 0 })
+}
+
+fn warn(t: *Tool, message: str) {
+    host.complain(t.x, t.name, message)
+    t.status = 1
+}
+
+fn give_up(t: *Tool, status: i64) -> i64 {
+    t.status = status
+    t.finish()
+}
+
+fn finish(t: *Tool) -> i64 {
+    t.o.flush()
+    if t.o.failed && t.status == 0 {
+        return 1
+    }
+    t.status
+}
+
+struct Opt {
+    key: str
+    value: str
+}
+
+struct Opts {
+    list: Opt[]
+    operands: str[]
+}
+
+/// What a utility accepts. `shorts` lists option letters, `:` after one takes a value and `?` an attached optional value. A long entry is `name`, `name=` for a value or `name?` for an optional `=value`, with `/k` to report it under the short key `k`.
+struct Spec {
+    shorts: str = ""
+    longs: str[] = []
+    in_order: bool = false
+    numeric: bool = false
+}
+
+struct Long {
+    name: str
+    key: str
+    arg: u8
+}
+
+fn long_of(entry: str) -> Long {
+    var name = entry
+    var key = ""
+    let slash = text.index_byte(entry, '/')
+    if slash >= 0 {
+        name = entry[..slash]
+        key = entry[slash + 1..]
+    }
+    var arg: u8 = ' '
+    if name.len > 0 && (name[name.len - 1] == '=' || name[name.len - 1] == '?') {
+        arg = name[name.len - 1]
+        name = name[..name.len - 1]
+    }
+    Long { name, key: key when key.len > 0 else name, arg }
+}
+
+fn short_arg(shorts: str, c: u8) -> u8? {
+    for i in 0..shorts.len {
+        if shorts[i] == c && shorts[i] != ':' && shorts[i] != '?' {
+            if i + 1 < shorts.len && (shorts[i + 1] == ':' || shorts[i + 1] == '?') {
+                return shorts[i + 1]
+            }
+            return ' '
+        }
+    }
+    none
+}
+
+fn match_long(t: *Tool, spec: Spec, name: str) -> Long? {
+    var found: Long[] = []
+    for entry in spec.longs {
+        let l = long_of(entry)
+        if l.name == name {
+            return l
+        }
+        if text.starts_with(l.name, name) {
+            found.push(l)
+        }
+    }
+    if found.len == 1 {
+        return found[0]
+    }
+    if found.len > 1 {
+        t.warn("option '--{name}' is ambiguous")
+        return none
+    }
+    t.warn("unrecognized option '--{name}'")
+    none
+}
+
+fn looks_numeric(a: str) -> bool {
+    a.len > 1 && a[0] == '-' && (a[1] >= '0' && a[1] <= '9' || a[1] == '.')
+}
+
+/// Parses `args` (without the utility name) the way GNU getopt_long does, permuting operands unless `spec.in_order`. Reports a bad option and returns `none`.
+fn options(t: *Tool, args: str[], spec: Spec) -> Opts? {
+    var o = Opts { list: [], operands: [] }
+    var i = 0
+    for i < args.len {
+        let a = args[i]
+        i += 1
+        if a == "--" {
+            for j in i..args.len {
+                o.operands.push(args[j])
+            }
+            return o
+        }
+        if a.len < 2 || a[0] != '-' || (spec.numeric && looks_numeric(a)) {
+            o.operands.push(a)
+            if spec.in_order {
+                for j in i..args.len {
+                    o.operands.push(args[j])
+                }
+                return o
+            }
+            continue
+        }
+        if a[1] == '-' {
+            let body = a[2..]
+            let eq = text.index_byte(body, '=')
+            let name = body[..eq] when eq >= 0 else body
+            let l = match_long(t, spec, name) ?? return none
+            if eq >= 0 {
+                if l.arg == ' ' {
+                    t.warn("option '--{l.name}' doesn't allow an argument")
+                    return none
+                }
+                o.list.push(Opt { key: l.key, value: body[eq + 1..] })
+            } else if l.arg == '=' {
+                if i >= args.len {
+                    t.warn("option '--{l.name}' requires an argument")
+                    return none
+                }
+                o.list.push(Opt { key: l.key, value: args[i] })
+                i += 1
+            } else {
+                o.list.push(Opt { key: l.key, value: "" })
+            }
+            continue
+        }
+        var k = 1
+        for k < a.len {
+            let c = a[k]
+            let kind = short_arg(spec.shorts, c) ?? {
+                t.warn("invalid option -- '{a[k..k + 1]}'")
+                return none
+            }
+            k += 1
+            if kind == ' ' {
+                o.list.push(Opt { key: a[k - 1..k], value: "" })
+                continue
+            }
+            if k < a.len {
+                o.list.push(Opt { key: a[k - 1..k], value: a[k..] })
+            } else if kind == '?' {
+                o.list.push(Opt { key: a[k - 1..k], value: "" })
+            } else if i < args.len {
+                o.list.push(Opt { key: a[k - 1..k], value: args[i] })
+                i += 1
+            } else {
+                t.warn("option requires an argument -- '{a[k - 1..k]}'")
+                return none
+            }
+            break
+        }
+    }
+    o
+}
+
+fn bad_usage(t: *Tool, status: i64) -> i64 {
+    host.complain(t.x, "Try '{t.name} --help' for more", "information.")
+    t.o.flush()
+    status
+}
+
+/// An open input: standard input for `-`, otherwise a file the tool closes.
+struct Source {
+    fd: i64
+    handle: sys.FdHandle?
+}
+
+fn open_source(t: *Tool, path: str) -> Source? {
+    if path == "-" {
+        return Source { fd: t.x.stdin, handle: none }
+    }
+    let h = sys.open(host.native(t.x, path), sys.Open.Read, 0) catch {
+        e => {
+            t.warn("{path}: {host.reason(e)}")
+            return none
+        }
+    }
+    Source { fd: h.fd, handle: h }
+}
+
+fn close_source(s: Source) {
+    match s.handle {
+        some(h) => sys.close_on(h)
+        none => {}
+    }
+}
+
+/// Reads all of `path`, or standard input for `-`, reporting a failure as `name: path: reason`.
+fn slurp(t: *Tool, path: str) -> str? {
+    let data = host.read_input(t.x, path) catch {
+        e => {
+            t.warn("{path}: {host.reason(e)}")
+            return none
+        }
+    }
+    str(data)
+}
+
+/// The records of `data` split at `delim`, without terminators. A final record without one is kept.
+fn records(data: str, delim: u8) -> str[] {
+    var out: str[] = []
+    var start = 0
+    for i in 0..data.len {
+        if data[i] == delim {
+            out.push(data[start..i])
+            start = i + 1
+        }
+    }
+    if start < data.len {
+        out.push(data[start..])
+    }
+    out
+}
+
+struct Line {
+    text: str
+    ended: bool
+}
+
+/// Reads records from a descriptor one at a time, so a utility can stop early on an endless input.
+struct Reader {
+    fd: i64
+    delim: u8
+    buf: u8[]
+    start: i64
+    end: i64
+    eof: bool
+    failure: io.Error?
+}
+
+fn reader(fd: i64, delim: u8) -> *Reader {
+    new(Reader { fd, delim, buf: io.buffer(65536), start: 0, end: 0, eof: false, failure: none })
+}
+
+fn next_line(r: *Reader) -> Line? {
+    var scanned = r.start
+    for {
+        for i in scanned..r.end {
+            if r.buf[i] == r.delim {
+                let s = str(r.buf[r.start..i])
+                r.start = i + 1
+                return Line { text: s, ended: true }
+            }
+        }
+        if r.eof {
+            if r.start < r.end {
+                let s = str(r.buf[r.start..r.end])
+                r.start = r.end
+                return Line { text: s, ended: false }
+            }
+            return none
+        }
+        scanned = r.end - r.start
+        r.refill()
+        scanned += r.start
+    }
+}
+
+fn refill(r: *Reader) {
+    if r.start > 0 {
+        let kept = r.end - r.start
+        io.copy(r.buf, r.buf[r.start..r.end])
+        r.start = 0
+        r.end = kept
+    }
+    if r.end == r.buf.len {
+        var grown = io.buffer(r.buf.len * 2)
+        io.copy(grown, r.buf)
+        r.buf = grown
+    }
+    let n = sys.read(r.fd, r.buf[r.end..]) catch {
+        e => {
+            r.failure = e
+            0
+        }
+    }
+    if n == 0 {
+        r.eof = true
+    }
+    r.end += n
+}
+
+/// Reads up to `buf.len` bytes, returning 0 at the end or on a failure it reports.
+fn read_chunk(t: *Tool, path: str, fd: i64, buf: u8[]) -> i64 {
+    sys.read(fd, buf) catch {
+        e => {
+            t.warn("{path}: {host.reason(e)}")
+            0
+        }
+    }
+}
+
+fn report_failure(t: *Tool, path: str, r: *Reader) {
+    match r.failure {
+        some(e) => t.warn("{path}: {host.reason(e)}")
+        none => {}
+    }
+}
+
+/// Writes `l` with its terminator, adding `delim` only when the input had one.
+fn put_line(t: *Tool, l: Line, delim: u8) {
+    t.o.put(l.text)
+    if l.ended {
+        t.o.put_bytes([delim])
+    }
+}
+
+fn put_record(t: *Tool, s: str, delim: u8) {
+    t.o.put(s)
+    t.o.put_bytes([delim])
+}
+
+/// A decimal integer with an optional sign, or `none`.
+fn integer(s: str) -> i64? {
+    if s.len == 0 {
+        return none
+    }
+    let body = s[1..] when s[0] == '+' else s
+    text.parse_int(body) or none
+}
+
+/// A size such as `10`, `2K`, `1MB` or `3b`, as GNU head and tail read them.
+fn size_value(s: str) -> i64? {
+    var n = 0
+    var i = 0
+    for i < s.len && s[i] >= '0' && s[i] <= '9' {
+        n = n * 10 + i64(s[i] - '0')
+        i += 1
+    }
+    if i == 0 {
+        return none
+    }
+    let unit = s[i..]
+    let scale: i64 = match unit {
+        "" => 1
+        "b" => 512
+        "K" => 1024
+        "k" => 1024
+        "KiB" => 1024
+        "KB" => 1000
+        "kB" => 1000
+        "M" => 1024 * 1024
+        "MiB" => 1024 * 1024
+        "MB" => 1000 * 1000
+        "G" => 1024 * 1024 * 1024
+        "GiB" => 1024 * 1024 * 1024
+        "GB" => 1000 * 1000 * 1000
+        _ => return none
+    }
+    n * scale
+}
+
+fn base_name(path: str) -> str {
+    var end = path.len
+    for end > 1 && path[end - 1] == '/' {
+        end -= 1
+    }
+    let p = path[..end]
+    let slash = text.last_index_byte(p, '/')
+    if slash < 0 || p == "/" {
+        return p
+    }
+    p[slash + 1..]
+}
+
+fn join_path(dir: str, name: str) -> str {
+    if dir.len > 0 && dir[dir.len - 1] == '/' {
+        return dir + name
+    }
+    "{dir}/{name}"
+}
+
+/// `name` quoted as GNU quotes file names in messages and headers: bare when safe, else in single quotes, or double quotes for a name whose only special character is `'`.
+fn shell_quote(name: str) -> str {
+    var plain = name.len > 0
+    var only_apostrophes = true
+    for i in 0..name.len {
+        let c = name[i]
+        let safe = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || text.contains("_./,:@%+=-", name[i..i + 1])
+        if !safe {
+            plain = false
+            if c != '\'' && !(c >= 32 && c < 127 && !text.contains("\"$`\\!", name[i..i + 1])) {
+                only_apostrophes = false
+            }
+            if c == '"' || c == '$' || c == '`' || c == '\\' || c == '!' {
+                only_apostrophes = false
+            }
+        }
+    }
+    if plain {
+        return name
+    }
+    if text.contains(name, "'") && only_apostrophes {
+        return "\"{name}\""
+    }
+    "'" + text.replace(name, "'", "'\\''") + "'"
+}

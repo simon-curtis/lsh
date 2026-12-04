@@ -1,0 +1,224 @@
+import std/text
+
+/// One `%` conversion of a C printf format for a floating point value.
+struct Conversion {
+    left: bool = false
+    plus: bool = false
+    space: bool = false
+    zero: bool = false
+    alternate: bool = false
+    width: i64 = 0
+    precision: i64 = -1
+    verb: u8 = 'g'
+}
+
+/// A printf format split around its single conversion.
+struct Picture {
+    before: str
+    conversion: Conversion
+    after: str
+}
+
+fn unpercent(s: str) -> str {
+    text.replace(s, "%%", "%")
+}
+
+/// Splits `format` at its one floating point conversion, or `none` when it has no conversion, two, or one that is not `e f g E F G`.
+fn picture(format: str) -> Picture? {
+    var i = 0
+    var found: Picture? = none
+    for i < format.len {
+        if format[i] != '%' {
+            i += 1
+            continue
+        }
+        if i + 1 < format.len && format[i + 1] == '%' {
+            i += 2
+            continue
+        }
+        if found != none {
+            return none
+        }
+        let start = i
+        i += 1
+        var c = Conversion {}
+        for i < format.len && text.contains("-+ 0#'", format[i..i + 1]) {
+            match format[i] {
+                '-' => {
+                    c.left = true
+                }
+                '+' => {
+                    c.plus = true
+                }
+                ' ' => {
+                    c.space = true
+                }
+                '0' => {
+                    c.zero = true
+                }
+                '#' => {
+                    c.alternate = true
+                }
+                _ => {}
+            }
+            i += 1
+        }
+        for i < format.len && format[i] >= '0' && format[i] <= '9' {
+            c.width = c.width * 10 + i64(format[i] - '0')
+            i += 1
+        }
+        if i < format.len && format[i] == '.' {
+            i += 1
+            c.precision = 0
+            for i < format.len && format[i] >= '0' && format[i] <= '9' {
+                c.precision = c.precision * 10 + i64(format[i] - '0')
+                i += 1
+            }
+        }
+        if i < format.len && format[i] == 'L' {
+            i += 1
+        }
+        if i >= format.len || !text.contains("efgEFG", format[i..i + 1]) {
+            return none
+        }
+        c.verb = format[i]
+        i += 1
+        found = Picture { before: unpercent(format[..start]), conversion: c, after: unpercent(format[i..]) }
+    }
+    found
+}
+
+struct Significant {
+    digits: str
+    exponent: i64
+}
+
+/// The first `n` significant decimal digits of `x`, which is not negative, rounded half to even, and the power of ten of the first one.
+fn significant(x: f64, n: i64) -> Significant {
+    let exact = text.fixed(x, 1100)
+    let point = text.index_byte(exact, '.')
+    let all = exact[..point] + exact[point + 1..]
+    var k = 0
+    for k < all.len && all[k] == '0' {
+        k += 1
+    }
+    if k == all.len {
+        return Significant { digits: text.repeat("0", n), exponent: 0 }
+    }
+    var exponent = point - 1 - k
+    var digits: u8[] = []
+    for j in 0..n {
+        digits.push(all[k + j] when k + j < all.len else '0')
+    }
+    let next = k + n
+    var up = false
+    if next < all.len && all[next] > '5' {
+        up = true
+    } else if next < all.len && all[next] == '5' {
+        var rest = false
+        for j in next + 1..all.len {
+            if all[j] != '0' {
+                rest = true
+                break
+            }
+        }
+        up = rest || n > 0 && (digits[n - 1] - '0') % 2 == 1
+    }
+    if up {
+        var j = n - 1
+        for j >= 0 && digits[j] == '9' {
+            digits[j] = '0'
+            j -= 1
+        }
+        if j >= 0 {
+            digits[j] += 1
+        } else {
+            digits.truncate(0)
+            digits.push('1')
+            for _ in 1..n {
+                digits.push('0')
+            }
+            exponent += 1
+        }
+    }
+    Significant { digits: str(digits), exponent }
+}
+
+fn exponent_form(x: f64, precision: i64, alternate: bool, upper: bool) -> str {
+    let s = significant(x, precision + 1)
+    var out = s.digits[..1]
+    if precision > 0 || alternate {
+        out += "." + s.digits[1..]
+    }
+    let sign = "-" when s.exponent < 0 else "+"
+    let magnitude = -s.exponent when s.exponent < 0 else s.exponent
+    let e = "E" when upper else "e"
+    "{out}{e}{sign}{magnitude:d2}"
+}
+
+fn strip_zeros(s: str) -> str {
+    if text.index_byte(s, '.') < 0 {
+        return s
+    }
+    let e = text.index_byte(text.lower(s), 'e')
+    let mantissa = s[..e] when e >= 0 else s
+    let tail = s[e..] when e >= 0 else ""
+    var end = mantissa.len
+    for end > 0 && mantissa[end - 1] == '0' {
+        end -= 1
+    }
+    if end > 0 && mantissa[end - 1] == '.' {
+        end -= 1
+    }
+    mantissa[..end] + tail
+}
+
+/// `x` formatted as C printf formats it under `c`.
+fn c_format(c: Conversion, x: f64) -> str {
+    let negative = x < 0.0 || x == 0.0 && text.float_bits(x) >> 63 == 1
+    let a = -x when negative else x
+    let upper = c.verb == 'E' || c.verb == 'F' || c.verb == 'G'
+    var body = ""
+    if a != a {
+        body = "NAN" when upper else "nan"
+    } else if a > 1.7976931348623157e308 {
+        body = "INF" when upper else "inf"
+    } else {
+        let p = c.precision when c.precision >= 0 else 6
+        body = match text.lower_byte(c.verb) {
+            'f' => text.fixed(a, p)
+            'e' => exponent_form(a, p, c.alternate, upper)
+            _ => general_form(a, p, c.alternate, upper)
+        }
+        if c.alternate && p == 0 && text.lower_byte(c.verb) == 'f' {
+            body += "."
+        }
+    }
+    var sign = ""
+    if negative {
+        sign = "-"
+    } else if c.plus {
+        sign = "+"
+    } else if c.space {
+        sign = " "
+    }
+    let finite = a == a && a <= 1.7976931348623157e308
+    let pad = c.width - sign.len - body.len
+    if pad <= 0 {
+        return sign + body
+    }
+    if c.left {
+        return sign + body + text.repeat(" ", pad)
+    }
+    if c.zero && finite {
+        return sign + text.repeat("0", pad) + body
+    }
+    text.repeat(" ", pad) + sign + body
+}
+
+fn general_form(a: f64, precision: i64, alternate: bool, upper: bool) -> str {
+    let p = precision when precision > 0 else 1
+    let x = significant(a, p).exponent
+    let s = text.fixed(a, p - 1 - x) when x < p && x >= -4 else exponent_form(a, p - 1, alternate, upper)
+    s when alternate else strip_zeros(s)
+}

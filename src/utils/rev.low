@@ -1,0 +1,92 @@
+import host
+import std/text
+
+fn rev_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "rev")
+    let parsed = options(t, args[1..], Spec {}) ?? return bad_usage(t, 1)
+    let utf8 = utf8_locale(x)
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    for path in files {
+        let src = open_source(t, path) ?? continue
+        let r = reader(src.fd, '\n')
+        for !t.o.failed {
+            let l = r.next_line() ?? break
+            t.o.put(text.reverse(l.text) when utf8 else reverse_bytes(l.text))
+            if l.ended {
+                t.o.put("\n")
+            }
+        }
+        report_failure(t, path, r)
+        close_source(src)
+    }
+    t.finish()
+}
+
+fn reverse_bytes(s: str) -> str {
+    var out = bytes(s)
+    let n = out.len
+    for i in 0..n / 2 {
+        let c = out[i]
+        out[i] = out[n - 1 - i]
+        out[n - 1 - i] = c
+    }
+    str(out)
+}
+
+fn tac_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "tac")
+    let spec = Spec { shorts: "bs:", longs: ["before/b", "separator=/s"] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var separator = "\n"
+    var before = false
+    for opt in parsed.list {
+        match opt.key {
+            "b" => {
+                before = true
+            }
+            "s" => {
+                separator = opt.value
+            }
+            _ => {}
+        }
+    }
+    if separator.len == 0 {
+        t.warn("separator cannot be empty")
+        return t.finish()
+    }
+    let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    for path in files {
+        let data = slurp(t, path) ?? continue
+        t.o.put(tac_text(data, separator, before))
+    }
+    t.finish()
+}
+
+fn tac_text(data: str, separator: str, before: bool) -> str {
+    var pieces: str[] = []
+    var start = 0
+    var from = 0
+    for {
+        let at = text.index(data[from..], separator)
+        if at < 0 {
+            break
+        }
+        let found = from + at
+        let cut = found when before else found + separator.len
+        if cut > start {
+            pieces.push(data[start..cut])
+            start = cut
+        }
+        from = found + separator.len
+    }
+    if start < data.len {
+        pieces.push(data[start..])
+    }
+    var out: u8[] = []
+    var i = pieces.len - 1
+    for i >= 0 {
+        text.append(mut out, pieces[i])
+        i -= 1
+    }
+    str(out)
+}

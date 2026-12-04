@@ -1,0 +1,149 @@
+import host
+import std/sys
+import std/text
+
+struct UniqConfig {
+    count: bool = false
+    repeated: bool = false
+    all_repeated: bool = false
+    unique: bool = false
+    fold: bool = false
+    skip_fields: i64 = 0
+    skip_chars: i64 = 0
+    width: i64 = -1
+    delim: u8 = '\n'
+}
+
+fn uniq_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "uniq")
+    let spec = Spec {
+        shorts: "cdDuif:s:w:z"
+        longs: ["count/c", "repeated/d", "all-repeated?/D", "unique/u", "ignore-case/i", "skip-fields=/f", "skip-chars=/s", "check-chars=/w", "zero-terminated/z", "group?"]
+    }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    var c = UniqConfig {}
+    for opt in parsed.list {
+        match opt.key {
+            "c" => {
+                c.count = true
+            }
+            "d" => {
+                c.repeated = true
+            }
+            "D" => {
+                c.all_repeated = true
+            }
+            "u" => {
+                c.unique = true
+            }
+            "i" => {
+                c.fold = true
+            }
+            "z" => {
+                c.delim = 0
+            }
+            _ => {
+                let n = integer(opt.value) ?? {
+                    t.warn("{opt.value}: invalid number")
+                    return t.finish()
+                }
+                match opt.key {
+                    "f" => {
+                        c.skip_fields = n
+                    }
+                    "s" => {
+                        c.skip_chars = n
+                    }
+                    _ => {
+                        c.width = n
+                    }
+                }
+            }
+        }
+    }
+    let ops = parsed.operands
+    if ops.len > 2 {
+        t.warn("extra operand '{ops[2]}'")
+        return bad_usage(t, 1)
+    }
+    let input = ops[0] when ops.len > 0 else "-"
+    let src = open_source(t, input) ?? return t.finish()
+    if ops.len == 2 {
+        let h = sys.open(host.native(x, ops[1]), sys.Open.Truncate, 0o666) catch {
+            e => {
+                t.warn("{ops[1]}: {host.reason(e)}")
+                return t.finish()
+            }
+        }
+        t.o = host.out(h.fd)
+        uniq_run(t, c, input, src.fd)
+        t.o.flush()
+        sys.close_on(h)
+    } else {
+        uniq_run(t, c, input, src.fd)
+    }
+    close_source(src)
+    t.finish()
+}
+
+fn uniq_key(c: UniqConfig, line: str) -> str {
+    var p = 0
+    for _ in 0..c.skip_fields {
+        for p < line.len && (line[p] == ' ' || line[p] == '\t') {
+            p += 1
+        }
+        for p < line.len && line[p] != ' ' && line[p] != '\t' {
+            p += 1
+        }
+    }
+    p += c.skip_chars
+    if p > line.len {
+        p = line.len
+    }
+    var key = line[p..]
+    if c.width >= 0 && key.len > c.width {
+        key = key[..c.width]
+    }
+    text.upper(key) when c.fold else key
+}
+
+fn uniq_run(t: *Tool, c: UniqConfig, path: str, fd: i64) {
+    let r = reader(fd, c.delim)
+    var group: str[] = []
+    var key = ""
+    for !t.o.failed {
+        let l = r.next_line() ?? break
+        let k = uniq_key(c, l.text)
+        if group.len > 0 && k == key {
+            group.push(l.text)
+            continue
+        }
+        uniq_group(t, c, group)
+        group = [l.text]
+        key = k
+    }
+    uniq_group(t, c, group)
+    report_failure(t, path, r)
+}
+
+fn uniq_group(t: *Tool, c: UniqConfig, group: str[]) {
+    if group.len == 0 {
+        return
+    }
+    let dup = group.len > 1
+    if c.all_repeated {
+        if dup {
+            for line in group {
+                t.put_record(line, c.delim)
+            }
+        }
+        return
+    }
+    if c.repeated && !dup || c.unique && dup {
+        return
+    }
+    if c.count {
+        t.o.put("{group.len,7} ")
+    }
+    t.put_record(group[0], c.delim)
+}
