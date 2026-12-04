@@ -105,6 +105,8 @@ pub struct Shell {
     /// The last argument of the previous simple command, `$_`.
     pub last_arg: str = ""
     pub owned: i64[]
+    /// The shell's ends of process substitution pipes, closed when the command that made them ends.
+    pub substituted: i64[] = []
     pub optind: i64
     pub seed: i64
     pub started: i64
@@ -170,6 +172,7 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.jobs = []
     child.dirstack = copy_strs(sh.dirstack)
     child.owned = []
+    child.substituted = []
     child.exiting = false
     if !sh.opts.inherit_errexit && sh.quiet_errexit > 0 {
         child.quiet_errexit = sh.quiet_errexit
