@@ -52,8 +52,26 @@ pub fn builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
         "disown" => colon
         "ulimit" => ulimit
         "caller" => caller
+        "history" => history
         _ => none
     }
+}
+
+/// The names `builtin` resolves, with the declaration builtins, for completion.
+fn builtin_names() -> str[] {
+    [":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue", "shift", "set", "shopt", "unset", "let", "eval", "source", ".", "read", "mapfile", "readarray", "getopts", "trap", "wait", "kill", "exec", "command", "type", "hash", "alias", "unalias", "builtin", "test", "[", "pushd", "popd", "dirs", "umask", "times", "jobs", "disown", "ulimit", "caller", "history", "declare", "typeset", "local", "export", "readonly"]
+}
+
+fn history(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len > 1 && argv[1] == "-c" {
+        sh.history = []
+        return 0
+    }
+    var s = ""
+    for i, line in sh.history {
+        s += "{text.pad_left("{i + 1}", 5, ' ')}  {line}\n"
+    }
+    sh.out(s)
 }
 
 fn is_keyword(name: str) -> bool {

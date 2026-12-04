@@ -27,6 +27,8 @@ pub enum Flow {
     Continue(n: i64)
     Return
     Exit
+    /// Ctrl+C at an interactive prompt abandons the command.
+    Interrupt
 }
 
 pub struct Options {
@@ -116,6 +118,8 @@ pub struct Shell {
     /// The temporary files of process substitutions on Windows, handled when the command that made them ends.
     pub deferred: Deferred[] = []
     pub next_temp: i64 = 0
+    /// The lines entered at the interactive prompt, oldest first.
+    pub history: str[] = []
     pub optind: i64
     pub seed: i64
     pub started: i64

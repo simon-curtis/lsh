@@ -31,6 +31,7 @@ fn run() {
     let sh = shell.new_shell(host.from_windows(self) when host.windows else self, os.environment(), cwd)
     var command: str? = none
     var read_stdin = false
+    let start = new(shell.Startup { login: args[0].len > 0 && args[0][0] == '-', profile: true, rc: true, rcfile: "" })
     var i = 1
     for i < args.len {
         let a = args[i]
@@ -45,7 +46,24 @@ fn run() {
         if a == "--help" {
             usage()
         }
-        if a == "--norc" || a == "--noprofile" || a == "--login" || a == "--posix" {
+        if a == "--norc" || a == "--noprofile" || a == "--login" || a == "--posix" || a == "--rcfile" || a == "--init-file" {
+            match a {
+                "--norc" => {
+                    start.rc = false
+                }
+                "--noprofile" => {
+                    start.profile = false
+                }
+                "--login" => {
+                    start.login = true
+                }
+                _ => {
+                    i += 1
+                    if i < args.len {
+                        start.rcfile = args[i]
+                    }
+                }
+            }
             i += 1
             continue
         }
@@ -75,7 +93,9 @@ fn run() {
                         sh.set_builtin_option(args[i], on)
                     }
                 }
-                'l' => {}
+                'l' => {
+                    start.login = true
+                }
                 'i' => {
                     sh.opts.interactive = true
                 }
@@ -114,8 +134,11 @@ fn run() {
                 src = str(data)
             } else {
                 sh.top_positional = args[i..]
-                if sys.is_terminal(0) && !read_stdin {
+                if sys.is_terminal(0) && sys.is_terminal(2) {
                     sh.opts.interactive = true
+                }
+                if sh.opts.interactive {
+                    sh.startup(start)
                     shell.interactive(sh)
                     os.exit(sh.status)
                 }
@@ -123,6 +146,7 @@ fn run() {
             }
         }
     }
+    sh.startup(start)
     let _ = sh.run_source(src)
     sh.flow = shell.Flow.Normal
     sh.run_exit_trap()
