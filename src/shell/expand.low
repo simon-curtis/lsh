@@ -17,10 +17,12 @@ struct Builder {
     ifs: str
     split: bool
     regex: bool
+    /// The last quoted list expansion had no elements, so `"$@"` alone makes no field.
+    vanished: bool
 }
 
 fn builder(sh: *Shell, split: bool) -> *Builder {
-    new(Builder { fields: [], text: [], pat: [], started: false, state: 0, ifs: sh.ifs(), split, regex: false })
+    new(Builder { fields: [], text: [], pat: [], started: false, state: 0, ifs: sh.ifs(), split, regex: false, vanished: false })
 }
 
 pub fn ifs(sh: *Shell) -> str {
@@ -296,6 +298,22 @@ fn parts_into(sh: *Shell, b: *Builder, parts: syntax.Part[], quoted: bool) ! Fau
     }
 }
 
+/// Expands the word of an operator such as `${x:-word}`, whose unquoted text is split like an expansion.
+fn op_word_into(sh: *Shell, b: *Builder, parts: syntax.Part[], quoted: bool) ! Fault {
+    for part in parts {
+        match part {
+            Lit(t) => {
+                if quoted {
+                    b.add_quoted(t)
+                } else {
+                    b.add_split(t)
+                }
+            }
+            _ => sh.part_into(b, part, quoted)?
+        }
+    }
+}
+
 fn part_into(sh: *Shell, b: *Builder, part: syntax.Part, quoted: bool) ! Fault {
     match part {
         Lit(t) => {
@@ -307,11 +325,12 @@ fn part_into(sh: *Shell, b: *Builder, part: syntax.Part, quoted: bool) ! Fault {
         }
         Quoted(t) => b.add_quoted(t)
         Double(inner) => {
-            if !only_empty_list(sh, inner) {
+            b.vanished = false
+            sh.parts_into(b, inner, true)?
+            if !(inner.len == 1 && b.vanished) {
                 b.started = true
                 b.state = 0
             }
-            sh.parts_into(b, inner, true)?
         }
         Param(p) => sh.param_into(b, p, quoted)?
         Command(body) => {
@@ -327,31 +346,6 @@ fn part_into(sh: *Shell, b: *Builder, part: syntax.Part, quoted: bool) ! Fault {
             let path = sh.process_substitution(body, output)?
             b.add_quoted(path)
         }
-    }
-}
-
-fn only_empty_list(sh: *Shell, inner: syntax.Part[]) -> bool {
-    if inner.len != 1 {
-        return false
-    }
-    match inner[0] {
-        Param(p) => {
-            let got = sh.lookup_param(p) or return false
-            got.multi && got.vals.len == 0 && op_passes_list(p.op)
-        }
-        _ => false
-    }
-}
-
-fn op_passes_list(op: syntax.Op) -> bool {
-    match op {
-        Plain => true
-        Prefix(_, _) => true
-        Suffix(_, _) => true
-        Replace(_, _, _, _) => true
-        Case(_, _, _) => true
-        Slice(_, _) => true
-        _ => false
     }
 }
 
@@ -527,6 +521,10 @@ fn flags(sh: *Shell) -> str {
 }
 
 fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
+    match p.op {
+        Bad(t) => fail Fault.Error("{t}: bad substitution", 1, true)
+        _ => {}
+    }
     let got = sh.lookup_param(p)?
     let label = p.name
     match p.op {
@@ -549,14 +547,14 @@ fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
         }
         Default(colon, w) => {
             if is_missing(got, colon) {
-                sh.parts_into(b, tilde(sh, w.parts, false), quoted)?
+                sh.op_word_into(b, tilde(sh, w.parts, false), quoted)?
             } else {
                 sh.emit_list(b, got, quoted)
             }
         }
         Alternative(colon, w) => {
             if !is_missing(got, colon) {
-                sh.parts_into(b, tilde(sh, w.parts, false), quoted)?
+                sh.op_word_into(b, tilde(sh, w.parts, false), quoted)?
             }
         }
         Assign(colon, w) => {
@@ -624,7 +622,7 @@ fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
                     }
                     list = with_zero
                 }
-                let picked = slice_list(list, offset, length)?
+                let picked = sh.slice_elements(p.name, offset, length)? ?? slice_list(list, offset, length)?
                 sh.emit_list(b, Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
             } else {
                 let v = got.vals[0] when got.vals.len > 0 else ""
@@ -632,6 +630,10 @@ fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
             }
         }
         Transform(op) => {
+            if op == 'a' && !got.multi {
+                sh.emit(b, sh.attributes(p.name), quoted)
+                return
+            }
             sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { transform(sh, p.name, v, op) }), quoted)
         }
         Names(at) => {
@@ -651,6 +653,7 @@ fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
             sort_strs(mut names)
             sh.emit_list(b, Got { vals: names, multi: true, star: !at, isset: true }, quoted)
         }
+        Bad(_) => {}
         Keys(at) => {
             let ks: str[] = match sh.lookup(p.name) {
                 some(v) => keys(v)
@@ -689,6 +692,10 @@ fn map_vals(sh: *Shell, got: Got, f: fn(str) -> str) -> Got {
 }
 
 fn emit_list(sh: *Shell, b: *Builder, got: Got, quoted: bool) {
+    if got.multi && got.vals.len == 0 && !(got.star && quoted) {
+        b.vanished = true
+        return
+    }
     if !got.multi {
         if got.vals.len > 0 {
             sh.emit(b, got.vals[0], quoted)
@@ -699,7 +706,7 @@ fn emit_list(sh: *Shell, b: *Builder, got: Got, quoted: bool) {
     }
     if got.star && (quoted || !b.split) {
         let sep = b.ifs[..1] when b.ifs.len > 0 else ""
-        let joined = text.join(got.vals, sep when quoted else " ")
+        let joined = text.join(got.vals, sep)
         sh.emit(b, joined, quoted)
         return
     }
@@ -771,7 +778,7 @@ fn trim_suffix(sh: *Shell, v: str, pat: str, longest: bool) -> str {
 }
 
 /// The replacement text for one match: `&` is the matched text and a backslash quotes the next character.
-fn replacement(with: str, matched: str) -> str {
+fn replacement(sh: *Shell, with: str, matched: str) -> str {
     var out: u8[] = []
     var i = 0
     for i < with.len {
@@ -781,7 +788,7 @@ fn replacement(with: str, matched: str) -> str {
             i += 2
             continue
         }
-        if c == '&' {
+        if c == '&' && sh.opts.patsub_replacement {
             for m in bytes(matched) {
                 out.push(m)
             }
@@ -794,14 +801,14 @@ fn replacement(with: str, matched: str) -> str {
 }
 
 fn replace(sh: *Shell, v: str, pat: str, with: str, all: bool, anchor: u8) -> str {
-    if pat.len == 0 {
+    if pat.len == 0 && anchor == 0 {
         return v
     }
     if anchor == '#' {
         var k = v.len
         for k >= 0 {
             if sh.glob_match(pat, v[..k]) {
-                return replacement(with, v[..k]) + v[k..]
+                return sh.replacement(with, v[..k]) + v[k..]
             }
             k -= 1
         }
@@ -810,7 +817,7 @@ fn replace(sh: *Shell, v: str, pat: str, with: str, all: bool, anchor: u8) -> st
     if anchor == '%' {
         for k in 0..v.len + 1 {
             if sh.glob_match(pat, v[k..]) {
-                return v[..k] + replacement(with, v[k..])
+                return v[..k] + sh.replacement(with, v[k..])
             }
         }
         return v
@@ -836,7 +843,7 @@ fn replace(sh: *Shell, v: str, pat: str, with: str, all: bool, anchor: u8) -> st
             i += 1
             continue
         }
-        for c in bytes(replacement(with, v[i..hit])) {
+        for c in bytes(sh.replacement(with, v[i..hit])) {
             out.push(c)
         }
         i = hit
@@ -904,6 +911,37 @@ fn slice_str(v: str, offset: i64, length: i64?) -> str ! Fault {
     v[start..end]
 }
 
+/// Slices an indexed array by subscript, so `${a[@]:2}` starts at the first element whose index is at least 2.
+fn slice_elements(sh: *Shell, name: str, offset: i64, length: i64?) -> str[]? ! Fault {
+    if name == "@" || name == "*" {
+        return none
+    }
+    let v = sh.lookup(name) ?? return none
+    let items = match v.value {
+        Indexed(items) => items
+        _ => return none
+    }
+    let ks = indices(items)
+    var start = offset
+    if start < 0 {
+        start = (ks[ks.len - 1] + 1 when ks.len > 0 else 0) + start
+        if start < 0 {
+            return some([])
+        }
+    }
+    let limit = length ?? ks.len
+    if limit < 0 {
+        fail Fault.Error("{limit}: substring expression < 0", 1, false)
+    }
+    var out: str[] = []
+    for k in ks {
+        if k >= start && out.len < limit {
+            out.push(items[k] ?? "")
+        }
+    }
+    some(out)
+}
+
 fn slice_list(vals: str[], offset: i64, length: i64?) -> str[] ! Fault {
     var start = offset
     if start < 0 {
@@ -934,6 +972,9 @@ fn slice_list(vals: str[], offset: i64, length: i64?) -> str[] ! Fault {
 pub fn shell_quote(s: str) -> str {
     if s.len == 0 {
         return "''"
+    }
+    if has_control(s) {
+        return ansi_quote(s)
     }
     var plain = true
     for i in 0..s.len {
@@ -967,7 +1008,11 @@ fn transform(sh: *Shell, name: str, v: str, op: u8) -> str {
         'U' => text.upper(v)
         'L' => text.lower(v)
         'u' => text.upper(v[..1]) + v[1..] when v.len > 0 else v
-        'A' => "{name}={shell_quote(v)}"
+        'A' => {
+            let attrs = sh.attributes(name)
+            let assignment = "{name}={shell_quote(v)}"
+            assignment when attrs.len == 0 else "declare -{attrs} {assignment}"
+        }
         'a' => sh.attributes(name)
         _ => v
     }
