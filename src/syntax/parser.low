@@ -24,6 +24,12 @@ enum Mode {
     Brace
     /// As `Brace`, inside double quotes, where single quotes are literal.
     BraceQuoted
+    /// The replacement of `${x/pat/rep}` inside double quotes, whose plain text stays unquoted so `&` can stand for the match.
+    ReplaceQuoted
+    /// The offset of `${x:offset:length}`, where a `:` that closes a `?` belongs to the expression.
+    Offset
+    /// An array subscript, ended by an unbalanced `]`.
+    Subscript
     /// The text of `$((...))` or `((...))`, ended by an unbalanced `)`.
     Arith
     /// The right side of `=~`, where parentheses and `|` are literal.
@@ -169,6 +175,9 @@ fn skip_blanks(p: *Parser) {
             p.pos += 1
         } else if c == '\\' && p.peek_at(1) == '\n' {
             p.pos += 2
+        } else if c == '#' {
+            p.skip_comment()
+            return
         } else {
             return
         }
@@ -891,7 +900,7 @@ fn assignment(p: *Parser) -> Assign? ! Problem {
     var index: Word? = none
     if p.peek() == '[' {
         p.pos += 1
-        index = some(Word { parts: p.parts(Mode.Brace, "]")? })
+        index = some(Word { parts: p.parts(Mode.Subscript, "")? })
         if p.peek() != ']' {
             p.pos = start
             return none
@@ -932,7 +941,7 @@ fn array_elements(p: *Parser) -> Element[] ! Problem {
         if p.peek() == '[' {
             let start = p.pos
             p.pos += 1
-            let k = p.parts(Mode.Brace, "]")?
+            let k = p.parts(Mode.Subscript, "")?
             if p.peek() == ']' && p.peek_at(1) == '=' {
                 p.pos += 2
                 key = some(Word { parts: k })
@@ -1073,7 +1082,8 @@ fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
     var out: Part[] = []
     var lit: u8[] = []
     var depth = 0
-    let quoted_mode = mode == Mode.BraceQuoted
+    var ternary = 0
+    let quoted_mode = mode == Mode.BraceQuoted || mode == Mode.ReplaceQuoted
     for !p.at_end() {
         let c = p.peek()
         match mode {
@@ -1124,6 +1134,16 @@ fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
                     continue
                 }
             }
+            Subscript => {
+                if c == '[' {
+                    depth += 1
+                } else if c == ']' {
+                    if depth == 0 {
+                        break
+                    }
+                    depth -= 1
+                }
+            }
             Arith => {
                 if c == '(' {
                     depth += 1
@@ -1140,6 +1160,14 @@ fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
                 }
             }
             _ => {
+                if mode == Mode.Offset && c == '?' {
+                    ternary += 1
+                } else if mode == Mode.Offset && c == ':' && ternary > 0 {
+                    ternary -= 1
+                    lit.push(c)
+                    p.pos += 1
+                    continue
+                }
                 if text.index_byte(stops, c) >= 0 && depth == 0 {
                     break
                 }
@@ -1161,7 +1189,7 @@ fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
                 p.pos += 1
                 continue
             }
-            if quoted_mode && d != '$' && d != '`' && d != '"' && d != '\\' && d != '}' {
+            if quoted_mode && d != '$' && d != '`' && d != '"' && d != '\\' && d != '}' && !(mode == Mode.ReplaceQuoted && (d == '&' || d == '/')) {
                 lit.push(c)
                 p.pos += 1
                 continue
@@ -1182,7 +1210,7 @@ fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
             continue
         }
         if c == '$' || c == '`' {
-            if c == '$' && p.peek_at(1) == '\'' && !quoted_mode {
+            if c == '$' && p.peek_at(1) == '\'' && mode != Mode.ReplaceQuoted {
                 flush_lit(mut out, mut lit)
                 p.pos += 1
                 out.push(p.ansi_quoted()?)
@@ -1210,7 +1238,7 @@ fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
         lit.push(c)
         p.pos += 1
     }
-    if quoted_mode {
+    if mode == Mode.BraceQuoted {
         flush_quoted(mut out, mut lit)
     } else {
         flush_lit(mut out, mut lit)
@@ -1285,7 +1313,8 @@ fn ansi_quoted(p: *Parser) -> Part ! Problem {
         p.pos += 1
         p.pos = escape(p.src, p.pos, mut out, true)
     }
-    Part.Quoted(str(out))
+    let nul = text.index_byte(str(out), 0)
+    Part.Quoted(str(out[..nul]) when nul >= 0 else str(out))
 }
 
 /// Decodes the escape after a backslash at `at` into `out` and returns the position after it. `ansi` adds `\'` and `\"` and `\cX`.
@@ -1468,7 +1497,7 @@ fn dollar_or_backquote(p: *Parser, quoted: bool) -> Part ! Problem {
     }
     if d == '[' {
         p.pos += 2
-        let parts = p.parts(Mode.Brace, "]")?
+        let parts = p.parts(Mode.Subscript, "")?
         if p.peek() != ']' {
             p.fail_here("expected `]`")?
         }
@@ -1534,6 +1563,7 @@ fn special_param(c: u8) -> bool {
 }
 
 fn braced(p: *Parser, quoted: bool) -> Part ! Problem {
+    let start = p.pos
     var indirect = false
     if p.peek() == '#' && p.peek_at(1) != '}' && (is_name_start(p.peek_at(1)) || special_param(p.peek_at(1))) {
         let save = p.pos
@@ -1555,19 +1585,47 @@ fn braced(p: *Parser, quoted: bool) -> Part ! Problem {
     }
     let name = p.param_name()
     if name.len == 0 {
-        p.fail_here("bad substitution")?
+        return p.bad_param(start)
     }
     var index: Word? = none
     if p.peek() == '[' {
         index = some(p.subscript()?)
     }
     let op = p.param_op(quoted, indirect, index)?
-    if p.peek() != '}' {
-        p.fail_here("bad substitution")?
+    if p.peek() != '}' || is_bad(op) {
+        return p.bad_param(start)
     }
     p.pos += 1
     let final_indirect = indirect && !is_names_op(op)
     Part.Param(new(Param { name, index, indirect: final_indirect, op }))
+}
+
+fn is_bad(op: Op) -> bool {
+    match op {
+        Bad(_) => true
+        _ => false
+    }
+}
+
+/// Skips to the `}` that closes a `${` at `start` that does not parse, keeping its text for the error.
+fn bad_param(p: *Parser, start: i64) -> Part ! Problem {
+    var depth = 0
+    p.pos = start
+    for !p.at_end() {
+        let c = p.peek()
+        p.pos += 1
+        if c == '{' {
+            depth += 1
+        } else if c == '}' {
+            if depth == 0 {
+                let text = "${{" + p.src[start..p.pos]
+                return Part.Param(new(Param { name: "", index: none, indirect: false, op: Op.Bad(text) }))
+            }
+            depth -= 1
+        }
+    }
+    p.fail_here("bad substitution")?
+    Part.Lit("")
 }
 
 fn is_names_op(op: Op) -> bool {
@@ -1602,7 +1660,7 @@ fn param_name(p: *Parser) -> str {
 
 fn subscript(p: *Parser) -> Word ! Problem {
     p.pos += 1
-    let parts = p.parts(Mode.Brace, "]")?
+    let parts = p.parts(Mode.Subscript, "")?
     if p.peek() != ']' {
         p.fail_here("expected `]`")?
     }
@@ -1637,7 +1695,7 @@ fn param_op(p: *Parser, quoted: bool, indirect: bool, index: Word?) -> Op ! Prob
             return colon_op(d, true, w)
         }
         p.pos += 1
-        let offset = Word { parts: p.parts(Mode.Brace, ":}}")? }
+        let offset = Word { parts: p.parts(Mode.Offset, ":}}")? }
         if p.peek() == ':' {
             p.pos += 1
             let length = Word { parts: p.parts(Mode.Brace, "}}")? }
@@ -1674,7 +1732,7 @@ fn param_op(p: *Parser, quoted: bool, indirect: bool, index: Word?) -> Op ! Prob
         var with = Word { parts: [] }
         if p.peek() == '/' {
             p.pos += 1
-            with = p.op_word(quoted, "}}")?
+            with = Word { parts: p.parts(Mode.ReplaceQuoted when quoted else Mode.Brace, "}}")? }
         }
         return Op.Replace(all, anchor, pattern, with)
     }
@@ -1697,8 +1755,7 @@ fn param_op(p: *Parser, quoted: bool, indirect: bool, index: Word?) -> Op ! Prob
         p.pos += 1
         return Op.Transform(t)
     }
-    p.fail_here("bad substitution")?
-    Op.Plain
+    Op.Bad("")
 }
 
 fn colon_op(c: u8, colon: bool, w: Word) -> Op {

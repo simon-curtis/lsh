@@ -41,7 +41,8 @@ pub struct Options {
     pub failglob: bool = false
     pub dotglob: bool = false
     pub globstar: bool = false
-    pub extglob: bool = true
+    pub extglob: bool = false
+    pub patsub_replacement: bool = true
     pub nocaseglob: bool = false
     pub nocasematch: bool = false
     pub expand_aliases: bool = false

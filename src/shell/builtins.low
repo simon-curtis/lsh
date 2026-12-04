@@ -342,7 +342,7 @@ fn spec(f: *Formatter, format: str, start: i64) -> i64 {
             }
         }
     }
-    for i < format.len && text.index_byte("hlLqjzt", format[i]) >= 0 {
+    for i < format.len && text.index_byte("hlLjzt", format[i]) >= 0 {
         i += 1
     }
     if i >= format.len {
@@ -644,52 +644,50 @@ pub fn backslash_quote(s: str) -> str {
     if s.len == 0 {
         return "''"
     }
-    var needs_ansi = false
-    for i in 0..s.len {
-        if s[i] < 32 || s[i] == 127 {
-            needs_ansi = true
-        }
-    }
-    if needs_ansi {
-        var out = "$'"
-        for i in 0..s.len {
-            let c = s[i]
-            match c {
-                '\n' => {
-                    out += "\\n"
-                }
-                '\t' => {
-                    out += "\\t"
-                }
-                '\r' => {
-                    out += "\\r"
-                }
-                '\'' => {
-                    out += "\\'"
-                }
-                '\\' => {
-                    out += "\\\\"
-                }
-                _ => {
-                    if c < 32 || c == 127 {
-                        out += "\\{text.pad_left(octal(i64(c)), 3, '0')}"
-                    } else {
-                        out += s[i..i + 1]
-                    }
-                }
-            }
-        }
-        return out + "'"
+    if has_control(s) {
+        return ansi_quote(s)
     }
     var out: u8[] = []
     for i in 0..s.len {
         let c = s[i]
-        if !(syntax.is_name_char(c) || text.index_byte("-./_:=+,@%^", c) >= 0 || c >= 128) {
+        let plain = syntax.is_name_char(c) || text.index_byte("-./_:=+@%", c) >= 0 || c >= 128 || (i > 0 && (c == '~' || c == '#'))
+        if !plain {
             out.push('\\')
         }
         out.push(c)
     }
     str(out)
+}
+
+pub fn has_control(s: str) -> bool {
+    for i in 0..s.len {
+        if s[i] < 32 || s[i] == 127 {
+            return true
+        }
+    }
+    false
+}
+
+/// Quotes `s` as `$'...'`, the form that can hold control characters.
+pub fn ansi_quote(s: str) -> str {
+    var out = "$'"
+    for i in 0..s.len {
+        let c = s[i]
+        out += match c {
+            '\n' => "\\n"
+            '\t' => "\\t"
+            '\r' => "\\r"
+            7 => "\\a"
+            8 => "\\b"
+            12 => "\\f"
+            11 => "\\v"
+            27 => "\\E"
+            '\'' => "\\'"
+            '\\' => "\\\\"
+            _ => "\\{text.pad_left(octal(i64(c)), 3, '0')}" when c < 32 || c == 127 else s[i..i + 1]
+        }
+    }
+    out + "'"
 }
 
 fn octal(v: i64) -> str {
@@ -1060,7 +1058,7 @@ fn value_quote(x: str) -> str {
 }
 
 fn shopt_names() -> str[] {
-    ["dotglob", "expand_aliases", "extglob", "failglob", "globstar", "inherit_errexit", "lastpipe", "nocaseglob", "nocasematch", "nullglob", "xpg_echo"]
+    ["dotglob", "expand_aliases", "extglob", "failglob", "globstar", "inherit_errexit", "lastpipe", "nocaseglob", "nocasematch", "nullglob", "patsub_replacement", "xpg_echo"]
 }
 
 fn shopt_value(sh: *Shell, name: str) -> bool? {
@@ -1083,7 +1081,7 @@ fn shopt_value(sh: *Shell, name: str) -> bool? {
         "promptvars" => true
         "sourcepath" => true
         "globskipdots" => true
-        "patsub_replacement" => true
+        "patsub_replacement" => sh.opts.patsub_replacement
         "extquote" => true
         "interactive_comments" => true
         "hostcomplete" => true
@@ -1125,6 +1123,9 @@ fn set_shopt(sh: *Shell, name: str, on: bool) -> bool {
         }
         "xpg_echo" => {
             sh.opts.xpg_echo = on
+        }
+        "patsub_replacement" => {
+            sh.opts.patsub_replacement = on
         }
         "inherit_errexit" => {
             sh.opts.inherit_errexit = on

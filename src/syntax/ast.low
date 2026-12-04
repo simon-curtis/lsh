@@ -46,6 +46,8 @@ pub enum Op {
     Names(at: bool)
     /// `${!a[@]}` and `${!a[*]}`.
     Keys(at: bool)
+    /// A `${...}` that does not parse, which fails when it expands.
+    Bad(text: str)
 }
 
 pub struct Param {
