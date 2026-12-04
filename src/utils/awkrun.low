@@ -1,0 +1,1409 @@
+import host
+import std/regex
+import std/sys
+import std/text
+
+const awk_nf = 0
+const awk_nr = 1
+const awk_fnr = 2
+const awk_fs = 3
+const awk_ofs = 4
+const awk_ors = 5
+const awk_rs = 6
+const awk_subsep = 7
+const awk_convfmt = 8
+const awk_ofmt = 9
+const awk_rstart = 10
+const awk_rlength = 11
+const awk_filename = 12
+const awk_environ = 13
+const awk_argc = 14
+const awk_argv = 15
+const awk_rt = 16
+const awk_ignorecase = 17
+const awk_procinfo = 18
+const awk_special_count = 19
+const awk_max_depth = 3000
+
+/// A value: uninitialised (`kind` 0), a number (1), a string (2), or a string read from input that compares as a number when it looks like one (3). `arr` is set on a variable that holds an array.
+struct AwkCell {
+    kind: u8 = 0
+    n: f64 = 0.0
+    s: str = ""
+    arr: *AwkArray? = none
+}
+
+struct AwkArray {
+    m: [str: AwkCell]
+}
+
+/// Where an assignment stores: a variable, a field, or an element of an array.
+enum AwkPlace {
+    Slot(v: AwkVar)
+    FieldAt(k: i64)
+    Item(arr: *AwkArray, key: str)
+}
+
+/// How `FS` splits a record: ` ` on runs of blanks, `c` at one byte, `e` into single bytes, `r` at a regex.
+struct AwkSplitter {
+    mode: u8
+    byte: u8
+    re: regex.Regex?
+}
+
+/// A running awk program.
+struct Awk {
+    t: *Tool
+    prog: AwkProgram
+    globals: AwkCell[]
+    slots: [str: i64]
+    frame: AwkCell[]
+    depth: i64
+    record: str
+    fields: str[]
+    split: bool
+    nf: i64
+    rebuild: bool
+    splitter: AwkSplitter
+    fs: str
+    rs: str
+    rs_re: regex.Regex?
+    ofs: str
+    ors: str
+    subsep: str
+    convfmt: str
+    ofmt: str
+    ignore_case: bool
+    nr: f64
+    fnr: f64
+    arg_index: i64
+    used_file: bool
+    main: *AwkReader?
+    main_name: str
+    /// `0` running, `n` next, `f` nextfile, `x` exit, `r` return, `b` break, `c` continue, `F` a fatal error.
+    flow: u8
+    ret: AwkCell
+    exit_code: i64
+    outs: [str: *AwkStream]
+    ins: [str: *AwkReader]
+    stdout_stream: *AwkStream
+    stderr_stream: *AwkStream
+    dynamic: [str: regex.Regex]
+    folded: [str: regex.Regex]
+    seed: f64
+    rand_state: u64
+    range_on: bool[]
+    formats: [str: AwkPiece[]]
+}
+
+fn awk_num(n: f64) -> AwkCell {
+    AwkCell { kind: 1, n }
+}
+
+fn awk_str(s: str) -> AwkCell {
+    AwkCell { kind: 2, s }
+}
+
+fn awk_strnum(s: str) -> AwkCell {
+    AwkCell { kind: 3, s }
+}
+
+fn awk_bool(b: bool) -> AwkCell {
+    AwkCell { kind: 1, n: 1.0 when b else 0.0 }
+}
+
+fn awk_blank(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12 || c == 11
+}
+
+/// The number a string starts with, as strtod reads it, and 0 when it starts with none.
+fn awk_str_num(s: str) -> f64 {
+    var i = 0
+    for i < s.len && awk_blank(s[i]) {
+        i += 1
+    }
+    var negative = false
+    if i < s.len && (s[i] == '+' || s[i] == '-') {
+        negative = s[i] == '-'
+        i += 1
+    }
+    let start = i
+    var v: i64 = 0
+    for i < s.len && s[i] >= '0' && s[i] <= '9' && i - start < 18 {
+        v = v * 10 + i64(s[i] - '0')
+        i += 1
+    }
+    if i == s.len || !(s[i] >= '0' && s[i] <= '9' || s[i] == '.' || s[i] == 'e' || s[i] == 'E' || i == start) {
+        let r = f64(v)
+        return -r when negative else r
+    }
+    let r = awk_float_prefix(s, start)
+    -r when negative else r
+}
+
+/// The decimal number at the start of `s[from..]`, after any sign, or the infinity or NaN a sign introduces.
+fn awk_float_prefix(s: str, from: i64) -> f64 {
+    var i = from
+    var digits: u8[] = []
+    for i < s.len && s[i] >= '0' && s[i] <= '9' {
+        digits.push(s[i])
+        i += 1
+    }
+    var fraction = false
+    if i < s.len && s[i] == '.' {
+        var k = i + 1
+        var frac: u8[] = []
+        for k < s.len && s[k] >= '0' && s[k] <= '9' {
+            frac.push(s[k])
+            k += 1
+        }
+        if digits.len > 0 || frac.len > 0 {
+            i = k
+            if digits.len == 0 {
+                digits.push('0')
+            }
+            if frac.len > 0 {
+                digits.push('.')
+                for b in frac {
+                    digits.push(b)
+                }
+                fraction = true
+            }
+        }
+    }
+    if digits.len == 0 {
+        if from > 0 && (s[from - 1] == '+' || s[from - 1] == '-') && s.len - from >= 3 {
+            let word = text.lower(s[from..from + 3])
+            if word == "inf" {
+                return 1.0 / 0.0
+            }
+            if word == "nan" {
+                return 0.0 / 0.0
+            }
+        }
+        return 0.0
+    }
+    if i < s.len && (s[i] == 'e' || s[i] == 'E') {
+        var k = i + 1
+        var exp: u8[] = ['e']
+        if k < s.len && (s[k] == '+' || s[k] == '-') {
+            exp.push(s[k])
+            k += 1
+        }
+        if k < s.len && s[k] >= '0' && s[k] <= '9' {
+            for k < s.len && s[k] >= '0' && s[k] <= '9' {
+                exp.push(s[k])
+                k += 1
+            }
+            for b in exp {
+                digits.push(b)
+            }
+            fraction = true
+        }
+    }
+    let body = str(digits)
+    if !fraction {
+        var v = 0.0
+        for k in 0..body.len {
+            v = v * 10.0 + f64(body[k] - '0')
+        }
+        return v
+    }
+    text.parse_float(body) or 0.0
+}
+
+/// Whether input text is a number in full, apart from surrounding blanks, so it compares as one.
+fn awk_looks_numeric(s: str) -> bool {
+    var i = 0
+    var end = s.len
+    for i < end && awk_blank(s[i]) {
+        i += 1
+    }
+    for end > i && awk_blank(s[end - 1]) {
+        end -= 1
+    }
+    if i == end {
+        return false
+    }
+    var signed = false
+    if s[i] == '+' || s[i] == '-' {
+        signed = true
+        i += 1
+    }
+    if signed && end - i == 3 {
+        let word = text.lower(s[i..end])
+        if word == "inf" || word == "nan" {
+            return true
+        }
+    }
+    var digits = 0
+    for i < end && s[i] >= '0' && s[i] <= '9' {
+        i += 1
+        digits += 1
+    }
+    if i < end && s[i] == '.' {
+        i += 1
+        for i < end && s[i] >= '0' && s[i] <= '9' {
+            i += 1
+            digits += 1
+        }
+    }
+    if digits == 0 {
+        return false
+    }
+    if i < end && (s[i] == 'e' || s[i] == 'E') {
+        i += 1
+        if i < end && (s[i] == '+' || s[i] == '-') {
+            i += 1
+        }
+        let at = i
+        for i < end && s[i] >= '0' && s[i] <= '9' {
+            i += 1
+        }
+        if i == at {
+            return false
+        }
+    }
+    i == end
+}
+
+fn awk_num_of(c: AwkCell) -> f64 {
+    match c.kind {
+        1 => c.n
+        0 => 0.0
+        _ => awk_str_num(c.s)
+    }
+}
+
+/// Whether a value takes part in a comparison as a number.
+fn awk_numeric(c: AwkCell) -> bool {
+    match c.kind {
+        1 => true
+        0 => true
+        3 => awk_looks_numeric(c.s)
+        _ => false
+    }
+}
+
+fn awk_true(c: AwkCell) -> bool {
+    match c.kind {
+        1 => c.n != 0.0
+        0 => false
+        2 => c.s.len > 0
+        _ => {
+            if awk_looks_numeric(c.s) {
+                return awk_str_num(c.s) != 0.0
+            }
+            c.s.len > 0
+        }
+    }
+}
+
+/// A whole number as decimal digits, exact for any size a double holds.
+fn awk_integer_text(n: f64) -> str {
+    if n > -1.0e18 && n < 1.0e18 {
+        return "{i64(n)}"
+    }
+    text.fixed(n, 0)
+}
+
+fn awk_is_integral(n: f64) -> bool {
+    n == n && n - n == 0.0 && floor(n) == n
+}
+
+/// `inf`, `-inf`, `nan` or `-nan` with the sign gawk prints.
+fn awk_special_float(n: f64) -> str? {
+    if n != n {
+        return "-nan" when text.float_bits(n) >> 63 == 1 else "+nan"
+    }
+    if n - n != 0.0 {
+        return "-inf" when n < 0.0 else "+inf"
+    }
+    none
+}
+
+fn ak_num_text(a: *Awk, n: f64, fmt: str) -> str {
+    if awk_is_integral(n) {
+        return awk_integer_text(n)
+    }
+    match awk_special_float(n) {
+        some(s) => return s
+        none => {}
+    }
+    a.ak_format(fmt, [awk_num(n)])
+}
+
+/// The string value of `c`, converting a number through `CONVFMT`.
+fn ak_text(a: *Awk, c: AwkCell) -> str {
+    match c.kind {
+        1 => a.ak_num_text(c.n, a.convfmt)
+        _ => c.s
+    }
+}
+
+/// The text `print` writes for `c`, converting a number through `OFMT`.
+fn ak_out_text(a: *Awk, c: AwkCell) -> str {
+    match c.kind {
+        1 => a.ak_num_text(c.n, a.ofmt)
+        _ => c.s
+    }
+}
+
+/// Compares two values as awk does: as numbers when both are numeric, otherwise as strings.
+fn ak_compare(a: *Awk, x: AwkCell, y: AwkCell) -> i64 {
+    if awk_numeric(x) && awk_numeric(y) {
+        let p = awk_num_of(x)
+        let q = awk_num_of(y)
+        if p < q {
+            return -1
+        }
+        if p > q {
+            return 1
+        }
+        if p == q {
+            return 0
+        }
+        if p == p {
+            return -1
+        }
+        return 1 when q == q else 0
+    }
+    let s = a.ak_text(x)
+    let u = a.ak_text(y)
+    if a.ignore_case {
+        let ls = text.lower(s)
+        let lu = text.lower(u)
+        return -1 when ls < lu else (1 when ls > lu else 0)
+    }
+    if s < u {
+        return -1
+    }
+    1 when s > u else 0
+}
+
+fn ak_fatal(a: *Awk, message: str) {
+    if a.flow == 'F' {
+        return
+    }
+    a.ak_flush_all()
+    host.complain(a.t.x, "awk", "fatal: " + message)
+    a.flow = 'F'
+    a.exit_code = 2
+}
+
+fn ak_warning(a: *Awk, message: str) {
+    a.t.o.flush()
+    host.complain(a.t.x, "awk", "warning: " + message)
+}
+
+fn awk_new(t: *Tool, prog: AwkProgram) -> *Awk {
+    let std_out = new(AwkStream { o: t.o, kind: 's', handle: none, temp: "", cmd: "" })
+    let std_err = new(AwkStream { o: host.out(t.x.stderr), kind: 'e', handle: none, temp: "", cmd: "" })
+    let a = new(Awk {
+        t, prog, globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
+        splitter: AwkSplitter { mode: ' ', byte: ' ', re: none }, fs: " ", rs: "\n", rs_re: none, ofs: " ", ors: "\n",
+        subsep: "\x1c", convfmt: "%.6g", ofmt: "%.6g", ignore_case: false, nr: 0.0, fnr: 0.0, arg_index: 1, used_file: false,
+        main: none, main_name: "", flow: 0, ret: AwkCell {}, exit_code: 0, outs: [:], ins: [:], stdout_stream: std_out,
+        stderr_stream: std_err, dynamic: [:], folded: [:], seed: 0.0, rand_state: 0, range_on: [], formats: [:]
+    })
+    for k, name in prog.globals {
+        a.globals.push(AwkCell {})
+        a.slots[name] = k
+    }
+    for _ in prog.rules {
+        a.range_on.push(false)
+    }
+    a.globals[awk_fs] = awk_str(" ")
+    a.globals[awk_ofs] = awk_str(" ")
+    a.globals[awk_ors] = awk_str("\n")
+    a.globals[awk_rs] = awk_str("\n")
+    a.globals[awk_subsep] = awk_str("\x1c")
+    a.globals[awk_convfmt] = awk_str("%.6g")
+    a.globals[awk_ofmt] = awk_str("%.6g")
+    a.globals[awk_rstart] = awk_num(0.0)
+    a.globals[awk_rlength] = awk_num(-1.0)
+    a.globals[awk_filename] = awk_str("")
+    a.globals[awk_rt] = awk_str("")
+    a.globals[awk_ignorecase] = awk_num(0.0)
+    let env = new(AwkArray { m: [:] })
+    for k, v in t.x.env {
+        env.m[k] = awk_strnum(v)
+    }
+    a.globals[awk_environ] = AwkCell { arr: env }
+    a.globals[awk_procinfo] = AwkCell { arr: new(AwkArray { m: [:] }) }
+    a.ak_seed(0.0)
+    a
+}
+
+/// Sets `ARGV` and `ARGC` from the program name and operands.
+fn ak_set_args(a: *Awk, name: str, operands: str[]) {
+    let argv = new(AwkArray { m: [:] })
+    argv.m["0"] = awk_str(name)
+    for k, op in operands {
+        argv.m["{k + 1}"] = awk_strnum(op)
+    }
+    a.globals[awk_argv] = AwkCell { arr: argv }
+    a.globals[awk_argc] = awk_num(f64(operands.len + 1))
+}
+
+/// Applies `name=value` from `-v` or an operand. Returns false when `s` is not an assignment.
+fn ak_assign_operand(a: *Awk, s: str) -> bool {
+    let eq = text.index_byte(s, '=')
+    if eq <= 0 || !awk_is_word_start(s[0]) {
+        return false
+    }
+    for k in 1..eq {
+        if !(awk_is_word_start(s[k]) || awk_is_digit(s[k])) {
+            return false
+        }
+    }
+    let name = s[..eq]
+    if awk_keyword(name) || awk_builtin_id(name) != none {
+        return false
+    }
+    let slot = a.slots[name] ?? return true
+    a.ak_set_var(AwkVar.Global(slot), awk_strnum(awk_unescape(s[eq + 1..])))
+    true
+}
+
+fn ak_get(a: *Awk, v: AwkVar) -> AwkCell {
+    match v {
+        Global(slot) => {
+            if slot < 3 {
+                if slot == awk_nf {
+                    a.ak_ensure_split()
+                    return awk_num(f64(a.nf))
+                }
+                return awk_num(a.nr when slot == awk_nr else a.fnr)
+            }
+            a.globals[slot]
+        }
+        Local(slot) => a.frame[slot]
+    }
+}
+
+fn ak_set_var(a: *Awk, v: AwkVar, c: AwkCell) {
+    let value = AwkCell { kind: c.kind, n: c.n, s: c.s }
+    match v {
+        Global(slot) => {
+            a.globals[slot] = value
+            if slot < awk_special_count {
+                a.ak_special_changed(slot)
+            }
+        }
+        Local(slot) => {
+            a.frame[slot] = value
+        }
+    }
+}
+
+/// Applies a change to one of awk's own variables.
+fn ak_special_changed(a: *Awk, slot: i64) {
+    let c = a.globals[slot]
+    match slot {
+        awk_nf => {
+            let n = awk_to_int(awk_num_of(c))
+            if n < 0 {
+                a.ak_fatal("NF set to negative value")
+                return
+            }
+            a.ak_set_nf(n)
+        }
+        awk_nr => {
+            a.nr = awk_num_of(c)
+        }
+        awk_fnr => {
+            a.fnr = awk_num_of(c)
+        }
+        awk_fs => {
+            a.ak_ensure_split()
+            a.fs = a.ak_text(c)
+            a.ak_update_splitter()
+        }
+        awk_rs => {
+            a.rs = a.ak_text(c)
+            a.rs_re = none
+            if a.rs.len > 1 {
+                a.rs_re = a.ak_compile_dynamic(a.rs)
+            }
+            a.ak_update_splitter()
+        }
+        awk_ofs => {
+            a.ofs = a.ak_text(c)
+        }
+        awk_ors => {
+            a.ors = a.ak_text(c)
+        }
+        awk_subsep => {
+            a.subsep = a.ak_text(c)
+        }
+        awk_convfmt => {
+            a.convfmt = a.ak_text(c)
+        }
+        awk_ofmt => {
+            a.ofmt = a.ak_text(c)
+        }
+        awk_ignorecase => {
+            a.ignore_case = awk_true(c)
+        }
+        _ => {}
+    }
+}
+
+/// A double as an index or count, clamped so no conversion traps.
+fn awk_to_int(n: f64) -> i64 {
+    if n != n {
+        return 0
+    }
+    if n >= 9.0e18 {
+        return 9000000000000000000
+    }
+    if n <= -9.0e18 {
+        return -9000000000000000000
+    }
+    i64(n)
+}
+
+fn ak_update_splitter(a: *Awk) {
+    a.splitter = a.ak_splitter_for(a.fs, a.rs.len == 0) ?? a.splitter
+}
+
+/// The splitter for a field separator. In paragraph mode a newline also separates fields.
+fn ak_splitter_for(a: *Awk, fs: str, paragraph: bool) -> AwkSplitter? {
+    if fs == " " {
+        return AwkSplitter { mode: ' ', byte: ' ', re: none }
+    }
+    if fs.len == 0 {
+        return AwkSplitter { mode: 'e', byte: 0, re: none }
+    }
+    if fs.len == 1 && fs != "\\" && !paragraph {
+        return AwkSplitter { mode: 'c', byte: fs[0], re: none }
+    }
+    var source = literal_pattern(fs) when fs.len == 1 else fs
+    if paragraph {
+        source = "({source})|\n"
+    }
+    let re = a.ak_compile_dynamic(source) ?? return none
+    AwkSplitter { mode: 'r', byte: 0, re }
+}
+
+fn ak_ensure_split(a: *Awk) {
+    if a.split {
+        return
+    }
+    a.fields.truncate(0)
+    a.ak_split_text(a.record, mut a.fields, a.splitter)
+    a.nf = a.fields.len
+    a.split = true
+}
+
+/// Splits `s` into `out` with `sp`.
+fn ak_split_text(a: *Awk, s: str, mut out: str[], sp: AwkSplitter) {
+    if s.len == 0 {
+        return
+    }
+    match sp.mode {
+        ' ' => {
+            var i = 0
+            for {
+                for i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') {
+                    i += 1
+                }
+                if i >= s.len {
+                    return
+                }
+                let start = i
+                for i < s.len && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' {
+                    i += 1
+                }
+                out.push(s[start..i])
+            }
+        }
+        'c' => {
+            var start = 0
+            for {
+                let k = text.index_byte(s[start..], sp.byte)
+                if k < 0 {
+                    out.push(s[start..])
+                    return
+                }
+                out.push(s[start..start + k])
+                start += k + 1
+            }
+        }
+        'e' => {
+            for i in 0..s.len {
+                out.push(s[i..i + 1])
+            }
+        }
+        _ => {
+            let re = sp.re ?? return
+            var start = 0
+            for m in regex.find_all(re, s) {
+                if regex.start(m) == regex.end(m) {
+                    continue
+                }
+                out.push(s[start..regex.start(m)])
+                start = regex.end(m)
+            }
+            out.push(s[start..])
+        }
+    }
+}
+
+fn ak_set_record(a: *Awk, s: str) {
+    a.record = s
+    a.split = false
+    a.rebuild = false
+}
+
+/// `$0`, joined again from the fields when one of them changed.
+fn ak_record_text(a: *Awk) -> str {
+    if a.rebuild {
+        var out: u8[] = []
+        for k in 0..a.nf {
+            if k > 0 {
+                text.append(mut out, a.ofs)
+            }
+            text.append(mut out, a.fields[k])
+        }
+        a.record = str(out)
+        a.rebuild = false
+    }
+    a.record
+}
+
+fn ak_field(a: *Awk, k: i64) -> AwkCell {
+    if k == 0 {
+        return awk_strnum(a.ak_record_text())
+    }
+    if k < 0 {
+        a.ak_fatal("attempt to access field {k}")
+        return AwkCell {}
+    }
+    a.ak_ensure_split()
+    if k > a.nf {
+        return AwkCell {}
+    }
+    awk_strnum(a.fields[k - 1])
+}
+
+fn ak_set_field(a: *Awk, k: i64, s: str) {
+    if k == 0 {
+        a.ak_set_record(s)
+        return
+    }
+    if k < 0 {
+        a.ak_fatal("attempt to access field {k}")
+        return
+    }
+    a.ak_ensure_split()
+    for a.nf < k {
+        a.ak_push_field("")
+    }
+    a.fields[k - 1] = s
+    a.rebuild = true
+}
+
+fn ak_push_field(a: *Awk, s: str) {
+    if a.fields.len > a.nf {
+        a.fields.truncate(a.nf)
+    }
+    a.fields.push(s)
+    a.nf += 1
+}
+
+fn ak_set_nf(a: *Awk, n: i64) {
+    a.ak_ensure_split()
+    for a.nf < n {
+        a.ak_push_field("")
+    }
+    a.nf = n
+    a.fields.truncate(n)
+    a.rebuild = true
+}
+
+fn ak_field_index(a: *Awk, e: AwkExpr) -> i64 {
+    match e {
+        Num(v) => return awk_to_int(v)
+        _ => {}
+    }
+    awk_to_int(awk_num_of(a.ak_eval(e)))
+}
+
+/// The array a variable holds, made on first use.
+fn ak_array(a: *Awk, v: AwkVar) -> *AwkArray {
+    let c = match v {
+        Global(slot) => a.globals[slot]
+        Local(slot) => a.frame[slot]
+    }
+    match c.arr {
+        some(arr) => return arr
+        none => {}
+    }
+    let arr = new(AwkArray { m: [:] })
+    let held = AwkCell { kind: 0, arr }
+    match v {
+        Global(slot) => {
+            a.globals[slot] = held
+        }
+        Local(slot) => {
+            a.frame[slot] = held
+        }
+    }
+    arr
+}
+
+fn ak_key_of(a: *Awk, c: AwkCell) -> str {
+    match c.kind {
+        1 => {
+            if awk_is_integral(c.n) {
+                return awk_integer_text(c.n)
+            }
+            a.ak_num_text(c.n, a.convfmt)
+        }
+        _ => c.s
+    }
+}
+
+fn ak_key(a: *Awk, keys: AwkExpr[]) -> str {
+    if keys.len == 1 {
+        return a.ak_key_of(a.ak_eval(keys[0]))
+    }
+    var out = ""
+    for k, e in keys {
+        if k > 0 {
+            out += a.subsep
+        }
+        out += a.ak_key_of(a.ak_eval(e))
+    }
+    out
+}
+
+fn ak_place(a: *Awk, target: AwkExpr) -> AwkPlace {
+    match target {
+        Var(v) => AwkPlace.Slot(v)
+        Field(index) => AwkPlace.FieldAt(a.ak_field_index(*index))
+        Element(arr, keys) => {
+            let key = a.ak_key(keys)
+            AwkPlace.Item(a.ak_array(arr), key)
+        }
+        _ => AwkPlace.FieldAt(-1)
+    }
+}
+
+fn ak_load(a: *Awk, p: AwkPlace) -> AwkCell {
+    match p {
+        Slot(v) => a.ak_get(v)
+        FieldAt(k) => a.ak_field(k)
+        Item(arr, key) => arr.m[key] ?? AwkCell {}
+    }
+}
+
+fn ak_store(a: *Awk, p: AwkPlace, c: AwkCell) {
+    match p {
+        Slot(v) => a.ak_set_var(v, c)
+        FieldAt(k) => a.ak_set_field(k, a.ak_text(c))
+        Item(arr, key) => {
+            arr.m[key] = AwkCell { kind: c.kind, n: c.n, s: c.s }
+        }
+    }
+}
+
+fn ak_arith(a: *Awk, op: u8, x: f64, y: f64) -> f64 {
+    match op {
+        '+' => x + y
+        '-' => x - y
+        '*' => x * y
+        '/' => {
+            if y == 0.0 {
+                a.ak_fatal("division by zero attempted")
+                return 0.0
+            }
+            x / y
+        }
+        '%' => {
+            if y == 0.0 {
+                a.ak_fatal("division by zero attempted in `%'")
+                return 0.0
+            }
+            awk_fmod(x, y)
+        }
+        _ => awk_pow(x, y)
+    }
+}
+
+fn ak_eval(a: *Awk, e: AwkExpr) -> AwkCell {
+    match e {
+        Num(v) => awk_num(v)
+        Str(s) => awk_str(s)
+        Regex(re) => awk_bool(a.ak_static_match(re, a.ak_record_text()))
+        Var(v) => a.ak_get(v)
+        Field(index) => a.ak_field(a.ak_field_index(*index))
+        Element(arr, keys) => {
+            let m = a.ak_array(arr)
+            let key = a.ak_key(keys)
+            match m.m[key] {
+                some(c) => c
+                none => {
+                    m.m[key] = AwkCell {}
+                    AwkCell {}
+                }
+            }
+        }
+        In(keys, arr) => {
+            let key = a.ak_key(keys)
+            awk_bool(a.ak_array(arr).m[key] != none)
+        }
+        Assign(op, target, value) => {
+            let place = a.ak_place(*target)
+            var v = a.ak_eval(*value)
+            if op != '=' {
+                v = awk_num(a.ak_arith(op, awk_num_of(a.ak_load(place)), awk_num_of(v)))
+            }
+            a.ak_store(place, v)
+            v
+        }
+        Cond(test, yes, no) => a.ak_eval(*yes) when awk_true(a.ak_eval(*test)) else a.ak_eval(*no)
+        And(x, y) => awk_bool(awk_true(a.ak_eval(*x)) && awk_true(a.ak_eval(*y)))
+        Or(x, y) => awk_bool(awk_true(a.ak_eval(*x)) || awk_true(a.ak_eval(*y)))
+        Not(x) => awk_bool(!awk_true(a.ak_eval(*x)))
+        Arith(op, x, y) => {
+            let p = awk_num_of(a.ak_eval(*x))
+            let q = awk_num_of(a.ak_eval(*y))
+            awk_num(a.ak_arith(op, p, q))
+        }
+        Compare(op, x, y) => {
+            let c = a.ak_compare(a.ak_eval(*x), a.ak_eval(*y))
+            awk_bool(match op {
+                '<' => c < 0
+                'l' => c <= 0
+                '>' => c > 0
+                'g' => c >= 0
+                '=' => c == 0
+                _ => c != 0
+            })
+        }
+        Matches(negate, subject, re) => {
+            let s = a.ak_text(a.ak_eval(*subject))
+            awk_bool(a.ak_matches(*re, s) != negate)
+        }
+        Concat(parts) => {
+            if parts.len == 2 {
+                return awk_str(a.ak_text(a.ak_eval(parts[0])) + a.ak_text(a.ak_eval(parts[1])))
+            }
+            var out: u8[] = []
+            for part in parts {
+                text.append(mut out, a.ak_text(a.ak_eval(part)))
+            }
+            awk_str(str(out))
+        }
+        Negate(x) => awk_num(-awk_num_of(a.ak_eval(*x)))
+        Plus(x) => awk_num(awk_num_of(a.ak_eval(*x)))
+        Step(pre, delta, target) => {
+            let place = a.ak_place(*target)
+            let old = awk_num_of(a.ak_load(place))
+            a.ak_store(place, awk_num(old + delta))
+            awk_num(old + delta when pre else old)
+        }
+        Call(func, args) => a.ak_call(func, args)
+        Builtin(id, args) => a.ak_builtin(id, args)
+        Getline(kind, target, source) => a.ak_getline(kind, target, source)
+        Grouping(items) => awk_str(a.ak_key(items))
+    }
+}
+
+/// The value of a call argument: an array by reference, or a scalar by value. An unset variable is passed with a new array, so the callee can fill it in for the caller.
+fn ak_argument(a: *Awk, e: AwkExpr) -> AwkCell {
+    match e {
+        Var(v) => {
+            let special = match v {
+                Global(slot) => slot < awk_special_count && slot != awk_environ && slot != awk_argv && slot != awk_procinfo
+                Local(_) => false
+            }
+            if special {
+                return a.ak_get(v)
+            }
+            let c = match v {
+                Global(slot) => a.globals[slot]
+                Local(slot) => a.frame[slot]
+            }
+            if c.arr != none {
+                return c
+            }
+            if c.kind != 0 {
+                return c
+            }
+            let arr = a.ak_array(v)
+            AwkCell { kind: 0, arr }
+        }
+        _ => {
+            let c = a.ak_eval(e)
+            AwkCell { kind: c.kind, n: c.n, s: c.s }
+        }
+    }
+}
+
+fn ak_call(a: *Awk, slot: i64, args: AwkExpr[]) -> AwkCell {
+    let f = a.prog.funcs[slot]
+    if args.len > f.params.len {
+        a.ak_fatal("function `{f.name}' called with more arguments than declared")
+        return AwkCell {}
+    }
+    if a.depth >= awk_max_depth {
+        a.ak_fatal("function `{f.name}': call nesting too deep")
+        return AwkCell {}
+    }
+    var frame: AwkCell[] = []
+    for k in 0..f.params.len {
+        frame.push(a.ak_argument(args[k]) when k < args.len else AwkCell {})
+    }
+    let saved = a.frame
+    a.frame = frame
+    a.depth += 1
+    a.ak_exec_block(f.body)
+    a.depth -= 1
+    a.frame = saved
+    if a.flow == 'r' {
+        a.flow = 0
+    }
+    let r = a.ret
+    a.ret = AwkCell {}
+    r
+}
+
+fn ak_exec_block(a: *Awk, body: AwkStmt[]) {
+    for s in body {
+        a.ak_exec(s)
+        if a.flow != 0 {
+            return
+        }
+    }
+}
+
+/// Runs a loop body and reports whether the loop goes on, clearing a `break` or `continue`.
+fn ak_loop_step(a: *Awk, body: AwkStmt[]) -> bool {
+    a.ak_exec_block(body)
+    if a.flow == 'c' {
+        a.flow = 0
+        return true
+    }
+    if a.flow == 'b' {
+        a.flow = 0
+        return false
+    }
+    a.flow == 0
+}
+
+fn ak_exec(a: *Awk, s: AwkStmt) {
+    match s {
+        Eval(e) => {
+            let _ = a.ak_eval(e)
+        }
+        Print(args, out) => a.ak_print(args, out)
+        Printf(args, out) => a.ak_printf(args, out)
+        If(test, yes, no) => {
+            if awk_true(a.ak_eval(test)) {
+                a.ak_exec_block(yes)
+            } else {
+                a.ak_exec_block(no)
+            }
+        }
+        While(test, body) => {
+            for awk_true(a.ak_eval(test)) && a.flow == 0 {
+                if !a.ak_loop_step(body) {
+                    return
+                }
+            }
+        }
+        Do(body, test) => {
+            for {
+                if !a.ak_loop_step(body) {
+                    return
+                }
+                if !awk_true(a.ak_eval(test)) || a.flow != 0 {
+                    return
+                }
+            }
+        }
+        For(init, test, step, body) => {
+            a.ak_exec_block(init)
+            for a.flow == 0 {
+                if test.len > 0 && !awk_true(a.ak_eval(test[0])) {
+                    return
+                }
+                if !a.ak_loop_step(body) {
+                    return
+                }
+                a.ak_exec_block(step)
+            }
+        }
+        ForIn(target, arr, body) => {
+            let m = a.ak_array(arr)
+            let keys = a.ak_ordered_keys(m)
+            let place = a.ak_place(target)
+            for key in keys {
+                if m.m[key] == none {
+                    continue
+                }
+                a.ak_store(place, awk_str(key))
+                if !a.ak_loop_step(body) {
+                    return
+                }
+            }
+        }
+        Block(body) => a.ak_exec_block(body)
+        Switch(subject, cases) => a.ak_switch(subject, cases)
+        Delete(arr, keys) => {
+            let m = a.ak_array(arr)
+            let key = a.ak_key(keys)
+            m.m.delete(key)
+        }
+        DeleteAll(arr) => {
+            a.ak_array(arr).m = [:]
+        }
+        Next => {
+            a.flow = 'n'
+        }
+        NextFile => {
+            a.flow = 'f'
+        }
+        Exit(code) => {
+            if code.len > 0 {
+                a.exit_code = awk_to_int(awk_num_of(a.ak_eval(code[0]))) & 255
+            }
+            if a.flow == 0 {
+                a.flow = 'x'
+            }
+        }
+        Return(value) => {
+            if value.len > 0 {
+                let c = a.ak_eval(value[0])
+                a.ret = AwkCell { kind: c.kind, n: c.n, s: c.s }
+            }
+            if a.flow == 0 {
+                a.flow = 'r'
+            }
+        }
+        Break => {
+            a.flow = 'b'
+        }
+        Continue => {
+            a.flow = 'c'
+        }
+    }
+}
+
+fn ak_switch(a: *Awk, subject: AwkExpr, cases: AwkCase[]) {
+    let v = a.ak_eval(subject)
+    var chosen = -1
+    for k, c in cases {
+        if c.test.len == 0 {
+            continue
+        }
+        let hit = match c.test[0] {
+            Regex(re) => a.ak_static_match(re, a.ak_text(v))
+            other => a.ak_compare(v, a.ak_eval(other)) == 0
+        }
+        if hit {
+            chosen = k
+            break
+        }
+    }
+    if chosen < 0 {
+        for k, c in cases {
+            if c.test.len == 0 {
+                chosen = k
+            }
+        }
+    }
+    if chosen < 0 {
+        return
+    }
+    for k in chosen..cases.len {
+        a.ak_exec_block(cases[k].body)
+        if a.flow == 'b' {
+            a.flow = 0
+            return
+        }
+        if a.flow != 0 {
+            return
+        }
+    }
+}
+
+fn ak_print(a: *Awk, args: AwkExpr[], out: AwkRedirect[]) {
+    let st = a.ak_output(out) ?? return
+    if args.len == 0 {
+        st.o.put(a.ak_record_text())
+    } else {
+        for k, e in args {
+            if k > 0 {
+                st.o.put(a.ofs)
+            }
+            st.o.put(a.ak_out_text(a.ak_eval(e)))
+        }
+    }
+    st.o.put(a.ors)
+    if st.kind == 'e' {
+        st.o.flush()
+    }
+}
+
+fn ak_printf(a: *Awk, args: AwkExpr[], out: AwkRedirect[]) {
+    let st = a.ak_output(out) ?? return
+    var values: AwkCell[] = []
+    for k in 1..args.len {
+        values.push(a.ak_eval(args[k]))
+    }
+    st.o.put(a.ak_format(a.ak_text(a.ak_eval(args[0])), values))
+    if st.kind == 'e' {
+        st.o.flush()
+    }
+}
+
+/// The regex of a pattern operand: a literal, or the string value of any other expression.
+fn ak_regex_of(a: *Awk, e: AwkExpr) -> regex.Regex? {
+    match e {
+        Regex(re) => {
+            if !a.ignore_case {
+                return a.prog.regexes[re]
+            }
+            return a.ak_compile_dynamic(a.prog.sources[re])
+        }
+        _ => {}
+    }
+    a.ak_compile_dynamic(a.ak_text(a.ak_eval(e)))
+}
+
+fn ak_matches(a: *Awk, e: AwkExpr, s: str) -> bool {
+    let re = a.ak_regex_of(e) ?? return false
+    regex.is_match(re, s)
+}
+
+fn ak_static_match(a: *Awk, re: i64, s: str) -> bool {
+    if a.ignore_case {
+        let folded = a.ak_compile_dynamic(a.prog.sources[re]) ?? return false
+        return regex.is_match(folded, s)
+    }
+    regex.is_match(a.prog.regexes[re], s)
+}
+
+/// Compiles a regex given as a string, once per distinct string and case setting.
+fn ak_compile_dynamic(a: *Awk, source: str) -> regex.Regex? {
+    let cache = a.folded when a.ignore_case else a.dynamic
+    match cache[source] {
+        some(re) => return re
+        none => {}
+    }
+    let re = awk_compile(source, a.ignore_case) catch {
+        Invalid(_, message) => {
+            a.ak_fatal("invalid regexp: {message}: /{source}/")
+            return none
+        }
+    }
+    cache[source] = re
+    re
+}
+
+/// The keys of `m` in the order a `for (k in m)` visits them, which `PROCINFO["sorted_in"]` can set.
+fn ak_ordered_keys(a: *Awk, m: *AwkArray) -> str[] {
+    var keys: str[] = []
+    for k in m.m {
+        keys.push(k)
+    }
+    let info = a.globals[awk_procinfo].arr ?? return keys
+    let order = info.m["sorted_in"] ?? return keys
+    let how = a.ak_text(order)
+    if how.len == 0 || how == "@unsorted" {
+        return keys
+    }
+    a.ak_sort_keys(mut keys, m, how)
+    keys
+}
+
+/// Runs the whole program over its input and returns the exit status.
+fn ak_run(a: *Awk) -> i64 {
+    a.ak_rules('B')
+    var reads = false
+    for r in a.prog.rules {
+        if r.kind != 'B' {
+            reads = true
+        }
+    }
+    if a.flow == 0 && reads {
+        a.ak_main_loop()
+    }
+    if a.flow != 'F' {
+        a.flow = 0
+        a.ak_rules('E')
+    }
+    a.ak_close_all()
+    a.t.o.flush()
+    if a.t.o.failed && a.exit_code == 0 {
+        return a.t.write_failure(2)
+    }
+    a.exit_code
+}
+
+fn ak_rules(a: *Awk, kind: u8) {
+    for r in a.prog.rules {
+        if r.kind != kind {
+            continue
+        }
+        a.ak_exec_block(r.body)
+        if a.flow == 'n' || a.flow == 'f' {
+            a.flow = 0
+        }
+        if a.flow != 0 {
+            return
+        }
+    }
+}
+
+fn ak_main_loop(a: *Awk) {
+    var mains: i64[] = []
+    for k, r in a.prog.rules {
+        if r.kind == 'p' || r.kind == 'r' {
+            mains.push(k)
+        }
+    }
+    for a.flow == 0 && !a.t.o.failed {
+        let rec = a.ak_next_main() ?? break
+        a.ak_set_record(rec)
+        for k in mains {
+            let rule = a.prog.rules[k]
+            if !a.ak_selects(k, rule) {
+                if a.flow != 0 {
+                    break
+                }
+                continue
+            }
+            if rule.printing {
+                a.stdout_stream.o.put(a.ak_record_text())
+                a.stdout_stream.o.put(a.ors)
+            } else {
+                a.ak_exec_block(rule.body)
+            }
+            if a.flow != 0 {
+                break
+            }
+        }
+        if a.flow == 'n' {
+            a.flow = 0
+        } else if a.flow == 'f' {
+            a.flow = 0
+            a.ak_end_file()
+        }
+    }
+}
+
+fn ak_selects(a: *Awk, k: i64, rule: AwkRule) -> bool {
+    if rule.first.len == 0 {
+        return true
+    }
+    if rule.kind == 'p' {
+        return awk_true(a.ak_eval(rule.first[0]))
+    }
+    if a.range_on[k] {
+        if awk_true(a.ak_eval(rule.second[0])) {
+            a.range_on[k] = false
+        }
+        return true
+    }
+    if !awk_true(a.ak_eval(rule.first[0])) {
+        return false
+    }
+    if !awk_true(a.ak_eval(rule.second[0])) {
+        a.range_on[k] = true
+    }
+    true
+}
+
+/// The next record of the main input, moving through the `ARGV` operands, or `none` after the last.
+fn ak_next_main(a: *Awk) -> str? {
+    for a.flow == 0 {
+        if a.main == none && !a.ak_open_next_file() {
+            return none
+        }
+        let r = a.main ?? return none
+        match a.ak_read_record(r) {
+            some(rec) => {
+                a.nr += 1.0
+                a.fnr += 1.0
+                return rec
+            }
+            none => {}
+        }
+        a.ak_end_file()
+    }
+    none
+}
+
+fn ak_open_next_file(a: *Awk) -> bool {
+    let argv = a.ak_array(AwkVar.Global(awk_argv))
+    for a.flow == 0 {
+        let argc = awk_to_int(awk_num_of(a.globals[awk_argc]))
+        if a.arg_index >= argc {
+            break
+        }
+        let arg = argv.m["{a.arg_index}"]
+        a.arg_index += 1
+        let c = arg ?? continue
+        let name = a.ak_text(c)
+        if name.len == 0 || a.ak_assign_operand(name) {
+            continue
+        }
+        a.used_file = true
+        if a.ak_open_main(name) {
+            return true
+        }
+    }
+    if a.used_file || a.flow != 0 {
+        return false
+    }
+    a.used_file = true
+    a.ak_open_main("-")
+}
+
+fn ak_open_main(a: *Awk, name: str) -> bool {
+    if name == "-" || name == "/dev/stdin" {
+        a.main = awk_reader(a.t.x.stdin, none)
+    } else {
+        let native = host.native(a.t.x, name)
+        let st: sys.Stat? = sys.stat(native, true) or none
+        match st {
+            some(info) => {
+                if info.kind == sys.Kind.Dir {
+                    a.ak_warning("command line argument `{name}' is a directory: skipped")
+                    return false
+                }
+            }
+            none => {}
+        }
+        let h = sys.open(native, sys.Open.Read, 0) catch {
+            e => {
+                a.ak_fatal("cannot open file `{name}' for reading: {host.reason(e)}")
+                return false
+            }
+        }
+        a.main = awk_reader(h.fd, h)
+    }
+    a.main_name = name
+    a.globals[awk_filename] = awk_str(name)
+    a.fnr = 0.0
+    a.ak_rules('F')
+    true
+}
+
+fn ak_end_file(a: *Awk) {
+    let r = a.main ?? return
+    let saved = a.flow
+    a.flow = 0
+    a.ak_rules('G')
+    if a.flow == 0 {
+        a.flow = saved
+    }
+    r.ar_close()
+    a.main = none
+}

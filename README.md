@@ -7,7 +7,7 @@ lsh is a bash-compatible shell written in [Low](https://github.com/simon-curtis/
 - **No fork.** Subshells, pipeline stages, command substitutions, process substitutions and coprocesses run on green threads in one process. Each has its own copy of the shell state and its own descriptor table. Git Bash emulates `fork` on Windows, which costs milliseconds each time.
 - **Tools in process.** These run as functions inside lsh, with no process started. A pipeline of them costs microseconds.
   - Files and directories: `basename`, `cat`, `chmod`, `cp`, `dirname`, `find`, `ln`, `ls`, `mkdir`, `mktemp`, `mv`, `readlink`, `realpath`, `rm`, `rmdir`, `touch`
-  - Text: `cmp`, `comm`, `cut`, `diff`, `expr`, `grep`, `head`, `nl`, `paste`, `rev`, `sed`, `sort`, `tac`, `tail`, `tee`, `tr`, `uniq`, `wc`
+  - Text: `awk` (also as `gawk`), `cmp`, `comm`, `cut`, `diff`, `expr`, `grep`, `head`, `nl`, `paste`, `rev`, `sed`, `sort`, `tac`, `tail`, `tee`, `tr`, `uniq`, `wc`
   - Hashes: `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`, `sha512sum`
   - Environment and other: `date`, `env`, `printenv`, `seq`, `sleep`, `uname`, `which`, `xargs`, `yes`
   - On Windows, also Git's MSYS tools `cygpath`, `hostname` and `locale`
