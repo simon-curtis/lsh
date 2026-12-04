@@ -195,7 +195,9 @@ fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
                     items[ix] = value
                 }
                 Indexed(items) => {
-                    items[from_end(items, arith_depth(a.sh, ix, a.depth + 1)?)] = value
+                    let i = from_end(items, arith_depth(a.sh, ix, a.depth + 1)?)
+                    items[i] = value
+                    target.grow(i)
                 }
                 Scalar(s) => {
                     let items: [i64: str] = [:]
@@ -204,6 +206,7 @@ fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
                     }
                     items[arith_depth(a.sh, ix, a.depth + 1)?] = value
                     target.value = Value.Indexed(items)
+                    target.end = -1
                 }
             }
             target.unset = false

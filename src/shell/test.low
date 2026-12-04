@@ -42,6 +42,7 @@ fn binary_cond(sh: *Shell, op: str, l: syntax.Word, r: syntax.Word) -> bool ! Fa
         }
         let v = sh.global_var("BASH_REMATCH")
         v.value = Value.Indexed(items)
+        v.end = -1
         v.unset = false
         return found != none
     }

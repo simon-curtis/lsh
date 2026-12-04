@@ -349,6 +349,7 @@ fn call_completion(sh: *Shell, name: str, word: str, context: CompLine?) -> str[
     }
     let words = sh.global_var("COMP_WORDS")
     words.value = Value.Indexed(items)
+    words.end = -1
     words.unset = false
     let _ = sh.set("COMP_CWORD", "{c.cword}")
     let _ = sh.set("COMP_LINE", c.line)

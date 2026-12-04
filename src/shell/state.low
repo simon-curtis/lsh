@@ -19,6 +19,24 @@ pub struct Var {
     pub unset: bool = false
     /// Declared with `-n`: the value names the variable it stands for.
     pub nameref: bool = false
+    /// One past the highest index of an indexed array, or -1 until it is counted. Writes that replace or remove elements set it back to -1.
+    pub end: i64 = -1
+}
+
+/// One past the highest index of `items`, the indexed value of `v`, counted once and then kept as elements are added.
+pub fn array_end(v: *Var, items: [i64: str]) -> i64 {
+    if v.end < 0 {
+        let ks = indices(items)
+        v.end = ks[ks.len - 1] + 1 when ks.len > 0 else 0
+    }
+    v.end
+}
+
+/// Notes that index `i` of `v` holds a value now.
+pub fn grow(v: *Var, i: i64) {
+    if v.end >= 0 && i >= v.end {
+        v.end = i + 1
+    }
 }
 
 pub enum Flow {
@@ -237,6 +255,7 @@ fn copy_var(v: *Var) -> *Var {
                 m[k] = x
             }
             c.value = Value.Indexed(m)
+            c.end = -1
         }
         Assoc(items) => {
             let m: [str: str] = [:]
@@ -318,6 +337,7 @@ pub fn set(sh: *Shell, name: str, value: str) -> bool {
             match v.value {
                 Indexed(items) => {
                     items[0] = shaped
+                    v.grow(0)
                 }
                 Assoc(items) => {
                     items["0"] = shaped
