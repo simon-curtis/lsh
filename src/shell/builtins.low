@@ -2395,7 +2395,7 @@ fn builtin_builtin(sh: *Shell, argv: str[]) -> i64 {
         return 0
     }
     match builtin(argv[1]) {
-        some(b) => b(sh, argv[1..])
+        some(b) => sh.check_options(argv[1..]) ?? b(sh, argv[1..])
         none => {
             if syntax.is_declaration(argv[1]) {
                 return sh.declare(argv[1..], [])
