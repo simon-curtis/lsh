@@ -131,7 +131,7 @@ fn place_text(a: *Arith, p: Place) -> str ! Fault {
             match v.value {
                 Assoc(items) => items[ix] ?? ""
                 Indexed(items) => {
-                    let i = arith_depth(a.sh, ix, a.depth + 1)?
+                    let i = from_end(items, arith_depth(a.sh, ix, a.depth + 1)?)
                     items[i] ?? ""
                 }
                 Scalar(s) => {
@@ -178,7 +178,7 @@ fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
                     items[ix] = value
                 }
                 Indexed(items) => {
-                    items[arith_depth(a.sh, ix, a.depth + 1)?] = value
+                    items[from_end(items, arith_depth(a.sh, ix, a.depth + 1)?)] = value
                 }
                 Scalar(s) => {
                     var items: [i64: str] = [:]

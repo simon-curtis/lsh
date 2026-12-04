@@ -399,6 +399,20 @@ pub fn set_positional(sh: *Shell, args: str[]) {
 }
 
 /// The sorted indices of an indexed array.
+/// Counts a negative subscript back from one past the highest index, as `a[-1]` names the last element.
+pub fn from_end(items: [i64: str], i: i64) -> i64 {
+    if i >= 0 {
+        return i
+    }
+    var top: i64 = -1
+    for k in items {
+        if k > top {
+            top = k
+        }
+    }
+    top + 1 + i
+}
+
 pub fn indices(items: [i64: str]) -> i64[] {
     var keys: i64[] = []
     var sorted = true
