@@ -976,7 +976,9 @@ fn simple(p: *Parser) -> Command ! Problem {
                     if words.len == 0 {
                         assigns.push(a)
                     } else {
-                        decls.push(a)
+                        var d = a
+                        d.at = words.len
+                        decls.push(d)
                     }
                     continue
                 }
@@ -1316,13 +1318,8 @@ fn parts(p: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
                     p.pos += 1
                     continue
                 }
-                if text.index_byte(stops, c) >= 0 && depth == 0 {
+                if text.index_byte(stops, c) >= 0 {
                     break
-                }
-                if c == '{' {
-                    depth += 1
-                } else if c == '}' {
-                    depth -= 1
                 }
             }
         }
