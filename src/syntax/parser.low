@@ -1,10 +1,16 @@
 import std/text
 
 pub enum Problem {
-    /// The input is malformed at `line`.
-    Syntax(message: str, line: i64)
-    /// The input ended inside a construct, so more input could complete it.
-    Incomplete(message: str)
+    /// The input is malformed at `line`, whose text is `source`.
+    Syntax(message: str, line: i64, source: str)
+    /// The input ended inside a construct, so more input could complete it; bash reports it at `line`.
+    Incomplete(message: str, line: i64)
+}
+
+/// A compound command the parser is inside, which an unexpected end of file names.
+struct Opening {
+    word: str
+    line: i64
 }
 
 pub struct Parser {
@@ -14,11 +20,12 @@ pub struct Parser {
     pub aliases: [str: str]
     pub expand_aliases: bool
     guards: [str: i64]
-    base_line: i64
+    pub base_line: i64
     /// Where the last alias whose value ends in a blank ends, so the word there is checked for an alias too.
     blank_alias_end: i64 = -1
     counted_pos: i64 = 0
     counted_lines: i64 = 0
+    opened: Opening[] = []
 }
 
 enum Mode {
@@ -52,7 +59,7 @@ pub fn parse(src: str) -> *List ! Problem {
     let l = p.list_until("")?
     p.skip_space()
     if !p.at_end() {
-        p.fail_here("unexpected `{p.describe()}`")?
+        p.unexpected()?
     }
     l
 }
@@ -105,7 +112,7 @@ pub fn next(p: *Parser) -> *List? ! Problem {
             continue
         }
         if c != '&' && c != ';' {
-            p.fail_here("unexpected `{p.describe()}`")?
+            p.unexpected()?
         }
     }
     new(List { items })
@@ -142,10 +149,63 @@ fn describe(p: *Parser) -> str {
 }
 
 fn fail_here(p: *Parser, message: str) ! Problem {
+    fail p.problem(message)
+}
+
+fn problem(p: *Parser, message: str) -> Problem {
     if p.at_end() {
-        fail Incomplete(message)
+        return p.end_of_input()
     }
-    fail Syntax(message, p.line())
+    Syntax(message, p.line(), p.line_text())
+}
+
+fn token_problem(p: *Parser) -> Problem {
+    p.problem("syntax error near unexpected token `{p.describe()}'")
+}
+
+/// A redirection with no word after it, where bash reads the end of the input as the newline it adds.
+fn redirection_problem(p: *Parser) -> Problem {
+    if p.at_end() {
+        return Syntax("syntax error near unexpected token `newline'", p.line(), p.line_text())
+    }
+    p.token_problem()
+}
+
+fn unexpected(p: *Parser) ! Problem {
+    fail p.token_problem()
+}
+
+/// Fails on a quote or bracket opened on `line` that the input never closes.
+fn unclosed(p: *Parser, close: str, line: i64) ! Problem {
+    fail Incomplete("unexpected EOF while looking for matching `{close}'", line)
+}
+
+fn end_of_input(p: *Parser) -> Problem {
+    var message = "syntax error: unexpected end of file"
+    if p.opened.len > 0 {
+        let o = p.opened[p.opened.len - 1]
+        message += " from `{o.word}' command on line {o.line}"
+    }
+    Incomplete(message, p.end_line())
+}
+
+/// The line bash reports the end of the input on: one past the last line, as though it ended in a newline.
+fn end_line(p: *Parser) -> i64 {
+    let complete_line = p.src.len > 0 && p.src[p.src.len - 1] == '\n'
+    p.line() + (0 when complete_line else 1)
+}
+
+/// The whole line the parser has reached.
+fn line_text(p: *Parser) -> str {
+    var start = p.pos
+    for start > 0 && p.src[start - 1] != '\n' {
+        start -= 1
+    }
+    var end = p.pos
+    for end < p.src.len && p.src[end] != '\n' {
+        end += 1
+    }
+    p.src[start..end]
 }
 
 fn is_blank(c: u8) -> bool {
@@ -324,7 +384,7 @@ fn reserved(p: *Parser) -> str {
 fn expect_word(p: *Parser, w: str) ! Problem {
     p.skip_lines()?
     if p.reserved() != w {
-        p.fail_here("expected `{w}` but found `{p.describe()}`")?
+        p.unexpected()?
     }
     p.pos += w.len
 }
@@ -449,8 +509,28 @@ fn pipeline(p: *Parser) -> Pipeline ! Problem {
 fn command(p: *Parser) -> Command ! Problem {
     p.skip_blanks()
     if p.at_end() {
-        p.fail_here("expected a command")?
+        p.unexpected()?
     }
+    let word = p.opening_word()
+    if word.len == 0 {
+        return p.command_body()
+    }
+    p.opened.push(Opening { word, line: p.line() })
+    let c = p.command_body()?
+    p.opened.truncate(p.opened.len - 1)
+    c
+}
+
+/// The word bash names a compound command by when the input ends inside it, or the empty string.
+fn opening_word(p: *Parser) -> str {
+    if p.peek() == '(' {
+        return "" when p.peek_at(1) == '(' else "("
+    }
+    let w = p.reserved()
+    w when one_of(w, ["{{", "if", "while", "until", "for", "select", "case"]) else ""
+}
+
+fn command_body(p: *Parser) -> Command ! Problem {
     let c = p.peek()
     if c == '(' {
         if p.peek_at(1) == '(' {
@@ -467,7 +547,7 @@ fn command(p: *Parser) -> Command ! Problem {
         let body = p.filled(p.list_until(")")?)?
         p.skip_lines()?
         if p.peek() != ')' {
-            p.fail_here("expected `)`")?
+            p.unexpected()?
         }
         p.pos += 1
         return p.compound(Compound.Subshell(body))
@@ -492,7 +572,7 @@ fn command(p: *Parser) -> Command ! Problem {
     }
     let w = p.reserved()
     if one_of(w, ["then", "elif", "else", "fi", "do", "done", "esac", "}}", "in", "]]"]) {
-        p.fail_here("syntax error near unexpected token `{w}`")?
+        p.unexpected()?
     }
     p.simple()
 }
@@ -522,7 +602,7 @@ fn arith_command(p: *Parser) -> Word ! Problem {
 fn filled(p: *Parser, l: *List) -> *List ! Problem {
     if l.items.len == 0 {
         p.skip_lines()?
-        p.fail_here("syntax error near unexpected token `{p.describe()}`")?
+        p.unexpected()?
     }
     l
 }
@@ -662,7 +742,7 @@ fn starts_compound(p: *Parser) -> bool {
 fn case_clause(p: *Parser) -> Command ! Problem {
     p.pos += 4
     p.skip_blanks()
-    let subject = p.word(Mode.Bare)? ?? fail Syntax("expected a word after `case`", p.line())
+    let subject = p.word(Mode.Bare)? ?? fail p.token_problem()
     p.expect_word("in")?
     var arms: Arm[] = []
     for {
@@ -677,7 +757,7 @@ fn case_clause(p: *Parser) -> Command ! Problem {
         var patterns: Word[] = []
         for {
             p.skip_blanks()
-            patterns.push(p.word(Mode.Bare)? ?? fail Syntax("expected a pattern", p.line()))
+            patterns.push(p.word(Mode.Bare)? ?? fail p.token_problem())
             p.skip_blanks()
             if p.peek() == '|' {
                 p.pos += 1
@@ -686,7 +766,7 @@ fn case_clause(p: *Parser) -> Command ! Problem {
             break
         }
         if p.peek() != ')' {
-            p.fail_here("expected `)` after a case pattern")?
+            p.unexpected()?
         }
         p.pos += 1
         let body = p.list_until("esac")?
@@ -701,7 +781,7 @@ fn case_clause(p: *Parser) -> Command ! Problem {
             p.pos += 2
             next = 1
         } else if p.reserved() != "esac" {
-            p.fail_here("expected `;;` or `esac`")?
+            p.unexpected()?
         }
         arms.push(Arm { patterns, body, next })
     }
@@ -721,7 +801,7 @@ fn function_keyword(p: *Parser) -> Command ! Problem {
         p.pos += 1
         p.skip_blanks()
         if p.peek() != ')' {
-            p.fail_here("expected `)`")?
+            p.unexpected()?
         }
         p.pos += 1
     }
@@ -733,7 +813,7 @@ fn function_body(p: *Parser, name: str) -> Command ! Problem {
     let body = p.command()?
     match body {
         Compound(_, _) => {}
-        _ => p.fail_here("expected a compound command as the body of `{name}`")?
+        _ => p.unexpected()?
     }
     Command.Define(new(Function { name, body: new(body) }))
 }
@@ -815,13 +895,13 @@ fn cond_not(p: *Parser) -> *Cond ! Problem {
         return new(Cond.Word(first))
     }
     p.skip_blanks()
-    let right = if op == "=~" { p.word(Mode.Regex)? ?? fail Syntax("expected a regular expression", p.line()) } else { p.cond_word()? }
+    let right = if op == "=~" { p.word(Mode.Regex)? ?? fail Syntax("unexpected argument to conditional binary operator", p.line(), p.line_text()) } else { p.cond_word()? }
     new(Cond.Binary(op, first, right))
 }
 
 fn cond_word(p: *Parser) -> Word ! Problem {
     p.skip_blanks()
-    p.word(Mode.Test)? ?? fail Syntax("expected a conditional operand", p.line())
+    p.word(Mode.Test)? ?? fail Syntax("unexpected argument to conditional unary operator", p.line(), p.line_text())
 }
 
 fn cond_operator(p: *Parser) -> str {
@@ -880,12 +960,12 @@ fn simple(p: *Parser) -> Command ! Problem {
                 p.pos += 1
                 p.skip_blanks()
                 if p.peek() != ')' {
-                    p.fail_here("expected `)` in the definition of `{name}`")?
+                    p.unexpected()?
                 }
                 p.pos += 1
                 return p.function_body(name)
             }
-            p.fail_here("syntax error near unexpected token `(`")?
+            p.unexpected()?
         }
         if (words.len == 0 || p.after_blank_alias()) && p.expand_alias() {
             continue
@@ -907,7 +987,7 @@ fn simple(p: *Parser) -> Command ! Problem {
         words.push(w)
     }
     if assigns.len == 0 && words.len == 0 && redirs.len == 0 {
-        p.fail_here("syntax error near unexpected token `{p.describe()}`")?
+        p.unexpected()?
     }
     Command.Simple(new(Simple { assigns, words, decls, redirs, line }))
 }
@@ -986,6 +1066,7 @@ fn assignment(p: *Parser) -> Assign? ! Problem {
 }
 
 fn array_elements(p: *Parser) -> Element[] ! Problem {
+    let opened = p.line()
     var out: Element[] = []
     for {
         p.skip_lines()?
@@ -994,7 +1075,7 @@ fn array_elements(p: *Parser) -> Element[] ! Problem {
             return out
         }
         if p.at_end() {
-            p.fail_here("expected `)` to close the array")?
+            p.unclosed(")", opened)?
         }
         var key: Word? = none
         if p.peek() == '[' {
@@ -1089,14 +1170,14 @@ fn redirection(p: *Parser) -> Redir? ! Problem {
             p.pos += 1
         }
         p.skip_blanks()
-        let w = p.word(Mode.Bare)? ?? fail Syntax("expected a here-document delimiter", p.line())
+        let w = p.word(Mode.Bare)? ?? fail p.redirection_problem()
         let quoted = !all_lit(w)
         let h = new(Heredoc { delimiter: delimiter_text(w), strip, expand: !quoted, body: Word { parts: [] } })
         p.pending.push(h)
         return Redir { fd, name: var_name, op, target: w, here: some(h) }
     }
     p.skip_blanks()
-    let target = p.word(Mode.Bare)? ?? fail Syntax("expected a file name after a redirection", p.line())
+    let target = p.word(Mode.Bare)? ?? fail p.redirection_problem()
     Redir { fd, name: var_name, op, target, here: none }
 }
 
@@ -1339,21 +1420,19 @@ fn process_substitution(p: *Parser) -> Part ! Problem {
     p.pos += 2
     let body = p.list_until(")")?
     p.skip_lines()?
-    if p.peek() != ')' {
-        p.fail_here("expected `)` to close process substitution")?
-    }
-    p.pos += 1
+    p.close_paren()?
     Part.Process(body, output)
 }
 
 fn single_quoted(p: *Parser) -> Part ! Problem {
+    let opened = p.line()
     p.pos += 1
     let start = p.pos
     for !p.at_end() && p.peek() != '\'' {
         p.pos += 1
     }
     if p.at_end() {
-        p.fail_here("unexpected end of file while looking for matching `''")?
+        p.unclosed("'", opened)?
     }
     let t = p.src[start..p.pos]
     p.pos += 1
@@ -1361,11 +1440,12 @@ fn single_quoted(p: *Parser) -> Part ! Problem {
 }
 
 fn ansi_quoted(p: *Parser) -> Part ! Problem {
+    let opened = p.line()
     p.pos += 1
     var out: u8[] = []
     for {
         if p.at_end() {
-            p.fail_here("unexpected end of file while looking for matching `''")?
+            p.unclosed("'", opened)?
         }
         let c = p.peek()
         if c == '\'' {
@@ -1498,12 +1578,13 @@ fn hex_value(c: u8) -> i64 {
 }
 
 fn double_quoted(p: *Parser) -> Part ! Problem {
+    let opened = p.line()
     p.pos += 1
     var out: Part[] = []
     var lit: u8[] = []
     for {
         if p.at_end() {
-            p.fail_here("unexpected end of file while looking for matching `\"'")?
+            p.unclosed("\"", opened)?
         }
         let c = p.peek()
         if c == '"' {
@@ -1591,19 +1672,28 @@ fn command_substitution(p: *Parser) -> Part ! Problem {
     p.pos += 2
     let body = p.list_until(")")?
     p.skip_lines()?
-    if p.peek() != ')' {
-        p.fail_here("unexpected end of file while looking for matching `)'")?
-    }
-    p.pos += 1
+    p.close_paren()?
     Part.Command(body)
 }
 
+/// Takes the `)` that closes `$(` or `<(`.
+fn close_paren(p: *Parser) ! Problem {
+    if p.at_end() {
+        p.unclosed(")", p.end_line())?
+    }
+    if p.peek() != ')' {
+        p.unexpected()?
+    }
+    p.pos += 1
+}
+
 fn backquote(p: *Parser) -> Part ! Problem {
+    let opened = p.line()
     p.pos += 1
     var inner: u8[] = []
     for {
         if p.at_end() {
-            p.fail_here("unexpected end of file while looking for matching ``'")?
+            p.unclosed("`", opened)?
         }
         let c = p.peek()
         if c == '`' {

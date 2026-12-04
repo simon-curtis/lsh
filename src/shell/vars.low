@@ -759,7 +759,7 @@ pub fn poll_signals(sh: *Shell) {
         match sh.traps[name] {
             some(action) => {
                 if action.len > 0 {
-                    sh.run_trap(action)
+                    sh.run_trap(action, "trap")
                 }
             }
             none => {

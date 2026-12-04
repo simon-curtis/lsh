@@ -122,13 +122,14 @@ fn run_err_trap(sh: *Shell) {
     if action.len == 0 || sh.in_trap || (sh.frames.len > 0 && !sh.opts.errtrace) {
         return
     }
-    sh.run_trap(action)
+    sh.run_trap(action, "error trap")
 }
 
-pub fn run_trap(sh: *Shell, action: str) {
+/// Runs a trap's `action`; `origin` is what bash calls the trap in a syntax error.
+pub fn run_trap(sh: *Shell, action: str, origin: str) {
     let saved = sh.status
     sh.in_trap = true
-    let _ = sh.eval_text(action)
+    let _ = sh.eval_text(action, origin)
     sh.in_trap = false
     if sh.flow != Flow.Exit {
         sh.status = saved
@@ -145,7 +146,7 @@ pub fn run_exit_trap(sh: *Shell) {
     let flow = sh.flow
     sh.flow = Flow.Normal
     sh.in_trap = true
-    let _ = sh.eval_text(action)
+    let _ = sh.eval_text(action, "exit trap")
     sh.in_trap = false
     if sh.flow != Flow.Exit {
         sh.status = saved
@@ -154,14 +155,15 @@ pub fn run_exit_trap(sh: *Shell) {
 }
 
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
-pub fn eval_text(sh: *Shell, src: str) -> i64 {
+pub fn eval_text(sh: *Shell, src: str, origin: str) -> i64 {
     let p = syntax.parser(src)
+    p.base_line = sh.lineno when origin == "eval" && sh.lineno > 0 else 1
     p.aliases = sh.aliases
     p.expand_aliases = sh.opts.expand_aliases
     for {
         let l = p.next() catch {
             e => {
-                sh.syntax_error(e)
+                sh.syntax_error(e, origin)
                 sh.status = 2
                 return 2
             }
@@ -179,11 +181,27 @@ pub fn eval_text(sh: *Shell, src: str) -> i64 {
     sh.status
 }
 
-pub fn syntax_error(sh: *Shell, e: syntax.Problem) {
+/// Reports a syntax error as bash does: by file and line with the offending line quoted, or by message alone at the prompt. `origin` names the builtin that parsed the text, as `eval`.
+pub fn syntax_error(sh: *Shell, e: syntax.Problem, origin: str) {
+    let prompt = origin.len == 0 && sh.opts.interactive && sh.sources == 0
     match e {
-        Syntax(message, line) => sh.error("line {line}: {message}")
-        Incomplete(message) => sh.error(message)
+        Syntax(message, line, source) => {
+            sh.parse_error(origin, line, message)
+            if !prompt {
+                sh.parse_error(origin, line, "`{source}'")
+            }
+        }
+        Incomplete(message, line) => sh.parse_error(origin, line, message)
     }
+}
+
+fn parse_error(sh: *Shell, origin: str, line: i64, message: str) {
+    if origin.len == 0 && sh.opts.interactive && sh.sources == 0 {
+        host.complain(sh.io_quick(), sh.arg0, message)
+        return
+    }
+    let tag = "{origin}: " when origin.len > 0 else ("-c: " when sh.reading == 'c' && sh.files.len == 0 else "")
+    host.complain(sh.io_quick(), sh.error_name(), "{tag}line {line}: {message}")
 }
 
 fn run_pipeline(sh: *Shell, p: syntax.Pipeline) -> i64 {
@@ -1435,7 +1453,7 @@ pub fn call_function(sh: *Shell, f: *syntax.Function, argv: str[]) -> i64 {
     }
     let returning = sh.traps["RETURN"] ?? ""
     if returning.len > 0 && !sh.in_trap {
-        sh.run_trap(returning)
+        sh.run_trap(returning, "return trap")
     }
     sh.status
 }
@@ -1724,7 +1742,7 @@ pub fn run_text(sh: *Shell, src: str) -> bool {
         p.expand_aliases = sh.opts.expand_aliases
         let l = p.next() catch {
             e => {
-                sh.syntax_error(e)
+                sh.syntax_error(e, "")
                 sh.status = 2
                 return false
             }
