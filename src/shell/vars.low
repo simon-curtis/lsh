@@ -615,14 +615,12 @@ fn set_option_defaults(sh: *Shell) {
     if !host.windows {
         return
     }
-    if sh.get("HOME") == none {
-        match sh.get("USERPROFILE") {
-            some(p) => {
-                let _ = sh.set("HOME", host.from_windows(p))
-                sh.export_name("HOME")
-            }
-            none => {}
+    match sh.get("HOME") ?? sh.get("USERPROFILE") {
+        some(p) => {
+            let _ = sh.set("HOME", host.from_windows(p))
+            sh.export_name("HOME")
         }
+        none => {}
     }
     match sh.get("PATH") {
         some(p) => {
