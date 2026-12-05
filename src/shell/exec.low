@@ -1663,8 +1663,14 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
         sh.error("{name}: command not found")
         return 127
     }
-    match script_interpreter(path) {
-        some(interp) => {
+    match launch_of(path) {
+        Unknown => {
+            if host.windows {
+                sh.error("{argv[0]}: {host.exec_format_error}")
+                return 126
+            }
+        }
+        Script(interp) => {
             if interp.inline && sh.job != none {
                 var whole: str[] = [argv[0], path]
                 for a in argv[1..] {
@@ -1689,7 +1695,7 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
             }
             return sh.start_program(program, full, extra)
         }
-        none => {}
+        Binary => {}
     }
     sh.start_program(path, argv, extra)
 }
@@ -1714,30 +1720,39 @@ struct Interpreter {
     inline: bool
 }
 
-/// How to run the file at `path` when it is a script: its `#!` line, or this shell for a text file without one.
-fn script_interpreter(path: str) -> Interpreter? {
+/// How a program file runs.
+enum Launch {
+    /// The system runs it as it is.
+    Binary
+    /// It is a script for `interp`: its `#!` line, or this shell for a text file without one.
+    Script(interp: Interpreter)
+    /// It holds binary data in no format lsh knows, so it runs only where the system recognises it.
+    Unknown
+}
+
+fn launch_of(path: str) -> Launch {
     let lower = text.lower(path)
     if text.ends_with(lower, ".exe") || text.ends_with(lower, ".com") || text.ends_with(lower, ".bat") || text.ends_with(lower, ".cmd") {
-        return none
+        return Launch.Binary
     }
-    let h = sys.open(path, sys.Open.Read, 0) or return none
+    let h = sys.open(path, sys.Open.Read, 0) or return Launch.Binary
     defer sys.close_on(h)
     let buf = io.buffer(256)
     let n = sys.read(h.fd, buf) or 0
     if n < 2 {
-        return none when !host.windows else Interpreter { program: "", args: [], inline: true }
+        return Launch.Script(Interpreter { program: "", args: [], inline: true })
     }
     if buf[0] == 0x7F && n >= 4 && buf[1] == 'E' {
-        return none
+        return Launch.Binary
     }
     if buf[0] == 'M' && buf[1] == 'Z' {
-        return none
+        return Launch.Binary
     }
     if buf[0] != '#' || buf[1] != '!' {
-        if host.windows {
-            return Interpreter { program: "", args: [], inline: true }
+        if text.index_byte(str(buf[..n]), 0) >= 0 {
+            return Launch.Unknown
         }
-        return none
+        return Launch.Script(Interpreter { program: "", args: [], inline: true })
     }
     var end = 2
     for end < n && buf[end] != '\n' {
@@ -1746,7 +1761,7 @@ fn script_interpreter(path: str) -> Interpreter? {
     let line = text.trim(str(buf[2..end]))
     let words = text.fields(line)
     if words.len == 0 {
-        return Interpreter { program: "", args: [], inline: true }
+        return Launch.Script(Interpreter { program: "", args: [], inline: true })
     }
     var program = words[0]
     var args: str[] = words[1..]
@@ -1756,12 +1771,12 @@ fn script_interpreter(path: str) -> Interpreter? {
     }
     let short = base_name(program)
     if short == "sh" || short == "bash" || short == "lsh" || short == "dash" {
-        return Interpreter { program, args, inline: true }
+        return Launch.Script(Interpreter { program, args, inline: true })
     }
     if !host.windows {
-        return none
+        return Launch.Binary
     }
-    Interpreter { program: short, args, inline: false }
+    Launch.Script(Interpreter { program: short, args, inline: false })
 }
 
 fn base_name(p: str) -> str {
@@ -1863,7 +1878,7 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
     using child = process.start(cmd) catch {
         e => {
             sh.error("{argv[0]}: {host.reason(e)}")
-            return 126 when e == io.Error.Denied else 127
+            return start_failure(e)
         }
     }
     let exit = process.wait(child) catch {
@@ -1913,4 +1928,13 @@ fn windows_environment(env: [str: str], mounts: [str: str]) -> [str: str] {
         }
     }
     out
+}
+
+/// The status of a program that could not start: 126 when it exists but cannot run, as bash gives, and 127 otherwise.
+fn start_failure(e: io.Error) -> i64 {
+    match e {
+        Denied => 126
+        Os(code) => 126 when host.bad_format(code) else 127
+        _ => 127
+    }
 }

@@ -202,7 +202,7 @@ pub fn run_in_job(sh: *Shell, g: *Group, cmd: process.Command, name: str) -> i64
     let p = c.launch_in(g, cmd) catch {
         e => {
             sh.error("{name}: {host.reason(e)}")
-            return 126 when e == io.Error.Denied else 127
+            return start_failure(e)
         }
     }
     for {
