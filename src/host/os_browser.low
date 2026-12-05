@@ -1,5 +1,9 @@
 pub const windows = false
 
+pub fn bad_format(code: i64) -> bool {
+    false
+}
+
 pub fn groups() -> str[] {
     []
 }
