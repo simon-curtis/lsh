@@ -750,7 +750,19 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     let _ = sh.set("SHLVL", "{level + 1}")
     sh.export_name("SHLVL")
     sh.set_option_defaults()
+    if sh.get("SHELL") == none {
+        let _ = sh.set("SHELL", login_shell(self_path))
+    }
     sh
+}
+
+/// The shell bash puts in an unset `SHELL`: the user's login shell from `/etc/passwd`, or this shell on Windows, which has no such file.
+fn login_shell(self_path: str) -> str {
+    if host.windows {
+        return self_path
+    }
+    let user = os.lookup_user(os.uid()) ?? return "/bin/sh"
+    user.shell
 }
 
 fn set_option_defaults(sh: *Shell) {
@@ -761,6 +773,14 @@ fn set_option_defaults(sh: *Shell) {
         some(p) => {
             let _ = sh.set("HOME", host.shell_path(p, sh.mounts))
             sh.export_name("HOME")
+        }
+        none => {}
+    }
+    match sh.get("SHELL") {
+        some(p) => {
+            if text.index_byte(p, '\\') >= 0 || (p.len > 1 && p[1] == ':') {
+                let _ = sh.set("SHELL", host.shell_path(p, sh.mounts))
+            }
         }
         none => {}
     }
