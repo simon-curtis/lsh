@@ -1,5 +1,9 @@
 pub const windows = false
 
+pub fn groups() -> str[] {
+    []
+}
+
 pub fn cpu_seconds() -> f64[] {
     [0.0, 0.0]
 }

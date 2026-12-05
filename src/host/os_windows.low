@@ -1,5 +1,10 @@
 pub const windows = true
 
+/// The group ids of this process, which Windows does not give as numbers.
+pub fn groups() -> str[] {
+    []
+}
+
 /// The user and system CPU seconds of this process, which Windows does not total with its children, so both read zero.
 pub fn cpu_seconds() -> f64[] {
     [0.0, 0.0]

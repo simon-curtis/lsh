@@ -27,6 +27,9 @@ pub fn startup(sh: *Shell, s: *Startup) {
         if sh.get("PS2") == none {
             let _ = sh.set("PS2", "> ")
         }
+        if sh.get("HISTFILE") == none {
+            let _ = sh.set("HISTFILE", sh.get_or("HOME", ".") + "/.bash_history")
+        }
     }
     let home = sh.get_or("HOME", "")
     sh.login = s.login
