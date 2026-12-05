@@ -1,0 +1,358 @@
+import std/io
+import std/slices
+import std/text
+
+/// One Latin letter outside ASCII, as collation sees it: the ASCII letters it sorts with, its accent and its case.
+struct Folded {
+    base: str
+    accent: i64
+    upper: bool
+}
+
+/// Whether the locale `name` orders text by the rules of a language, as glibc does for locales such as `en_GB.UTF-8`, rather than by byte value as `C`, `POSIX` and `C.UTF-8` do. On Windows, Git Bash orders by the system's own rules, which lsh does not follow, so text keeps byte order there.
+pub fn collating_locale(name: str) -> bool {
+    !windows && name.len > 0 && name != "C" && name != "POSIX" && !text.starts_with(name, "C.")
+}
+
+/// The locale that orders text for a command run with `env`: `LC_ALL`, then `LC_COLLATE`, then `LANG`.
+pub fn collation_of(env: [str: str]) -> str {
+    for name in ["LC_ALL", "LC_COLLATE", "LANG"] {
+        let value = env[name] ?? ""
+        if value.len > 0 {
+            return value
+        }
+    }
+    ""
+}
+
+/// A key whose byte order is the order glibc gives `s` in a language locale. Currency signs, digits and letters compare first, with accents folded and case ignored and punctuation left out, then by accent, then by case, then by the punctuation and its place.
+pub fn collation_key(s: str) -> str {
+    var primary: u8[] = []
+    var accents: u8[] = []
+    var cases: u8[] = []
+    var rest: u8[] = []
+    var i = 0
+    for i < s.len {
+        let c = s[i]
+        if c < 0x80 {
+            i += 1
+            if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+                let lower = c | 0x20
+                primary.push(0x30 + lower - 'a')
+                accents.push(0x10)
+                cases.push(0x11 when c < 'a' else 0x10)
+                rest.push(0x70)
+            } else if c == '$' {
+                primary.push(0x08)
+                accents.push(0x10)
+                cases.push(0x10)
+                rest.push(punctuation_weight(c))
+            } else if c >= '0' && c <= '9' {
+                primary.push(0x10 + c - '0')
+                accents.push(0x10)
+                cases.push(0x10)
+                rest.push(0x70)
+            } else {
+                rest.push(punctuation_weight(c))
+            }
+            continue
+        }
+        let width = utf8_width(c)
+        let end = i + width when i + width <= s.len else s.len
+        let cp = code_point(s[i..end])
+        let currency = currency_weight(cp)
+        if currency > 0 {
+            primary.push(currency)
+            accents.push(0x10)
+            cases.push(0x10)
+            rest.push(0x70)
+            i = end
+            continue
+        }
+        match latin(cp) {
+            some(f) => {
+                for b in bytes(f.base) {
+                    primary.push(0x30 + b - 'a')
+                    accents.push(u8(0x10 + f.accent))
+                    cases.push(0x11 when f.upper else 0x10)
+                }
+                rest.push(0x70)
+            }
+            none => {
+                primary.push(0xF0)
+                for b in bytes(s[i..end]) {
+                    primary.push(b)
+                }
+                accents.push(0x10)
+                cases.push(0x10)
+                rest.push(0x70)
+            }
+        }
+        i = end
+    }
+    var key = primary
+    key.push(1)
+    io.append(mut key, accents)
+    key.push(1)
+    io.append(mut key, cases)
+    key.push(1)
+    io.append(mut key, rest)
+    str(key)
+}
+
+/// The last-level weight of an ASCII character that is not a letter or digit: byte order, below letters and digits.
+fn punctuation_weight(c: u8) -> u8 {
+    if c < 0x20 || c == 0x7f {
+        return 2
+    }
+    u8(3 + i64(c) - 0x20)
+}
+
+fn utf8_width(lead: u8) -> i64 {
+    if lead >= 0xF0 {
+        return 4
+    }
+    if lead >= 0xE0 {
+        return 3
+    }
+    if lead >= 0xC0 {
+        return 2
+    }
+    1
+}
+
+fn code_point(b: str) -> i64 {
+    if b.len == 2 {
+        return (i64(b[0]) & 0x1F) << 6 | (i64(b[1]) & 0x3F)
+    }
+    if b.len == 3 {
+        return (i64(b[0]) & 0x0F) << 12 | (i64(b[1]) & 0x3F) << 6 | (i64(b[2]) & 0x3F)
+    }
+    -1
+}
+
+/// The first-level weight of a currency sign, which sorts after punctuation and before digits, or 0.
+fn currency_weight(cp: i64) -> u8 {
+    match cp {
+        0xA2 => 0x09
+        0xA3 => 0x0A
+        0xA4 => 0x0B
+        0xA5 => 0x0C
+        0x20AC => 0x0D
+        _ => 0
+    }
+}
+
+/// How a Latin-1 or Latin Extended-A letter collates.
+fn latin(cp: i64) -> Folded? {
+    match cp {
+0xC0 => some(Folded { base: "a", accent: 2, upper: true })
+        0xC1 => some(Folded { base: "a", accent: 1, upper: true })
+        0xC2 => some(Folded { base: "a", accent: 4, upper: true })
+        0xC3 => some(Folded { base: "a", accent: 9, upper: true })
+        0xC4 => some(Folded { base: "a", accent: 7, upper: true })
+        0xC5 => some(Folded { base: "a", accent: 6, upper: true })
+        0xC6 => some(Folded { base: "ae", accent: 14, upper: true })
+        0xC7 => some(Folded { base: "c", accent: 12, upper: true })
+        0xC8 => some(Folded { base: "e", accent: 2, upper: true })
+        0xC9 => some(Folded { base: "e", accent: 1, upper: true })
+        0xCA => some(Folded { base: "e", accent: 4, upper: true })
+        0xCB => some(Folded { base: "e", accent: 7, upper: true })
+        0xCC => some(Folded { base: "i", accent: 2, upper: true })
+        0xCD => some(Folded { base: "i", accent: 1, upper: true })
+        0xCE => some(Folded { base: "i", accent: 4, upper: true })
+        0xCF => some(Folded { base: "i", accent: 7, upper: true })
+        0xD0 => some(Folded { base: "d", accent: 17, upper: true })
+        0xD1 => some(Folded { base: "n", accent: 9, upper: true })
+        0xD2 => some(Folded { base: "o", accent: 2, upper: true })
+        0xD3 => some(Folded { base: "o", accent: 1, upper: true })
+        0xD4 => some(Folded { base: "o", accent: 4, upper: true })
+        0xD5 => some(Folded { base: "o", accent: 9, upper: true })
+        0xD6 => some(Folded { base: "o", accent: 7, upper: true })
+        0xD8 => some(Folded { base: "o", accent: 15, upper: true })
+        0xD9 => some(Folded { base: "u", accent: 2, upper: true })
+        0xDA => some(Folded { base: "u", accent: 1, upper: true })
+        0xDB => some(Folded { base: "u", accent: 4, upper: true })
+        0xDC => some(Folded { base: "u", accent: 7, upper: true })
+        0xDD => some(Folded { base: "y", accent: 1, upper: true })
+        0xDE => some(Folded { base: "th", accent: 17, upper: true })
+        0xDF => some(Folded { base: "ss", accent: 1, upper: false })
+        0xE0 => some(Folded { base: "a", accent: 2, upper: false })
+        0xE1 => some(Folded { base: "a", accent: 1, upper: false })
+        0xE2 => some(Folded { base: "a", accent: 4, upper: false })
+        0xE3 => some(Folded { base: "a", accent: 9, upper: false })
+        0xE4 => some(Folded { base: "a", accent: 7, upper: false })
+        0xE5 => some(Folded { base: "a", accent: 6, upper: false })
+        0xE6 => some(Folded { base: "ae", accent: 14, upper: false })
+        0xE7 => some(Folded { base: "c", accent: 12, upper: false })
+        0xE8 => some(Folded { base: "e", accent: 2, upper: false })
+        0xE9 => some(Folded { base: "e", accent: 1, upper: false })
+        0xEA => some(Folded { base: "e", accent: 4, upper: false })
+        0xEB => some(Folded { base: "e", accent: 7, upper: false })
+        0xEC => some(Folded { base: "i", accent: 2, upper: false })
+        0xED => some(Folded { base: "i", accent: 1, upper: false })
+        0xEE => some(Folded { base: "i", accent: 4, upper: false })
+        0xEF => some(Folded { base: "i", accent: 7, upper: false })
+        0xF0 => some(Folded { base: "d", accent: 17, upper: false })
+        0xF1 => some(Folded { base: "n", accent: 9, upper: false })
+        0xF2 => some(Folded { base: "o", accent: 2, upper: false })
+        0xF3 => some(Folded { base: "o", accent: 1, upper: false })
+        0xF4 => some(Folded { base: "o", accent: 4, upper: false })
+        0xF5 => some(Folded { base: "o", accent: 9, upper: false })
+        0xF6 => some(Folded { base: "o", accent: 7, upper: false })
+        0xF8 => some(Folded { base: "o", accent: 15, upper: false })
+        0xF9 => some(Folded { base: "u", accent: 2, upper: false })
+        0xFA => some(Folded { base: "u", accent: 1, upper: false })
+        0xFB => some(Folded { base: "u", accent: 4, upper: false })
+        0xFC => some(Folded { base: "u", accent: 7, upper: false })
+        0xFD => some(Folded { base: "y", accent: 1, upper: false })
+        0xFE => some(Folded { base: "th", accent: 17, upper: false })
+        0xFF => some(Folded { base: "y", accent: 7, upper: false })
+        0x100 => some(Folded { base: "a", accent: 13, upper: true })
+        0x101 => some(Folded { base: "a", accent: 13, upper: false })
+        0x102 => some(Folded { base: "a", accent: 3, upper: true })
+        0x103 => some(Folded { base: "a", accent: 3, upper: false })
+        0x104 => some(Folded { base: "a", accent: 11, upper: true })
+        0x105 => some(Folded { base: "a", accent: 11, upper: false })
+        0x106 => some(Folded { base: "c", accent: 1, upper: true })
+        0x107 => some(Folded { base: "c", accent: 1, upper: false })
+        0x108 => some(Folded { base: "c", accent: 4, upper: true })
+        0x109 => some(Folded { base: "c", accent: 4, upper: false })
+        0x10A => some(Folded { base: "c", accent: 10, upper: true })
+        0x10B => some(Folded { base: "c", accent: 10, upper: false })
+        0x10C => some(Folded { base: "c", accent: 5, upper: true })
+        0x10D => some(Folded { base: "c", accent: 5, upper: false })
+        0x10E => some(Folded { base: "d", accent: 5, upper: true })
+        0x10F => some(Folded { base: "d", accent: 5, upper: false })
+        0x110 => some(Folded { base: "d", accent: 15, upper: true })
+        0x111 => some(Folded { base: "d", accent: 15, upper: false })
+        0x112 => some(Folded { base: "e", accent: 13, upper: true })
+        0x113 => some(Folded { base: "e", accent: 13, upper: false })
+        0x114 => some(Folded { base: "e", accent: 3, upper: true })
+        0x115 => some(Folded { base: "e", accent: 3, upper: false })
+        0x116 => some(Folded { base: "e", accent: 10, upper: true })
+        0x117 => some(Folded { base: "e", accent: 10, upper: false })
+        0x118 => some(Folded { base: "e", accent: 11, upper: true })
+        0x119 => some(Folded { base: "e", accent: 11, upper: false })
+        0x11A => some(Folded { base: "e", accent: 5, upper: true })
+        0x11B => some(Folded { base: "e", accent: 5, upper: false })
+        0x11C => some(Folded { base: "g", accent: 4, upper: true })
+        0x11D => some(Folded { base: "g", accent: 4, upper: false })
+        0x11E => some(Folded { base: "g", accent: 3, upper: true })
+        0x11F => some(Folded { base: "g", accent: 3, upper: false })
+        0x120 => some(Folded { base: "g", accent: 10, upper: true })
+        0x121 => some(Folded { base: "g", accent: 10, upper: false })
+        0x122 => some(Folded { base: "g", accent: 12, upper: true })
+        0x123 => some(Folded { base: "g", accent: 12, upper: false })
+        0x124 => some(Folded { base: "h", accent: 4, upper: true })
+        0x125 => some(Folded { base: "h", accent: 4, upper: false })
+        0x126 => some(Folded { base: "h", accent: 15, upper: true })
+        0x127 => some(Folded { base: "h", accent: 15, upper: false })
+        0x128 => some(Folded { base: "i", accent: 9, upper: true })
+        0x129 => some(Folded { base: "i", accent: 9, upper: false })
+        0x12A => some(Folded { base: "i", accent: 13, upper: true })
+        0x12B => some(Folded { base: "i", accent: 13, upper: false })
+        0x12C => some(Folded { base: "i", accent: 3, upper: true })
+        0x12D => some(Folded { base: "i", accent: 3, upper: false })
+        0x12E => some(Folded { base: "i", accent: 11, upper: true })
+        0x12F => some(Folded { base: "i", accent: 11, upper: false })
+        0x130 => some(Folded { base: "i", accent: 10, upper: true })
+        0x131 => some(Folded { base: "i", accent: 16, upper: false })
+        0x132 => some(Folded { base: "ij", accent: 14, upper: true })
+        0x133 => some(Folded { base: "ij", accent: 14, upper: false })
+        0x134 => some(Folded { base: "j", accent: 4, upper: true })
+        0x135 => some(Folded { base: "j", accent: 4, upper: false })
+        0x136 => some(Folded { base: "k", accent: 12, upper: true })
+        0x137 => some(Folded { base: "k", accent: 12, upper: false })
+        0x138 => some(Folded { base: "q", accent: 17, upper: false })
+        0x139 => some(Folded { base: "l", accent: 1, upper: true })
+        0x13A => some(Folded { base: "l", accent: 1, upper: false })
+        0x13B => some(Folded { base: "l", accent: 12, upper: true })
+        0x13C => some(Folded { base: "l", accent: 12, upper: false })
+        0x13D => some(Folded { base: "l", accent: 5, upper: true })
+        0x13E => some(Folded { base: "l", accent: 5, upper: false })
+        0x13F => some(Folded { base: "l", accent: 16, upper: true })
+        0x140 => some(Folded { base: "l", accent: 16, upper: false })
+        0x141 => some(Folded { base: "l", accent: 15, upper: true })
+        0x142 => some(Folded { base: "l", accent: 15, upper: false })
+        0x143 => some(Folded { base: "n", accent: 1, upper: true })
+        0x144 => some(Folded { base: "n", accent: 1, upper: false })
+        0x145 => some(Folded { base: "n", accent: 12, upper: true })
+        0x146 => some(Folded { base: "n", accent: 12, upper: false })
+        0x147 => some(Folded { base: "n", accent: 5, upper: true })
+        0x148 => some(Folded { base: "n", accent: 5, upper: false })
+        0x149 => some(Folded { base: "n", accent: 18, upper: false })
+        0x14A => some(Folded { base: "n", accent: 17, upper: true })
+        0x14B => some(Folded { base: "n", accent: 17, upper: false })
+        0x14C => some(Folded { base: "o", accent: 13, upper: true })
+        0x14D => some(Folded { base: "o", accent: 13, upper: false })
+        0x14E => some(Folded { base: "o", accent: 3, upper: true })
+        0x14F => some(Folded { base: "o", accent: 3, upper: false })
+        0x150 => some(Folded { base: "o", accent: 8, upper: true })
+        0x151 => some(Folded { base: "o", accent: 8, upper: false })
+        0x152 => some(Folded { base: "oe", accent: 14, upper: true })
+        0x153 => some(Folded { base: "oe", accent: 14, upper: false })
+        0x154 => some(Folded { base: "r", accent: 1, upper: true })
+        0x155 => some(Folded { base: "r", accent: 1, upper: false })
+        0x156 => some(Folded { base: "r", accent: 12, upper: true })
+        0x157 => some(Folded { base: "r", accent: 12, upper: false })
+        0x158 => some(Folded { base: "r", accent: 5, upper: true })
+        0x159 => some(Folded { base: "r", accent: 5, upper: false })
+        0x15A => some(Folded { base: "s", accent: 1, upper: true })
+        0x15B => some(Folded { base: "s", accent: 1, upper: false })
+        0x15C => some(Folded { base: "s", accent: 4, upper: true })
+        0x15D => some(Folded { base: "s", accent: 4, upper: false })
+        0x15E => some(Folded { base: "s", accent: 12, upper: true })
+        0x15F => some(Folded { base: "s", accent: 12, upper: false })
+        0x160 => some(Folded { base: "s", accent: 5, upper: true })
+        0x161 => some(Folded { base: "s", accent: 5, upper: false })
+        0x162 => some(Folded { base: "t", accent: 12, upper: true })
+        0x163 => some(Folded { base: "t", accent: 12, upper: false })
+        0x164 => some(Folded { base: "t", accent: 5, upper: true })
+        0x165 => some(Folded { base: "t", accent: 5, upper: false })
+        0x166 => some(Folded { base: "ŧ", accent: 0, upper: true })
+        0x167 => some(Folded { base: "ŧ", accent: 0, upper: false })
+        0x168 => some(Folded { base: "u", accent: 9, upper: true })
+        0x169 => some(Folded { base: "u", accent: 9, upper: false })
+        0x16A => some(Folded { base: "u", accent: 13, upper: true })
+        0x16B => some(Folded { base: "u", accent: 13, upper: false })
+        0x16C => some(Folded { base: "u", accent: 3, upper: true })
+        0x16D => some(Folded { base: "u", accent: 3, upper: false })
+        0x16E => some(Folded { base: "u", accent: 6, upper: true })
+        0x16F => some(Folded { base: "u", accent: 6, upper: false })
+        0x170 => some(Folded { base: "u", accent: 8, upper: true })
+        0x171 => some(Folded { base: "u", accent: 8, upper: false })
+        0x172 => some(Folded { base: "u", accent: 11, upper: true })
+        0x173 => some(Folded { base: "u", accent: 11, upper: false })
+        0x174 => some(Folded { base: "w", accent: 4, upper: true })
+        0x175 => some(Folded { base: "w", accent: 4, upper: false })
+        0x176 => some(Folded { base: "y", accent: 4, upper: true })
+        0x177 => some(Folded { base: "y", accent: 4, upper: false })
+        0x178 => some(Folded { base: "y", accent: 7, upper: true })
+        0x179 => some(Folded { base: "z", accent: 1, upper: true })
+        0x17A => some(Folded { base: "z", accent: 1, upper: false })
+        0x17B => some(Folded { base: "z", accent: 10, upper: true })
+        0x17C => some(Folded { base: "z", accent: 10, upper: false })
+        0x17D => some(Folded { base: "z", accent: 5, upper: true })
+        0x17E => some(Folded { base: "z", accent: 5, upper: false })
+        0x17F => some(Folded { base: "s", accent: 18, upper: false })
+        _ => none
+    }
+}
+
+struct Keyed {
+    key: str
+    value: str
+}
+
+/// Sorts `xs` in the order of a language locale, keeping equal strings in their order.
+pub fn sort_collated(mut xs: str[]) {
+    var keyed: Keyed[] = []
+    for x in xs {
+        keyed.push(Keyed { key: collation_key(x), value: x })
+    }
+    slices.sort_stable_by(mut keyed, fn(a: Keyed, b: Keyed) -> bool { a.key < b.key })
+    for i, k in keyed {
+        xs[i] = k.value
+    }
+}

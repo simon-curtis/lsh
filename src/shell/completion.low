@@ -293,7 +293,7 @@ fn generate(sh: *Shell, spec: *CompSpec, word: str, context: CompLine?) -> str[]
         }
     }
     if spec.glob.len > 0 {
-        for path in expand_paths(sh.io_quick(), spec.glob, GlobOptions { dotglob: sh.opts.dotglob, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob }) {
+        for path in expand_paths(sh.io_quick(), spec.glob, GlobOptions { dotglob: sh.opts.dotglob, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob, collate: sh.collating() }) {
             found.push(path)
         }
     }

@@ -48,8 +48,8 @@ fn binary_cond(sh: *Shell, op: str, l: syntax.Word, r: syntax.Word) -> bool ! Fa
     }
     let right = sh.expand_one(r)?
     match op {
-        "<" => left < right
-        ">" => left > right
+        "<" => sh.sorts_before(left, right)
+        ">" => sh.sorts_before(right, left)
         "-eq" => sh.arith(left)? == sh.arith(right)?
         "-ne" => sh.arith(left)? != sh.arith(right)?
         "-lt" => sh.arith(left)? < sh.arith(right)?
