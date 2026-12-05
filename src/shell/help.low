@@ -373,15 +373,19 @@ fn history_prefix(sh: *Shell, spec: str, last: i64) -> i64 {
     last
 }
 
-/// `fg` and `bg`: lsh runs background jobs on threads, so there is no job to bring forward.
-fn no_job_control(sh: *Shell, argv: str[]) -> i64 {
-    sh.error("{argv[0]}: no job control")
-    1
-}
-
+/// `suspend`: stops the shell until a `SIGCONT`, which a login shell refuses without `-f`, as bash does.
 fn suspend(sh: *Shell, argv: str[]) -> i64 {
-    sh.error("suspend: cannot suspend: no job control")
-    1
+    let forced = argv.len > 1 && argv[1] == "-f"
+    if sh.control == none && !forced {
+        sh.error("suspend: cannot suspend: no job control")
+        return 1
+    }
+    if sh.login && !forced {
+        sh.error("suspend: cannot suspend a login shell")
+        return 1
+    }
+    sys.kill(sys.pid(), 19) or {}
+    0
 }
 
 fn logout(sh: *Shell, argv: str[]) -> i64 {

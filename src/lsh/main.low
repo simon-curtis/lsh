@@ -178,6 +178,7 @@ fn run() {
                     sh.opts.interactive = true
                 }
                 if sh.opts.interactive {
+                    sh.reading = 's'
                     sh.startup(start)
                     shell.interactive(sh)
                     os.exit(sh.status)

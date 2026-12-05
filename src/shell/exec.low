@@ -1,4 +1,5 @@
 import host
+import std/atomic
 import std/io
 import std/os
 import std/process
@@ -31,12 +32,20 @@ pub fn run_list(sh: *Shell, l: *syntax.List) -> i64 {
 fn background(sh: *Shell, body: syntax.AndOr) {
     let child = sh.fork_state()
     child.opts.interactive = false
-    let done = chan[i64](1)
-    sh.last_job += 1
-    let id = sh.pid * 0 + 1000 + sh.last_job
-    sh.last_job = id
-    sh.jobs.push(new(Job { id, done, status: none, command: "" }))
-    spawn run_background(child, body, done)
+    child.interrupts = atomic.int(0)
+    child.pending = chan[str](16)
+    var group: *Group? = none
+    if sh.runs_jobs && sh.opts.monitor && sh.control != none {
+        group = some(new_group(false))
+        child.job = group
+    }
+    let job = sh.add_job(and_or_text(body), group)
+    job.state = some(child)
+    spawn run_background(child, body, job.done)
+    sh.await_start(job)
+    if sh.runs_jobs {
+        sys.write_all(sh.fd(2), bytes("[{job.number}] {job.id}\n")) or {}
+    }
     sh.status = 0
 }
 
@@ -214,6 +223,16 @@ fn parse_error(sh: *Shell, origin: str, line: i64, message: str) {
 }
 
 fn run_pipeline(sh: *Shell, p: syntax.Pipeline) -> i64 {
+    if sh.runs_jobs && sh.opts.monitor {
+        match sh.control {
+            some(c) => return sh.run_job(c, p)
+            none => {}
+        }
+    }
+    sh.run_timed(p)
+}
+
+fn run_timed(sh: *Shell, p: syntax.Pipeline) -> i64 {
     if !p.timed {
         return sh.run_untimed(p)
     }
@@ -396,7 +415,7 @@ fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
     }
     var statuses: i64[] = []
     for d in dones {
-        statuses.push((<-d) ?? 1)
+        statuses.push(sh.stage_status(d))
     }
     if last_here {
         statuses.push(last)
@@ -642,10 +661,11 @@ fn run_select(sh: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) 
 }
 
 fn read_menu_line(sh: *Shell) -> str? {
+    defer sh.return_terminal()
     let one: u8[] = [0]
     var line: u8[] = []
     for {
-        let n = sys.read(sh.fd(0), one) or 0
+        let n = sh.read_input(sh.fd(0), one)
         if n == 0 {
             if line.len == 0 {
                 return none
@@ -677,12 +697,9 @@ fn start_coproc(sh: *Shell, name: str, body: *syntax.Command) -> i64 {
     child.opts.interactive = false
     child.fds[0] = input.first
     child.fds[1] = output.second
-    let done = chan[i64](1)
-    sh.last_job += 1
-    let id = 1000 + sh.last_job
-    sh.last_job = id
-    sh.jobs.push(new(Job { id, done, status: none, command: "coproc {name}" }))
-    spawn run_coproc(child, *body, done)
+    let job = sh.add_job("coproc {name}", none)
+    let id = job.id
+    spawn run_coproc(child, *body, job.done)
     let read_end = sh.free_fd(60)
     sh.fds[read_end] = output.first
     let write_end = sh.free_fd(read_end - 1)
@@ -1444,6 +1461,9 @@ fn utils_enabled(sh: *Shell) -> bool {
 
 /// Runs the in-process tool `u`, or the real program of that name when the tool meets an option it lacks and the program exists.
 fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
+    if sh.job != none && sh.find_program(argv[0]) != none {
+        return sh.run_external(argv, extra)
+    }
     var x = sh.io()
     x.may_pass = true
     let status = u(x, argv)
@@ -1645,6 +1665,13 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     }
     match script_interpreter(path) {
         some(interp) => {
+            if interp.inline && sh.job != none {
+                var whole: str[] = [argv[0], path]
+                for a in argv[1..] {
+                    whole.push(a)
+                }
+                return sh.start_program(sh.self_path, whole, extra)
+            }
             if interp.inline {
                 return sh.run_script_inline(path, argv)
             }
@@ -1829,6 +1856,10 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
     cmd.stdin = stdio(sh.fd(0))
     cmd.stdout = stdio(sh.fd(1))
     cmd.stderr = stdio(sh.fd(2))
+    match sh.job {
+        some(g) => return sh.run_in_job(g, cmd, argv[0])
+        none => {}
+    }
     using child = process.start(cmd) catch {
         e => {
             sh.error("{argv[0]}: {host.reason(e)}")
