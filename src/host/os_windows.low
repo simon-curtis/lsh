@@ -1,5 +1,10 @@
 pub const windows = true
 
+/// Whether the system error `code` says a file is not in a format the system can run.
+pub fn bad_format(code: i64) -> bool {
+    code == 193 || code == 216
+}
+
 /// The group ids of this process, which Windows does not give as numbers.
 pub fn groups() -> str[] {
     []

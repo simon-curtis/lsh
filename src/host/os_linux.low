@@ -3,6 +3,11 @@ import std/text
 
 pub const windows = false
 
+/// Whether the system error `code` says a file is not in a format the system can run.
+pub fn bad_format(code: i64) -> bool {
+    code == 8
+}
+
 /// The group ids of this process as bash lists them: the real group id, then the supplementary groups from `/proc/self/status`.
 pub fn groups() -> str[] {
     let status = file.read_text("/proc/self/status") or return []

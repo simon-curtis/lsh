@@ -162,6 +162,9 @@ pub fn read_input(x: Io, path: str) -> u8[] ! io.Error {
     read_all(h.fd)
 }
 
+/// The words bash gives for a file it cannot run.
+pub const exec_format_error: str = "cannot execute binary file: Exec format error"
+
 /// The text of an `io.Error` as the coreutils print it.
 pub fn reason(e: io.Error) -> str {
     match e {
@@ -171,6 +174,7 @@ pub fn reason(e: io.Error) -> str {
         NotDir => "Not a directory"
         IsDir => "Is a directory"
         NotEmpty => "Directory not empty"
+        Os(code) => exec_format_error when bad_format(code) else "{e}"
         _ => "{e}"
     }
 }
