@@ -52,13 +52,13 @@ fn paste_main(x: host.Io, args: str[]) -> i64 {
     var stdin_reader: *Reader? = none
     for path in files {
         if path == "-" {
-            let r = stdin_reader ?? reader(x.stdin, end)
+            let r = stdin_reader ?? reader(x, x.stdin, end)
             stdin_reader = r
             readers.push(r)
             continue
         }
         let src = open_source(t, path) ?? return t.finish()
-        readers.push(reader(src.fd, end))
+        readers.push(reader(x, src.fd, end))
     }
     if serial {
         for r in readers {

@@ -152,7 +152,7 @@ fn cut_main(x: host.Io, args: str[]) -> i64 {
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     for path in files {
         let src = open_source(t, path) ?? continue
-        let r = reader(src.fd, c.end)
+        let r = reader(x, src.fd, c.end)
         for !t.o.failed {
             let l = r.next_line() ?? break
             if c.mode == Bytes {

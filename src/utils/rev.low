@@ -10,7 +10,7 @@ fn rev_main(x: host.Io, args: str[]) -> i64 {
     for path in files {
         let opened = open_source(t, path) when from_stdin else open_file(t, path)
         let src = opened ?? continue
-        let r = reader(src.fd, '\n')
+        let r = reader(x, src.fd, '\n')
         for !t.o.failed {
             let l = r.next_line() ?? break
             t.o.put(text.reverse(l.text) when utf8 else reverse_bytes(l.text))

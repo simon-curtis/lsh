@@ -196,7 +196,7 @@ fn xargs_main(x: host.Io, args: str[]) -> i64 {
     let command = parsed.operands when parsed.operands.len > 0 else ["echo"]
     let src = open_source(t, file) ?? return t.give_up(1)
     defer close_source(src)
-    let feed = new(XargsInput { r: reader(src.fd, o.delim ?? '\n'), o, pending: [], done: false, problem: "" })
+    let feed = new(XargsInput { r: reader(x, src.fd, o.delim ?? '\n'), o, pending: [], done: false, problem: "" })
     let null_path = "NUL" when host.windows else "/dev/null"
     let null_input = sys.open(null_path, sys.Open.Read, 0) catch {
         e => {

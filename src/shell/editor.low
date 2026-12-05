@@ -793,7 +793,7 @@ fn expand_tilde(sh: *Shell, path: str) -> str {
 
 /// Reads a line without editing, for input that is not a terminal.
 fn read_plain(sh: *Shell, prompt: str) -> Read {
-    sys.write_all(sh.fd(2), bytes(prompt)) or {}
+    sys.write_all(sh.fd(2), bytes(visible(prompt))) or {}
     let one: u8[] = [0]
     var line: u8[] = []
     for {

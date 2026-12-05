@@ -6,6 +6,7 @@ import std/text
 
 /// Records read from one descriptor. The text read so far is one string, so each record is a slice of it.
 struct AwkReader {
+    x: host.Io
     fd: i64
     handle: sys.FdHandle?
     data: str
@@ -26,8 +27,8 @@ struct AwkStream {
     cmd: str
 }
 
-fn awk_reader(fd: i64, handle: sys.FdHandle?) -> *AwkReader {
-    new(AwkReader { fd, handle, data: "", pos: 0, eof: false, chunk: io.buffer(65536), temp: "", status: 0 })
+fn awk_reader(x: host.Io, fd: i64, handle: sys.FdHandle?) -> *AwkReader {
+    new(AwkReader { x, fd, handle, data: "", pos: 0, eof: false, chunk: io.buffer(65536), temp: "", status: 0 })
 }
 
 /// Reads more input after the unread rest. Returns false at the end.
@@ -35,7 +36,7 @@ fn ar_fill(r: *AwkReader) -> bool {
     if r.eof {
         return false
     }
-    let n = sys.read(r.fd, r.chunk) or 0
+    let n = host.read(r.x, r.fd, r.chunk) or 0
     if n == 0 {
         r.eof = true
         return false
@@ -287,12 +288,12 @@ fn ak_input_file(a: *Awk, name: str) -> *AwkReader? {
         some(r) => return r
         none => {}
     }
-    var r = awk_reader(a.t.x.stdin, none)
+    var r = awk_reader(a.t.x, a.t.x.stdin, none)
     if name != "-" && name != "/dev/stdin" {
         let h = sys.open(host.native(a.t.x, name), sys.Open.Read, 0) catch {
             _ => return none
         }
-        r = awk_reader(h.fd, h)
+        r = awk_reader(a.t.x, h.fd, h)
     }
     a.ins[name] = r
     r
@@ -316,7 +317,7 @@ fn ak_input_command(a: *Awk, cmd: str) -> *AwkReader? {
             return none
         }
     }
-    let r = awk_reader(h.fd, h)
+    let r = awk_reader(a.t.x, h.fd, h)
     r.temp = temp
     r.status = status
     a.ins[cmd] = r

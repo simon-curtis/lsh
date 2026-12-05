@@ -1587,7 +1587,7 @@ fn ak_open_next_file(a: *Awk) -> bool {
 
 fn ak_open_main(a: *Awk, name: str) -> bool {
     if name == "-" || name == "/dev/stdin" {
-        a.main = awk_reader(a.t.x.stdin, none)
+        a.main = awk_reader(a.t.x, a.t.x.stdin, none)
     } else {
         let native = host.native(a.t.x, name)
         let st: sys.Stat? = sys.stat(native, true) or none
@@ -1606,7 +1606,7 @@ fn ak_open_main(a: *Awk, name: str) -> bool {
                 return false
             }
         }
-        a.main = awk_reader(h.fd, h)
+        a.main = awk_reader(a.t.x, h.fd, h)
     }
     a.main_name = name
     a.globals[awk_filename] = awk_str(name)

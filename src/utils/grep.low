@@ -441,7 +441,7 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
         }
         src = Source { fd: h.fd, handle: h }
     }
-    let r = reader(src.fd, c.end)
+    let r = reader(run.t.x, src.fd, c.end)
     run.files += 1
     let f = new(GrepFile { name, index: run.files, count: 0, after_left: 0, pending: [], pending_start: 0, pending_offsets: [] })
     let listing = c.files_with || c.files_without

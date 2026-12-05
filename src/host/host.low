@@ -1,6 +1,8 @@
 import std/io
 import std/sys
 import std/text
+import std/time
+import std/time/duration
 
 /// The standard streams, working directory and exported environment a command runs with.
 ///
@@ -15,6 +17,8 @@ pub struct Io {
     pub mounts: [str: str] = [:]
     /// Runs a command line as the shell would, with these streams, and returns its status. `env` and `xargs` start their commands through it.
     pub run: fn(Io, str[]) -> i64
+    /// Whether Ctrl+C has arrived since the command started, so it should stop.
+    pub stopped: fn() -> bool = fn() -> bool { false }
 }
 
 
@@ -25,10 +29,18 @@ pub struct Out {
     pub failed: bool
     /// The descriptor is a pipe whose reader has gone.
     pub broken: bool
+    /// Ctrl+C arrived, so the output stopped.
+    pub interrupted: bool = false
+    stopped: fn() -> bool = fn() -> bool { false }
 }
 
 pub fn out(fd: i64) -> *Out {
     new(Out { fd, buf: [], failed: false, broken: false })
+}
+
+/// Buffered output to `fd` that stops once Ctrl+C reaches the command running with `x`.
+pub fn out_for(x: Io, fd: i64) -> *Out {
+    new(Out { fd, buf: [], failed: false, broken: false, stopped: x.stopped })
 }
 
 pub fn put(o: *Out, s: str) {
@@ -55,6 +67,12 @@ pub fn flush(o: *Out) {
         o.buf.truncate(0)
         return
     }
+    if o.stopped() {
+        o.failed = true
+        o.interrupted = true
+        o.buf.truncate(0)
+        return
+    }
     sys.write_all(o.fd, o.buf) catch {
         e => {
             o.failed = true
@@ -67,6 +85,47 @@ pub fn flush(o: *Out) {
 /// Writes `prog: message` and a newline to standard error.
 pub fn complain(x: Io, prog: str, message: str) {
     sys.write_all(x.stderr, bytes("{prog}: {message}\n")) or {}
+}
+
+/// Reads from `fd` as `sys.read` does. While a terminal has nothing to read, it checks `x.stopped` every 20 ms and fails with `Aborted` once Ctrl+C has arrived, so a command reading the keyboard stops without taking the next line.
+pub fn read(x: Io, fd: i64, buf: u8[]) -> i64 ! io.Error {
+    if sys.is_terminal(fd) {
+        for !sys.readable_now(fd) {
+            if x.stopped() {
+                fail io.Error.Aborted
+            }
+            time.sleep_for(duration.milliseconds(20))
+        }
+    }
+    sys.read(fd, buf)
+}
+
+/// Sleeps for `seconds`, or until Ctrl+C arrives; returns false when Ctrl+C cut it short.
+pub fn pause(x: Io, seconds: f64) -> bool {
+    let end = time.now_nanos() + i64(seconds * 1e9)
+    for {
+        if x.stopped() {
+            return false
+        }
+        let left = end - time.now_nanos()
+        if left <= 0 {
+            return true
+        }
+        time.sleep_for(duration.nanoseconds(left when left < 20000000 else 20000000))
+    }
+}
+
+/// Reads everything from `fd` until end of input, stopping as `read` does on Ctrl+C.
+pub fn read_stream(x: Io, fd: i64) -> u8[] ! io.Error {
+    var out: u8[] = []
+    let buf = io.buffer(65536)
+    for {
+        let n = read(x, fd, buf)?
+        if n == 0 {
+            return out
+        }
+        io.append(mut out, buf[..n])
+    }
 }
 
 /// Reads everything from `fd` until end of input.
@@ -85,7 +144,7 @@ pub fn read_all(fd: i64) -> u8[] ! io.Error {
 /// Reads the whole file at `path`, or standard input for `-`.
 pub fn read_input(x: Io, path: str) -> u8[] ! io.Error {
     if path == "-" {
-        return read_all(x.stdin)
+        return read_stream(x, x.stdin)
     }
     let h = sys.open(native(x, path), sys.Open.Read, 0)?
     defer sys.close_on(h)

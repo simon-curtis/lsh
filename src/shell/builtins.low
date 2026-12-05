@@ -2264,13 +2264,20 @@ fn shown_program(sh: *Shell, p: str) -> str {
     host.shell_path(bare, sh.mounts)
 }
 
+fn file_line(sh: *Shell, name: str, path: str) -> str {
+    match sh.hash[name] {
+        some(h) => "{name} is hashed ({sh.shown_program(h.path)})\n"
+        none => "{name} is {path}\n"
+    }
+}
+
 fn describe_line(sh: *Shell, name: str, k: Kind) -> str {
     match k.kind {
         "alias" => "{name} is aliased\n"
         "keyword" => "{name} is a shell keyword\n"
         "function" => "{name} is a function\n" + sh.function_listing(name)
         "builtin" => "{name} is a shell builtin\n"
-        _ => "{name} is {k.path}\n"
+        _ => sh.file_line(name, k.path)
     }
 }
 
@@ -2376,24 +2383,112 @@ fn files_of(sh: *Shell, name: str, all: bool) -> Kind[] {
 }
 
 fn hash(sh: *Shell, argv: str[]) -> i64 {
-    if argv.len > 1 && argv[1] == "-r" {
-        sh.hash = [:]
-        return 0
+    var flags = ""
+    var given = ""
+    var i = 1
+    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        for k in 1..argv[i].len {
+            if argv[i][k] == 'p' {
+                i += 1
+                given = argv[i] when i < argv.len else ""
+            } else {
+                flags = flags + argv[i][k..k + 1]
+            }
+        }
+        i += 1
     }
-    if argv.len == 1 {
-        if sh.hash.len == 0 {
-            sh.error("hash: hash table empty")
+    let names = argv[i..]
+    if text.contains(flags, "r") {
+        sh.hash = [:]
+        if names.len == 0 {
+            return 0
+        }
+    }
+    if given.len > 0 {
+        if names.len == 0 {
+            let usage = synopsis("hash") ?? "hash"
+            sys.write_all(sh.fd(2), bytes("hash: usage: {usage}\n")) or {}
+            return 2
+        }
+        for name in names {
+            sh.hash[name] = new(Hashed { path: given, hits: 0 })
         }
         return 0
     }
+    if names.len == 0 {
+        return sh.hash_table(text.contains(flags, "l"))
+    }
     var status = 0
-    for name in argv[1..] {
-        if sh.find_program(name) == none {
+    for name in names {
+        if !sh.hash_one(name, flags, names.len > 1) {
             sh.error("hash: {name}: not found")
             status = 1
         }
     }
     status
+}
+
+fn hash_one(sh: *Shell, name: str, flags: str, many: bool) -> bool {
+    if text.contains(flags, "d") {
+        let had = sh.hash[name] != none
+        sh.hash.delete(name)
+        return had
+    }
+    if text.contains(flags, "t") {
+        let h = sh.hash[name] ?? return false
+        let shown = sh.shown_program(h.path)
+        let _ = sh.out("{name}\t{shown}\n" when many else shown + "\n")
+        return true
+    }
+    if builtin(name) != none || sh.functions[name] != none {
+        return true
+    }
+    let path = search_path(sh, name) ?? return false
+    sh.hash[name] = new(Hashed { path, hits: 0 })
+    true
+}
+
+/// The remembered names in the order bash lists them: by bucket of its 256-bucket FNV-1 table, and newest first within a bucket.
+fn hash_order(sh: *Shell) -> str[] {
+    var buckets: str[][] = []
+    for _ in 0..256 {
+        buckets.push([])
+    }
+    for name in sh.hash {
+        var h: i64 = 2166136261
+        for c in bytes(name) {
+            h = (h * 16777619) & 0xFFFFFFFF
+            h = h ^ i64(c)
+        }
+        buckets[h & 255].push(name)
+    }
+    var out: str[] = []
+    for b in buckets {
+        var k = b.len - 1
+        for k >= 0 {
+            out.push(b[k])
+            k -= 1
+        }
+    }
+    out
+}
+
+fn hash_table(sh: *Shell, reusable: bool) -> i64 {
+    if sh.hash.len == 0 {
+        let _ = sh.out("hash: hash table empty\n")
+        return 0
+    }
+    var lines = "" when reusable else "hits\tcommand\n"
+    for name in sh.hash_order() {
+        let h = sh.hash[name] ?? continue
+        if reusable {
+            lines = lines + "builtin hash -p {sh.shown_program(h.path)} {name}\n"
+        } else {
+            let hits = text.pad_left("{h.hits}", 4, u32(' '))
+            lines = lines + "{hits}\t{sh.shown_program(h.path)}\n"
+        }
+    }
+    sh.out(lines)
 }
 
 fn alias(sh: *Shell, argv: str[]) -> i64 {

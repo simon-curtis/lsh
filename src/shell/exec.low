@@ -1520,16 +1520,17 @@ pub fn find_program(sh: *Shell, name: str) -> str? {
         return path when is_file(path)
     }
     match sh.hash[name] {
-        some(p) => {
-            if is_file(p) {
-                return p
+        some(h) => {
+            if is_file(h.path) {
+                h.hits += 1
+                return h.path
             }
             sh.hash.delete(name)
         }
         none => {}
     }
     let found = search_path(sh, name) ?? return none
-    sh.hash[name] = found
+    sh.hash[name] = new(Hashed { path: found, hits: 1 })
     found
 }
 

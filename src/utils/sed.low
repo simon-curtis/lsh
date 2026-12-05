@@ -514,7 +514,7 @@ fn si_fill(src_in: *SedInput) {
                     continue
                 }
                 src_in.src = src
-                src_in.r = reader(src.fd, src_in.delim)
+                src_in.r = reader(src_in.t.x, src.fd, src_in.delim)
             }
         }
     }
