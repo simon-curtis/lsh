@@ -1,3 +1,4 @@
+import host
 import std/file
 import std/io
 import signals = std/os/signal
@@ -9,7 +10,7 @@ import std/text
 
 /// lshtest runs each `.sh` case under the given directories with one shell and compares its exit status and standard output with the case's `.expect` file.
 ///
-/// An `.expect` file is the line `status N` followed by the standard output, byte for byte. `--record` writes the files from the shell instead.
+/// An `.expect` file is the line `status N` followed by the standard output, byte for byte. `--record` writes the files from the shell instead. On Windows a `.windows.expect` file, where a case has one, takes the place of the `.expect` file.
 
 struct Options {
     shell: str = ""
@@ -185,7 +186,9 @@ fn judge(o: Options, case: str) -> Verdict {
         }
         return Verdict { case, passed: true, detail: "" }
     }
-    let expected = file.read_text(expect_path) catch {
+    let windows_path = case[..case.len - 3] + ".windows.expect"
+    let expected_path = windows_path when host.windows && file.exists(windows_path) else expect_path
+    let expected = file.read_text(expected_path) catch {
         e => return Verdict { case, passed: false, detail: "no .expect file: {e}" }
     }
     let actual = expectation(outcome)
