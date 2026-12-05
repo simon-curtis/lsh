@@ -18,6 +18,9 @@ pub struct Startup {
 /// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, `/etc/bash.bashrc` and `~/.bashrc` for an interactive one, as the bash of Arch, Debian and MSYS2 is built to, and `BASH_ENV` for any other.
 pub fn startup(sh: *Shell, s: *Startup) {
     if sh.opts.interactive {
+        sh.runs_jobs = true
+        sh.opts.monitor = true
+        sh.control = start_control()
         sh.opts.expand_aliases = true
         sh.opts.histexpand = true
         sh.opts.history = true
@@ -78,18 +81,27 @@ pub fn interactive(sh: *Shell) {
     var number = 1
     for {
         if buffer.len == 0 {
+            sh.report_jobs()
             sh.prompt_command()
             if sh.flow == Flow.Exit {
                 break
             }
         }
         let prompt = sh.prompt(buffer.len == 0, number)
-        match sh.edit_line(prompt) {
+        sh.runs_jobs = false
+        let read = sh.edit_line(prompt)
+        sh.runs_jobs = true
+        match read {
             End => {
                 if buffer.len > 0 {
                     sh.error("syntax error: unexpected end of file")
                 }
                 sys.write_all(sh.fd(2), bytes("exit\n")) or {}
+                if sh.keeps_stopped_jobs() {
+                    buffer = ""
+                    sh.lines_run += 1
+                    continue
+                }
                 break
             }
             Cancelled => {
@@ -120,6 +132,7 @@ pub fn interactive(sh: *Shell) {
                 sh.add_history(history_entry(buffer))
                 sh.drop_pending()
                 let _ = sh.run_text(buffer)
+                sh.lines_run += 1
                 buffer = ""
                 number += 1
                 if sh.flow == Flow.Exit {
@@ -135,6 +148,10 @@ pub fn interactive(sh: *Shell) {
     }
     sh.flow = Flow.Normal
     sh.run_exit_trap()
+    match sh.control {
+        some(c) => c.stop_control()
+        none => {}
+    }
 }
 
 /// Joins the lines of a multi-line command into one history line.
