@@ -167,6 +167,8 @@ pub struct Shell {
     pub login: bool = false
     /// The `complete` specifications by command name, with `-D` for the default.
     pub completions: [str: *CompSpec] = [:]
+    /// The completion function asked, by returning 124, for completion to start again with the specifications it loaded.
+    pub restart_completion: bool = false
     /// Whether `completions` belongs to this shell rather than to the shell it was copied from.
     pub own_completions: bool = true
     /// The specification of the completion running now, which `compopt` changes.

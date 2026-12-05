@@ -9,6 +9,8 @@ struct Tool {
     name: str
     o: *host.Out
     status: i64
+    /// The tool met an option it lacks and hands the command to the real program.
+    passed: bool = false
 }
 
 fn tool(x: host.Io, name: str) -> *Tool {
@@ -25,6 +27,34 @@ fn warn(t: *Tool, message: str) {
 fn note(t: *Tool, message: str) {
     t.o.flush()
     host.complain(t.x, t.name, message)
+}
+
+/// Reports a bad option, or, when the real program can run in the tool's place, marks the command as passed on without a word.
+fn refuse(t: *Tool, message: str) {
+    if t.x.may_pass {
+        t.passed = true
+        return
+    }
+    t.warn(message)
+}
+
+/// Whether the options ask for colour on this output: `always`, or `auto` on a terminal, with `bare` the meaning of the option without a value.
+fn wants_color(t: *Tool, parsed: Opts, bare: str) -> bool {
+    var when = "never"
+    for o in parsed.list {
+        if o.key == "color" || o.key == "colour" {
+            when = o.value when o.value.len > 0 else bare
+        }
+    }
+    match when {
+        "always" => true
+        "yes" => true
+        "force" => true
+        "auto" => sys.is_terminal(t.x.stdout)
+        "tty" => sys.is_terminal(t.x.stdout)
+        "if-tty" => sys.is_terminal(t.x.stdout)
+        _ => false
+    }
 }
 
 fn give_up(t: *Tool, status: i64) -> i64 {
@@ -115,10 +145,10 @@ fn match_long(t: *Tool, spec: Spec, name: str) -> Long? {
         return found[0]
     }
     if found.len > 1 {
-        t.warn("option '--{name}' is ambiguous")
+        t.refuse("option '--{name}' is ambiguous")
         return none
     }
-    t.warn("unrecognized option '--{name}'")
+    t.refuse("unrecognized option '--{name}'")
     none
 }
 
@@ -156,13 +186,13 @@ fn options(t: *Tool, args: str[], spec: Spec) -> Opts? {
             let l = match_long(t, spec, name) ?? return none
             if eq >= 0 {
                 if l.arg == ' ' {
-                    t.warn("option '--{l.name}' doesn't allow an argument")
+                    t.refuse("option '--{l.name}' doesn't allow an argument")
                     return none
                 }
                 o.list.push(Opt { key: l.key, value: body[eq + 1..] })
             } else if l.arg == '=' {
                 if i >= args.len {
-                    t.warn("option '--{l.name}' requires an argument")
+                    t.refuse("option '--{l.name}' requires an argument")
                     return none
                 }
                 o.list.push(Opt { key: l.key, value: args[i] })
@@ -176,7 +206,7 @@ fn options(t: *Tool, args: str[], spec: Spec) -> Opts? {
         for k < a.len {
             let c = a[k]
             let kind = short_arg(spec.shorts, c) ?? {
-                t.warn("invalid option -- '{a[k..k + 1]}'")
+                t.refuse("invalid option -- '{a[k..k + 1]}'")
                 return none
             }
             k += 1
@@ -192,7 +222,7 @@ fn options(t: *Tool, args: str[], spec: Spec) -> Opts? {
                 o.list.push(Opt { key: a[k - 1..k], value: args[i] })
                 i += 1
             } else {
-                t.warn("option requires an argument -- '{a[k - 1..k]}'")
+                t.refuse("option requires an argument -- '{a[k - 1..k]}'")
                 return none
             }
             break
@@ -207,17 +237,20 @@ fn bad_choice(t: *Tool, value: str, flag: str, choices: str[]) {
     for choice in choices {
         message += "\n  - {shell_quote_always(choice)}"
     }
-    t.warn(message)
+    t.refuse(message)
 }
 
 /// Refuses an option GNU has and this utility does not carry out, so a script stops with an error rather than getting a different result.
 fn unsupported(t: *Tool, key: str, status: i64) -> i64 {
     let flag = "-" + key when key.len == 1 else "--" + key
-    t.warn("option '{flag}' is not supported")
+    t.refuse("option '{flag}' is not supported")
     t.give_up(status)
 }
 
 fn bad_usage(t: *Tool, status: i64) -> i64 {
+    if t.passed {
+        return host.passed_on
+    }
     sys.write_all(t.x.stderr, bytes("Try '{t.name} --help' for more information.\n")) or {}
     t.o.flush()
     status

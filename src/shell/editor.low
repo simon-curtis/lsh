@@ -567,15 +567,23 @@ fn complete_word(e: *Editor) {
         e.offer(word, sh.file_names(plain, false) when path else sh.command_names(plain), false, path)
         return
     }
-    let spec = sh.completions[words[0]] ?? sh.completions[words[0][last_index(words[0], '/') + 1..]] ?? sh.completions["-D"] ?? {
-        e.offer(word, sh.file_names(plain, false), false, true)
-        return
+    var running = new(CompSpec {})
+    var found: str[] = []
+    for attempt in 0..3 {
+        let spec = sh.completions[words[0]] ?? sh.completions[words[0][last_index(words[0], '/') + 1..]] ?? sh.completions["-D"] ?? {
+            e.offer(word, sh.file_names(plain, false), false, true)
+            return
+        }
+        running = new(*spec)
+        running.options = copy_strs(spec.options)
+        sh.completing = some(running)
+        sh.restart_completion = false
+        found = sh.generate(running, word, some(CompLine { words, cword, line, point: e.cursor }))
+        sh.completing = none
+        if !sh.restart_completion {
+            break
+        }
     }
-    let running = new(*spec)
-    running.options = copy_strs(spec.options)
-    sh.completing = some(running)
-    var found = sh.generate(running, word, some(CompLine { words, cword, line, point: e.cursor }))
-    sh.completing = none
     var filenames = running.options.contains("filenames")
     if found.len == 0 && (running.options.contains("default") || running.options.contains("bashdefault")) {
         found = sh.file_names(plain, false)

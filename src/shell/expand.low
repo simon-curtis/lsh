@@ -219,6 +219,17 @@ pub fn expand_one(sh: *Shell, w: syntax.Word) -> str ! Fault {
     join_fields(b.finish())
 }
 
+/// Expands `w` as bash expands the words of `compgen -W`: tildes, parameters, commands and arithmetic, then splitting and quote removal, with no globbing.
+pub fn expand_unglobbed(sh: *Shell, w: syntax.Word) -> str[] ! Fault {
+    let b = builder(sh, true)
+    sh.parts_into(b, tilde(sh, w.parts, false), false)?
+    var out: str[] = []
+    for f in b.finish() {
+        out.push(f.text)
+    }
+    out
+}
+
 /// Expands the value of an assignment, where a tilde after `:` also expands.
 pub fn expand_value(sh: *Shell, w: syntax.Word) -> str ! Fault {
     match plain_text(w) {

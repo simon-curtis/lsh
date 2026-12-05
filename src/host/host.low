@@ -17,10 +17,15 @@ pub struct Io {
     pub mounts: [str: str] = [:]
     /// Runs a command line as the shell would, with these streams, and returns its status. `env` and `xargs` start their commands through it.
     pub run: fn(Io, str[]) -> i64
+    /// Whether a command run in process may give up on an option it lacks by returning `passed_on`, so the shell runs the real program in its place.
+    pub may_pass: bool = false
     /// Whether Ctrl+C has arrived since the command started, so it should stop.
     pub stopped: fn() -> bool = fn() -> bool { false }
 }
 
+
+/// The status of an in-process command that met an option it lacks and wrote nothing, so the real program should run in its place.
+pub const passed_on: i64 = -2
 
 /// Buffered output to one descriptor.
 pub struct Out {

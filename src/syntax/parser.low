@@ -323,6 +323,12 @@ fn read_heredoc(p: *Parser, h: *Heredoc) ! Problem {
 }
 
 /// Parses `src` as the body of an unquoted here-document: `$` and backquote expansions with backslash escapes for `$`, backquote and backslash.
+/// Parses `src` as one shell word whose quotes are removed on expansion and whose unquoted blanks stay in it.
+pub fn whole_word(src: str) -> Word ! Problem {
+    let p = parser(src)
+    Word { parts: p.parts(Mode.Brace, "")? }
+}
+
 pub fn expandable(src: str) -> Word ! Problem {
     Word { parts: parser(src).heredoc_parts()? }
 }

@@ -1415,13 +1415,13 @@ pub fn run_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
     if host.windows && sh.utils_enabled() {
         match utils.find(system_tool(name)) {
-            some(u) => return sh.run_util(u, argv)
+            some(u) => return sh.run_util(u, argv, extra)
             none => {}
         }
     }
     if text.index_byte(name, '/') < 0 && (!host.windows || text.index_byte(name, '\\') < 0) && sh.utils_enabled() {
         match utils.find(name) {
-            some(u) => return sh.run_util(u, argv)
+            some(u) => return sh.run_util(u, argv, extra)
             none => {}
         }
     }
@@ -1442,8 +1442,19 @@ fn utils_enabled(sh: *Shell) -> bool {
     sh.get("LSH_UTILS") != some("0")
 }
 
-fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[]) -> i64 {
-    u(sh.io(), argv)
+/// Runs the in-process tool `u`, or the real program of that name when the tool meets an option it lacks and the program exists.
+fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
+    var x = sh.io()
+    x.may_pass = true
+    let status = u(x, argv)
+    if status != host.passed_on {
+        return status
+    }
+    if sh.find_program(argv[0]) != none {
+        return sh.run_external(argv, extra)
+    }
+    x.may_pass = false
+    u(x, argv)
 }
 
 pub fn call_function(sh: *Shell, f: *syntax.Function, argv: str[]) -> i64 {
