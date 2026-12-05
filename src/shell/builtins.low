@@ -1273,6 +1273,11 @@ pub fn set_shopt(sh: *Shell, name: str, on: bool) -> bool {
         "inherit_errexit" => {
             sh.opts.inherit_errexit = on
         }
+        "hostcomplete" => {
+            sh.shopts[name] = on
+            let breaks = text.replace(sh.get_or("COMP_WORDBREAKS", ""), "@", "")
+            let _ = sh.set("COMP_WORDBREAKS", "@" + breaks when on else breaks)
+        }
         _ => {
             if shopt_default(name) == none || name == "login_shell" {
                 return false

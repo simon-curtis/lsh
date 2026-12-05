@@ -189,7 +189,7 @@ fn print_completions(sh: *Shell, names: str[]) -> i64 {
     for name in shown {
         match sh.completions[name] {
             some(spec) => {
-                s += "complete" + spec_flags(spec) + (" " + name when name[0] != '-' else " " + name) + "\n"
+                s += "complete" + spec_flags(spec) + " " + (shell_quote(name) when name.len == 0 else name) + "\n"
             }
             none => {
                 sh.error("complete: {name}: no completion specification")
