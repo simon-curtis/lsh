@@ -161,6 +161,7 @@ fn complete(sh: *Shell, argv: str[]) -> i64 {
     if a.print || argv.len == 1 {
         return sh.print_completions(a.names)
     }
+    sh.own_specs()
     if a.remove {
         if a.names.len == 0 {
             sh.completions = [:]
@@ -229,6 +230,19 @@ fn compgen(sh: *Shell, argv: str[]) -> i64 {
     1 when found.len == 0 else 0
 }
 
+/// Gives a subshell its own copy of the `complete` specifications before it changes them.
+fn own_specs(sh: *Shell) {
+    if sh.own_completions {
+        return
+    }
+    let specs: [str: *CompSpec] = [:]
+    for k, v in sh.completions {
+        specs[k] = new(*v)
+    }
+    sh.completions = specs
+    sh.own_completions = true
+}
+
 fn compopt(sh: *Shell, argv: str[]) -> i64 {
     let a = comp_args(sh, argv) ?? return 2
     var targets: *CompSpec[] = []
@@ -240,6 +254,9 @@ fn compopt(sh: *Shell, argv: str[]) -> i64 {
                 return 1
             }
         }
+    }
+    if a.names.len > 0 {
+        sh.own_specs()
     }
     for name in a.names {
         match sh.completions[name] {

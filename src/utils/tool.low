@@ -12,7 +12,7 @@ struct Tool {
 }
 
 fn tool(x: host.Io, name: str) -> *Tool {
-    new(Tool { x, name, o: host.out(x.stdout), status: 0 })
+    new(Tool { x, name, o: host.out_for(x, x.stdout), status: 0 })
 }
 
 /// Reports `message` as `name: message`, after the output written so far, and marks the run as failed.
@@ -42,6 +42,9 @@ fn finish(t: *Tool) -> i64 {
 
 /// The status for output that could not be written: 141 for a pipe whose reader has gone, as SIGPIPE gives a process, and `status` for any other failure.
 fn write_failure(t: *Tool, status: i64) -> i64 {
+    if t.o.interrupted {
+        return 130
+    }
     141 when t.o.broken else status
 }
 
@@ -289,6 +292,7 @@ struct Line {
 
 /// Reads records from a descriptor one at a time, so a utility can stop early on an endless input.
 struct Reader {
+    x: host.Io
     fd: i64
     delim: u8
     buf: u8[]
@@ -298,8 +302,8 @@ struct Reader {
     failure: io.Error?
 }
 
-fn reader(fd: i64, delim: u8) -> *Reader {
-    new(Reader { fd, delim, buf: io.buffer(65536), start: 0, end: 0, eof: false, failure: none })
+fn reader(x: host.Io, fd: i64, delim: u8) -> *Reader {
+    new(Reader { x, fd, delim, buf: io.buffer(65536), start: 0, end: 0, eof: false, failure: none })
 }
 
 fn next_line(r: *Reader) -> Line? {
@@ -338,7 +342,8 @@ fn refill(r: *Reader) {
         let _ = io.copy(grown, r.buf)
         r.buf = grown
     }
-    let n = sys.read(r.fd, r.buf[r.end..]) catch {
+    let n = host.read(r.x, r.fd, r.buf[r.end..]) catch {
+        Aborted => 0
         e => {
             r.failure = e
             0
@@ -352,7 +357,8 @@ fn refill(r: *Reader) {
 
 /// Reads up to `buf.len` bytes, returning 0 at the end or on a failure it reports.
 fn read_chunk(t: *Tool, path: str, fd: i64, buf: u8[]) -> i64 {
-    sys.read(fd, buf) catch {
+    host.read(t.x, fd, buf) catch {
+        Aborted => 0
         e => {
             t.warn("{path}: {host.reason(e)}")
             0

@@ -92,7 +92,7 @@ fn cat_copy(t: *Tool, path: str, fd: i64) {
 }
 
 fn cat_lines(t: *Tool, c: CatOptions, state: *CatState, path: str, fd: i64) {
-    let r = reader(fd, '\n')
+    let r = reader(t.x, fd, '\n')
     for !t.o.failed {
         let l = r.next_line() ?? break
         let blank = l.text.len == 0 && state.fresh

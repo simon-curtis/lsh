@@ -1,5 +1,6 @@
 import host
 import signals = std/os/signal
+import std/atomic
 import std/os
 import std/sys
 import std/slices
@@ -690,7 +691,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         arg0: "lsh", cwd, fds: [0: 0, 1: 1, 2: 2], status: 0, flow: Flow.Normal, traps: [:], subshell: 0,
         jobs: [], last_job: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, self_path,
         optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [],
-        seed: time.now_nanos(), started: time.now(), pending: chan[str](16), watched: [], killed: false,
+        seed: time.now_nanos(), started: time.now(), pending: chan[str](16), interrupts: atomic.int(0), watched: [], killed: false,
     })
     sh.import_functions(inherited)
     let _ = sh.set("PWD", cwd)
@@ -761,11 +762,14 @@ pub fn watch_signal(sh: *Shell, name: str) {
     let which = signal_of(number) ?? return
     let watch = signals.notify_handle([which]) or return
     sh.watched.push(name)
-    spawn forward(watch, name, sh.pending)
+    spawn forward(watch, name, sh.pending, sh.interrupts)
 }
 
-fn forward(watch: signals.WatchHandle, name: str, pending: chan[str]) {
+fn forward(watch: signals.WatchHandle, name: str, pending: chan[str], interrupts: atomic.Int) {
     for _ in watch.signals {
+        if name == "INT" {
+            let _ = atomic.add_int(interrupts, 1)
+        }
         pending <- name
     }
 }

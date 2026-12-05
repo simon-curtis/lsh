@@ -1,4 +1,5 @@
 import host
+import std/atomic
 import std/text
 import syntax
 
@@ -139,7 +140,7 @@ pub struct Shell {
     pub last_job: i64
     pub quiet_errexit: i64
     pub dirstack: str[]
-    pub hash: [str: str]
+    pub hash: [str: *Hashed]
     pub loops: i64
     pub self_path: str
     pub optchar: i64
@@ -166,6 +167,8 @@ pub struct Shell {
     pub login: bool = false
     /// The `complete` specifications by command name, with `-D` for the default.
     pub completions: [str: *CompSpec] = [:]
+    /// Whether `completions` belongs to this shell rather than to the shell it was copied from.
+    pub own_completions: bool = true
     /// The specification of the completion running now, which `compopt` changes.
     pub completing: *CompSpec? = none
     /// The lines entered at the interactive prompt, oldest first.
@@ -177,6 +180,8 @@ pub struct Shell {
     pub started: i64
     /// The names of signals that arrived and whose traps have not run yet.
     pub pending: chan[str]
+    /// How many times Ctrl+C has arrived, shared with every subshell, so a command running in process can tell it should stop.
+    pub interrupts: atomic.Int
     pub watched: str[]
     /// The shell ends because a signal without a trap killed it.
     pub killed: bool
@@ -184,6 +189,12 @@ pub struct Shell {
 
 pub fn scalar(s: str) -> *Var {
     new(Var { value: Value.Scalar(s) })
+}
+
+/// A program the shell remembers by name, and how often it has run from there.
+pub struct Hashed {
+    pub path: str
+    pub hits: i64
 }
 
 /// Copies `sh` for a subshell. Variables, functions and descriptors are copied so changes stay inside it.
@@ -218,9 +229,9 @@ pub fn fork_state(sh: *Shell) -> *Shell {
             traps[k] = v
         }
     }
-    let hash: [str: str] = [:]
+    let hash: [str: *Hashed] = [:]
     for k, v in sh.hash {
-        hash[k] = v
+        hash[k] = new(*v)
     }
     let child = new(*sh)
     child.globals = globals
@@ -236,6 +247,8 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.traps = traps
     child.parent_traps = sh.traps when sh.own_traps else sh.parent_traps
     child.own_traps = false
+    child.own_completions = false
+    child.disabled = copy_flags(sh.disabled)
     child.hash = hash
     child.subshell = sh.subshell + 1
     child.flow = Flow.Normal
@@ -249,6 +262,14 @@ pub fn fork_state(sh: *Shell) -> *Shell {
         child.quiet_errexit = sh.quiet_errexit
     }
     child
+}
+
+fn copy_flags(m: [str: bool]) -> [str: bool] {
+    let out: [str: bool] = [:]
+    for k, v in m {
+        out[k] = v
+    }
+    out
 }
 
 fn copy_strs(xs: str[]) -> str[] {
@@ -662,7 +683,9 @@ pub fn fd(sh: *Shell, n: i64) -> i64 {
 }
 
 pub fn io(sh: *Shell) -> host.Io {
-    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: sh.environment(), mounts: sh.mounts, run: fn(x: host.Io, argv: str[]) -> i64 { run_argv(sh, x, argv) } }
+    let interrupts = sh.interrupts
+    let seen = atomic.load_int(interrupts)
+    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: sh.environment(), mounts: sh.mounts, run: fn(x: host.Io, argv: str[]) -> i64 { run_argv(sh, x, argv) }, stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
 }
 
 /// Reports `message` on standard error as bash does: after the line number of the running command, except at the interactive prompt.

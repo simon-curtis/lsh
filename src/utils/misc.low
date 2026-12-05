@@ -184,8 +184,7 @@ fn sleep_main(x: host.Io, args: str[]) -> i64 {
         }
         total += v * scale
     }
-    sleep(i64(total * 1000.0))
-    0
+    130 when !host.pause(x, total) else 0
 }
 
 fn path_dirs(x: host.Io) -> str[] {
@@ -342,7 +341,7 @@ fn file_digest(t: *Tool, a: hash.Algorithm, path: str) -> str? {
     let buf = io.buffer(65536)
     var ok = true
     for {
-        let n = sys.read(src.fd, buf) catch {
+        let n = host.read(t.x, src.fd, buf) catch {
             e => {
                 t.warn("{path}: {host.reason(e)}")
                 ok = false

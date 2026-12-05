@@ -131,7 +131,7 @@ fn uniq_key(c: UniqConfig, line: str) -> str {
 }
 
 fn uniq_run(t: *Tool, c: UniqConfig, path: str, fd: i64) {
-    let r = reader(fd, c.delim)
+    let r = reader(t.x, fd, c.delim)
     var group: str[] = []
     var key = ""
     var shown = 0

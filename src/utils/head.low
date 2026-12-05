@@ -207,7 +207,7 @@ fn line_starts(data: str, delim: u8) -> i64[] {
 }
 
 fn whole(t: *Tool, path: str, fd: i64) -> str? {
-    let data = host.read_all(fd) catch {
+    let data = host.read_stream(t.x, fd) catch {
         e => {
             t.warn("{path}: {host.reason(e)}")
             return none

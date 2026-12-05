@@ -103,7 +103,7 @@ fn nl_main(x: host.Io, args: str[]) -> i64 {
     var empties = 0
     for path in files {
         let src = open_source(t, path) ?? continue
-        let r = reader(src.fd, '\n')
+        let r = reader(x, src.fd, '\n')
         for !t.o.failed {
             let l = r.next_line() ?? break
             let marker = nl_section(l.text, delims)

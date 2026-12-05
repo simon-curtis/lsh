@@ -1,0 +1,23 @@
+status 0
+hash: hash table empty
+rc=0
+rc=0
+hits	command
+   0	/usr/bin/stat
+   0	/usr/bin/id
+hits	command
+   1	/usr/bin/stat
+   2	/usr/bin/id
+/usr/bin/id
+id	/usr/bin/id
+stat	/usr/bin/stat
+rc=1
+builtin hash -p /usr/bin/stat stat
+builtin hash -p /usr/bin/id id
+/bin/true
+tt=0
+rc=1
+hash: hash table empty
+rc=0
+rc=1
+rc=2
