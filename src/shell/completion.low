@@ -1,3 +1,4 @@
+import host
 import std/file
 import std/slices
 import std/text
@@ -525,7 +526,7 @@ fn file_names(sh: *Shell, word: str, directories: bool) -> str[] {
         listed = dir[..dir.len - 1]
     }
     var names: str[] = []
-    for entry in file.list(host_path(sh, sh.expand_tilde(listed))) or [] {
+    for entry in file.list(host.native_dir(sh.io_quick(), sh.expand_tilde(listed))) or [] {
         if !text.starts_with(entry, start) || (entry[0] == '.' && (start.len == 0 || start[0] != '.')) {
             continue
         }

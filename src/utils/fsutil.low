@@ -105,7 +105,7 @@ fn exists(t: *Tool, path: str) -> bool {
 
 fn child_names(t: *Tool, path: str) -> str[] ! io.Error {
     var names: str[] = []
-    for e in sys.list_dir(host.native(t.x, path))? {
+    for e in sys.list_dir(host.native_dir(t.x, path))? {
         if e.name != "." && e.name != ".." {
             names.push(e.name)
         }

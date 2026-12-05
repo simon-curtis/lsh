@@ -181,6 +181,7 @@ fn run() {
                     sh.reading = 's'
                     sh.startup(start)
                     shell.interactive(sh)
+                    host.clear_proc()
                     os.exit(sh.status)
                 }
                 sh.reading = 's'
@@ -192,5 +193,6 @@ fn run() {
     let _ = sh.run_source(src)
     sh.flow = shell.Flow.Normal
     sh.run_exit_trap()
+    host.clear_proc()
     os.exit(sh.status)
 }
