@@ -31,6 +31,8 @@ struct LsEntry {
     path: str
     st: sys.Stat
     target: str
+    /// The collation key of the name when the locale orders text, and otherwise the name.
+    key: str
 }
 
 fn ls_main(x: host.Io, args: str[]) -> i64 {
@@ -205,7 +207,8 @@ fn ls_entry(t: *Tool, name: str, path: str, st: sys.Stat) -> LsEntry {
     if st.kind == sys.Kind.Symlink {
         target = sys.readlink(host.native(t.x, path)) or ""
     }
-    LsEntry { name, path, st, target }
+    let key = host.collation_key(name) when host.collating_locale(host.collation_of(t.x.env)) else name
+    LsEntry { name, path, st, target, key }
 }
 
 fn ls_dir(t: *Tool, o: LsOptions, path: str, header: bool, ignores: str[]) {
@@ -305,7 +308,7 @@ fn ls_before(order: u8, a: LsEntry, b: LsEntry) -> bool {
         }
         _ => {}
     }
-    a.name < b.name
+    a.key < b.key
 }
 
 fn ls_indicator(o: LsOptions, e: LsEntry) -> str {

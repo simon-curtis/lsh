@@ -561,6 +561,25 @@ fn merge_ints(mut xs: i64[], mut tmp: i64[], lo: i64, hi: i64) {
 }
 
 /// Sorts strings by bytes, stably.
+/// Whether this shell's locale orders text by language rules, as bash's globs and `[[ < ]]` then do.
+pub fn collating(sh: *Shell) -> bool {
+    for name in ["LC_ALL", "LC_COLLATE", "LANG"] {
+        let value = sh.get_or(name, "")
+        if value.len > 0 {
+            return host.collating_locale(value)
+        }
+    }
+    false
+}
+
+/// Whether `a` sorts before `b` in this shell's locale.
+pub fn sorts_before(sh: *Shell, a: str, b: str) -> bool {
+    if sh.collating() {
+        return host.collation_key(a) < host.collation_key(b)
+    }
+    a < b
+}
+
 pub fn sort_strs(mut xs: str[]) {
     if xs.len < 2 {
         return

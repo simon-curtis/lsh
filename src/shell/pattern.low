@@ -325,6 +325,8 @@ pub struct GlobOptions {
     pub globstar: bool
     pub extglob: bool
     pub nocase: bool
+    /// Sort the paths as the locale orders text, rather than by byte.
+    pub collate: bool = false
 }
 
 /// The paths that `pattern` names, sorted, spelled as the shell spells them. Relative paths are resolved against `x.cwd`.
@@ -397,7 +399,11 @@ pub fn expand_paths(x: host.Io, pattern: str, o: GlobOptions) -> str[] {
         }
         bases = dirs
     }
-    sort_strs(mut bases)
+    if o.collate {
+        host.sort_collated(mut bases)
+    } else {
+        sort_strs(mut bases)
+    }
     bases
 }
 

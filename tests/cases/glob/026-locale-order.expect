@@ -1,0 +1,8 @@
+status 0
+a a b a_b ab aB A-b Ab a.sh b e f1 f10 f2 resume résumé #x _x -y z
+a a b a_b ab aB A-b Ab a.sh b e f1 f10 f2 resume résumé #x _x -y z 
+a a b a_b ab aB A-b Ab a.sh b e f1 f10 f2 resume résumé #x _x -y z 
+a before B
+accent after
+#x -y A-b Ab _x a a b a.sh aB a_b ab b e f1 f10 f2 resume résumé z
+B before a in C

@@ -154,7 +154,7 @@ fn expand_into(sh: *Shell, w: syntax.Word, mut out: str[]) ! Fault {
             continue
         }
         let ignore = sh.get_or("GLOBIGNORE", "")
-        let found = sh.glob_ignore(ignore, expand_paths(sh.io_quick(), f.pat, GlobOptions { dotglob: sh.opts.dotglob || ignore.len > 0, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob }))
+        let found = sh.glob_ignore(ignore, expand_paths(sh.io_quick(), f.pat, GlobOptions { dotglob: sh.opts.dotglob || ignore.len > 0, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob, collate: sh.collating() }))
         if found.len > 0 {
             for path in found {
                 out.push(path)
