@@ -21,6 +21,12 @@ pub fn startup(sh: *Shell, s: *Startup) {
         sh.opts.expand_aliases = true
         sh.opts.histexpand = true
         sh.opts.history = true
+        if sh.get("PS1") == none {
+            let _ = sh.set("PS1", "\\s-\\v\\$ ")
+        }
+        if sh.get("PS2") == none {
+            let _ = sh.set("PS2", "> ")
+        }
     }
     let home = sh.get_or("HOME", "")
     sh.login = s.login

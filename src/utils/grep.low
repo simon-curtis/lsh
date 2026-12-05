@@ -81,6 +81,9 @@ fn grep_main(x: host.Io, args: str[]) -> i64 {
         ]
     }
     let parsed = options(t, rest, spec) ?? return bad_usage(t, 2)
+    if x.may_pass && t.wants_color(parsed, "auto") {
+        return host.passed_on
+    }
     var c = GrepConfig {}
     var given = false
     var names = 0

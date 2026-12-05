@@ -45,6 +45,9 @@ fn ls_main(x: host.Io, args: str[]) -> i64 {
         ]
     }
     let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 2)
+    if x.may_pass && t.wants_color(parsed, "always") {
+        return host.passed_on
+    }
     let tty = sys.is_terminal(x.stdout)
     var o = LsOptions { columns: tty, quote: tty }
     if tty {
