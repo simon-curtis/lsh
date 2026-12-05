@@ -1,4 +1,5 @@
 import std/io
+import std/os
 import std/sys
 import std/text
 import std/time
@@ -23,6 +24,11 @@ pub struct Io {
     pub stopped: fn() -> bool = fn() -> bool { false }
 }
 
+
+/// The name of this machine, or the empty string when it cannot be read.
+pub fn hostname() -> str {
+    os.hostname() or ""
+}
 
 /// The status of an in-process command that met an option it lacks and wrote nothing, so the real program should run in its place.
 pub const passed_on: i64 = -2

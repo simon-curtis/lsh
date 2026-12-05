@@ -1,0 +1,18 @@
+status 0
+0000000   [      \t  \n   ]  \n
+fields 3
+declare -- IFS=$' \t\n'
+declare -- OPTERR="1"
+declare -- COMP_WORDBREAKS=$' \t\n"\'@><=;|&(:'
+declare -ir UID=N
+declare -ir EUID=N
+declare -ir PPID=N
+declare -i RANDOM=N
+declare -i SRANDOM=N
+declare -i SECONDS=N
+declare -i BASHPID=N
+hostname set
+declare -a DIRSTACK=([0]="/" [1]="OLD")
+declare -- x=$'a\001b\E\177\a\b\f\v\r\n\t\\$\'"'
+declare -a a=([0]=$'p\tq' [1]="r s")
+declare -A h=([$'k\tk']=$'v\nv' )

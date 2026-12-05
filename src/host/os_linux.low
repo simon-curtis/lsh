@@ -3,6 +3,27 @@ import std/text
 
 pub const windows = false
 
+/// The group ids of this process as bash lists them: the real group id, then the supplementary groups from `/proc/self/status`.
+pub fn groups() -> str[] {
+    let status = file.read_text("/proc/self/status") or return []
+    var gid = ""
+    var out: str[] = []
+    for line in text.split(status, '\n') {
+        if text.starts_with(line, "Gid:") {
+            gid = text.fields(line[4..])[0]
+            out.push(gid)
+        }
+        if text.starts_with(line, "Groups:") {
+            for g in text.fields(line[7..]) {
+                if g != gid {
+                    out.push(g)
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The user and system CPU seconds of this process and the children it has waited for, from `/proc/self/stat`.
 pub fn cpu_seconds() -> f64[] {
     let stat = file.read_text("/proc/self/stat") or return [0.0, 0.0]
