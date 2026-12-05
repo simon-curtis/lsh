@@ -1637,7 +1637,8 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     if host.windows && is_posix_shell(name) {
         return sh.start_program(host.native(sh.io_quick(), sh.self_path), argv, extra)
     }
-    if text.index_byte(name, '/') >= 0 || (host.windows && text.index_byte(name, '\\') >= 0) {
+    let is_path = text.index_byte(name, '/') >= 0 || (host.windows && text.index_byte(name, '\\') >= 0)
+    if is_path {
         let native = host.native(sh.io_quick(), name)
         let st: sys.Stat? = sys.stat(native, true) or none
         match st {
@@ -1660,7 +1661,7 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
         }
     }
     let path = sh.find_program(name) ?? {
-        sh.error("{name}: command not found")
+        sh.error("{name}: No such file or directory" when is_path else "{name}: command not found")
         return 127
     }
     match launch_of(path) {
