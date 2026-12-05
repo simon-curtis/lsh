@@ -1235,7 +1235,7 @@ fn shopt_value(sh: *Shell, name: str) -> bool? {
     }
 }
 
-fn set_shopt(sh: *Shell, name: str, on: bool) -> bool {
+pub fn set_shopt(sh: *Shell, name: str, on: bool) -> bool {
     match name {
         "nullglob" => {
             sh.opts.nullglob = on
@@ -1763,6 +1763,18 @@ fn mapfile(sh: *Shell, argv: str[]) -> i64 {
     0
 }
 
+/// Makes `name` the indexed array of `words`.
+pub fn store_words(sh: *Shell, name: str, words: str[]) {
+    var items: [i64: str] = [:]
+    for i, w in words {
+        items[i] = w
+    }
+    let v = sh.var_for(name)
+    v.value = Value.Indexed(items)
+    v.end = -1
+    v.unset = false
+}
+
 fn getopts(sh: *Shell, argv: str[]) -> i64 {
     if argv.len < 3 {
         sh.error("getopts: usage: getopts optstring name [arg ...]")
@@ -2104,12 +2116,13 @@ fn kill(sh: *Shell, argv: str[]) -> i64 {
     var sig = "TERM"
     var i = 1
     if i < argv.len && (argv[i] == "-l" || argv[i] == "-L") {
-        return sh.list_signals(argv[i + 1..])
+        let rest = argv[i + 1..]
+        return sh.list_signals(rest[1..] when rest.len > 0 && rest[0] == "--" else rest)
     }
     if i < argv.len && (argv[i] == "-s" || argv[i] == "-n") {
         sig = signal_name(argv[i + 1] when i + 1 < argv.len else "") ?? "TERM"
         i += 2
-    } else if i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+    } else if i < argv.len && argv[i].len > 1 && argv[i][0] == '-' && argv[i] != "--" {
         sig = signal_name(argv[i][1..]) ?? {
             if argv[i] == "-0" {
                 "0"
@@ -2120,6 +2133,12 @@ fn kill(sh: *Shell, argv: str[]) -> i64 {
         }
         i += 1
     }
+    if i < argv.len && argv[i] == "--" {
+        i += 1
+    }
+    if sig == "EXIT" {
+        sig = "0"
+    }
     var status = 0
     for a in argv[i..] {
         let pid = text.parse_int(a) or {
@@ -2127,11 +2146,10 @@ fn kill(sh: *Shell, argv: str[]) -> i64 {
             status = 1
             continue
         }
-        if sig == "0" {
-            continue
-        }
         if pid == sh.pid {
-            sh.deliver(sig)
+            if sig != "0" {
+                sh.deliver(sig)
+            }
             continue
         }
         var job = false
@@ -2225,26 +2243,11 @@ struct Kind {
 }
 
 fn describe(sh: *Shell, name: str) -> Kind {
-    if sh.aliases[name] != none {
-        return Kind { kind: "alias", path: "" }
+    let kinds = sh.kinds_of(name, false, true)
+    if kinds.len == 0 {
+        return Kind { kind: "", path: "" }
     }
-    if is_keyword(name) {
-        return Kind { kind: "keyword", path: "" }
-    }
-    if sh.functions[name] != none {
-        return Kind { kind: "function", path: "" }
-    }
-    if (builtin(name) != none && sh.disabled[name] == none) || syntax.is_declaration(name) {
-        return Kind { kind: "builtin", path: "" }
-    }
-    match sh.find_program(name) {
-        some(p) => return Kind { kind: "file", path: sh.shown_program(p) }
-        none => {}
-    }
-    if utils.find(name) != none && sh.utils_enabled() {
-        return Kind { kind: "file", path: "/usr/bin/{name}" }
-    }
-    Kind { kind: "", path: "" }
+    kinds[0]
 }
 
 fn function_listing(sh: *Shell, name: str) -> str {
@@ -2273,46 +2276,103 @@ fn describe_line(sh: *Shell, name: str, k: Kind) -> str {
 
 fn type_builtin(sh: *Shell, argv: str[]) -> i64 {
     var mode: u8 = 0
+    var all = false
+    var functions = true
     var i = 1
     for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
+        if argv[i] == "--" {
+            i += 1
+            break
+        }
         for k in 1..argv[i].len {
-            mode = argv[i][k]
+            match argv[i][k] {
+                'a' => {
+                    all = true
+                }
+                'f' => {
+                    functions = false
+                }
+                c => {
+                    mode = c
+                }
+            }
         }
         i += 1
     }
     var status = 0
     for name in argv[i..] {
-        let k = sh.describe(name)
-        if k.kind.len == 0 {
+        let kinds = sh.files_of(name, all) when mode == 'P' else sh.kinds_of(name, all, functions)
+        if kinds.len == 0 {
             if mode != 't' && mode != 'p' && mode != 'P' {
                 sh.error("type: {name}: not found")
             }
             status = 1
             continue
         }
-        match mode {
-            't' => sh.out(k.kind + "\n")
-            'p' => {
-                if k.kind == "file" {
-                    sh.out(k.path + "\n")
-                }
-            }
-            'P' => {
-                if k.kind == "file" {
-                    sh.out(k.path + "\n")
-                }
-            }
-            _ => {
-                if k.kind == "alias" {
-                    let value = sh.aliases[name] ?? ""
-                    sh.out("{name} is aliased to `{value}'\n")
-                } else {
-                    sh.out(sh.describe_line(name, k))
-                }
-            }
+        for k in kinds {
+            sh.show_kind(name, k, mode)
         }
     }
     status
+}
+
+fn show_kind(sh: *Shell, name: str, k: Kind, mode: u8) {
+    let _ = match mode {
+        't' => sh.out(k.kind + "\n")
+        'p' => sh.out(k.path + "\n") when k.kind == "file" else 0
+        'P' => sh.out(k.path + "\n")
+        _ => {
+            if k.kind == "alias" {
+                let value = sh.aliases[name] ?? ""
+                sh.out("{name} is aliased to `{value}'\n")
+            } else {
+                sh.out(sh.describe_line(name, k))
+            }
+        }
+    }
+}
+
+/// What `name` runs as, in the order the shell looks: the first match, or every match when `all` is set, leaving out functions unless `functions` is set.
+fn kinds_of(sh: *Shell, name: str, all: bool, functions: bool) -> Kind[] {
+    var out: Kind[] = []
+    if sh.aliases[name] != none {
+        out.push(Kind { kind: "alias", path: "" })
+    }
+    if is_keyword(name) {
+        out.push(Kind { kind: "keyword", path: "" })
+    }
+    if functions && sh.functions[name] != none {
+        out.push(Kind { kind: "function", path: "" })
+    }
+    if (builtin(name) != none && sh.disabled[name] == none) || syntax.is_declaration(name) {
+        out.push(Kind { kind: "builtin", path: "" })
+    }
+    if !all && out.len > 0 {
+        return out[..1]
+    }
+    for k in sh.files_of(name, all) {
+        out.push(k)
+    }
+    out
+}
+
+/// The programs `name` runs from `PATH`, or the in-process tool lsh gives it when there is none.
+fn files_of(sh: *Shell, name: str, all: bool) -> Kind[] {
+    var out: Kind[] = []
+    let paths = sh.search_paths(name, all) when text.index_byte(name, '/') < 0 else []
+    if text.index_byte(name, '/') >= 0 {
+        match sh.find_program(name) {
+            some(p) => out.push(Kind { kind: "file", path: sh.shown_program(p) })
+            none => {}
+        }
+    }
+    for p in paths {
+        out.push(Kind { kind: "file", path: sh.shown_program(p) })
+    }
+    if out.len == 0 && utils.find(name) != none && sh.utils_enabled() {
+        out.push(Kind { kind: "file", path: "/usr/bin/{name}" })
+    }
+    out
 }
 
 fn hash(sh: *Shell, argv: str[]) -> i64 {
@@ -2395,7 +2455,7 @@ fn builtin_builtin(sh: *Shell, argv: str[]) -> i64 {
         return 0
     }
     match builtin(argv[1]) {
-        some(b) => sh.check_options(argv[1..]) ?? b(sh, argv[1..])
+        some(b) => sh.run_builtin(b, argv[1..])
         none => {
             if syntax.is_declaration(argv[1]) {
                 return sh.declare(argv[1..], [])

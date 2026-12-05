@@ -6,7 +6,7 @@ import std/text
 import shell
 
 fn usage() {
-    sys.write_all(2, bytes("usage: lsh [-eux] [-o option] [-c command [name [args...]] | script [args...] | -s [args...]]\n")) or {}
+    sys.write_all(2, bytes("usage: lsh [-eux] [-o option] [-O shopt_option] [-c command [name [args...]] | script [args...] | -s [args...]]\n")) or {}
     os.exit(2)
 }
 
@@ -123,6 +123,13 @@ fn run() {
                     i += 1
                     if i < args.len {
                         sh.set_builtin_option(args[i], on)
+                    }
+                }
+                'O' => {
+                    i += 1
+                    if i < args.len && !sh.set_shopt(args[i], on) {
+                        sys.write_all(2, bytes("lsh: {args[i]}: invalid shell option name\n")) or {}
+                        usage()
                     }
                 }
                 'l' => {

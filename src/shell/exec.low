@@ -1403,7 +1403,7 @@ fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assig
     }
     if sh.disabled[name] == none {
         match builtin(name) {
-            some(b) => return sh.check_options(argv) ?? b(sh, argv)
+            some(b) => return sh.run_builtin(b, argv)
             none => {}
         }
     }
@@ -1534,23 +1534,42 @@ pub fn find_program(sh: *Shell, name: str) -> str? {
 }
 
 fn search_path(sh: *Shell, name: str) -> str? {
+    let found = sh.search_paths(name, false)
+    if found.len == 0 {
+        return none
+    }
+    some(found[0])
+}
+
+/// The programs called `name` in the directories of `PATH`, in order: every one when `all` is set, and otherwise the first.
+pub fn search_paths(sh: *Shell, name: str, all: bool) -> str[] {
+    var found: str[] = []
     let path = sh.get_or("PATH", "")
     for dir in path_entries(path) {
         let d = dir when dir.len > 0 else "."
         let base = host.native(sh.io_quick(), d) + "/" + name
-        if host.windows {
-            match windows_with_extension(base, sh.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD")) {
-                some(p) => return p
-                none => {}
-            }
-            if is_file(base) {
-                return base
-            }
-            continue
+        let hit = program_at(sh, base) ?? continue
+        found.push(hit)
+        if !all {
+            return found
         }
-        if is_file(base) && sys.access(base, sys.Access.Executable) {
-            return base
+    }
+    found
+}
+
+fn program_at(sh: *Shell, base: str) -> str? {
+    if host.windows {
+        match windows_with_extension(base, sh.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD")) {
+            some(p) => return some(p)
+            none => {}
         }
+        if is_file(base) {
+            return some(base)
+        }
+        return none
+    }
+    if is_file(base) && sys.access(base, sys.Access.Executable) {
+        return some(base)
     }
     none
 }
