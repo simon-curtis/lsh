@@ -45,7 +45,7 @@ lsh takes the Git for Windows directory from `LSH_ROOT`. Without it, lsh looks u
 lsh aims to run what bash 5.3 runs, with the same output and error messages. Its tests are recorded from bash.
 
 - **Language:** the whole bash grammar, including `[[ ]]`, `(( ))`, `case`, `select`, `coproc`, arrays and associative arrays, every parameter expansion, brace expansion, `extglob`, `globstar`, here-documents, process substitution, `$'...'` and named descriptors `{fd}>`.
-- **Builtins:** every bash builtin except job control. `fg`, `bg` and `suspend` report `no job control`, since background jobs run on threads, and Ctrl+Z does nothing.
+- **Builtins:** every bash builtin.
 - **Functions:** `declare -f` and `type` print a function's text as bash does. `export -f` passes it to child shells, lsh or bash, as `BASH_FUNC_name%%`.
 - **Errors:** syntax errors and arithmetic errors use bash's words, with file and line. An arithmetic error in an expansion abandons the command line, as in bash.
 - **Interactive use:**
@@ -54,6 +54,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
   - `!!` history expansion.
   - Prompt escapes in `PS1`, and `PROMPT_COMMAND`.
   - Programmable completion: `complete`, `compgen` and `compopt`, enough for Git's completion script.
+  - Job control on Linux: each pipeline at the prompt runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports ended jobs before the prompt and warns once on `exit` while jobs are stopped. Commands that lsh runs in process start their real programs at the prompt, so they can be stopped too.
 
 ## Differences from bash
 
@@ -61,6 +62,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - `uname` reports the Git Bash platform names on Windows.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale. Git Bash takes ids from the account's security identifier and sorts by Windows' own rules.
 - On Linux, text in a language locale such as `en_GB.UTF-8` sorts by glibc's rules. lsh matches GNU `sort` on ordinary names, but some strings dense with punctuation and `$` sort differently.
+- Windows has no job control. There Ctrl+Z does nothing, and `fg` and `bg` report `no job control`.
+- A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
 - `declare -f` cannot keep some spellings the parser does not record. Backquotes print as `$(...)`, and quoting such as `\x` against `'x'` is chosen per character.

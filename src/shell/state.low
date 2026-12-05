@@ -78,6 +78,7 @@ pub struct Options {
     pub histexpand: bool = false
     pub history: bool = false
     pub interactive: bool = false
+    pub monitor: bool = false
 }
 
 /// A process substitution held in a file: `>(...)` keeps its body to run on the file once the command ends.
@@ -91,6 +92,18 @@ pub struct Job {
     pub done: chan[i64]
     pub status: i64?
     pub command: str
+    /// The number `%n` names and `jobs` prints.
+    pub number: i64 = 0
+    /// The process group of the job's programs, under job control.
+    pub group: *Group? = none
+    /// When the job last stopped, so the job that stopped last is the current one.
+    pub stopped_at: i64 = 0
+    /// The shell copy that runs a background job inside the shell, which `kill` stops.
+    pub state: *Shell? = none
+    /// The signal `kill` ended a job that runs inside the shell with.
+    pub killed_with: i64 = 0
+    /// A job of the shell this subshell copies, which `jobs` lists but `wait` cannot wait for.
+    pub inherited: bool = false
 }
 
 pub struct Frame {
@@ -187,6 +200,15 @@ pub struct Shell {
     pub watched: str[]
     /// The shell ends because a signal without a trap killed it.
     pub killed: bool
+    /// The terminal and process groups under job control, shared with subshells.
+    pub control: *Control? = none
+    /// The job whose process group the programs this shell starts join.
+    pub job: *Group? = none
+    /// The interactive shell itself, not a copy of it, which runs each pipeline as a job and reports jobs.
+    pub runs_jobs: bool = false
+    /// The lines the interactive shell has run, which tell whether the last one warned of stopped jobs.
+    pub lines_run: i64 = 0
+    pub stop_warned_at: i64 = -1
 }
 
 pub fn scalar(s: str) -> *Var {
@@ -253,8 +275,9 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.disabled = copy_flags(sh.disabled)
     child.hash = hash
     child.subshell = sh.subshell + 1
+    child.runs_jobs = false
     child.flow = Flow.Normal
-    child.jobs = []
+    child.jobs = inherited_jobs(sh.jobs)
     child.dirstack = copy_strs(sh.dirstack)
     child.owned = []
     child.substituted = []

@@ -579,7 +579,7 @@ fn expansion_arith(sh: *Shell, expr: str) -> i64 ! Fault {
 fn flags(sh: *Shell) -> str {
     let o = sh.opts
     var out = ""
-    for f in [Flag { on: o.allexport, c: "a" }, Flag { on: o.errexit, c: "e" }, Flag { on: o.noglob, c: "f" }, Flag { on: true, c: "h" }, Flag { on: o.interactive, c: "i" }, Flag { on: o.noexec, c: "n" }, Flag { on: o.nounset, c: "u" }, Flag { on: o.verbose, c: "v" }, Flag { on: o.xtrace, c: "x" }, Flag { on: true, c: "B" }, Flag { on: o.noclobber, c: "C" }, Flag { on: o.errtrace, c: "E" }, Flag { on: o.histexpand, c: "H" }] {
+    for f in [Flag { on: o.allexport, c: "a" }, Flag { on: o.errexit, c: "e" }, Flag { on: o.noglob, c: "f" }, Flag { on: true, c: "h" }, Flag { on: o.interactive, c: "i" }, Flag { on: o.monitor, c: "m" }, Flag { on: o.noexec, c: "n" }, Flag { on: o.nounset, c: "u" }, Flag { on: o.verbose, c: "v" }, Flag { on: o.xtrace, c: "x" }, Flag { on: true, c: "B" }, Flag { on: o.noclobber, c: "C" }, Flag { on: o.errtrace, c: "E" }, Flag { on: o.histexpand, c: "H" }] {
         if f.on {
             out += f.c
         }

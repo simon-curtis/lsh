@@ -50,7 +50,7 @@ pub fn builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
         "umask" => umask
         "times" => times
         "jobs" => jobs
-        "disown" => colon
+        "disown" => disown
         "ulimit" => ulimit
         "caller" => caller
         "history" => history
@@ -60,8 +60,8 @@ pub fn builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
         "help" => help
         "enable" => enable
         "fc" => fc
-        "fg" => no_job_control
-        "bg" => no_job_control
+        "fg" => fg
+        "bg" => bg
         "suspend" => suspend
         "logout" => logout
         "bind" => bind
@@ -890,8 +890,11 @@ fn number_arg(sh: *Shell, argv: str[], fallback: i64) -> i64? {
 }
 
 fn exit_builtin(sh: *Shell, argv: str[]) -> i64 {
-    if sh.opts.interactive && sh.subshell == 0 && sh.reading == 0 {
+    if sh.opts.interactive && sh.subshell == 0 && sh.reading != 'c' {
         sys.write_all(sh.fd(2), bytes("exit\n")) or {}
+    }
+    if sh.keeps_stopped_jobs() {
+        return 1
     }
     let n = sh.number_arg(argv, sh.status) ?? 2
     sh.status = n & 255
@@ -960,6 +963,7 @@ pub fn option_value(sh: *Shell, name: str) -> bool? {
         "verbose" => sh.opts.verbose
         "histexpand" => sh.opts.histexpand
         "history" => sh.opts.history
+        "monitor" => sh.opts.monitor
         "braceexpand" => true
         "hashall" => true
         "interactive-comments" => true
@@ -1011,6 +1015,9 @@ fn set_option(sh: *Shell, name: str, on: bool) -> bool {
         }
         "history" => {
             sh.opts.history = on
+        }
+        "monitor" => {
+            sh.opts.monitor = on
         }
         _ => {
             return sh.option_value(name) != none
@@ -1563,7 +1570,8 @@ fn read(sh: *Shell, argv: str[]) -> i64 {
     if o.prompt.len > 0 && sys.is_terminal(sh.fd(0)) {
         sys.write_all(sh.fd(2), bytes(o.prompt)) or {}
     }
-    let line = read_line(fd, o)
+    let line = sh.read_line(fd, o)
+    sh.return_terminal()
     let chars = line.chars
     let escaped = line.escaped
     if o.array.len > 0 {
@@ -1602,7 +1610,7 @@ struct Line {
     complete: bool
 }
 
-fn read_line(fd: i64, o: ReadOptions) -> Line {
+fn read_line(sh: *Shell, fd: i64, o: ReadOptions) -> Line {
     var chars: u8[] = []
     var escaped: bool[] = []
     let one = io.buffer(1)
@@ -1611,7 +1619,7 @@ fn read_line(fd: i64, o: ReadOptions) -> Line {
         if o.count >= 0 && chars.len >= o.count {
             return Line { chars, escaped, complete: true }
         }
-        let n = sys.read(fd, one) or 0
+        let n = sh.read_input(fd, one)
         if n == 0 {
             return Line { chars, escaped, complete: false }
         }
@@ -2048,29 +2056,39 @@ fn trap(sh: *Shell, argv: str[]) -> i64 {
 fn wait(sh: *Shell, argv: str[]) -> i64 {
     var status = 0
     if argv.len < 2 {
-        for k in 0..sh.jobs.len {
-            sh.finish_job(k)
+        for job in sh.jobs {
+            if !job.inherited {
+                let _ = await_job(job)
+            }
         }
+        sh.jobs = []
         return 0
     }
     if argv[1] == "-n" {
         return sh.wait_next()
     }
     for a in argv[1..] {
-        let id = text.parse_int(text.trim_prefix(a, "%")) or {
+        if a.len == 0 || (a[0] != '%' && (text.parse_int(a) or -1) < 0) {
             sh.error("wait: `{a}': not a pid or valid job spec")
             status = 1
             continue
         }
-        var found = false
-        for k in 0..sh.jobs.len {
-            if sh.jobs[k].id == id || (a[0] == '%' && k + 1 == id) {
-                status = sh.finish_job(k)
-                found = true
+        match sh.find_job(a) {
+            some(job) => {
+                if job.inherited {
+                    sh.error("wait: {a}: no such job")
+                    status = 127
+                } else {
+                    status = await_job(job)
+                    sh.drop_job(job)
+                }
             }
-        }
-        if !found {
-            status = 127
+            none => {
+                if a[0] == '%' {
+                    sh.error("wait: {a}: no such job")
+                }
+                status = 127
+            }
         }
     }
     status
@@ -2081,17 +2099,14 @@ fn wait_next(sh: *Shell) -> i64 {
     for {
         var pending = false
         for job in sh.jobs {
-            if job.status != none {
+            if job.status != none || job.inherited {
                 continue
             }
             pending = true
-            let got: i64? = select {
-                v = <-job.done => some(v ?? 0)
-                else => none
-            }
-            match got {
+            settle(job)
+            match job.status {
                 some(s) => {
-                    job.status = some(s)
+                    sh.drop_job(job)
                     return s
                 }
                 none => {}
@@ -2104,17 +2119,6 @@ fn wait_next(sh: *Shell) -> i64 {
             after(1) => {}
         }
     }
-}
-
-fn finish_job(sh: *Shell, k: i64) -> i64 {
-    let job = sh.jobs[k]
-    match job.status {
-        some(s) => return s
-        none => {}
-    }
-    let s = (<-job.done) ?? 0
-    job.status = some(s)
-    s
 }
 
 fn kill(sh: *Shell, argv: str[]) -> i64 {
@@ -2146,6 +2150,18 @@ fn kill(sh: *Shell, argv: str[]) -> i64 {
     }
     var status = 0
     for a in argv[i..] {
+        if a.len > 0 && a[0] == '%' {
+            let job = sh.find_job(a) ?? {
+                sh.error("kill: {a}: no such job")
+                status = 1
+                continue
+            }
+            if !signal_job(job, signal_number(sig)) && sig != "0" {
+                sh.error("kill: {a}: cannot signal a job that runs inside the shell")
+                status = 1
+            }
+            continue
+        }
         let pid = text.parse_int(a) or {
             sh.error("kill: {a}: arguments must be process or job IDs")
             status = 1
@@ -2161,6 +2177,7 @@ fn kill(sh: *Shell, argv: str[]) -> i64 {
         for j in sh.jobs {
             if j.id == pid {
                 job = true
+                let _ = signal_job(j, signal_number(sig))
             }
         }
         if job {
@@ -2646,15 +2663,6 @@ fn umask(sh: *Shell, argv: str[]) -> i64 {
 
 fn times(sh: *Shell, argv: str[]) -> i64 {
     sh.out("0m0.000s 0m0.000s\n0m0.000s 0m0.000s\n")
-}
-
-fn jobs(sh: *Shell, argv: str[]) -> i64 {
-    var s = ""
-    for k, j in sh.jobs {
-        let state = "Running" when j.status == none else "Done"
-        s += "[{k + 1}]  {state}\n"
-    }
-    sh.out(s)
 }
 
 fn ulimit(sh: *Shell, argv: str[]) -> i64 {
