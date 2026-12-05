@@ -126,8 +126,12 @@ fn option_letters(name: str) -> str? {
     }
 }
 
-/// Handles `--help` and options a builtin does not take, as bash does before running it: prints the help or the error and usage, and gives the status. `none` lets the builtin run.
-pub fn check_options(sh: *Shell, argv: str[]) -> i64? {
+/// Runs builtin `b` as bash does: `--help` and options it does not take end it with the help or a usage error, and the `--` that ends its options is dropped.
+pub fn run_builtin(sh: *Shell, b: fn(*Shell, str[]) -> i64, argv: str[]) -> i64 {
+    sh.check_options(argv) ?? b(sh, operands(argv))
+}
+
+fn check_options(sh: *Shell, argv: str[]) -> i64? {
     let name = argv[0]
     if argv.len > 1 && argv[1] == "--help" && !slices.contains([":", "true", "false", "echo", "test", "[", "bind"], name) {
         let full = help_text(name) ?? return none
@@ -145,26 +149,72 @@ pub fn check_options(sh: *Shell, argv: str[]) -> i64? {
         if a[1] == '-' {
             return some(sh.bad_option(name, "--: invalid option"))
         }
-        var k = 1
-        for k < a.len {
-            let at = text.index_byte(letters, a[k])
-            if at < 0 || a[k] == ':' {
-                return some(sh.bad_option(name, "{a[0..1]}{a[k..k + 1]}: invalid option"))
+        let at = bad_letter(letters, a)
+        if at < a.len {
+            return some(sh.bad_option(name, "{a[0..1]}{a[at..at + 1]}: invalid option"))
+        }
+        if takes_value(letters, a) {
+            if i + 1 >= argv.len {
+                return some(sh.bad_option(name, "-{a[a.len - 1..]}: option requires an argument"))
             }
-            if at + 1 < letters.len && letters[at + 1] == ':' {
-                if k + 1 == a.len {
-                    if i + 1 >= argv.len {
-                        return some(sh.bad_option(name, "-{a[k..k + 1]}: option requires an argument"))
-                    }
-                    i += 1
-                }
-                break
-            }
-            k += 1
+            i += 1
         }
         i += 1
     }
     none
+}
+
+/// The index of the first letter of option word `a` that `letters` lacks, or `a.len`; letters after one that takes a value are that value.
+fn bad_letter(letters: str, a: str) -> i64 {
+    var k = 1
+    for k < a.len {
+        let at = text.index_byte(letters, a[k])
+        if at < 0 || a[k] == ':' {
+            return k
+        }
+        if at + 1 < letters.len && letters[at + 1] == ':' {
+            return a.len
+        }
+        k += 1
+    }
+    a.len
+}
+
+/// Whether option word `a` ends in a letter that takes the next word as its value.
+fn takes_value(letters: str, a: str) -> bool {
+    var k = 1
+    for k < a.len {
+        let at = text.index_byte(letters, a[k])
+        if at >= 0 && at + 1 < letters.len && letters[at + 1] == ':' {
+            return k + 1 == a.len
+        }
+        k += 1
+    }
+    false
+}
+
+/// `argv` without the `--` that ends the options of a builtin whose own code reads no `--`.
+fn operands(argv: str[]) -> str[] {
+    let name = argv[0]
+    if !slices.contains([".", "source", "eval", "let", "shift", "return", "break", "continue", "exit", "logout", "builtin", "hash", "alias", "unalias", "mapfile", "readarray", "getopts", "wait", "caller", "help", "disown", "history", "ulimit", "times", "jobs", "pwd", "enable", "fc", "suspend"], name) {
+        return argv
+    }
+    var i = 1
+    let letters = option_letters(name) ?? ""
+    for letters.len > 0 && i < argv.len && argv[i] != "--" && argv[i].len > 1 && argv[i][0] == '-' {
+        i += 1 when !takes_value(letters, argv[i]) else 2
+    }
+    if i >= argv.len || argv[i] != "--" {
+        return argv
+    }
+    var out: str[] = []
+    for a in argv[..i] {
+        out.push(a)
+    }
+    for a in argv[i + 1..] {
+        out.push(a)
+    }
+    out
 }
 
 fn bad_option(sh: *Shell, name: str, message: str) -> i64 {

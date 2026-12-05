@@ -1,0 +1,18 @@
+status 0
+eval
+sourced one
+sourced two
+let 3
+shift b
+return 3
+break 1
+continue 2
+builtin
+hash 0
+alias al='echo al'
+unalias 0
+mapfile 2
+getopts a
+KILL
+kill 0
+exit 4

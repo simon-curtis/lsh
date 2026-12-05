@@ -32,6 +32,7 @@ struct CompArgs {
     names: str[]
     print: bool
     remove: bool
+    into: str
 }
 
 fn action_letter(c: u8) -> str? {
@@ -63,7 +64,7 @@ fn letter_of_action(action: str) -> str? {
 
 /// Parses the options of `complete`, `compgen` and `compopt`. Returns none after reporting a bad option.
 fn comp_args(sh: *Shell, argv: str[]) -> CompArgs? {
-    var a = CompArgs { spec: new(CompSpec {}), removed: [], names: [], print: false, remove: false }
+    var a = CompArgs { spec: new(CompSpec {}), removed: [], names: [], print: false, remove: false, into: "" }
     var i = 1
     for i < argv.len {
         let arg = argv[i]
@@ -79,7 +80,7 @@ fn comp_args(sh: *Shell, argv: str[]) -> CompArgs? {
         for k < arg.len {
             let c = arg[k]
             k += 1
-            let takes = text.index_byte("oAGWCFXPS", c) >= 0
+            let takes = text.index_byte("oAGWCFXPSV", c) >= 0
             var value = ""
             if takes {
                 if k < arg.len {
@@ -126,6 +127,9 @@ fn comp_args(sh: *Shell, argv: str[]) -> CompArgs? {
                 }
                 'p' => {
                     a.print = true
+                }
+                'V' => {
+                    a.into = value
                 }
                 'r' => {
                     a.remove = true
@@ -217,10 +221,12 @@ fn compgen(sh: *Shell, argv: str[]) -> i64 {
     let a = comp_args(sh, argv) ?? return 2
     let word = a.names[0] when a.names.len > 0 else ""
     let found = sh.generate(a.spec, word, none)
-    if found.len == 0 {
-        return 1
+    if a.into.len > 0 {
+        sh.store_words(a.into, found)
+    } else if found.len > 0 {
+        let _ = sh.out(text.join(found, "\n") + "\n")
     }
-    sh.out(text.join(found, "\n") + "\n")
+    1 when found.len == 0 else 0
 }
 
 fn compopt(sh: *Shell, argv: str[]) -> i64 {

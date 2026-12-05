@@ -1,0 +1,35 @@
+status 0
+== -t
+alias
+builtin
+keyword
+rc=1
+== -at
+alias
+function
+file
+file
+builtin
+keyword
+rc=1
+== -p
+rc=1
+== -P
+DIR/a/tool
+rc=1
+== -aP
+DIR/a/tool
+DIR/b/tool
+rc=1
+== -ft
+alias
+builtin
+keyword
+rc=1
+== -fP
+DIR/a/tool
+rc=1
+DIR/a/tool
+if is a shell keyword
+kill 0
+kill 0
