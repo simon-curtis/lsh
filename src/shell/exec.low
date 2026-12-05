@@ -1922,7 +1922,7 @@ fn windows_environment(env: [str: str], mounts: [str: str]) -> [str: str] {
                 dirs.push(host.to_windows(d, mounts) when d.len > 0 && d[0] == '/' else d)
             }
             out[k] = text.join(dirs, ";")
-        } else if k == "HOME" && v.len > 0 && v[0] == '/' {
+        } else if (k == "HOME" || k == "SHELL") && v.len > 0 && v[0] == '/' {
             out[k] = host.to_windows(v, mounts)
         } else {
             out[k] = v
