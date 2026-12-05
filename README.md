@@ -40,6 +40,8 @@ lsh --login -i
 
 lsh takes the Git for Windows directory from `LSH_ROOT`. Without it, lsh looks up to three directories above `lsh.exe` for `usr\bin\msys-2.0.dll`, and otherwise uses `C:\Program Files\Git`. It maps `/` to that directory, `/c/...` to `C:\...`, and `/tmp` to `%TEMP%`. An unset `MSYSTEM` becomes `MINGW64`, and `PATH` starts with `/mingw64/bin:/usr/bin:~/bin`, as in Git Bash.
 
+`/proc` on Windows holds `cpuinfo`, `meminfo`, `uptime`, `version`, `self/cmdline`, `self/environ` and `registry`, in Cygwin's formats. lsh writes each file under `%TEMP%\lsh-proc-<pid>` when it is opened, so redirects, file tests and the in-process tools read it. Programs lsh starts do not see it, as they do not under Git Bash.
+
 ## What lsh supports
 
 lsh aims to run what bash 5.3 runs, with the same output and error messages. Its tests are recorded from bash.

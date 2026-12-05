@@ -40,3 +40,9 @@ pub fn cpu_seconds() -> f64[] {
     let ticks = fn(i: i64) -> f64 { f64(text.parse_int(fields[i]) or 0) / 100.0 }
     [ticks(11) + ticks(13), ticks(12) + ticks(14)]
 }
+
+fn proc_path(path: str, listing: bool) -> str {
+    path
+}
+
+pub fn clear_proc() {}
