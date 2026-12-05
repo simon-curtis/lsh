@@ -456,7 +456,7 @@ fn join(base: str, name: str) -> str {
 
 fn list(x: host.Io, dir: str) -> str[] {
     let target = dir when dir.len > 0 else "."
-    let entries = sys.list_dir(host.native(x, target)) or return []
+    let entries = sys.list_dir(host.native_dir(x, target)) or return []
     var names: str[] = []
     for e in entries {
         if e.name != "." && e.name != ".." {

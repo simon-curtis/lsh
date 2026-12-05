@@ -364,7 +364,7 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     if !top && glob_any(run.c.exclude_dirs, base_name(path)) {
         return
     }
-    let entries = sys.list_dir(host.native(run.t.x, path)) catch {
+    let entries = sys.list_dir(host.native_dir(run.t.x, path)) catch {
         e => {
             grep_problem(run, "{path}: {host.reason(e)}")
             return

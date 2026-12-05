@@ -769,7 +769,7 @@ fn command_names(sh: *Shell, prefix: str) -> str[] {
         add(n)
     }
     for dir in path_entries(sh.get_or("PATH", "")) {
-        for entry in file.list(host_path(sh, dir)) or [] {
+        for entry in file.list(host.native_dir(sh.io_quick(), dir)) or [] {
             add(program_name(entry))
         }
     }

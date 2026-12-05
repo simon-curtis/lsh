@@ -214,7 +214,7 @@ pub fn absolute(x: Io, path: str) -> str {
     clean("{x.cwd}/{path}")
 }
 
-/// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does.
+/// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does. On Windows a path under `/proc` opens a file lsh writes as it is asked for, as Cygwin shows them.
 pub fn native(x: Io, path: str) -> str {
     if !windows {
         if is_absolute(path) || x.cwd.len == 0 {
@@ -222,7 +222,22 @@ pub fn native(x: Io, path: str) -> str {
         }
         return x.cwd when path.len == 0 else "{x.cwd}/{path}"
     }
-    to_windows(absolute(x, path), x.mounts)
+    let full = absolute(x, path)
+    if full == "/proc" || text.starts_with(full, "/proc/") {
+        return proc_path(full, false)
+    }
+    to_windows(full, x.mounts)
+}
+
+/// The path the operating system lists for the directory `path`, as `native` gives it. On Windows a directory under `/proc` gets its entries first.
+pub fn native_dir(x: Io, path: str) -> str {
+    if windows {
+        let full = absolute(x, path)
+        if full == "/proc" || text.starts_with(full, "/proc/") {
+            return proc_path(full, true)
+        }
+    }
+    native(x, path)
 }
 
 /// Removes `.` segments, folds `..` segments and repeated separators, and keeps a leading `/` or drive.

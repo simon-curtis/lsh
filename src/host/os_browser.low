@@ -11,3 +11,9 @@ pub fn groups() -> str[] {
 pub fn cpu_seconds() -> f64[] {
     [0.0, 0.0]
 }
+
+fn proc_path(path: str, listing: bool) -> str {
+    path
+}
+
+pub fn clear_proc() {}

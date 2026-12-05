@@ -1,0 +1,560 @@
+import std/file
+import std/io
+import std/os
+import std/sys
+import std/text
+
+extern "kernel32" {
+    fn GlobalMemoryStatusEx(status: ptr) -> i32
+    fn GetTickCount64() -> u64
+    fn GetSystemTimes(idle: ptr, kernel: ptr, user: ptr) -> i32
+    fn GetCurrentProcessId() -> u32
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> i64
+    fn WaitForSingleObject(handle: i64, ms: u32) -> u32
+    fn CloseHandle(handle: i64) -> i32
+    fn GetLogicalProcessorInformation(info: ptr, mut size: u32) -> i32
+    fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, n: i32, wide: ptr, chars: i32) -> i32
+    fn WideCharToMultiByte(page: u32, flags: u32, wide: ptr, chars: i32, text: ptr, n: i32, fallback: ptr, used: ptr) -> i32
+}
+
+extern "ntdll" {
+    fn NtQuerySystemInformation(class: i32, info: ptr, size: u32, mut written: u32) -> i32
+}
+
+extern "advapi32" {
+    fn RegOpenKeyExW(key: i64, sub: ptr, options: u32, access: u32, mut opened: i64) -> i32
+    fn RegCloseKey(key: i64) -> i32
+    fn RegQueryValueExW(key: i64, name: ptr, reserved: ptr, mut kind: u32, data: ptr, mut size: u32) -> i32
+    fn RegEnumKeyExW(key: i64, index: u32, name: ptr, mut chars: u32, reserved: ptr, class: ptr, class_chars: ptr, written: ptr) -> i32
+    fn RegEnumValueW(key: i64, index: u32, name: ptr, mut chars: u32, reserved: ptr, kind: ptr, data: ptr, size: ptr) -> i32
+}
+
+const utf8_page: u32 = 65001
+const key_read: u32 = 0x20019
+const more_data = 234
+
+fn wide(s: str) -> u8[] {
+    let src = cstr(s)
+    let chars = MultiByteToWideChar(utf8_page, 0, src, -1, null, 0)
+    let out = io.buffer(2 * i64(chars) + 2)
+    let at = pin(out)
+    let _ = MultiByteToWideChar(utf8_page, 0, src, -1, at, chars)
+    unpin(at)
+    out
+}
+
+fn narrow(units: u8[], chars: i64) -> str {
+    if chars <= 0 {
+        return ""
+    }
+    let from = pin(units)
+    let n = WideCharToMultiByte(utf8_page, 0, from, i32(chars), null, 0, null, null)
+    let out = io.buffer(i64(n))
+    let to = pin(out)
+    let _ = WideCharToMultiByte(utf8_page, 0, from, i32(chars), to, n, null, null)
+    unpin(to)
+    unpin(from)
+    str(out)
+}
+
+fn wide_chars(units: u8[]) -> i64 {
+    var n = 0
+    for 2 * n + 1 < units.len && (units[2 * n] != 0 || units[2 * n + 1] != 0) {
+        n += 1
+    }
+    n
+}
+
+fn le(buf: u8[], at: i64, width: i64) -> u64 {
+    var v: u64 = 0
+    for i in 0..width {
+        v |= u64(buf[at + i]) << u64(8 * i)
+    }
+    v
+}
+
+fn temp_base() -> str {
+    text.trim_suffix(text.replace(os.temp_dir_path(), "\\", "/"), "/")
+}
+
+fn proc_root() -> str {
+    temp_base() + "/lsh-proc-{GetCurrentProcessId()}"
+}
+
+/// Removes the files written for `/proc`. The shell calls it as it exits.
+pub fn clear_proc() {
+    file.remove_all(proc_root()) or {}
+}
+
+fn is_running(pid: u32) -> bool {
+    let h = OpenProcess(0x100000, 0, pid)
+    if h == 0 {
+        return false
+    }
+    let waited = WaitForSingleObject(h, 0)
+    let _ = CloseHandle(h)
+    waited == 258
+}
+
+/// Removes the `/proc` files of shells that ended without removing their own.
+fn sweep_dead() {
+    let base = temp_base()
+    for e in sys.list_dir(base) or [] {
+        if !text.starts_with(e.name, "lsh-proc-") {
+            continue
+        }
+        let pid = text.parse_int(e.name[9..]) or continue
+        if !is_running(u32(pid)) {
+            file.remove_all(base + "/" + e.name) or {}
+        }
+    }
+}
+
+/// The Windows path that holds the generated file or directory for the shell path `path`, which is `/proc` or below it. With `listing`, a directory also gets its entries, as a directory listing needs; without it only the entry itself is written.
+pub fn proc_path(path: str, listing: bool) -> str {
+    let root = proc_root()
+    if !file.exists(root) {
+        sweep_dead()
+        file.mkdir_all(root) or {}
+    }
+    var names: str[] = []
+    for p in text.split(path[5..], '/') {
+        if p.len > 0 {
+            names.push(p)
+        }
+    }
+    let own = "{GetCurrentProcessId()}"
+    if names.len > 0 && names[0] == "self" {
+        names[0] = own
+    }
+    build(root, names, own, listing)
+    root + "/" + text.join(names, "/") when names.len > 0 else root
+}
+
+fn build(root: str, names: str[], own: str, listing: bool) {
+    if names.len == 0 {
+        if listing {
+            for name in top_files() {
+                write(root + "/" + name, top_file(name))
+            }
+            file.mkdir(root + "/" + own) or {}
+            file.mkdir(root + "/self") or {}
+            file.mkdir(root + "/registry") or {}
+        }
+        return
+    }
+    let first = names[0]
+    if names.len == 1 && is_top(first) {
+        write(root + "/" + first, top_file(first))
+        return
+    }
+    if first == own {
+        build_self(root + "/" + own, names[1..])
+        return
+    }
+    if first == "registry" {
+        build_registry(root + "/registry", names[1..], listing)
+    }
+}
+
+fn write(path: str, content: str) {
+    file.write_text(path, content) or {}
+}
+
+fn top_files() -> str[] {
+    ["cpuinfo", "meminfo", "uptime", "version"]
+}
+
+fn is_top(name: str) -> bool {
+    for t in top_files() {
+        if t == name {
+            return true
+        }
+    }
+    false
+}
+
+fn top_file(name: str) -> str {
+    match name {
+        "cpuinfo" => cpuinfo()
+        "meminfo" => meminfo()
+        "uptime" => uptime()
+        _ => version()
+    }
+}
+
+fn build_self(dir: str, names: str[]) {
+    file.mkdir_all(dir) or {}
+    if names.len == 0 || names[0] == "cmdline" {
+        var line = ""
+        for a in os.args() {
+            line += a + "\0"
+        }
+        write(dir + "/cmdline", line)
+    }
+    if names.len == 0 || names[0] == "environ" {
+        var env = ""
+        for k, v in os.environment() {
+            env += "{k}={v}\0"
+        }
+        write(dir + "/environ", env)
+    }
+}
+
+fn memory() -> u64[] {
+    let buf = io.buffer(64)
+    buf[0] = 64
+    let at = pin(buf)
+    let ok = GlobalMemoryStatusEx(at)
+    unpin(at)
+    if ok == 0 {
+        return [0, 0, 0, 0]
+    }
+    [le(buf, 8, 8), le(buf, 16, 8), le(buf, 24, 8), le(buf, 32, 8)]
+}
+
+/// The size and use in KB of every page file together, from `SystemPagefileInformation`.
+fn page_files() -> u64[] {
+    let buf = io.buffer(8192)
+    let at = pin(buf)
+    var written: u32 = 0
+    let rc = NtQuerySystemInformation(18, at, 8192, mut written)
+    unpin(at)
+    if rc != 0 || written == 0 {
+        return [0, 0]
+    }
+    var total: u64 = 0
+    var used: u64 = 0
+    var entry = 0
+    for {
+        total += le(buf, entry + 4, 4) * 4
+        used += le(buf, entry + 8, 4) * 4
+        let next = i64(le(buf, entry, 4))
+        if next == 0 {
+            break
+        }
+        entry += next
+    }
+    [total, used]
+}
+
+fn meminfo() -> str {
+    let m = memory()
+    let total = m[0] / 1024
+    let free = m[1] / 1024
+    let swap = page_files()
+    let swap_total = swap[0]
+    let swap_free = swap[0] - swap[1]
+    var out = ""
+    for row in [["MemTotal", "{total}"], ["MemFree", "{free}"], ["HighTotal", "0"], ["HighFree", "0"], ["LowTotal", "{total}"], ["LowFree", "{free}"], ["SwapTotal", "{swap_total}"], ["SwapFree", "{swap_free}"]] {
+        out += text.pad_right(row[0] + ":", 14, u32(' ')) + text.pad_left(row[1], 10, u32(' ')) + " kB\n"
+    }
+    out
+}
+
+fn hundredths(v: u64) -> str {
+    let frac = v % 100
+    "{v / 100}." + ("0" when frac < 10 else "") + "{frac}"
+}
+
+fn uptime() -> str {
+    let up = GetTickCount64() / 10
+    let idle = io.buffer(8)
+    let kernel = io.buffer(8)
+    let user = io.buffer(8)
+    let a = pin(idle)
+    let b = pin(kernel)
+    let c = pin(user)
+    let ok = GetSystemTimes(a, b, c)
+    unpin(c)
+    unpin(b)
+    unpin(a)
+    let cpus = u64(os.cpu_count()) when os.cpu_count() > 0 else 1
+    let idle_hundredths = le(idle, 0, 8) / 100000 / cpus when ok != 0 else 0
+    "{hundredths(up)} {hundredths(idle_hundredths)}\n"
+}
+
+fn version() -> str {
+    let v = windows_version()
+    "MINGW64_NT-{v[0]}.{v[1]}-{v[2]} version {v[0]}.{v[1]}.{v[2]}.x86_64 (lsh)\n"
+}
+
+/// Reads the Windows version from KUSER_SHARED_DATA, which every process maps at 0x7FFE0000.
+pub fn windows_version() -> u32[] {
+    let shared: i64 = 0x7FFE0000
+    let build: ptr[u32] = ptr(shared + 0x260)
+    let major: ptr[u32] = ptr(shared + 0x26C)
+    let minor: ptr[u32] = ptr(shared + 0x270)
+    [load(major), load(minor), load(build)]
+}
+
+struct Layout {
+    /// The core each logical processor belongs to, by processor number.
+    cores: i64[]
+    /// The size in KB of the largest cache level.
+    cache_kb: u64
+}
+
+/// The cores and caches `GetLogicalProcessorInformation` reports.
+fn layout() -> Layout {
+    var size: u32 = 0
+    let _ = GetLogicalProcessorInformation(null, mut size)
+    let buf = io.buffer(i64(size))
+    let at = pin(buf)
+    let ok = GetLogicalProcessorInformation(at, mut size)
+    unpin(at)
+    var cores: i64[] = []
+    if ok == 0 {
+        return Layout { cores, cache_kb: 0 }
+    }
+    var core = 0
+    var level: u64 = 0
+    var cache: u64 = 0
+    for entry in 0..i64(size) / 32 {
+        let relation = le(buf, entry * 32 + 8, 4)
+        if relation == 2 && le(buf, entry * 32 + 16, 1) >= level {
+            level = le(buf, entry * 32 + 16, 1)
+            cache = le(buf, entry * 32 + 20, 4) / 1024
+        }
+        if relation != 0 {
+            continue
+        }
+        let mask = le(buf, entry * 32, 8)
+        for bit in 0..64 {
+            if mask & (u64(1) << u64(bit)) != 0 {
+                for cores.len <= bit {
+                    cores.push(0)
+                }
+                cores[bit] = core
+            }
+        }
+        core += 1
+    }
+    Layout { cores, cache_kb: cache }
+}
+
+fn cpuinfo() -> str {
+    let processors = subkeys(hive("HKEY_LOCAL_MACHINE") ?? return "", "HARDWARE\\DESCRIPTION\\System\\CentralProcessor")
+    let shape = layout()
+    let cores = shape.cores
+    var core_count = 0
+    for c in cores {
+        if c + 1 > core_count {
+            core_count = c + 1
+        }
+    }
+    var out = ""
+    for i, name in processors {
+        let key = "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\" + name
+        let vendor = reg_text(key, "VendorIdentifier")
+        let model_name = text.trim(reg_text(key, "ProcessorNameString"))
+        let raw = text.parse_int(reg_text(key, "~MHz")) or 0
+        let mhz = (raw + 9) / 10 * 10
+        let ident = text.fields(reg_text(key, "Identifier"))
+        out += "processor\t: {i}\n"
+        out += "vendor_id\t: {vendor}\n"
+        out += "cpu family\t: {field_after(ident, "Family")}\n"
+        out += "model\t\t: {field_after(ident, "Model")}\n"
+        out += "model name\t: {model_name}\n"
+        out += "stepping\t: {field_after(ident, "Stepping")}\n"
+        out += "cpu MHz\t\t: {mhz}.000\n"
+        out += "cache size\t: {shape.cache_kb} KB\n"
+        out += "physical id\t: 0\n"
+        out += "siblings\t: {processors.len}\n"
+        out += "core id\t\t: {cores[i] when i < cores.len else 0}\n"
+        out += "cpu cores\t: {core_count}\n"
+        out += "apicid\t\t: {i}\n"
+        out += "initial apicid\t: {i}\n"
+        out += "power management:\n\n"
+    }
+    out
+}
+
+fn field_after(words: str[], name: str) -> str {
+    for i, w in words {
+        if w == name && i + 1 < words.len {
+            return words[i + 1]
+        }
+    }
+    ""
+}
+
+fn hive(name: str) -> i64? {
+    let handles: [str: i64] = ["HKEY_CLASSES_ROOT": -2147483648, "HKEY_CURRENT_USER": -2147483647, "HKEY_LOCAL_MACHINE": -2147483646, "HKEY_USERS": -2147483645, "HKEY_CURRENT_CONFIG": -2147483643]
+    handles[text.upper(name)]
+}
+
+fn hive_names() -> str[] {
+    ["HKEY_CLASSES_ROOT", "HKEY_CURRENT_CONFIG", "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE", "HKEY_USERS"]
+}
+
+fn open_key(top: i64, sub: str) -> i64? {
+    let name = wide(sub)
+    let at = pin(name)
+    var opened: i64 = 0
+    let rc = RegOpenKeyExW(top, at, 0, key_read, mut opened)
+    unpin(at)
+    if rc != 0 {
+        return none
+    }
+    opened
+}
+
+fn close_key(key: i64) {
+    let _ = RegCloseKey(key)
+}
+
+fn subkeys(top: i64, sub: str) -> str[] {
+    let key = open_key(top, sub) ?? return []
+    defer close_key(key)
+    var out: str[] = []
+    let buf = io.buffer(520)
+    let at = pin(buf)
+    for i in 0..1000000 {
+        var chars: u32 = 256
+        if RegEnumKeyExW(key, u32(i), at, mut chars, null, null, null, null) != 0 {
+            break
+        }
+        out.push(narrow(buf, i64(chars)))
+    }
+    unpin(at)
+    out
+}
+
+fn value_names(top: i64, sub: str) -> str[] {
+    let key = open_key(top, sub) ?? return []
+    defer close_key(key)
+    var out: str[] = []
+    let buf = io.buffer(32770)
+    let at = pin(buf)
+    for i in 0..1000000 {
+        var chars: u32 = 16384
+        if RegEnumValueW(key, u32(i), at, mut chars, null, null, null, null) != 0 {
+            break
+        }
+        out.push(narrow(buf, i64(chars)))
+    }
+    unpin(at)
+    out
+}
+
+struct RegValue {
+    kind: u32
+    data: u8[]
+}
+
+fn query(top: i64, sub: str, name: str) -> RegValue? {
+    let key = open_key(top, sub) ?? return none
+    defer close_key(key)
+    let wname = wide(name)
+    let n = pin(wname)
+    defer unpin(n)
+    var kind: u32 = 0
+    var size: u32 = 0
+    if RegQueryValueExW(key, n, null, mut kind, null, mut size) != 0 {
+        return none
+    }
+    for {
+        let data = io.buffer(i64(size) + 2)
+        let d = pin(data)
+        let rc = RegQueryValueExW(key, n, null, mut kind, d, mut size)
+        unpin(d)
+        if rc == 0 {
+            return RegValue { kind, data: data[..i64(size)] }
+        }
+        if i64(rc) != more_data {
+            return none
+        }
+    }
+}
+
+fn reg_text(sub: str, name: str) -> str {
+    let top = hive("HKEY_LOCAL_MACHINE") ?? return ""
+    let v = query(top, sub, name) ?? return ""
+    match v.kind {
+        4 => "{le(v.data, 0, 4)}"
+        11 => "{le(v.data, 0, 8)}"
+        _ => narrow(v.data, wide_chars(v.data))
+    }
+}
+
+/// The bytes Cygwin shows for a registry value: strings in UTF-8 with their terminating NUL, and every other type as stored.
+fn value_bytes(v: RegValue) -> str {
+    match v.kind {
+        1 => narrow(v.data, v.data.len / 2)
+        2 => narrow(v.data, v.data.len / 2)
+        7 => narrow(v.data, v.data.len / 2)
+        _ => str(v.data)
+    }
+}
+
+fn build_registry(dir: str, names: str[], listing: bool) {
+    file.mkdir(dir) or {}
+    if names.len == 0 {
+        if listing {
+            for h in hive_names() {
+                file.mkdir(dir + "/" + h) or {}
+            }
+        }
+        return
+    }
+    let top = hive(names[0]) ?? return
+    let below = names[1..]
+    let full = dir + "/" + text.join(names, "/")
+    if !listing && is_dir(full) {
+        return
+    }
+    let sub = text.join(below, "\\")
+    match open_key(top, sub) {
+        some(key) => {
+            close_key(key)
+            file.mkdir_all(full) or {}
+            if listing {
+                sync_key(full, top, sub)
+            }
+            return
+        }
+        none => {}
+    }
+    if below.len == 0 {
+        return
+    }
+    let parent = text.join(below[..below.len - 1], "\\")
+    let last = below[below.len - 1]
+    let v = query(top, parent, "" when last == "@" else last) ?? return
+    file.mkdir_all(dir + "/" + text.join(names[..names.len - 1], "/")) or {}
+    write(full, value_bytes(v))
+}
+
+fn is_dir(path: str) -> bool {
+    let st = sys.stat(path, true) or return false
+    st.kind == sys.Kind.Dir
+}
+
+/// Makes the directory `full` hold one directory per subkey and one file per value of the key, creating what is missing and removing what the key no longer has.
+fn sync_key(full: str, top: i64, sub: str) {
+    let present: [str: bool] = [:]
+    for e in sys.list_dir(full) or [] {
+        if e.name != "." && e.name != ".." {
+            present[text.lower(e.name)] = false
+        }
+    }
+    for name in subkeys(top, sub) {
+        let key = text.lower(name)
+        if present[key] == none {
+            file.mkdir(full + "/" + name) or {}
+        }
+        present[key] = true
+    }
+    for name in value_names(top, sub) {
+        let shown = "@" when name.len == 0 else name
+        let v = query(top, sub, name) ?? continue
+        write(full + "/" + shown, value_bytes(v))
+        present[text.lower(shown)] = true
+    }
+    for e in sys.list_dir(full) or [] {
+        if present[text.lower(e.name)] == some(false) {
+            file.remove_all(full + "/" + e.name) or {}
+        }
+    }
+}

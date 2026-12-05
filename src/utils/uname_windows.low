@@ -1,16 +1,8 @@
+import host
 import std/os
 
-/// Reads the Windows version from KUSER_SHARED_DATA, which every process maps at 0x7FFE0000.
-fn windows_version() -> u32[] {
-    let shared: i64 = 0x7FFE0000
-    let build: ptr[u32] = ptr(shared + 0x260)
-    let major: ptr[u32] = ptr(shared + 0x26C)
-    let minor: ptr[u32] = ptr(shared + 0x270)
-    [load(major), load(minor), load(build)]
-}
-
 fn system_identity() -> Identity {
-    let v = windows_version()
+    let v = host.windows_version()
     Identity {
         kernel: "MINGW64_NT-{v[0]}.{v[1]}-{v[2]}"
         node: os.hostname() or "localhost"
