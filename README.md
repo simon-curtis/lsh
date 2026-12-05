@@ -59,7 +59,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 ## Differences from bash
 
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. Symbolic links need Windows developer mode.
-- `uname` reports the Git Bash platform names on Windows.
+- On Windows, `uname` reports `MINGW64_NT-<version>-<build>` and `Msys`, the names bash scripts test for on Windows, with the Windows version and build in place of the MSYS runtime's.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale. Git Bash takes ids from the account's security identifier and sorts by Windows' own rules.
 - On Linux, text in a language locale such as `en_GB.UTF-8` sorts by glibc's rules. lsh matches GNU `sort` on ordinary names, but some strings dense with punctuation and `$` sort differently.
 - Windows has no job control. There Ctrl+Z does nothing, and `fg` and `bg` report `no job control`.
@@ -70,7 +70,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 ## Tests
 
-`lshtest` runs each `.sh` file in the test directories under a shell and compares its output and status with the `.expect` file beside it. The `.expect` files are recorded from bash.
+`lshtest` runs each `.sh` file in the test directories under a shell and compares its output and status with the `.expect` file beside it. The `.expect` files are recorded from bash. Where Windows gives a different answer, as for `uname`, a `.windows.expect` file beside it holds the Windows output, and `lshtest` uses it on Windows.
 
 ```
 low build src/lshtest -o out/lshtest
