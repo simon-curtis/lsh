@@ -1859,8 +1859,13 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
         env[k] = v
     }
     var args: str[] = []
+    let converts = host.windows && !sh.is_msys_program(program)
     for a in argv[1..] {
-        args.push(native_argument(a) when host.windows else a)
+        if converts {
+            args.push(converted_argument(a, env, sh.mounts))
+        } else {
+            args.push(drive_argument(a) when host.windows else a)
+        }
     }
     if host.windows {
         env = windows_environment(env, sh.mounts)
@@ -1898,8 +1903,58 @@ fn stdio(fd: i64) -> process.Stdio {
     process.Stdio.Descriptor(fd)
 }
 
-/// The Windows spelling of an argument that is a shell path such as `/c/x` or `/tmp/x`, and the argument itself otherwise.
-fn native_argument(a: str) -> str {
+/// Whether `program` is an MSYS program under Git's `/usr/bin`, or lsh itself, which read shell paths as they are.
+fn is_msys_program(sh: *Shell, program: str) -> bool {
+    let lower = text.lower(text.replace(program, "\\", "/"))
+    let msys = text.lower(host.root(sh.mounts)) + "/usr/bin/"
+    text.starts_with(lower, msys) || lower == text.lower(text.replace(host.native(sh.io_quick(), sh.self_path), "\\", "/"))
+}
+
+/// The argument `a` as Git Bash passes it to a program that is not an MSYS one: `//x` loses a slash unless it holds another, `/c:` is a drive, and a shell path or a list of them separated by `:` becomes its Windows spelling, as does the path in `-I/path` and `name=/path`. `MSYS_NO_PATHCONV` and the prefixes in `MSYS2_ARG_CONV_EXCL` keep an argument as it is.
+fn converted_argument(a: str, env: [str: str], mounts: [str: str]) -> str {
+    if (env["MSYS_NO_PATHCONV"] ?? "").len > 0 {
+        return a
+    }
+    for prefix in text.split(env["MSYS2_ARG_CONV_EXCL"] ?? "", ';') {
+        if prefix == "*" || (prefix.len > 0 && text.starts_with(a, prefix)) {
+            return a
+        }
+    }
+    if text.starts_with(a, "//") {
+        return a[1..] when text.index_byte(a[2..], '/') < 0 else a
+    }
+    if a.len >= 3 && a[0] == '/' && is_letter(a[1]) && a[2] == ':' {
+        return a[1..]
+    }
+    if a.len > 0 && a[0] == '/' {
+        return path_list(a, mounts)
+    }
+    if a.len > 3 && a[0] == '-' && is_letter(a[1]) && a[2] == '/' && a[3] != '/' {
+        return a[..2] + path_list(a[2..], mounts)
+    }
+    let eq = text.index_byte(a, '=')
+    if eq > 0 && eq + 1 < a.len && a[eq + 1] == '/' && text.index_byte(a[..eq], '/') < 0 && !text.starts_with(a[eq + 1..], "//") {
+        return a[..eq + 1] + path_list(a[eq + 1..], mounts)
+    }
+    a
+}
+
+fn path_list(p: str, mounts: [str: str]) -> str {
+    let parts = text.split(p, ':')
+    for part in parts {
+        if part.len == 0 || part[0] != '/' {
+            return host.to_windows(p, mounts)
+        }
+    }
+    var out: str[] = []
+    for part in parts {
+        out.push(host.to_windows(part, mounts))
+    }
+    text.join(out, ";")
+}
+
+/// The Windows spelling of an argument that is a drive path such as `/c/x`, and the argument itself otherwise.
+fn drive_argument(a: str) -> str {
     if a.len < 2 || a[0] != '/' {
         return a
     }
