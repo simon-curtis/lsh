@@ -1459,9 +1459,9 @@ fn utils_enabled(sh: *Shell) -> bool {
     sh.get("LSH_UTILS") != some("0")
 }
 
-/// Runs the in-process tool `u`, or the real program of that name when the tool meets an option it lacks and the program exists.
+/// Runs the in-process tool `u`, or the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it.
 fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
-    if sh.job != none && sh.find_program(argv[0]) != none {
+    if !host.windows && sh.job != none && sh.find_program(argv[0]) != none {
         return sh.run_external(argv, extra)
     }
     var x = sh.io()
@@ -1672,7 +1672,7 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
             }
         }
         Script(interp) => {
-            if interp.inline && sh.job != none {
+            if interp.inline && !host.windows && sh.job != none {
                 var whole: str[] = [argv[0], path]
                 for a in argv[1..] {
                     whole.push(a)
