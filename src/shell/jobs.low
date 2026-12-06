@@ -26,6 +26,8 @@ pub struct Control {
     stops: i64 = 0
     /// The job's process group that `read_input` took the terminal from.
     lent: i64 = 0
+    /// The job that runs at the prompt, which Ctrl+Z stops on a Windows console.
+    front: *Group? = none
 }
 
 /// A job's process group and the programs started in it.
@@ -41,7 +43,7 @@ pub struct Group {
     started: chan[bool]
 }
 
-/// A program the shell started in a job, with the state that `SIGCHLD` last reported.
+/// A program the shell started in a job, with the state it last reported.
 pub struct Proc {
     handle: *process.ChildHandle
     exit: process.Exit? = none
@@ -54,10 +56,13 @@ pub fn new_group(inline: bool) -> *Group {
     new(Group { inline, spawning: sync.mutex(), changed: chan[bool](1), started: chan[bool](1) })
 }
 
-/// Takes the terminal for job control, as an interactive bash does: waits until the shell is in the foreground, moves it into a process group of its own and watches its children. Returns none on Windows or without a terminal on standard input.
+/// Takes the terminal for job control, as an interactive bash does: waits until the shell is in the foreground, moves it into a process group of its own and watches its children. Returns none without a terminal on standard input.
 pub fn start_control() -> *Control? {
-    if host.windows || !sys.is_terminal(0) {
+    if !sys.is_terminal(0) {
         return none
+    }
+    if host.windows {
+        return console_control()
     }
     let tty = 0
     let original = sys.process_group()
@@ -80,6 +85,52 @@ pub fn start_control() -> *Control? {
     let c = new(Control { tty, group, original, modes, lock: sync.mutex(), procs: [] })
     spawn dispatch_children(c, children)
     some(c)
+}
+
+/// A Windows console has no process groups and sends no `SIGTSTP`, so the shell stays in its own group and turns Ctrl+Z into a stop of the job at the prompt.
+fn console_control() -> *Control? {
+    let modes = sys.termios(0) or return none
+    let group = sys.pid()
+    let c = new(Control { tty: 0, group, original: group, modes, lock: sync.mutex(), procs: [] })
+    spawn watch_suspend_key(c)
+    some(c)
+}
+
+fn watch_suspend_key(c: *Control) {
+    for {
+        match c.front {
+            some(g) => {
+                if host.take_suspend_key() {
+                    g.pause(signals.Signal.TerminalStop)
+                }
+                time.sleep_for(duration.milliseconds(20))
+            }
+            none => time.sleep_for(duration.milliseconds(100))
+        }
+    }
+}
+
+/// Stops every running program of the group with `signal` and records the stop, which Windows does not report.
+fn pause(g: *Group, signal: signals.Signal) {
+    for p in g.members() {
+        if p.exit == none && p.stopped == none && p.signal_proc(signal) {
+            p.stopped = some(signal)
+            p.notify_change()
+        }
+    }
+}
+
+fn signal_proc(p: *Proc, signal: signals.Signal) -> bool {
+    process.kill_on(p.handle, signal) or return false
+    true
+}
+
+/// Waits for `p` to end, since Windows sends no `SIGCHLD`.
+fn await_end(p: *Proc) {
+    let exit = process.wait_on(p.handle) or process.Exit.Exited(127)
+    p.exit = some(exit)
+    p.stopped = none
+    p.notify_change()
 }
 
 fn swallow(watch: signals.WatchHandle) {
@@ -166,6 +217,10 @@ fn launch_in(c: *Control, g: *Group, cmd: process.Command) -> *Proc ! io.Error {
     let p = new(Proc { handle: h, changed: chan[bool](1), group: g })
     g.procs.push(p)
     sync.unlock(g.spawning)
+    if host.windows {
+        spawn await_end(p)
+        return p
+    }
     sync.lock(c.lock)
     if p.poll_proc() {
         c.procs.push(p)
@@ -174,9 +229,10 @@ fn launch_in(c: *Control, g: *Group, cmd: process.Command) -> *Proc ! io.Error {
     p
 }
 
+/// On Windows each program leads a job object of its own, and the group takes the first one's id.
 fn start_in(g: *Group, cmd: process.Command) -> *process.ChildHandle ! io.Error {
     var command = cmd
-    command.process_group = g.pgid
+    command.process_group = 0 when host.windows else g.pgid
     let h = process.start_handle(command) catch {
         e => {
             if g.pgid == 0 || e != io.Error.Denied {
@@ -186,7 +242,7 @@ fn start_in(g: *Group, cmd: process.Command) -> *process.ChildHandle ! io.Error 
             process.start_handle(command)?
         }
     }
-    if command.process_group == 0 {
+    if g.pgid == 0 || (!host.windows && command.process_group == 0) {
         g.pgid = h.pid
         select {
             g.started <- true => {}
@@ -245,9 +301,12 @@ fn job_status(sh: *Shell, g: *Group, exit: process.Exit) -> i64 {
 pub fn run_job(sh: *Shell, c: *Control, p: syntax.Pipeline) -> i64 {
     let g = new_group(true)
     let outer = sh.job
+    let outer_front = c.front
     sh.job = some(g)
+    c.front = some(g)
     let status = sh.run_timed(p)
     sh.job = outer
+    c.front = outer_front
     if g.pgid == 0 {
         return status
     }
@@ -358,12 +417,15 @@ fn last_exit(g: *Group) -> i64 {
     }
 }
 
-/// Clears the stops the group reported, before it is continued.
+/// Clears the stops the group reported, before it is continued. On Windows it resumes each stopped program, since a resume undoes one suspension.
 fn resume(g: *Group) {
     for p in g.members() {
+        if host.windows && p.exit == none && p.stopped != none {
+            let _ = p.signal_proc(signals.Signal.Continue)
+        }
         p.stopped = none
     }
-    if g.pgid > 0 {
+    if !host.windows && g.pgid > 0 {
         sys.kill(-g.pgid, 18) or {}
     }
 }
@@ -675,6 +737,8 @@ fn g_stopped(job: *Job) -> bool {
 
 /// Waits for a job continued with the terminal until it ends or stops, then takes the terminal back.
 fn wait_in_foreground(sh: *Shell, c: *Control, job: *Job) -> i64 {
+    let outer_front = c.front
+    c.front = job.group
     var status = 0
     for {
         settle(job)
@@ -703,6 +767,7 @@ fn wait_in_foreground(sh: *Shell, c: *Control, job: *Job) -> i64 {
             }
         }
     }
+    c.front = outer_front
     sys.set_foreground_group(c.tty, c.group) or {}
     match job.group {
         some(g) => {
@@ -830,11 +895,51 @@ pub fn signal_job(job: *Job, signal: i64) -> bool {
     if g.pgid == 0 {
         return job.end_inside(signal)
     }
+    if host.windows {
+        return job.signal_members(g, signal)
+    }
     sys.kill(-g.pgid, signal) or {}
     if signal != 18 && signal != 9 && signal != 0 && g.stopped() {
         sys.kill(-g.pgid, 18) or {}
     }
     true
+}
+
+/// Windows ends a program for any signal but a stop or a continue, with status 1, so the job keeps the signal to report it as bash would.
+fn signal_members(job: *Job, g: *Group, signal: i64) -> bool {
+    if signal == 0 {
+        return true
+    }
+    if signal == 18 {
+        g.resume()
+        return true
+    }
+    let sig = signals.from_number(signal) ?? return false
+    if signal >= 19 && signal <= 22 {
+        g.pause(sig)
+        return true
+    }
+    job.killed_with = signal
+    for p in g.members() {
+        if p.exit == none {
+            let _ = p.signal_proc(sig)
+        }
+    }
+    true
+}
+
+/// Ends the stopped jobs as the shell exits. A Windows program suspended by the shell would otherwise never run again, where Linux hangs up an orphaned stopped group.
+pub fn end_stopped_jobs(sh: *Shell) {
+    if !host.windows {
+        return
+    }
+    for job in sh.jobs {
+        settle(job)
+        let g = job.group ?? continue
+        if g_stopped(job) {
+            let _ = job.signal_members(g, 1)
+        }
+    }
 }
 
 /// `disown`: drops jobs from the table, all of them with `-a` and only running ones with `-r`. With `-h` the jobs stay, since lsh sends no `SIGHUP` to its jobs.

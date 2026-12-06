@@ -148,6 +148,7 @@ pub fn interactive(sh: *Shell) {
     }
     sh.flow = Flow.Normal
     sh.run_exit_trap()
+    sh.end_stopped_jobs()
     match sh.control {
         some(c) => c.stop_control()
         none => {}

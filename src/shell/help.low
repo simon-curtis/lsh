@@ -1,3 +1,4 @@
+import host
 import std/slices
 import std/sys
 import std/text
@@ -376,6 +377,10 @@ fn history_prefix(sh: *Shell, spec: str, last: i64) -> i64 {
 /// `suspend`: stops the shell until a `SIGCONT`, which a login shell refuses without `-f`, as bash does.
 fn suspend(sh: *Shell, argv: str[]) -> i64 {
     let forced = argv.len > 1 && argv[1] == "-f"
+    if host.windows {
+        sh.error("suspend: cannot suspend: Windows has no parent shell to resume lsh")
+        return 1
+    }
     if sh.control == none && !forced {
         sh.error("suspend: cannot suspend: no job control")
         return 1

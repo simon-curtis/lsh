@@ -17,3 +17,7 @@ fn proc_path(path: str, listing: bool) -> str {
 }
 
 pub fn clear_proc() {}
+
+pub fn take_suspend_key() -> bool {
+    false
+}

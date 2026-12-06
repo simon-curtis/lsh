@@ -1,0 +1,61 @@
+import std/io
+
+extern "kernel32" {
+    fn GetStdHandle(which: i32) -> i64
+    fn PeekConsoleInputW(input: i64, records: ptr, length: u32, mut read: u32) -> i32
+    fn ReadConsoleInputW(input: i64, records: ptr, length: u32, mut read: u32) -> i32
+    fn WriteConsoleInputW(input: i64, records: ptr, length: u32, mut written: u32) -> i32
+}
+
+const standard_input: i32 = -10
+const record_size = 20
+const queue_room = 128
+const key_event = 1
+const z_key = 0x5A
+const control_keys = 0xC
+const suspend_char = 0x1A
+
+fn is_suspend_key(records: u8[], at: i64) -> bool {
+    let base = at * record_size
+    if io.le16(records, base) != key_event {
+        return false
+    }
+    io.le16(records, base + 14) == suspend_char || (io.le16(records, base + 10) == z_key && io.le32(records, base + 16) & control_keys != 0)
+}
+
+/// Whether Ctrl+Z was pressed since the last call. Takes the key from the console's input queue and keeps every other event in it, in order.
+pub fn take_suspend_key() -> bool {
+    let input = GetStdHandle(standard_input)
+    let records = io.buffer(record_size * queue_room)
+    let at = pin(records)
+    var seen: u32 = 0
+    if PeekConsoleInputW(input, at, u32(queue_room), mut seen) == 0 || !has_suspend_press(records, i64(seen)) {
+        unpin(at)
+        return false
+    }
+    var taken: u32 = 0
+    let _ = ReadConsoleInputW(input, at, seen, mut taken)
+    unpin(at)
+    var kept: u8[] = []
+    for i in 0..i64(taken) {
+        if !is_suspend_key(records, i) {
+            io.append(mut kept, records[i * record_size..(i + 1) * record_size])
+        }
+    }
+    if kept.len > 0 {
+        let back = pin(kept)
+        var written: u32 = 0
+        let _ = WriteConsoleInputW(input, back, u32(kept.len / record_size), mut written)
+        unpin(back)
+    }
+    true
+}
+
+fn has_suspend_press(records: u8[], count: i64) -> bool {
+    for i in 0..count {
+        if is_suspend_key(records, i) && io.le32(records, i * record_size + 4) != 0 {
+            return true
+        }
+    }
+    false
+}
