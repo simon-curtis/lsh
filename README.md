@@ -18,7 +18,7 @@ Any other command runs as a normal program, found through `PATH` and `PATHEXT`. 
 
 ## Building
 
-lsh builds with the `low` compiler.
+lsh builds with the `low` compiler, v0.3.139 or later.
 
 ```
 low build src/lsh -o out/lsh
@@ -56,7 +56,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
   - `!!` history expansion.
   - Prompt escapes in `PS1`, and `PROMPT_COMMAND`.
   - Programmable completion: `complete`, `compgen` and `compopt`, enough for Git's completion script.
-  - Job control on Linux: each pipeline at the prompt runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports ended jobs before the prompt and warns once on `exit` while jobs are stopped. Commands that lsh runs in process start their real programs at the prompt, so they can be stopped too.
+  - Job control. On Linux each pipeline at the prompt runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. On Windows each program of a job runs in a job object of its own: Ctrl+Z at the console suspends the job at the prompt, and a background job ignores Ctrl+C. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports ended jobs before the prompt and warns once on `exit` while jobs are stopped. On Linux, commands that lsh runs in process start their real programs at the prompt, so they can be stopped too. On Windows they stay in process for speed, so Ctrl+Z does not stop them.
 
 ## Differences from bash
 
@@ -64,7 +64,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, `uname` reports `MINGW64_NT-<version>-<build>` and `Msys`, the names bash scripts test for on Windows, with the Windows version and build in place of the MSYS runtime's.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale. Git Bash takes ids from the account's security identifier and sorts by Windows' own rules.
 - On Linux, text in a language locale such as `en_GB.UTF-8` sorts by glibc's rules. lsh matches GNU `sort` on ordinary names, but some strings dense with punctuation and `$` sort differently.
-- Windows has no job control. There Ctrl+Z does nothing, and `fg` and `bg` report `no job control`.
+- On Windows, lsh watches the console for Ctrl+Z. A program that reads the console itself, as MSYS programs do, can take the key first, so it may not stop. `kill -STOP %n` stops it.
+- On Windows, a job started in the background ignores Ctrl+C after `fg`, and `suspend` reports that it cannot suspend.
 - A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
