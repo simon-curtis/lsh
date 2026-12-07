@@ -169,6 +169,13 @@ pub struct Shell {
     /// The last argument of the previous simple command, `$_`.
     pub last_arg: str = ""
     pub owned: i64[]
+    pub holds: *Holds
+    /// The descriptors this background job holds open, as `hold_fds` gave them.
+    pub held: i64[] = []
+    /// The job runs one command and nothing after it, so a program that command starts takes over the job's descriptors, as bash's last command does by `exec`.
+    pub last_in_job: bool = false
+    /// Set while that command runs a program, for `start_program` to end the job's holds once the program has started.
+    pub release_at_start: bool = false
     /// The shell's ends of process substitution pipes, closed when the command that made them ends.
     pub substituted: i64[] = []
     /// The temporary files of process substitutions on Windows, handled when the command that made them ends.
@@ -282,6 +289,9 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.jobs = inherited_jobs(sh.jobs)
     child.dirstack = copy_strs(sh.dirstack)
     child.owned = []
+    child.held = []
+    child.last_in_job = false
+    child.release_at_start = false
     child.substituted = []
     child.deferred = []
     child.exiting = false

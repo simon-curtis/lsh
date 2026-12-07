@@ -722,7 +722,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         globals, frames: [], top_positional: [], functions: [:], aliases: [:], opts: Options {},
         arg0: "lsh", cwd, fds: [0: 0, 1: 1, 2: 2], status: 0, flow: Flow.Normal, traps: [:], subshell: 0,
         jobs: [], last_job: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, self_path,
-        optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [],
+        optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [], holds: new_holds(),
         seed: time.now_nanos(), started: time.now(), pending: chan[str](16), interrupts: atomic.int(0), watched: [], killed: false,
     })
     sh.import_functions(inherited)

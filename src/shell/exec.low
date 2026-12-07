@@ -40,8 +40,13 @@ fn background(sh: *Shell, body: syntax.AndOr) {
         group = some(new_group(false))
         child.job = group
     }
+    if group == none && sh.fds[0] == some(0) {
+        child.quiet_stdin()
+    }
     let job = sh.add_job(and_or_text(body), group)
     job.state = some(child)
+    child.held = child.hold_fds()
+    child.last_in_job = lone_command(body)
     spawn run_background(child, body, job.done)
     sh.await_start(job)
     if sh.runs_jobs {
@@ -50,12 +55,26 @@ fn background(sh: *Shell, body: syntax.AndOr) {
     sh.status = 0
 }
 
+/// Whether `body` is one simple command, which runs last in its job.
+fn lone_command(body: syntax.AndOr) -> bool {
+    if body.rest.len != 0 || body.first.commands.len != 1 {
+        return false
+    }
+    match body.first.commands[0] {
+        Simple(_) => true
+        _ => false
+    }
+}
+
 fn run_background(sh: *Shell, body: syntax.AndOr, done: chan[i64]) {
     let _ = sh.run_and_or(body)
     if sh.flow == Flow.Exit {
         sh.flow = Flow.Normal
     }
     sh.run_exit_trap()
+    sh.release_fds(sh.held)
+    sh.held = []
+    sh.close_owned()
     done <- sh.status
 }
 
@@ -412,7 +431,7 @@ fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
             }
             none => sh.fds.delete(0)
         }
-        sys.close_on(sys.wrap(reads[n - 2]))
+        sh.close_fd(reads[n - 2])
     }
     var statuses: i64[] = []
     for d in dones {
@@ -440,7 +459,7 @@ fn run_stage(st: Stage, done: chan[i64]) {
     }
     st.sh.run_exit_trap()
     for fd in st.ends {
-        sys.close_on(sys.wrap(fd))
+        st.sh.close_fd(fd)
     }
     done <- st.sh.status
 }
@@ -719,8 +738,8 @@ fn start_coproc(sh: *Shell, name: str, body: *syntax.Command) -> i64 {
 
 fn run_coproc(sh: *Shell, body: syntax.Command, done: chan[i64]) {
     let _ = sh.run_command(body)
-    sys.close_on(sys.wrap(sh.fds[0] ?? -1))
-    sys.close_on(sys.wrap(sh.fds[1] ?? -1))
+    sh.close_fd(sh.fds[0] ?? -1)
+    sh.close_fd(sh.fds[1] ?? -1)
     if sh.flow == Flow.Exit {
         sh.flow = Flow.Normal
     }
@@ -907,13 +926,13 @@ pub fn restore(sh: *Shell, s: Saved) {
         sh.fds.delete(n)
     }
     for fd in s.opened {
-        sys.close_on(sys.wrap(fd))
+        sh.close_fd(fd)
     }
 }
 
 pub fn close_owned(sh: *Shell) {
     for fd in sh.owned {
-        sys.close_on(sys.wrap(fd))
+        sh.close_fd(fd)
     }
     sh.owned = []
     sh.close_substituted(0)
@@ -922,7 +941,7 @@ pub fn close_owned(sh: *Shell) {
 /// Closes the process substitution descriptors opened after the first `mark`.
 fn close_substituted(sh: *Shell, mark: i64) {
     for fd in sh.substituted[mark..] {
-        sys.close_on(sys.wrap(fd))
+        sh.close_fd(fd)
     }
     sh.substituted.truncate(mark)
 }
@@ -1026,7 +1045,7 @@ fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
 fn close_named(sh: *Shell, n: i64) {
     match sh.fds[n] {
         some(fd) => {
-            sys.close_on(sys.wrap(fd))
+            sh.close_fd(fd)
             sh.fds.delete(n)
         }
         none => {}
@@ -1161,7 +1180,7 @@ fn run_capture(sh: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
     }
     sh.run_exit_trap()
     sh.close_owned()
-    sys.close_on(sys.wrap(out))
+    sh.close_fd(out)
     done <- sh.status
 }
 
@@ -1433,6 +1452,11 @@ pub fn dispatch(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
 
 fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[]) -> i64 {
     let name = argv[0]
+    let last = sh.last_in_job
+    sh.last_in_job = false
+    if last {
+        sh.release_unmapped()
+    }
     if syntax.is_declaration(name) && sh.functions[name] == none {
         return sh.declare(argv, decls)
     }
@@ -1446,7 +1470,10 @@ fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assig
             none => {}
         }
     }
-    sh.run_program(argv, extra)
+    sh.release_at_start = last
+    let status = sh.run_program(argv, extra)
+    sh.release_at_start = false
+    status
 }
 
 /// Runs a program or in-process utility, skipping functions and builtins, as `command` does.
@@ -1981,6 +2008,7 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
             return start_failure(e)
         }
     }
+    sh.hand_over_held()
     let exit = process.wait(child) catch {
         _ => return 1
     }

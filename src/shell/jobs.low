@@ -261,6 +261,7 @@ pub fn run_in_job(sh: *Shell, g: *Group, cmd: process.Command, name: str) -> i64
             return start_failure(e)
         }
     }
+    sh.hand_over_held()
     for {
         match p.exit {
             some(exit) => return sh.job_status(g, exit)
@@ -1104,4 +1105,104 @@ pub fn stage_status(sh: *Shell, done: chan[i64]) -> i64 {
             none => {}
         }
     }
+}
+
+/// The descriptors that background jobs of this process still use, shared by every subshell. A descriptor a shell is done with stays open until the last job that uses it ends, as a forked job's own copy would in bash.
+pub struct Holds {
+    lock: sync.Mutex
+    users: [i64: i64]
+    /// Descriptors their owner has closed while a job still uses them.
+    closing: [i64: bool]
+}
+
+fn new_holds() -> *Holds {
+    new(Holds { lock: sync.mutex(), users: [:], closing: [:] })
+}
+
+/// Marks each descriptor of the shell as used by a job that starts now, and returns them for `release_fds`.
+fn hold_fds(sh: *Shell) -> i64[] {
+    var held: i64[] = []
+    let h = sh.holds
+    sync.lock(h.lock)
+    for _, fd in sh.fds {
+        if fd >= 0 && !slices.contains(held, fd) {
+            held.push(fd)
+            h.users[fd] = (h.users[fd] ?? 0) + 1
+        }
+    }
+    sync.unlock(h.lock)
+    held
+}
+
+/// Ends a job's use of `held`, closing each one its owner has already closed.
+fn release_fds(sh: *Shell, held: i64[]) {
+    let h = sh.holds
+    var shut: i64[] = []
+    sync.lock(h.lock)
+    for fd in held {
+        let left = (h.users[fd] ?? 1) - 1
+        if left > 0 {
+            h.users[fd] = left
+            continue
+        }
+        h.users.delete(fd)
+        if h.closing[fd] != none {
+            h.closing.delete(fd)
+            shut.push(fd)
+        }
+    }
+    sync.unlock(h.lock)
+    for fd in shut {
+        sys.close_on(sys.wrap(fd))
+    }
+}
+
+/// Closes `fd` now, or once the last background job that uses it ends.
+pub fn close_fd(sh: *Shell, fd: i64) {
+    let h = sh.holds
+    sync.lock(h.lock)
+    let used = h.users[fd] != none
+    if used {
+        h.closing[fd] = true
+    }
+    sync.unlock(h.lock)
+    if !used {
+        sys.close_on(sys.wrap(fd))
+    }
+}
+
+/// Ends the job's holds once the program of its last command has started, since the program has copies of its own and the job runs nothing after it.
+fn hand_over_held(sh: *Shell) {
+    if !sh.release_at_start {
+        return
+    }
+    sh.release_at_start = false
+    sh.release_fds(sh.held)
+    sh.held = []
+}
+
+/// Ends the job's hold on each descriptor that its last command's redirections have replaced, since nothing after that command can reach it again.
+fn release_unmapped(sh: *Shell) {
+    var kept: i64[] = []
+    var dropped: i64[] = []
+    for fd in sh.held {
+        var mapped = false
+        for _, v in sh.fds {
+            mapped = mapped || v == fd
+        }
+        if mapped {
+            kept.push(fd)
+        } else {
+            dropped.push(fd)
+        }
+    }
+    sh.held = kept
+    sh.release_fds(dropped)
+}
+
+/// Gives a background job `/dev/null` as standard input, as bash does when job control is off and the job would read the shell's own.
+fn quiet_stdin(sh: *Shell) {
+    let h = sys.open(host.native(sh.io_quick(), "/dev/null"), sys.Open.Read, 0) or return
+    sh.fds[0] = h.fd
+    sh.owned.push(h.fd)
 }

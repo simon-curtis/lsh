@@ -1,0 +1,12 @@
+status 0
+loop 1
+loop 2
+subshell
+function
+while
+redirect
+[capture]
+started
+redirected jobs let go
+outer
+a job reads /dev/null without job control
