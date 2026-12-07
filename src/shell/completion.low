@@ -450,7 +450,7 @@ fn action_names(sh: *Shell, action: str, word: str) -> str[] {
             }
         }
         "builtin" => {
-            names = builtin_names()
+            names = builtin_names(sh)
         }
         "function" => {
             for n in sh.functions {
@@ -517,6 +517,9 @@ fn variable_names(sh: *Shell, exported: bool, arrays: bool) -> str[] {
 /// The files, or only the directories, whose paths start with `word`, sorted and spelled as typed, without a trailing slash.
 fn file_names(sh: *Shell, word: str, directories: bool) -> str[] {
     let slash = last_index(word, '/')
+    if slash < 0 && word.len > 0 && word[0] == '~' {
+        return sh.label_completions(word[1..])
+    }
     let dir = word[..slash + 1]
     let start = word[slash + 1..]
     var listed = dir
@@ -526,16 +529,30 @@ fn file_names(sh: *Shell, word: str, directories: bool) -> str[] {
         listed = dir[..dir.len - 1]
     }
     var names: str[] = []
-    for entry in file.list(host.native_dir(sh.io_quick(), sh.expand_tilde(listed))) or [] {
+    for entry in file.list(host.native_dir(sh.io_quick(), sh.tilde_argument(listed))) or [] {
         if !text.starts_with(entry, start) || (entry[0] == '.' && (start.len == 0 || start[0] != '.')) {
             continue
         }
         let path = dir + entry
-        if directories && !sh.is_directory(sh.expand_tilde(path)) {
+        if directories && !sh.is_directory(sh.tilde_argument(path)) {
             continue
         }
         names.push(path)
     }
     sort_strs(mut names)
+    names
+}
+
+/// `~name/` for each label whose name starts with `prefix`, in an interactive shell.
+fn label_completions(sh: *Shell, prefix: str) -> str[] {
+    var names: str[] = []
+    if !sh.opts.interactive {
+        return names
+    }
+    for name in sh.label_names() {
+        if text.starts_with(name, prefix) {
+            names.push("~" + name + "/")
+        }
+    }
     names
 }

@@ -66,13 +66,24 @@ pub fn builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
         "suspend" => suspend
         "logout" => logout
         "bind" => bind
+        "path" => path_builtin
+        "label" => label_builtin
+        "unlabel" => unlabel_builtin
+        "handoff" => handoff_builtin
+        "unhandoff" => unhandoff_builtin
         _ => none
     }
 }
 
-/// The names `builtin` resolves, with the declaration builtins, for completion.
-fn builtin_names() -> str[] {
-    [":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue", "shift", "set", "shopt", "unset", "let", "eval", "source", ".", "read", "mapfile", "readarray", "getopts", "trap", "wait", "kill", "exec", "command", "type", "hash", "alias", "unalias", "builtin", "test", "[", "pushd", "popd", "dirs", "umask", "times", "jobs", "disown", "ulimit", "caller", "history", "complete", "compgen", "compopt", "help", "enable", "fc", "fg", "bg", "suspend", "logout", "bind", "declare", "typeset", "local", "export", "readonly"]
+/// The names `builtin_for` resolves in this shell, with the declaration builtins, for completion.
+fn builtin_names(sh: *Shell) -> str[] {
+    var names: str[] = [":", "true", "false", "echo", "printf", "cd", "pwd", "exit", "return", "break", "continue", "shift", "set", "shopt", "unset", "let", "eval", "source", ".", "read", "mapfile", "readarray", "getopts", "trap", "wait", "kill", "exec", "command", "type", "hash", "alias", "unalias", "builtin", "test", "[", "pushd", "popd", "dirs", "umask", "times", "jobs", "disown", "ulimit", "caller", "history", "complete", "compgen", "compopt", "help", "enable", "fc", "fg", "bg", "suspend", "logout", "bind", "declare", "typeset", "local", "export", "readonly"]
+    if sh.opts.interactive {
+        for n in interactive_builtins() {
+            names.push(n)
+        }
+    }
+    names
 }
 
 fn history(sh: *Shell, argv: str[]) -> i64 {
@@ -844,6 +855,16 @@ fn cd(sh: *Shell, argv: str[]) -> i64 {
                         break
                     }
                 }
+            }
+            none => {}
+        }
+    }
+    if !sh.is_directory(target) && args.len == 1 && !show {
+        match sh.directory_alias(args[0]) {
+            some(alias) => {
+                dir = alias
+                target = host.absolute(sh.io_quick(), alias)
+                show = true
             }
             none => {}
         }
@@ -2292,7 +2313,7 @@ fn command(sh: *Shell, argv: str[]) -> i64 {
         }
         return 0 when found else 1
     }
-    match builtin(args[0]) {
+    match sh.builtin_for(args[0]) {
         some(b) => return b(sh, args)
         none => {}
     }
@@ -2416,7 +2437,7 @@ fn kinds_of(sh: *Shell, name: str, all: bool, functions: bool) -> Kind[] {
     if functions && sh.functions[name] != none {
         out.push(Kind { kind: "function", path: "" })
     }
-    if (builtin(name) != none && sh.disabled[name] == none) || syntax.is_declaration(name) {
+    if (sh.builtin_for(name) != none && sh.disabled[name] == none) || syntax.is_declaration(name) {
         out.push(Kind { kind: "builtin", path: "" })
     }
     if !all && out.len > 0 {
@@ -2505,7 +2526,7 @@ fn hash_one(sh: *Shell, name: str, flags: str, many: bool) -> bool {
         let _ = sh.out("{name}\t{shown}\n" when many else shown + "\n")
         return true
     }
-    if builtin(name) != none || sh.functions[name] != none {
+    if sh.builtin_for(name) != none || sh.functions[name] != none {
         return true
     }
     let path = search_path(sh, name) ?? return false
@@ -2614,7 +2635,7 @@ fn builtin_builtin(sh: *Shell, argv: str[]) -> i64 {
     if argv.len < 2 {
         return 0
     }
-    match builtin(argv[1]) {
+    match sh.builtin_for(argv[1]) {
         some(b) => sh.run_builtin(b, argv[1..])
         none => {
             if syntax.is_declaration(argv[1]) {

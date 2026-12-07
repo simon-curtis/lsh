@@ -346,7 +346,7 @@ fn tilde_home(sh: *Shell, user: str) -> str? {
         "" => sh.get("HOME")
         "+" => sh.cwd
         "-" => sh.get("OLDPWD")
-        _ => none
+        _ => sh.interactive_label(user)
     }
 }
 

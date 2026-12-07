@@ -1,0 +1,8 @@
+status 0
+status=127
+.
+git-wt got switch main
+status=0
+./dest
+git-wt got direct
+./dest

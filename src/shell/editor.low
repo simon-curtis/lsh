@@ -822,7 +822,7 @@ fn offer(e: *Editor, word: str, found: str[], nospace: bool, filenames: bool) {
     }
     if unique.len == 1 {
         var w = unique[0]
-        let dir = filenames && e.sh.is_directory(e.sh.expand_tilde(w))
+        let dir = filenames && e.sh.is_directory(e.sh.tilde_argument(w))
         if dir && !text.ends_with(w, "/") {
             w += "/"
         }
@@ -846,7 +846,7 @@ fn offer(e: *Editor, word: str, found: str[], nospace: bool, filenames: bool) {
             continue
         }
         let name = f[last_index(f[..f.len - 1], '/') + 1..]
-        shown.push(name + "/" when e.sh.is_directory(e.sh.expand_tilde(f)) && !text.ends_with(name, "/") else name)
+        shown.push(name + "/" when e.sh.is_directory(e.sh.tilde_argument(f)) && !text.ends_with(name, "/") else name)
     }
     e.show(text.join(shown, "  ") + "\r\n" + rows_text(e.lead))
     e.row = 0
@@ -932,7 +932,11 @@ fn dequote(word: str) -> str {
 /// Backslash-escapes the characters the shell would split or expand in a file name.
 fn quote_name(name: str) -> str {
     var out: u8[] = []
-    for b in bytes(name) {
+    for i, b in bytes(name) {
+        if i == 0 && b == '~' {
+            out.push(b)
+            continue
+        }
         if text.index_byte(" \t\n\"'\\()&;|<>$`!*?[]{{}}#", b) >= 0 {
             out.push('\\')
         }
@@ -971,7 +975,7 @@ fn command_names(sh: *Shell, prefix: str) -> str[] {
             names.push(n)
         }
     }
-    for n in builtin_names() {
+    for n in builtin_names(sh) {
         add(n)
     }
     for n in sh.functions {
@@ -1008,13 +1012,6 @@ fn program_name(entry: str) -> str {
 
 fn host_path(sh: *Shell, path: str) -> str {
     host.native(sh.io_quick(), path)
-}
-
-fn expand_tilde(sh: *Shell, path: str) -> str {
-    if path == "~" || text.starts_with(path, "~/") {
-        return sh.get_or("HOME", "") + path[1..]
-    }
-    path
 }
 
 /// Reads a line without editing, for input that is not a terminal.

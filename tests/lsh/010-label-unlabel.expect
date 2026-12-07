@@ -1,0 +1,7 @@
+status 0
+2
+./a
+b -> ./b
+~a
+status=1
+status=1

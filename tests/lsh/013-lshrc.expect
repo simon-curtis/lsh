@@ -1,0 +1,18 @@
+status 0
+from-bashrc
+hi
+from-lshrc
+hi
+from-rcfile
+hi
+hi
+scripted
+from-profile
+from-lshrc
+hi
+from-profile
+login-scripted
+from-lshrc
+hi
+from-dir-home-bashrc
+hi

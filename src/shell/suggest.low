@@ -150,7 +150,7 @@ fn absolute_path(cwd: str, path: str) -> str {
     "/" + text.join(kept, "/")
 }
 
-/// The file-system view of the running shell: `~` is `HOME`, and other paths are taken against the current directory.
+/// The file-system view of the running shell: `~` is `HOME`, `~name` is the label `name`, a bare name that is no directory here is the label `cd` would take, and other paths are taken against the current directory.
 fn path_view(sh: *Shell) -> PathView {
     let home = sh.get_or("HOME", "")
     let cwd = sh.cwd
@@ -162,9 +162,19 @@ fn path_view(sh: *Shell) -> PathView {
             return some(absolute_path(cwd, home + operand[1..]))
         }
         if text.starts_with(operand, "~") {
-            return none
+            let slash = text.index_byte(operand, '/')
+            let name = operand[1..] when slash < 0 else operand[1..slash]
+            let dir = sh.label_dir(name) ?? return none
+            return some(absolute_path(cwd, dir + ("" when slash < 0 else operand[slash..])))
         }
-        some(absolute_path(cwd, operand))
+        let plain = absolute_path(cwd, operand)
+        if text.index_byte(operand, '/') < 0 && !file.is_dir(host.native(sh.io_quick(), plain)) {
+            match sh.directory_alias(operand) {
+                some(dir) => return some(absolute_path(cwd, dir))
+                none => {}
+            }
+        }
+        some(plain)
     }
     let x = sh.io_quick()
     let is_dir = fn(path: str) -> bool { file.is_dir(host.native(x, path)) }

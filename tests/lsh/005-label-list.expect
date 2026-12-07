@@ -1,0 +1,6 @@
+status 0
+a -> /x/three
+b-2 -> ./two
+_c -> ./two
+b-2 -> ./two
+status=1

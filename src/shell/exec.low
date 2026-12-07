@@ -1479,10 +1479,13 @@ fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assig
         none => {}
     }
     if sh.disabled[name] == none {
-        match builtin(name) {
+        match sh.builtin_for(name) {
             some(b) => return sh.run_builtin(b, argv)
             none => {}
         }
+    }
+    if sh.hands_off() {
+        return sh.run_handing_off(argv, extra)
     }
     sh.release_at_start = last
     let status = sh.run_program(argv, extra)

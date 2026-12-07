@@ -29,7 +29,7 @@ low build --target windows/amd64 src/lsh -o out/lsh.exe
 
 ## Using lsh on Windows
 
-Start lsh as a login shell so it reads `~/.bash_profile`, or as an interactive shell so it reads `~/.bashrc`. Windows has no `/etc` that only administrators can write, so lsh does not read `/etc/profile` or `/etc/bash.bashrc` there:
+Start lsh as an interactive login shell so it reads `~/.bash_profile` and then `~/.lshrc`. As an interactive shell that is not a login shell, it reads `~/.lshrc`, or `~/.bashrc` where there is no `~/.lshrc`. Windows has no `/etc` that only administrators can write, so lsh does not read `/etc/profile` or `/etc/bash.bashrc` there:
 
 ```
 lsh --login -i
@@ -66,6 +66,13 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
   - History in `~/.bash_history`, with `HISTCONTROL`.
   - `!!` history expansion.
   - Prompt escapes in `PS1`, and `PROMPT_COMMAND`.
+  - Its own prompt on a terminal. lsh starts with `PS1` set to `\u@\h \w\n> `, and while `PS1` keeps that value it draws its own prompt instead. The prompt shows `user@host`, the directory named from its git repository or `~`, and the branch. After the branch come `*` for changes, `+` for staged changes, `?` for untracked files, and `↑`/`↓` counts against the upstream. It also shows the time, the running jobs, how long a command of 2 seconds or more took, and a `>` that turns red after a failure. `git status` runs in the background, and the prompt is redrawn when it answers. Setting `PS1` gives bash's prompt. Where a startup file such as `/etc/bash.bashrc` sets `PS1`, `PS1='\u@\h \w\n> '` in `~/.lshrc` brings lsh's prompt back.
+  - Suggestions while a line is typed. Up to five history lines that start with it show below it. For `cd` and one operand, earlier `cd` lines whose operand contains it show too, rewritten relative to the current directory. Down and Up choose one, Enter runs it, Tab puts it on the line and Escape hides the list. Delete removes the history line it came from, in memory and in the history file. A typed `cd` shows the directory it goes to after the line.
+  - On Windows, the console runs in UTF-8 while lsh reads commands.
+  - `path [dir...]` lists `PATH` or appends existing directories to it once each.
+  - `label [name [dir]]` and `unlabel name` name directories for the session: `~name` and `~name/path` expand to a label, and `cd name` changes to it when no directory has that name.
+  - `handoff [command variable action...]` and `unhandoff command` let a program change the shell itself: `handoff git-wt WORKTRUNK_DIRECTIVE_CD_FILE cd` gives `git-wt` and `git wt` an empty file named by that variable, and runs `cd` with what the program writes there once it ends.
+  - `path`, `label`, `unlabel`, `handoff` and `unhandoff` are builtins only while the shell is interactive; a script or `-c` command sees ordinary command names.
   - Programmable completion: `complete`, `compgen` and `compopt`, enough for Git's completion script.
   - Job control. On Linux each pipeline at the prompt runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. On Windows each program of a job runs in a job object of its own: Ctrl+Z at the console suspends the job at the prompt, and a background job ignores Ctrl+C. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports ended jobs before the prompt and warns once on `exit` while jobs are stopped. On Linux, commands that lsh runs in process start their real programs at the prompt, so they can be stopped too. On Windows they stay in process for speed, so Ctrl+Z does not stop them.
 
@@ -90,13 +97,14 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 ```
 low build src/lshtest -o out/lshtest
-out/lshtest --shell out/lsh tests/cases tests/holdout
+out/lshtest --shell out/lsh tests/cases tests/holdout tests/lsh
 TMPDIR=/some/disk/dir out/lshtest --shell out/lsh tests/utils
 out/lshtest --shell /usr/bin/bash --record --filter NAME tests/cases
 ```
 
 - `tests/cases` covers the language and builtins.
 - `tests/holdout` holds scripts written apart from the implementation.
+- `tests/lsh` covers what only lsh does, with hand-written expectations that drive an interactive shell through standard input.
 - `tests/utils` covers the in-process tools against GNU coreutils.
 
 `utilcheck NAME ARGS...` runs one in-process tool as its own program.

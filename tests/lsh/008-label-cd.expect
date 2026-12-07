@@ -1,0 +1,9 @@
+status 0
+./proj
+./proj
+./local/t
+./other/t
+./other/t
+./proj
+cd: t: No such file or directory
+cd: ./nowhere: No such file or directory

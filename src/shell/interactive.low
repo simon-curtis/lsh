@@ -12,11 +12,11 @@ pub struct Startup {
     pub login: bool
     pub profile: bool
     pub rc: bool
-    /// The file `--rcfile` names in place of `~/.bashrc`.
+    /// The file `--rcfile` names in place of `~/.lshrc` and `~/.bashrc`.
     pub rcfile: str
 }
 
-/// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, `/etc/bash.bashrc` and `~/.bashrc` for an interactive one, as the bash of Arch and Debian is built to, and `BASH_ENV` for any other. Windows has no `/etc` that only administrators can write, so lsh reads only the user's files there.
+/// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, followed by `~/.lshrc` when it is interactive, `/etc/bash.bashrc` and `~/.lshrc`, or `~/.bashrc` where there is none, for an interactive one, as the bash of Arch and Debian is built to, and `BASH_ENV` for any other. Windows has no `/etc` that only administrators can write, so lsh reads only the user's files there.
 pub fn startup(sh: *Shell, s: *Startup) {
     if sh.opts.interactive {
         sh.runs_jobs = true
@@ -46,6 +46,9 @@ pub fn startup(sh: *Shell, s: *Startup) {
                 break
             }
         }
+        if sh.opts.interactive {
+            sh.source_existing(home + "/.lshrc")
+        }
         return
     }
     if sh.opts.interactive {
@@ -55,7 +58,9 @@ pub fn startup(sh: *Shell, s: *Startup) {
             if !host.windows {
                 sh.source_existing("/etc/bash.bashrc")
             }
-            sh.source_existing(home + "/.bashrc")
+            if !sh.source_existing(home + "/.lshrc") {
+                sh.source_existing(home + "/.bashrc")
+            }
         }
         return
     }

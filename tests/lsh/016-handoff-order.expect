@@ -1,0 +1,10 @@
+status 0
+status=0
+./dest2
+status=1
+.
+one-is ./dest
+status=0
+./dest2
+multi $TWO_FILE -> cd
+multi $ONE_FILE -> echo one-is

@@ -1,0 +1,11 @@
+status 0
+line 1: type: path: not found
+line 1: type: label: not found
+line 1: type: unlabel: not found
+line 1: type: handoff: not found
+line 1: type: unhandoff: not found
+status=1
+line 1: builtin: path: not a shell builtin
+status=127
+0
+line 1: help: no help topics match `path'.  Try `help help' or `man -k path' or `info path'.

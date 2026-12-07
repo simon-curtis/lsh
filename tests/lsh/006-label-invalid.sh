@@ -1,0 +1,2 @@
+# label names are shell names with hyphens, and anything else is status 2
+printf '%s\n' 'label 1x /y 2>/dev/null; echo "status=$?"' 'label -x /y 2>/dev/null; echo "status=$?"' 'label a.b /y 2>/dev/null; echo "status=$?"' 'label a /y extra 2>/dev/null; echo "status=$?"' 'label 1x 2>/dev/null; echo "status=$?"' 'label | wc -l | tr -d " "' 'unlabel 2>/dev/null; echo "status=$?"' 'unlabel nothere 2>/dev/null; echo "status=$?"' | "$BASH" -i 2>/dev/null

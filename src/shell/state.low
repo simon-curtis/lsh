@@ -189,6 +189,12 @@ pub struct Shell {
     pub next_temp: i64 = 0
     /// The builtins `enable -n` turned off.
     pub disabled: [str: bool] = [:]
+    /// The directories `label` names for the session, by name in definition order.
+    pub labels: [str: str] = [:]
+    /// The programs `handoff` registers, in registration order.
+    pub handoffs: Handoff[] = []
+    /// A handoff action is running, so the commands it starts hand nothing off.
+    pub handing_off: bool = false
     /// The `shopt` options set that lsh remembers without acting on.
     pub shopts: [str: bool] = [:]
     /// Started as a login shell.
@@ -288,6 +294,8 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.own_traps = false
     child.own_completions = false
     child.disabled = copy_flags(sh.disabled)
+    child.labels = copy_pairs(sh.labels)
+    child.handoffs = copy_handoffs(sh.handoffs)
     child.hash = hash
     child.subshell = sh.subshell + 1
     child.runs_jobs = false
@@ -312,6 +320,22 @@ fn copy_flags(m: [str: bool]) -> [str: bool] {
     let out: [str: bool] = [:]
     for k, v in m {
         out[k] = v
+    }
+    out
+}
+
+fn copy_pairs(m: [str: str]) -> [str: str] {
+    let out: [str: str] = [:]
+    for k, v in m {
+        out[k] = v
+    }
+    out
+}
+
+fn copy_handoffs(xs: Handoff[]) -> Handoff[] {
+    var out: Handoff[] = []
+    for x in xs {
+        out.push(x)
     }
     out
 }

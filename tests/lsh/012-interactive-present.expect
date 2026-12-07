@@ -1,0 +1,18 @@
+status 0
+builtin
+builtin
+builtin
+builtin
+builtin
+path
+label
+unlabel
+handoff
+unhandoff
+q -> /z
+5
+2
+handoff: handoff [command variable action ...]
+0
+status=1
+status=127

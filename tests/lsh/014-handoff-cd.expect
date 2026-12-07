@@ -1,0 +1,16 @@
+status 0
+fakewt $HANDOFF_FILE -> cd
+quiet $HANDOFF_FILE -> cd
+fakewt ran
+status=3
+./dest
+[unset]
+removed
+quiet ran
+status=0
+.
+quiet $HANDOFF_FILE -> cd
+fakewt ran
+status=3
+.
+status=1

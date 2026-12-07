@@ -1,0 +1,9 @@
+status 0
+./proj ./proj/sub
+~p ~p x~p ~p~p ~pp
+./proj/sub:./proj
+a:./proj
+./proj/sub/
+./proj
+./proj
+~nolabel

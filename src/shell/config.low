@@ -1,0 +1,347 @@
+import host
+import std/slices
+import std/sys
+import std/text
+import syntax
+
+/// A program that hands a directive back to the shell: the program writes it to the file `variable` names, and the shell runs `action` with the directive as its last argument.
+pub struct Handoff {
+    pub command: str
+    pub variable: str
+    pub action: str[]
+}
+
+/// The builtins that exist only while the shell is interactive.
+fn interactive_builtins() -> str[] {
+    ["path", "label", "unlabel", "handoff", "unhandoff"]
+}
+
+/// The builtin called `name` in this shell: the interactive-only builtins are absent from a shell that is not interactive.
+pub fn builtin_for(sh: *Shell, name: str) -> (fn(*Shell, str[]) -> i64)? {
+    if !sh.opts.interactive && slices.contains(interactive_builtins(), name) {
+        return none
+    }
+    builtin(name)
+}
+
+fn usage_error(sh: *Shell, name: str) -> i64 {
+    sys.write_all(sh.fd(2), bytes("{name}: usage: {synopsis(name) ?? name}\n")) or {}
+    2
+}
+
+/// Expands a leading `~`, `~+`, `~-` or `~label` of `arg`, as an unquoted word would be.
+fn tilde_argument(sh: *Shell, arg: str) -> str {
+    if arg.len == 0 || arg[0] != '~' {
+        return arg
+    }
+    var end = text.index_byte(arg, '/')
+    if end < 0 {
+        end = arg.len
+    }
+    match sh.tilde_home(arg[1..end]) {
+        some(home) => home + arg[end..]
+        none => arg
+    }
+}
+
+/// The absolute shell path of the directory `arg` names, after tilde and label expansion.
+fn directory_argument(sh: *Shell, arg: str) -> str {
+    var dir = sh.tilde_argument(arg)
+    if host.windows {
+        dir = host.shell_path(dir, sh.mounts)
+    }
+    host.absolute(sh.io_quick(), dir)
+}
+
+/// The directory the label `name` stands for.
+pub fn label_dir(sh: *Shell, name: str) -> str? {
+    sh.labels[name]
+}
+
+/// The directory `cd` goes to for the operand `name` when no directory has that name: the label of that name in an interactive shell, else, under `shopt -s cdable_vars`, the value of the variable of that name.
+fn directory_alias(sh: *Shell, name: str) -> str? {
+    if sh.opts.interactive {
+        match sh.label_dir(name) {
+            some(dir) => return dir
+            none => {}
+        }
+    }
+    if sh.shopts["cdable_vars"] == some(true) {
+        let value = sh.get(name) ?? return none
+        return host.from_windows(value) when host.windows else value
+    }
+    none
+}
+
+/// The directory of the label `name` where labels apply, in an interactive shell.
+fn interactive_label(sh: *Shell, name: str) -> str? {
+    if !sh.opts.interactive {
+        return none
+    }
+    sh.label_dir(name)
+}
+
+/// The names of the labels, in the order they were defined.
+pub fn label_names(sh: *Shell) -> str[] {
+    var names: str[] = []
+    for name, _ in sh.labels {
+        names.push(name)
+    }
+    names
+}
+
+fn is_label_name(name: str) -> bool {
+    if name.len == 0 {
+        return false
+    }
+    for i in 0..name.len {
+        let c = name[i]
+        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        let digit = c >= '0' && c <= '9'
+        if !(letter || (i > 0 && (digit || c == '-'))) {
+            return false
+        }
+    }
+    true
+}
+
+fn path_separator(path: str) -> str {
+    ";" when host.windows && (text.index_byte(path, ';') >= 0 || (path.len > 1 && path[1] == ':')) else ":"
+}
+
+/// `path`: lists the `PATH` entries one per line, or appends each existing directory not already there.
+fn path_builtin(sh: *Shell, argv: str[]) -> i64 {
+    let current = sh.get_or("PATH", "")
+    var entries: str[] = path_entries(current) when current.len > 0 else []
+    if argv.len == 1 {
+        var s = ""
+        for e in entries {
+            s += e + "\n"
+        }
+        return sh.out(s)
+    }
+    let separator = path_separator(current)
+    var added: str[] = []
+    for arg in argv[1..] {
+        let dir = sh.directory_argument(arg)
+        if !sh.is_directory(dir) {
+            sh.error("path: {arg}: No such file or directory")
+            return 1
+        }
+        added.push(dir)
+    }
+    for dir in added {
+        let entry = host.native(sh.io_quick(), dir) when separator == ";" else dir
+        var present = false
+        for e in entries {
+            if text.trim_suffix(e, "/") == text.trim_suffix(entry, "/") {
+                present = true
+            }
+        }
+        if !present {
+            entries.push(entry)
+        }
+    }
+    if !sh.set("PATH", text.join(entries, separator)) {
+        sh.error("path: PATH: readonly variable")
+        return 1
+    }
+    sh.export_name("PATH")
+    0
+}
+
+/// `label`: lists the labels, shows one, or defines one as a directory.
+fn label_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len == 1 {
+        var s = ""
+        for name, dir in sh.labels {
+            s += "{name} -> {dir}\n"
+        }
+        return sh.out(s)
+    }
+    let name = argv[1]
+    if !is_label_name(name) {
+        sh.error("label: {name}: not a valid label name")
+        return 2
+    }
+    if argv.len == 2 {
+        let dir = sh.label_dir(name) ?? {
+            sh.error("label: {name}: not found")
+            return 1
+        }
+        return sh.out("{name} -> {dir}\n")
+    }
+    if argv.len > 3 {
+        return sh.usage_error("label")
+    }
+    sh.labels[name] = sh.directory_argument(argv[2])
+    0
+}
+
+/// `unlabel`: removes labels.
+fn unlabel_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len == 1 {
+        return sh.usage_error("unlabel")
+    }
+    var status = 0
+    for name in argv[1..] {
+        if sh.label_dir(name) == none {
+            sh.error("unlabel: {name}: not found")
+            status = 1
+            continue
+        }
+        sh.labels.delete(name)
+    }
+    status
+}
+
+/// The key two program names are compared by: no `.exe`, and no case on Windows.
+fn handoff_key(name: str) -> str {
+    let lower = text.lower(name)
+    let bare = text.trim_suffix(name, ".exe") when lower.len > 4 && text.ends_with(lower, ".exe") else name
+    text.lower(bare) when host.windows else bare
+}
+
+fn describe_handoff(h: Handoff) -> str {
+    "{h.command} ${h.variable} -> {text.join(h.action, " ")}\n"
+}
+
+/// `handoff`: lists the handoffs, or registers one: a program, the variable it learns a file from, and the command that runs with what the program writes there.
+fn handoff_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len == 1 {
+        var s = ""
+        for h in sh.handoffs {
+            s += describe_handoff(h)
+        }
+        return sh.out(s)
+    }
+    if argv.len < 4 {
+        return sh.usage_error("handoff")
+    }
+    if !syntax.is_name(argv[2]) {
+        sh.error("handoff: `{argv[2]}': not a valid identifier")
+        return 2
+    }
+    let key = handoff_key(argv[1])
+    var kept: Handoff[] = []
+    for h in sh.handoffs {
+        if handoff_key(h.command) != key || h.variable != argv[2] {
+            kept.push(h)
+        }
+    }
+    kept.push(Handoff { command: argv[1], variable: argv[2], action: argv[3..] })
+    sh.handoffs = kept
+    0
+}
+
+/// `unhandoff`: removes every handoff of the named programs.
+fn unhandoff_builtin(sh: *Shell, argv: str[]) -> i64 {
+    if argv.len == 1 {
+        return sh.usage_error("unhandoff")
+    }
+    var status = 0
+    for name in argv[1..] {
+        let key = handoff_key(name)
+        var kept: Handoff[] = []
+        for h in sh.handoffs {
+            if handoff_key(h.command) != key {
+                kept.push(h)
+            }
+        }
+        if kept.len == sh.handoffs.len {
+            sh.error("unhandoff: {name}: not found")
+            status = 1
+        }
+        sh.handoffs = kept
+    }
+    status
+}
+
+/// Whether a program started now hands off: it runs in the foreground of the interactive shell itself.
+fn hands_off(sh: *Shell) -> bool {
+    sh.handoffs.len > 0 && sh.opts.interactive && sh.runs_jobs && sh.subshell == 0 && !sh.handing_off
+}
+
+/// The handoffs for the program `argv[0]` names, or for `git-sub` when it is `git sub`, which git runs as that program.
+fn handoffs_for(sh: *Shell, argv: str[]) -> Handoff[] {
+    let slash = text.last_index_byte(text.replace(argv[0], "\\", "/"), '/')
+    let program = handoff_key(text.replace(argv[0], "\\", "/")[slash + 1..])
+    let subcommand = handoff_key("git-" + argv[1]) when program == "git" && argv.len > 1 else ""
+    var found: Handoff[] = []
+    for h in sh.handoffs {
+        let key = handoff_key(h.command)
+        if key == program || key == subcommand {
+            found.push(h)
+        }
+    }
+    found
+}
+
+/// Whether `s` is a Windows drive path such as `C:\x` or `C:/x`.
+fn is_drive_path(s: str) -> bool {
+    s.len >= 3 && s[1] == ':' && (s[2] == '\\' || s[2] == '/') && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))
+}
+
+/// Runs the program `argv` names, giving each handoff of it an empty file to write to, then runs each handoff's action with what the program wrote.
+fn run_handing_off(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+    let matched = sh.handoffs_for(argv)
+    if matched.len == 0 {
+        return sh.run_program(argv, extra)
+    }
+    var files: str[] = []
+    var temps: Temp[] = []
+    let env: [str: str] = [:]
+    for k, v in extra {
+        env[k] = v
+    }
+    for h in matched {
+        let path = sh.handoff_file() ?? {
+            sh.error("handoff: cannot create a temporary file")
+            sh.drop_temporaries(temps)
+            discard_files(files)
+            return 1
+        }
+        files.push(path)
+        env[h.variable] = path
+        temps.push(sh.set_temporary(h.variable, path))
+    }
+    let status = sh.run_program(argv, env)
+    sh.drop_temporaries(temps)
+    var directives: str[] = []
+    for path in files {
+        directives.push(text.trim(file_text(path) ?? ""))
+    }
+    discard_files(files)
+    for i, h in matched {
+        var directive = directives[i]
+        if directive.len == 0 {
+            continue
+        }
+        if host.windows && is_drive_path(directive) {
+            directive = host.shell_path(directive, sh.mounts)
+        }
+        var action = copy_strs(h.action)
+        action.push(directive)
+        sh.handing_off = true
+        let result = sh.dispatch(action, [:])
+        sh.handing_off = false
+        if result != 0 {
+            return result
+        }
+    }
+    status
+}
+
+/// Creates an empty file in the shell's temporary folder and returns its native path.
+fn handoff_file(sh: *Shell) -> str? {
+    let dir = host.own_temp() or return none
+    let temp = sh.fresh_temp_file(dir) or return none
+    sys.close_on(temp.handle)
+    some(temp.path)
+}
+
+fn discard_files(files: str[]) {
+    for path in files {
+        sys.unlink(path) or {}
+    }
+}
