@@ -1375,6 +1375,7 @@ struct Temp {
 }
 
 fn set_temporary(sh: *Shell, name: str, value: str) -> Temp {
+    sh.forget_paths_on(name)
     let old = sh.lookup(name)
     let saved: *Var? = match old {
         some(v) => new(*v)
@@ -1391,6 +1392,7 @@ fn drop_temporaries(sh: *Shell, temps: Temp[]) {
     var i = temps.len - 1
     for i >= 0 {
         let t = temps[i]
+        sh.forget_paths_on(t.name)
         match t.old {
             some(o) => {
                 let v = sh.var_for(t.name)

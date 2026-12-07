@@ -387,6 +387,7 @@ pub fn get_or(sh: *Shell, name: str, fallback: str) -> str {
 /// Sets `name` to `value` in the scope that holds it, or globally. Fails when it is read-only.
 pub fn set(sh: *Shell, name: str, value: str) -> bool {
     let target = sh.resolve(name)
+    sh.forget_paths_on(target)
     match sh.find_var(target) {
         some(v) => {
             if v.readonly {
@@ -468,8 +469,16 @@ pub fn var_for(sh: *Shell, name: str) -> *Var {
     sh.find_var(target) ?? sh.global_var(target)
 }
 
+/// Forgets the remembered program paths when `name` is `PATH`, as bash does whenever it is assigned or unset.
+pub fn forget_paths_on(sh: *Shell, name: str) {
+    if name == "PATH" {
+        sh.hash = [:]
+    }
+}
+
 /// Unsets `name`. A local of the running function stays local, with no value.
 pub fn unset(sh: *Shell, name: str) -> bool {
+    sh.forget_paths_on(name)
     var i = sh.frames.len - 1
     for i >= 0 {
         match sh.frames[i].vars[name] {
