@@ -51,6 +51,12 @@ fn ls_main(context: host.Io, args: str[]) -> i64 {
         return host.passed_on
     }
     let tty = sys.is_terminal(context.stdout)
+    if host.windows && context.prompt && tty && parsed.list.len == 0 && parsed.operands.len <= 1 {
+        let dir = parsed.operands[0] when parsed.operands.len == 1 else "."
+        if is_directory(utility, dir) {
+            return utility.listing(dir)
+        }
+    }
     var settings = LsOptions { columns: tty, quote: tty }
     if tty {
         let size = sys.window_size(context.stdout) or sys.WindowSize { columns: 80, rows: 24 }

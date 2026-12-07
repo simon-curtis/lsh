@@ -20,6 +20,7 @@ extern "kernel32" {
 extern "kernel32" {
     fn CreateFileW(name: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: i64) -> i64
     fn GetFileInformationByHandle(handle: i64, info: ptr) -> i32
+    fn GetFileAttributesW(name: ptr) -> u32
 }
 
 extern "ntdll" {
@@ -543,6 +544,15 @@ fn sync_key(full: str, top: i64, sub: str) {
             file.remove_all(full + "/" + entry.name) or {}
         }
     }
+}
+
+/// The Windows attribute bits of the file at the Windows path `path` itself, or zero when it cannot be read.
+pub fn file_attributes(path: str) -> u32 {
+    let name = wide(path)
+    let pinned = pin(name)
+    let bits = GetFileAttributesW(pinned)
+    unpin(pinned)
+    0 when bits == 0xFFFFFFFF else bits
 }
 
 const read_attributes: u32 = 0x80

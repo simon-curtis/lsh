@@ -1,0 +1,159 @@
+import host
+import std/slices
+import std/sys
+import std/text
+import std/time/zone
+
+const attribute_readonly: u32 = 0x1
+const attribute_hidden: u32 = 0x2
+const attribute_system: u32 = 0x4
+const attribute_directory: u32 = 0x10
+const attribute_archive: u32 = 0x20
+const attribute_reparse_point: u32 = 0x400
+
+const tone_reset = "\x1b[0m"
+const tone_bold = "\x1b[1m"
+const tone_faint = "\x1b[2m"
+const tone_italic = "\x1b[3m"
+const tone_directory = "\x1b[38;2;135;175;215m"
+const tone_executable = "\x1b[38;2;135;175;135m"
+const tone_archive = "\x1b[38;2;215;95;95m"
+const tone_media = "\x1b[38;2;175;135;175m"
+const tone_code = "\x1b[38;2;135;175;175m"
+const tone_config = "\x1b[38;2;215;175;135m"
+const tone_size = "\x1b[38;2;135;175;135m"
+const tone_grey = "\x1b[38;2;128;128;128m"
+
+/// A row of the listing an interactive shell shows for a bare `ls`.
+struct Listed {
+    name: str
+    directory: bool
+    link: bool
+    size: i64
+    modified: i64
+    attributes: u32
+}
+
+/// Lists the directory `path` for a person: `.` and `..`, then directories, then files, each in byte order of its name, with hidden entries, one coloured row each.
+fn listing(utility: *Tool, path: str) -> i64 {
+    let names = child_names(utility, path) catch {
+        failure => {
+            utility.warn("cannot open directory {shell_quote_always(path)}: {host.reason(failure)}")
+            return utility.finish()
+        }
+    }
+    let local = date_zone(utility.x, false)
+    var specials = ["."]
+    if !is_root(host.absolute(utility.x, path)) {
+        specials.push("..")
+    }
+    for special in specials {
+        match listed(utility, join_path(path, special), special) {
+            some(row) => utility.o.line(listed_line(row, local))
+            none => {}
+        }
+    }
+    var directories: Listed[] = []
+    var files: Listed[] = []
+    for name in names {
+        let row = listed(utility, join_path(path, name), name) ?? continue
+        if row.directory {
+            directories.push(row)
+        } else {
+            files.push(row)
+        }
+    }
+    for rows in [directories, files] {
+        var sorted = rows
+        slices.sort_stable_by(mut sorted, fn(left: Listed, right: Listed) -> bool { left.name < right.name })
+        for row in sorted {
+            utility.o.line(listed_line(row, local))
+        }
+    }
+    utility.finish()
+}
+
+fn is_root(full: str) -> bool {
+    full == "/" || host.windows && full.len == 2 && full[0] == '/'
+}
+
+fn listed(utility: *Tool, path: str, name: str) -> Listed? {
+    let own = lstat_of(utility, path) or return none
+    let attributes = host.file_attributes(host.native(utility.x, path))
+    let link = own.kind == sys.Kind.Symlink || attributes & attribute_reparse_point != 0
+    let directory = own.kind == sys.Kind.Dir || attributes & attribute_directory != 0 || link && is_directory(utility, path)
+    some(Listed { name, directory, link, size: own.size, modified: own.modified, attributes })
+}
+
+fn listed_line(row: Listed, local: zone.Zone) -> str {
+    let size = "     -" when row.directory else tone_size + text.pad_left(listed_size(row.size), 6, ' ') + tone_reset
+    let stamp = tone_faint + strftime("%b %d %H:%M", broken_in(local, row.modified)) + tone_reset
+    "{listed_attributes(row)}  {size}  {stamp}  {listed_name(row)}"
+}
+
+fn listed_attributes(row: Listed) -> str {
+    let flag = fn(set: bool, tone: str, letter: str) -> str { (tone + letter when set else tone_faint + "-") + tone_reset }
+    flag(row.directory, tone_directory, "d") + flag(row.attributes & attribute_archive != 0, tone_config, "a") + flag(row.attributes & attribute_readonly != 0, tone_archive, "r") + flag(row.attributes & attribute_hidden != 0, tone_grey, "h") + flag(row.attributes & attribute_system != 0, tone_archive, "s")
+}
+
+/// The size in the largest unit of B, K, M, G and T that keeps it at 1 or more, with one decimal unless it is zero.
+fn listed_size(size: i64) -> str {
+    let units = "BKMGT"
+    var value = f64(size)
+    var step = 0
+    for value >= 1024.0 && step < units.len - 1 {
+        value /= 1024.0
+        step += 1
+    }
+    let tenths = i64(floor(value * 10.0 + 0.5))
+    let unit = units[step..step + 1]
+    if step == 0 || tenths % 10 == 0 {
+        return "{tenths / 10}{unit}"
+    }
+    "{tenths / 10}.{tenths % 10}{unit}"
+}
+
+fn listed_name(row: Listed) -> str {
+    if row.name == "." || row.name == ".." {
+        return tone_faint + row.name + "/" + tone_reset
+    }
+    if row.directory {
+        return tone_directory + tone_bold + row.name + "/" + tone_reset
+    }
+    if row.link {
+        return tone_code + tone_italic + row.name + tone_reset
+    }
+    let tone = extension_tone(text.lower(listed_extension(row.name)))
+    tone + row.name + tone_reset when tone.len > 0 else row.name
+}
+
+/// The last dot of `name` and what follows it, so `.gitignore` is its own extension, or empty without a dot.
+fn listed_extension(name: str) -> str {
+    let dot = text.last_index_byte(name, '.')
+    name[dot..] when dot >= 0 else ""
+}
+
+fn extension_tone(extension: str) -> str {
+    if slices.contains([".exe", ".bat", ".cmd", ".ps1", ".sh", ".com", ".msi"], extension) {
+        return tone_executable + tone_bold
+    }
+    if slices.contains([".zip", ".tar", ".gz", ".7z", ".rar", ".bz2", ".xz", ".tgz", ".nupkg"], extension) {
+        return tone_archive
+    }
+    if slices.contains([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".svg", ".ico", ".webp", ".tiff", ".mp3", ".wav", ".flac", ".ogg", ".aac", ".mp4", ".avi", ".mkv", ".mov"], extension) {
+        return tone_media
+    }
+    if slices.contains([".cs", ".fs", ".jz", ".low", ".js", ".ts", ".py", ".rs", ".go", ".java", ".c", ".cpp", ".h", ".rb", ".lua"], extension) {
+        return tone_code
+    }
+    if slices.contains([".json", ".yaml", ".yml", ".toml", ".xml", ".ini", ".env", ".config", ".sln", ".csproj", ".fsproj", ".vbproj", ".props", ".targets"], extension) {
+        return tone_config
+    }
+    if slices.contains([".gitignore", ".editorconfig", ".dockerignore", ".gitattributes"], extension) {
+        return tone_grey
+    }
+    if slices.contains([".dll", ".so", ".dylib", ".lib", ".a", ".obj", ".o", ".pdb", ".log", ".tmp", ".bak", ".swp"], extension) {
+        return tone_faint
+    }
+    ""
+}

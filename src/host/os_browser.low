@@ -34,6 +34,11 @@ pub fn file_extra(path: str, follow: bool) -> FileExtra? {
     none
 }
 
+/// The Windows attribute bits of a file, which this system does not have, so it is zero.
+pub fn file_attributes(path: str) -> u32 {
+    0
+}
+
 pub fn key_waiting() -> bool {
     false
 }

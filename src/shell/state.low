@@ -797,7 +797,7 @@ pub fn fd(shell: *Shell, number: i64) -> i64 {
 pub fn io(shell: *Shell) -> host.Io {
     let interrupts = shell.interrupts
     let seen = atomic.load_int(interrupts)
-    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: shell.environment(), mounts: shell.mounts, drive: shell.drive, fds: shell.fds, run: fn(context: host.Io, argv: str[]) -> i64 { run_argv(shell, context, argv) }, stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
+    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: shell.environment(), mounts: shell.mounts, drive: shell.drive, fds: shell.fds, run: fn(context: host.Io, argv: str[]) -> i64 { run_argv(shell, context, argv) }, prompt: shell.opts.interactive && shell.reading != 'c', stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
 }
 
 /// Reports `message` on standard error as bash does: after the line number of the running command, except at the interactive prompt.

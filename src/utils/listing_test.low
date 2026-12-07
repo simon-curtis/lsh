@@ -1,0 +1,64 @@
+import std/testing
+import std/time/zone
+
+fn shown(row: Listed) -> str {
+    term_plain(listed_line(row, zone.utc()))
+}
+
+fn term_plain(text: str) -> str {
+    var out: u8[] = []
+    var escaped = false
+    for byte in bytes(text) {
+        if byte == 0x1b {
+            escaped = true
+        } else if escaped {
+            escaped = byte != 'm'
+        } else {
+            out.push(byte)
+        }
+    }
+    str(out)
+}
+
+fn test_sizes_use_the_largest_unit_with_one_decimal_unless_it_is_zero(test: *testing.T) {
+    test.equal(listed_size(0), "0B")
+    test.equal(listed_size(99), "99B")
+    test.equal(listed_size(1023), "1023B")
+    test.equal(listed_size(1024), "1K")
+    test.equal(listed_size(6451), "6.3K")
+    test.equal(listed_size(269005), "262.7K")
+    test.equal(listed_size(5 * 1024 * 1024), "5M")
+    test.equal(listed_size(20447232), "19.5M")
+    test.equal(listed_size(3 * 1024 * 1024 * 1024 * 1024 * 1024), "3072T")
+}
+
+fn test_a_file_row_has_its_attributes_size_time_and_name(test: *testing.T) {
+    let row = Listed { name: ".bashrc", directory: false, link: false, size: 117, modified: 1796661060, attributes: attribute_archive }
+    test.equal(shown(row), "-a---    117B  Dec 07 16:31  .bashrc")
+}
+
+fn test_a_directory_row_has_a_dash_for_its_size_and_a_slash_after_its_name(test: *testing.T) {
+    let row = Listed { name: "SendTo", directory: true, link: false, size: 4096, modified: 1781794080, attributes: attribute_hidden | attribute_system }
+    test.equal(shown(row), "d--hs       -  Jun 18 14:48  SendTo/")
+    test.equal(listed_name(row), "\x1b[38;2;135;175;215m\x1b[1mSendTo/\x1b[0m")
+}
+
+fn test_the_directory_itself_and_its_parent_are_faint(test: *testing.T) {
+    let row = Listed { name: "..", directory: true, link: false, size: 0, modified: 0, attributes: 0 }
+    test.equal(listed_name(row), "\x1b[2m../\x1b[0m")
+}
+
+fn test_a_name_is_coloured_by_its_extension_whatever_its_case(test: *testing.T) {
+    let named = fn(name: str) -> str { listed_name(Listed { name, directory: false, link: false, size: 0, modified: 0, attributes: 0 }) }
+    test.equal(named("ours.JSON"), "\x1b[38;2;215;175;135mours.JSON\x1b[0m")
+    test.equal(named("a.tar.gz"), "\x1b[38;2;215;95;95ma.tar.gz\x1b[0m")
+    test.equal(named("run.sh"), "\x1b[38;2;135;175;135m\x1b[1mrun.sh\x1b[0m")
+    test.equal(named(".gitignore"), "\x1b[38;2;128;128;128m.gitignore\x1b[0m")
+    test.equal(named("notes.txt"), "notes.txt")
+    test.equal(named("Makefile"), "Makefile")
+}
+
+fn test_a_link_to_a_file_is_italic(test: *testing.T) {
+    let row = Listed { name: "current", directory: false, link: true, size: 0, modified: 0, attributes: 0 }
+    test.equal(listed_name(row), "\x1b[38;2;135;175;175m\x1b[3mcurrent\x1b[0m")
+}
