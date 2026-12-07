@@ -3,30 +3,30 @@ import host
 /// The delimiter list of `paste -d`, with `\0` standing for no delimiter.
 fn paste_delims(list: str) -> str[] {
     var out: str[] = []
-    var i = 0
-    for i < list.len {
-        if list[i] == '\\' && i + 1 < list.len {
-            let c = list[i + 1]
-            out.push(match c {
+    var index = 0
+    for index < list.len {
+        if list[index] == '\\' && index + 1 < list.len {
+            let escape = list[index + 1]
+            out.push(match escape {
                 'n' => "\n"
                 't' => "\t"
                 '\\' => "\\"
                 '0' => ""
-                _ => list[i + 1..i + 2]
+                _ => list[index + 1..index + 2]
             })
-            i += 2
+            index += 2
             continue
         }
-        out.push(list[i..i + 1])
-        i += 1
+        out.push(list[index..index + 1])
+        index += 1
     }
     out
 }
 
-fn paste_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "paste")
+fn paste_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "paste")
     let spec = Spec { shorts: "d:sz", longs: ["delimiters=/d", "serial/s", "zero-terminated/z"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var delims = ["\t"]
     var serial = false
     var end: u8 = '\n'
@@ -52,40 +52,40 @@ fn paste_main(x: host.Io, args: str[]) -> i64 {
     var stdin_reader: *Reader? = none
     for path in files {
         if path == "-" {
-            let r = stdin_reader ?? reader(x, x.stdin, end)
-            stdin_reader = r
-            readers.push(r)
+            let line_reader = stdin_reader ?? reader(context, context.stdin, end)
+            stdin_reader = line_reader
+            readers.push(line_reader)
             continue
         }
-        let src = open_source(t, path) ?? return t.finish()
-        readers.push(reader(x, src.fd, end))
+        let src = open_source(utility, path) ?? return utility.finish()
+        readers.push(reader(context, src.fd, end))
     }
     if serial {
-        for r in readers {
-            var i = 0
-            for !t.o.failed {
-                let l = r.next_line() ?? break
-                if i > 0 {
-                    t.o.put(delims[(i - 1) % delims.len])
+        for line_reader in readers {
+            var index = 0
+            for !utility.o.failed {
+                let line = line_reader.next_line() ?? break
+                if index > 0 {
+                    utility.o.put(delims[(index - 1) % delims.len])
                 }
-                t.o.put(l.text)
-                i += 1
+                utility.o.put(line.text)
+                index += 1
             }
-            t.o.put_bytes([end])
+            utility.o.put_bytes([end])
         }
-        return t.finish()
+        return utility.finish()
     }
-    for !t.o.failed {
+    for !utility.o.failed {
         var any = false
         var row = ""
-        for i, r in readers {
-            if i > 0 {
-                row += delims[(i - 1) % delims.len]
+        for index, line_reader in readers {
+            if index > 0 {
+                row += delims[(index - 1) % delims.len]
             }
-            match r.next_line() {
-                some(l) => {
+            match line_reader.next_line() {
+                some(line) => {
                     any = true
-                    row += l.text
+                    row += line.text
                 }
                 none => {}
             }
@@ -93,19 +93,19 @@ fn paste_main(x: host.Io, args: str[]) -> i64 {
         if !any {
             break
         }
-        t.o.put(row)
-        t.o.put_bytes([end])
+        utility.o.put(row)
+        utility.o.put_bytes([end])
     }
-    t.finish()
+    utility.finish()
 }
 
-fn comm_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "comm")
+fn comm_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "comm")
     let spec = Spec {
         shorts: "123z"
         longs: ["check-order", "nocheck-order", "output-delimiter=", "total", "zero-terminated/z"]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     let show = [true, true, true]
     var delim = "\t"
     var total = false
@@ -147,57 +147,57 @@ fn comm_main(x: host.Io, args: str[]) -> i64 {
             1 => "missing operand after '{ops[0]}'"
             _ => "extra operand '{ops[2]}'"
         }
-        t.warn(problem)
-        return bad_usage(t, 1)
+        utility.warn(problem)
+        return bad_usage(utility, 1)
     }
-    let a = records(slurp(t, ops[0]) ?? return t.finish(), end)
-    let b = records(slurp(t, ops[1]) ?? return t.finish(), end)
+    let left = records(slurp(utility, ops[0]) ?? return utility.finish(), end)
+    let right = records(slurp(utility, ops[1]) ?? return utility.finish(), end)
     let lead = [
         "",
         delim when show[0] else "",
         (delim when show[0] else "") + (delim when show[1] else "")
     ]
     let counts = [0, 0, 0]
-    var i = 0
-    var j = 0
+    var left_index = 0
+    var right_index = 0
     let disorder = [false, false]
-    for i < a.len || j < b.len {
+    for left_index < left.len || right_index < right.len {
         var column = 2
-        if j >= b.len || i < a.len && a[i] < b[j] {
+        if right_index >= right.len || left_index < left.len && left[left_index] < right[right_index] {
             column = 0
-        } else if i >= a.len || b[j] < a[i] {
+        } else if left_index >= left.len || right[right_index] < left[left_index] {
             column = 1
         }
-        let line = b[j] when column == 1 else a[i]
+        let line = right[right_index] when column == 1 else left[left_index]
         if check >= 0 && column != 2 && !disorder[column] {
-            let side = a when column == 0 else b
-            let at = i when column == 0 else j
-            if at > 0 && side[at - 1] > side[at] {
+            let side = left when column == 0 else right
+            let position = left_index when column == 0 else right_index
+            if position > 0 && side[position - 1] > side[position] {
                 disorder[column] = true
-                t.warn("file {column + 1} is not in sorted order")
+                utility.warn("file {column + 1} is not in sorted order")
                 if check > 0 {
-                    return t.finish()
+                    return utility.finish()
                 }
             }
         }
         if column != 1 {
-            i += 1
+            left_index += 1
         }
         if column != 0 {
-            j += 1
+            right_index += 1
         }
         counts[column] += 1
         if show[column] {
-            t.o.put(lead[column] + line)
-            t.o.put_bytes([end])
+            utility.o.put(lead[column] + line)
+            utility.o.put_bytes([end])
         }
     }
     if total {
-        t.o.put("{counts[0]}{delim}{counts[1]}{delim}{counts[2]}{delim}total")
-        t.o.put_bytes([end])
+        utility.o.put("{counts[0]}{delim}{counts[1]}{delim}{counts[2]}{delim}total")
+        utility.o.put_bytes([end])
     }
     if disorder[0] || disorder[1] {
-        t.warn("input is not in sorted order")
+        utility.warn("input is not in sorted order")
     }
-    t.finish()
+    utility.finish()
 }

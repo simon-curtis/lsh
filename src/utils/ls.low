@@ -35,8 +35,8 @@ struct LsEntry {
     key: str
 }
 
-fn ls_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "ls")
+fn ls_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "ls")
     let spec = Spec {
         shorts: "1aACdFfghHI:iLlnoprRStUvXw:x"
         longs: [
@@ -46,97 +46,97 @@ fn ls_main(x: host.Io, args: str[]) -> i64 {
             "hide=", "ignore=/I", "dereference-command-line/H", "file-type", "si", "block-size="
         ]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 2)
-    if x.may_pass && t.wants_color(parsed, "always") {
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 2)
+    if context.may_pass && utility.wants_color(parsed, "always") {
         return host.passed_on
     }
-    let tty = sys.is_terminal(x.stdout)
-    var o = LsOptions { columns: tty, quote: tty }
+    let tty = sys.is_terminal(context.stdout)
+    var settings = LsOptions { columns: tty, quote: tty }
     if tty {
-        let size = sys.window_size(x.stdout) or sys.WindowSize { columns: 80, rows: 24 }
-        o.width = size.columns
+        let size = sys.window_size(context.stdout) or sys.WindowSize { columns: 80, rows: 24 }
+        settings.width = size.columns
     }
     var ignores: str[] = []
     for opt in parsed.list {
         match opt.key {
             "1" => {
-                o.columns = false
+                settings.columns = false
             }
             "C" => {
-                o.columns = true
+                settings.columns = true
             }
             "x" => {
-                o.columns = true
+                settings.columns = true
             }
             "a" => {
-                o.all = true
+                settings.all = true
             }
             "A" => {
-                o.almost = true
+                settings.almost = true
             }
             "d" => {
-                o.directories = true
+                settings.directories = true
             }
             "F" => {
-                o.classify = true
+                settings.classify = true
             }
             "p" => {
-                o.slash = true
+                settings.slash = true
             }
             "file-type" => {
-                o.slash = true
+                settings.slash = true
             }
             "f" => {
-                o.all = true
-                o.order = 'U'
+                settings.all = true
+                settings.order = 'U'
             }
             "h" => {
-                o.human = true
+                settings.human = true
             }
             "i" => {
-                o.inode = true
+                settings.inode = true
             }
             "l" => {
-                o.long = true
+                settings.long = true
             }
             "n" => {
-                o.long = true
-                o.numeric = true
+                settings.long = true
+                settings.numeric = true
             }
             "g" => {
-                o.long = true
-                o.no_owner = true
+                settings.long = true
+                settings.no_owner = true
             }
             "o" => {
-                o.long = true
-                o.no_group = true
+                settings.long = true
+                settings.no_group = true
             }
             "r" => {
-                o.reverse = true
+                settings.reverse = true
             }
             "R" => {
-                o.recursive = true
+                settings.recursive = true
             }
             "S" => {
-                o.order = 'S'
+                settings.order = 'S'
             }
             "t" => {
-                o.order = 't'
+                settings.order = 't'
             }
             "U" => {
-                o.order = 'U'
+                settings.order = 'U'
             }
             "v" => {
-                o.order = 'v'
+                settings.order = 'v'
             }
             "X" => {
-                o.order = 'X'
+                settings.order = 'X'
             }
             "w" => {
-                o.width = integer(opt.value) ?? 80
+                settings.width = integer(opt.value) ?? 80
             }
             "sort" => {
-                o.order = match opt.value {
+                settings.order = match opt.value {
                     "size" => 'S'
                     "time" => 't'
                     "none" => 'U'
@@ -148,130 +148,130 @@ fn ls_main(x: host.Io, args: str[]) -> i64 {
             "I" => ignores.push(opt.value)
             "hide" => ignores.push(opt.value)
             "quoting-style" => {
-                o.quote = opt.value != "literal"
+                settings.quote = opt.value != "literal"
             }
             "N" => {
-                o.quote = false
+                settings.quote = false
             }
             _ => {}
         }
     }
-    if o.long {
-        o.columns = false
-        o.follow_args = false
+    if settings.long {
+        settings.columns = false
+        settings.follow_args = false
     }
-    if o.directories || o.classify {
-        o.follow_args = o.follow_args && !o.directories
+    if settings.directories || settings.classify {
+        settings.follow_args = settings.follow_args && !settings.directories
     }
     let operands = parsed.operands when parsed.operands.len > 0 else ["."]
     var files: LsEntry[] = []
     var dirs: LsEntry[] = []
-    for op in operands {
-        let follow = o.follow_args && !(o.classify && is_link(t, op))
-        let st = stat_with(t, op, follow) catch {
-            e => {
-                t.warn("cannot access {shell_quote_always(op)}: {host.reason(e)}")
-                t.status = 2
+    for operand in operands {
+        let follow = settings.follow_args && !(settings.classify && is_link(utility, operand))
+        let stat = stat_with(utility, operand, follow) catch {
+            failure => {
+                utility.warn("cannot access {shell_quote_always(operand)}: {host.reason(failure)}")
+                utility.status = 2
                 continue
             }
         }
-        let entry = ls_entry(t, op, op, st)
-        if st.kind == sys.Kind.Dir && !o.directories {
+        let entry = ls_entry(utility, operand, operand, stat)
+        if stat.kind == sys.Kind.Dir && !settings.directories {
             dirs.push(entry)
         } else {
             files.push(entry)
         }
     }
-    ls_sort(o, mut files)
-    ls_sort(o, mut dirs)
+    ls_sort(settings, mut files)
+    ls_sort(settings, mut dirs)
     if files.len > 0 {
-        ls_print(t, o, files)
+        ls_print(utility, settings, files)
     }
-    let headers = files.len > 0 || dirs.len > 1 || o.recursive || t.status != 0
-    for i, d in dirs {
-        if files.len > 0 || i > 0 {
-            t.o.put("\n")
+    let headers = files.len > 0 || dirs.len > 1 || settings.recursive || utility.status != 0
+    for index, directory in dirs {
+        if files.len > 0 || index > 0 {
+            utility.o.put("\n")
         }
-        ls_dir(t, o, d.path, headers, ignores)
+        ls_dir(utility, settings, directory.path, headers, ignores)
     }
-    t.finish()
+    utility.finish()
 }
 
-fn is_link(t: *Tool, path: str) -> bool {
-    let st = lstat_of(t, path) or return false
-    st.kind == sys.Kind.Symlink
+fn is_link(utility: *Tool, path: str) -> bool {
+    let stat = lstat_of(utility, path) or return false
+    stat.kind == sys.Kind.Symlink
 }
 
-fn ls_entry(t: *Tool, name: str, path: str, st: sys.Stat) -> LsEntry {
+fn ls_entry(utility: *Tool, name: str, path: str, stat: sys.Stat) -> LsEntry {
     var target = ""
-    if st.kind == sys.Kind.Symlink {
-        target = sys.readlink(host.native(t.x, path)) or ""
+    if stat.kind == sys.Kind.Symlink {
+        target = sys.readlink(host.native(utility.x, path)) or ""
     }
-    let key = host.collation_key(name) when host.collating_locale(host.collation_of(t.x.env)) else name
-    LsEntry { name, path, st, target, key }
+    let key = host.collation_key(name) when host.collating_locale(host.collation_of(utility.x.env)) else name
+    LsEntry { name, path, st: stat, target, key }
 }
 
-fn ls_dir(t: *Tool, o: LsOptions, path: str, header: bool, ignores: str[]) {
-    if t.o.failed {
+fn ls_dir(utility: *Tool, settings: LsOptions, path: str, header: bool, ignores: str[]) {
+    if utility.o.failed {
         return
     }
     if header {
-        t.o.put((shell_quote(path) when o.quote else path) + ":\n")
+        utility.o.put((shell_quote(path) when settings.quote else path) + ":\n")
     }
-    let names = child_names(t, path) catch {
-        e => {
-            t.warn("cannot open directory {shell_quote_always(path)}: {host.reason(e)}")
+    let names = child_names(utility, path) catch {
+        failure => {
+            utility.warn("cannot open directory {shell_quote_always(path)}: {host.reason(failure)}")
             return
         }
     }
     var entries: LsEntry[] = []
-    if o.all {
+    if settings.all {
         for special in [".", ".."] {
-            let st = stat_of(t, join_path(path, special)) or continue
-            entries.push(ls_entry(t, special, join_path(path, special), st))
+            let stat = stat_of(utility, join_path(path, special)) or continue
+            entries.push(ls_entry(utility, special, join_path(path, special), stat))
         }
     }
     for name in names {
-        if name[0] == '.' && !o.all && !o.almost || glob_any(ignores, name) && !o.all && !o.almost {
+        if name[0] == '.' && !settings.all && !settings.almost || glob_any(ignores, name) && !settings.all && !settings.almost {
             continue
         }
         let child = join_path(path, name)
-        let st = lstat_of(t, child) or continue
-        entries.push(ls_entry(t, name, child, st))
+        let stat = lstat_of(utility, child) or continue
+        entries.push(ls_entry(utility, name, child, stat))
     }
-    ls_sort(o, mut entries)
-    if o.long {
+    ls_sort(settings, mut entries)
+    if settings.long {
         var blocks = 0
-        for e in entries {
-            blocks += ls_blocks(e.st)
+        for entry in entries {
+            blocks += ls_blocks(entry.st)
         }
-        t.o.put("total {ls_size_text(o, blocks * 1024) when o.human else "{blocks}"}\n")
+        utility.o.put("total {ls_size_text(settings, blocks * 1024) when settings.human else "{blocks}"}\n")
     }
-    ls_print(t, o, entries)
-    if !o.recursive {
+    ls_print(utility, settings, entries)
+    if !settings.recursive {
         return
     }
-    for e in entries {
-        if e.st.kind == sys.Kind.Dir && e.name != "." && e.name != ".." {
-            t.o.put("\n")
-            ls_dir(t, o, e.path, true, ignores)
+    for entry in entries {
+        if entry.st.kind == sys.Kind.Dir && entry.name != "." && entry.name != ".." {
+            utility.o.put("\n")
+            ls_dir(utility, settings, entry.path, true, ignores)
         }
     }
 }
 
-fn ls_blocks(st: sys.Stat) -> i64 {
-    if st.kind == sys.Kind.Symlink {
+fn ls_blocks(stat: sys.Stat) -> i64 {
+    if stat.kind == sys.Kind.Symlink {
         return 0
     }
-    (st.size + 4095) / 4096 * 4
+    (stat.size + 4095) / 4096 * 4
 }
 
-fn ls_sort(o: LsOptions, mut entries: LsEntry[]) {
-    if o.order != 'U' {
-        let order = o.order
-        slices.sort_stable_by(mut entries, fn(a: LsEntry, b: LsEntry) -> bool { ls_before(order, a, b) })
+fn ls_sort(settings: LsOptions, mut entries: LsEntry[]) {
+    if settings.order != 'U' {
+        let order = settings.order
+        slices.sort_stable_by(mut entries, fn(left: LsEntry, right: LsEntry) -> bool { ls_before(order, left, right) })
     }
-    if o.reverse {
+    if settings.reverse {
         slices.reverse(mut entries)
     }
 }
@@ -281,120 +281,120 @@ fn ls_extension(name: str) -> str {
     name[dot..] when dot > 0 else ""
 }
 
-fn ls_before(order: u8, a: LsEntry, b: LsEntry) -> bool {
+fn ls_before(order: u8, left: LsEntry, right: LsEntry) -> bool {
     match order {
         't' => {
-            if a.st.modified != b.st.modified {
-                return a.st.modified > b.st.modified
+            if left.st.modified != right.st.modified {
+                return left.st.modified > right.st.modified
             }
         }
         'S' => {
-            if a.st.size != b.st.size {
-                return a.st.size > b.st.size
+            if left.st.size != right.st.size {
+                return left.st.size > right.st.size
             }
         }
         'v' => {
-            let c = version_compare(a.name, b.name)
-            if c != 0 {
-                return c < 0
+            let comparison = version_compare(left.name, right.name)
+            if comparison != 0 {
+                return comparison < 0
             }
         }
         'X' => {
-            let ea = ls_extension(a.name)
-            let eb = ls_extension(b.name)
-            if ea != eb {
-                return ea < eb
+            let left_extension = ls_extension(left.name)
+            let right_extension = ls_extension(right.name)
+            if left_extension != right_extension {
+                return left_extension < right_extension
             }
         }
         _ => {}
     }
-    a.key < b.key
+    left.key < right.key
 }
 
-fn ls_indicator(o: LsOptions, e: LsEntry) -> str {
-    if !o.classify && !o.slash {
+fn ls_indicator(settings: LsOptions, entry: LsEntry) -> str {
+    if !settings.classify && !settings.slash {
         return ""
     }
-    match e.st.kind {
+    match entry.st.kind {
         Dir => "/"
-        Symlink => "@" when o.classify && !o.long else ""
-        Regular => "*" when o.classify && e.st.mode & 0o111 != 0 else ""
-        Fifo => "|" when o.classify else ""
-        Socket => "=" when o.classify else ""
+        Symlink => "@" when settings.classify && !settings.long else ""
+        Regular => "*" when settings.classify && entry.st.mode & 0o111 != 0 else ""
+        Fifo => "|" when settings.classify else ""
+        Socket => "=" when settings.classify else ""
         BlockDevice => ""
         CharDevice => ""
         Other => ""
     }
 }
 
-fn ls_display(o: LsOptions, e: LsEntry) -> str {
-    let name = shell_quote(e.name) when o.quote else e.name
-    name + ls_indicator(o, e)
+fn ls_display(settings: LsOptions, entry: LsEntry) -> str {
+    let name = shell_quote(entry.name) when settings.quote else entry.name
+    name + ls_indicator(settings, entry)
 }
 
-fn ls_print(t: *Tool, o: LsOptions, entries: LsEntry[]) {
-    if o.long {
-        ls_long(t, o, entries)
+fn ls_print(utility: *Tool, settings: LsOptions, entries: LsEntry[]) {
+    if settings.long {
+        ls_long(utility, settings, entries)
         return
     }
     var cells: str[] = []
-    for e in entries {
-        let prefix = "{e.st.inode} " when o.inode else ""
-        cells.push(prefix + ls_display(o, e))
+    for entry in entries {
+        let prefix = "{entry.st.inode} " when settings.inode else ""
+        cells.push(prefix + ls_display(settings, entry))
     }
-    if !o.columns {
-        for c in cells {
-            t.o.line(c)
+    if !settings.columns {
+        for cell in cells {
+            utility.o.line(cell)
         }
         return
     }
-    ls_columns(t, cells, o.width)
+    ls_columns(utility, cells, settings.width)
 }
 
-fn ls_columns(t: *Tool, cells: str[], width: i64) {
-    let n = cells.len
-    if n == 0 {
+fn ls_columns(utility: *Tool, cells: str[], width: i64) {
+    let count = cells.len
+    if count == 0 {
         return
     }
-    var cols = n
+    var cols = count
     var widths: i64[] = []
     for cols >= 1 {
-        let rows = (n + cols - 1) / cols
+        let rows = (count + cols - 1) / cols
         widths = []
         var total = 0
-        for c in 0..cols {
-            var w = 0
-            for r in 0..rows {
-                let k = c * rows + r
-                if k < n && text.char_count(cells[k]) > w {
-                    w = text.char_count(cells[k])
+        for column in 0..cols {
+            var widest = 0
+            for row in 0..rows {
+                let position = column * rows + row
+                if position < count && text.char_count(cells[position]) > widest {
+                    widest = text.char_count(cells[position])
                 }
             }
-            widths.push(w)
-            total += w + (2 when c < cols - 1 else 0)
+            widths.push(widest)
+            total += widest + (2 when column < cols - 1 else 0)
         }
         if total <= width || cols == 1 {
             break
         }
         cols -= 1
     }
-    let rows = (n + cols - 1) / cols
-    for r in 0..rows {
+    let rows = (count + cols - 1) / cols
+    for row in 0..rows {
         var line = ""
-        for c in 0..cols {
-            let k = c * rows + r
-            if k >= n {
+        for column in 0..cols {
+            let position = column * rows + row
+            if position >= count {
                 continue
             }
-            let last = c == cols - 1 || (c + 1) * rows + r >= n
-            line += cells[k] when last else text.pad_right(cells[k], widths[c] + 2, ' ')
+            let last = column == cols - 1 || (column + 1) * rows + row >= count
+            line += cells[position] when last else text.pad_right(cells[position], widths[column] + 2, ' ')
         }
-        t.o.line(line)
+        utility.o.line(line)
     }
 }
 
-fn ls_mode(st: sys.Stat) -> str {
-    let kind = match st.kind {
+fn ls_mode(stat: sys.Stat) -> str {
+    let kind = match stat.kind {
         Dir => "d"
         Symlink => "l"
         Regular => "-"
@@ -405,37 +405,37 @@ fn ls_mode(st: sys.Stat) -> str {
         Other => "?"
     }
     var out = kind
-    let m = st.mode
+    let mode = stat.mode
     let bits = [0o400, 0o200, 0o100, 0o40, 0o20, 0o10, 0o4, 0o2, 0o1]
     let letters = "rwxrwxrwx"
-    for i, b in bits {
-        var c = letters[i..i + 1] when m & b != 0 else "-"
-        if i == 2 && m & 0o4000 != 0 {
-            c = "s" when m & b != 0 else "S"
+    for index, bit in bits {
+        var symbol = letters[index..index + 1] when mode & bit != 0 else "-"
+        if index == 2 && mode & 0o4000 != 0 {
+            symbol = "s" when mode & bit != 0 else "S"
         }
-        if i == 5 && m & 0o2000 != 0 {
-            c = "s" when m & b != 0 else "S"
+        if index == 5 && mode & 0o2000 != 0 {
+            symbol = "s" when mode & bit != 0 else "S"
         }
-        if i == 8 && m & 0o1000 != 0 {
-            c = "t" when m & b != 0 else "T"
+        if index == 8 && mode & 0o1000 != 0 {
+            symbol = "t" when mode & bit != 0 else "T"
         }
-        out += c
+        out += symbol
     }
     out
 }
 
-fn ls_size_text(o: LsOptions, size: i64) -> str {
-    if !o.human || size < 1024 {
+fn ls_size_text(settings: LsOptions, size: i64) -> str {
+    if !settings.human || size < 1024 {
         return "{size}"
     }
     let units = "KMGTPE"
     var value = f64(size)
-    var u = -1
-    for value >= 1024.0 && u < units.len - 1 {
+    var unit_index = -1
+    for value >= 1024.0 && unit_index < units.len - 1 {
         value /= 1024.0
-        u += 1
+        unit_index += 1
     }
-    let unit = units[u..u + 1]
+    let unit = units[unit_index..unit_index + 1]
     if value < 10.0 {
         let tenths = i64(floor(value * 10.0 - 0.000001)) + 1
         let shown = f64(tenths) / 10.0
@@ -447,53 +447,53 @@ fn ls_size_text(o: LsOptions, size: i64) -> str {
     "{i64(floor(value - 0.000001)) + 1}{unit}"
 }
 
-fn ls_owner(o: LsOptions, uid: i64) -> str {
-    if o.numeric {
+fn ls_owner(settings: LsOptions, uid: i64) -> str {
+    if settings.numeric {
         return "{uid}"
     }
     let user = os.lookup_user(uid) ?? return "{uid}"
     user.name
 }
 
-fn ls_group(o: LsOptions, gid: i64) -> str {
-    if o.numeric {
+fn ls_group(settings: LsOptions, gid: i64) -> str {
+    if settings.numeric {
         return "{gid}"
     }
     let group = os.lookup_group(gid) ?? return "{gid}"
     group.name
 }
 
-fn ls_long(t: *Tool, o: LsOptions, entries: LsEntry[]) {
+fn ls_long(utility: *Tool, settings: LsOptions, entries: LsEntry[]) {
     let now = time.now()
-    let z = date_zone(t.x, false)
+    let zone = date_zone(utility.x, false)
     var rows: str[][] = []
     let widths = [0, 0, 0, 0, 0]
-    for e in entries {
-        let links = "2" when e.st.kind == sys.Kind.Dir else "1"
-        let row = [ls_mode(e.st), links, ls_owner(o, e.st.uid), ls_group(o, e.st.gid), ls_size_text(o, e.st.size)]
-        for i, cell in row {
-            if cell.len > widths[i] {
-                widths[i] = cell.len
+    for entry in entries {
+        let links = "2" when entry.st.kind == sys.Kind.Dir else "1"
+        let row = [ls_mode(entry.st), links, ls_owner(settings, entry.st.uid), ls_group(settings, entry.st.gid), ls_size_text(settings, entry.st.size)]
+        for column, cell in row {
+            if cell.len > widths[column] {
+                widths[column] = cell.len
             }
         }
         rows.push(row)
     }
-    for k, e in entries {
-        let row = rows[k]
+    for position, entry in entries {
+        let row = rows[position]
         var line = row[0] + " " + text.pad_left(row[1], widths[1], ' ')
-        if !o.no_owner {
+        if !settings.no_owner {
             line += " " + text.pad_right(row[2], widths[2], ' ')
         }
-        if !o.no_group {
+        if !settings.no_group {
             line += " " + text.pad_right(row[3], widths[3], ' ')
         }
-        let b = broken_in(z, e.st.modified)
-        let recent = e.st.modified <= now && now - e.st.modified < 15778476
-        let stamp = strftime("%b %e %H:%M" when recent else "%b %e  %Y", b)
-        line += " " + text.pad_left(row[4], widths[4], ' ') + " " + stamp + " " + ls_display(o, e)
-        if e.st.kind == sys.Kind.Symlink {
-            line += " -> " + e.target
+        let broken = broken_in(zone, entry.st.modified)
+        let recent = entry.st.modified <= now && now - entry.st.modified < 15778476
+        let stamp = strftime("%b %e %H:%M" when recent else "%b %e  %Y", broken)
+        line += " " + text.pad_left(row[4], widths[4], ' ') + " " + stamp + " " + ls_display(settings, entry)
+        if entry.st.kind == sys.Kind.Symlink {
+            line += " -> " + entry.target
         }
-        t.o.line(("{e.st.inode} " when o.inode else "") + line)
+        utility.o.line(("{entry.st.inode} " when settings.inode else "") + line)
     }
 }

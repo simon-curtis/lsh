@@ -3,10 +3,10 @@ import std/sys
 import std/text
 import std/time
 
-fn mkdir_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "mkdir")
+fn mkdir_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "mkdir")
     let spec = Spec { shorts: "m:pvZ", longs: ["mode=/m", "parents/p", "verbose/v", "context?"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var parents = false
     var verbose = false
     var mode = -1
@@ -20,78 +20,78 @@ fn mkdir_main(x: host.Io, args: str[]) -> i64 {
             }
             "m" => {
                 mode = mode_value(opt.value, 0o777, true) ?? {
-                    t.warn("invalid mode '{opt.value}'")
-                    return t.finish()
+                    utility.warn("invalid mode '{opt.value}'")
+                    return utility.finish()
                 }
             }
             _ => {}
         }
     }
     if parsed.operands.len == 0 {
-        t.warn("missing operand")
-        return bad_usage(t, 1)
+        utility.warn("missing operand")
+        return bad_usage(utility, 1)
     }
     for path in parsed.operands {
         if parents {
-            make_parents(t, path, mode, verbose)
+            make_parents(utility, path, mode, verbose)
         } else {
-            make_dir(t, path, mode, verbose)
+            make_dir(utility, path, mode, verbose)
         }
     }
-    t.finish()
+    utility.finish()
 }
 
-fn make_dir(t: *Tool, path: str, mode: i64, verbose: bool) -> bool {
-    sys.mkdir(host.native(t.x, path), 0o777) catch {
-        e => {
-            t.warn("cannot create directory {shell_quote_always(path)}: {host.reason(e)}")
+fn make_dir(utility: *Tool, path: str, mode: i64, verbose: bool) -> bool {
+    sys.mkdir(host.native(utility.x, path), 0o777) catch {
+        failure => {
+            utility.warn("cannot create directory {shell_quote_always(path)}: {host.reason(failure)}")
             return false
         }
     }
     if mode >= 0 {
-        sys.chmod(host.native(t.x, path), mode) or {}
+        sys.chmod(host.native(utility.x, path), mode) or {}
     }
     if verbose {
-        t.o.line("mkdir: created directory {shell_quote_always(path)}")
+        utility.o.line("mkdir: created directory {shell_quote_always(path)}")
     }
     true
 }
 
-fn make_parents(t: *Tool, path: str, mode: i64, verbose: bool) {
+fn make_parents(utility: *Tool, path: str, mode: i64, verbose: bool) {
     var prefix = ""
     let parts = text.split(path, '/')
-    for i, part in parts {
-        prefix = (prefix + "/" when i > 0 else "") + part
+    for index, part in parts {
+        prefix = (prefix + "/" when index > 0 else "") + part
         if part.len == 0 || part == "." || part == ".." {
             continue
         }
-        if is_directory(t, prefix) {
+        if is_directory(utility, prefix) {
             continue
         }
-        if !last_part(parts, i) && exists(t, prefix) {
-            t.warn("cannot create directory {shell_quote_always(prefix)}: Not a directory")
+        if !last_part(parts, index) && exists(utility, prefix) {
+            utility.warn("cannot create directory {shell_quote_always(prefix)}: Not a directory")
             return
         }
-        if !make_dir(t, prefix, mode when last_part(parts, i) else -1, verbose) {
+        if !make_dir(utility, prefix, mode when last_part(parts, index) else -1, verbose) {
             return
         }
     }
 }
 
-fn last_part(parts: str[], i: i64) -> bool {
-    i == parts.len - 1 || i == parts.len - 2 && parts[parts.len - 1].len == 0
+fn last_part(parts: str[], index: i64) -> bool {
+    index == parts.len - 1 || index == parts.len - 2 && parts[parts.len - 1].len == 0
 }
 
 /// `name` in the quotes GNU uses for operands in messages: always quoted.
 fn shell_quote_always(name: str) -> str {
-    let q = shell_quote(name)
-    q when q != name else "'{name}'"
+    let quoted = shell_quote(name)
+    quoted when quoted != name else "'{name}'"
 }
 
-fn rmdir_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "rmdir")
+fn rmdir_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "rmdir")
     let spec = Spec { shorts: "pv", longs: ["parents/p", "verbose/v", "ignore-fail-on-non-empty"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var parents = false
     var verbose = false
     var ignore = false
@@ -109,48 +109,48 @@ fn rmdir_main(x: host.Io, args: str[]) -> i64 {
         }
     }
     if parsed.operands.len == 0 {
-        t.warn("missing operand")
-        return bad_usage(t, 1)
+        utility.warn("missing operand")
+        return bad_usage(utility, 1)
     }
     for path in parsed.operands {
-        var p = path
+        var directory = path
         for {
             if verbose {
-                t.o.line("rmdir: removing directory, {shell_quote_always(p)}")
+                utility.o.line("rmdir: removing directory, {shell_quote_always(directory)}")
             }
-            sys.rmdir(host.native(x, p)) catch {
-                e => {
-                    if !(ignore && e == NotEmpty) {
-                        t.warn("failed to remove {shell_quote_always(p)}: {host.reason(e)}")
+            sys.rmdir(host.native(context, directory)) catch {
+                failure => {
+                    if !(ignore && failure == NotEmpty) {
+                        utility.warn("failed to remove {shell_quote_always(directory)}: {host.reason(failure)}")
                     }
                     break
                 }
             }
-            let slash = text.last_index_byte(rmdir_trimmed(p), '/')
+            let slash = text.last_index_byte(rmdir_trimmed(directory), '/')
             if !parents || slash <= 0 {
                 break
             }
-            p = rmdir_trimmed(p[..slash])
+            directory = rmdir_trimmed(directory[..slash])
         }
     }
-    t.finish()
+    utility.finish()
 }
 
 fn rmdir_trimmed(path: str) -> str {
-    var p = path
-    for p.len > 1 && p[p.len - 1] == '/' {
-        p = p[..p.len - 1]
+    var trimmed = path
+    for trimmed.len > 1 && trimmed[trimmed.len - 1] == '/' {
+        trimmed = trimmed[..trimmed.len - 1]
     }
-    p
+    trimmed
 }
 
-fn rm_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "rm")
+fn rm_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "rm")
     let spec = Spec {
         shorts: "dfiIrRv"
         longs: ["dir/d", "force/f", "interactive?", "recursive/r", "verbose/v", "one-file-system", "no-preserve-root", "preserve-root?"]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var force = false
     var recursive = false
     var dirs = false
@@ -172,72 +172,72 @@ fn rm_main(x: host.Io, args: str[]) -> i64 {
             "v" => {
                 verbose = true
             }
-            "i" => return unsupported(t, opt.key, 1)
-            "I" => return unsupported(t, opt.key, 1)
+            "i" => return unsupported(utility, opt.key, 1)
+            "I" => return unsupported(utility, opt.key, 1)
             "interactive" => {
                 if opt.value != "never" {
-                    return unsupported(t, opt.key, 1)
+                    return unsupported(utility, opt.key, 1)
                 }
             }
             _ => {}
         }
     }
     if parsed.operands.len == 0 && !force {
-        t.warn("missing operand")
-        return bad_usage(t, 1)
+        utility.warn("missing operand")
+        return bad_usage(utility, 1)
     }
     for path in parsed.operands {
         let base = base_name(path)
         if base == "." || base == ".." {
-            t.warn("refusing to remove '.' or '..' directory: skipping '{path}'")
+            utility.warn("refusing to remove '.' or '..' directory: skipping '{path}'")
             continue
         }
-        if host.clean(host.absolute(x, path)) == "/" {
-            t.warn("it is dangerous to operate recursively on '/'")
+        if host.clean(host.absolute(context, path)) == "/" {
+            utility.warn("it is dangerous to operate recursively on '/'")
             continue
         }
-        let st = lstat_of(t, path) catch {
-            e => {
-                if !(force && e == NotFound) {
-                    t.warn("cannot remove {shell_quote_always(path)}: {host.reason(e)}")
+        let stat = lstat_of(utility, path) catch {
+            failure => {
+                if !(force && failure == NotFound) {
+                    utility.warn("cannot remove {shell_quote_always(path)}: {host.reason(failure)}")
                 }
                 continue
             }
         }
-        if st.kind == sys.Kind.Dir {
+        if stat.kind == sys.Kind.Dir {
             if recursive {
-                let _ = remove_tree(t, path, verbose)
+                let _ = remove_tree(utility, path, verbose)
                 continue
             }
             if !dirs {
-                t.warn("cannot remove {shell_quote_always(path)}: Is a directory")
+                utility.warn("cannot remove {shell_quote_always(path)}: Is a directory")
                 continue
             }
-            sys.rmdir(host.native(x, path)) catch {
-                e => t.warn("cannot remove {shell_quote_always(path)}: {host.reason(e)}")
+            sys.rmdir(host.native(context, path)) catch {
+                failure => utility.warn("cannot remove {shell_quote_always(path)}: {host.reason(failure)}")
             }
             continue
         }
-        sys.unlink(host.native(x, path)) catch {
-            e => {
-                t.warn("cannot remove {shell_quote_always(path)}: {host.reason(e)}")
+        sys.unlink(host.native(context, path)) catch {
+            failure => {
+                utility.warn("cannot remove {shell_quote_always(path)}: {host.reason(failure)}")
                 continue
             }
         }
         if verbose {
-            t.o.line("removed {shell_quote_always(path)}")
+            utility.o.line("removed {shell_quote_always(path)}")
         }
     }
-    t.finish()
+    utility.finish()
 }
 
-fn touch_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "touch")
+fn touch_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "touch")
     let spec = Spec {
         shorts: "acd:fhmr:t:"
         longs: ["no-create/c", "date=/d", "no-dereference/h", "reference=/r", "time="]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var create = true
     var access = true
     var modify = true
@@ -266,58 +266,58 @@ fn touch_main(x: host.Io, args: str[]) -> i64 {
             }
             "d" => {
                 stamp = date_value(opt.value) ?? {
-                    t.warn("invalid date format '{opt.value}'")
-                    return t.finish()
+                    utility.warn("invalid date format '{opt.value}'")
+                    return utility.finish()
                 }
             }
             "t" => {
                 stamp = touch_stamp(opt.value) ?? {
-                    t.warn("invalid date format '{opt.value}'")
-                    return t.finish()
+                    utility.warn("invalid date format '{opt.value}'")
+                    return utility.finish()
                 }
             }
             "r" => {
-                let st = stat_of(t, opt.value) catch {
-                    e => {
-                        t.warn("failed to get attributes of '{opt.value}': {host.reason(e)}")
-                        return t.finish()
+                let stat = stat_of(utility, opt.value) catch {
+                    failure => {
+                        utility.warn("failed to get attributes of '{opt.value}': {host.reason(failure)}")
+                        return utility.finish()
                     }
                 }
-                stamp = st.modified
+                stamp = stat.modified
             }
             _ => {}
         }
     }
     if parsed.operands.len == 0 {
-        t.warn("missing file operand")
-        return bad_usage(t, 1)
+        utility.warn("missing file operand")
+        return bad_usage(utility, 1)
     }
     for path in parsed.operands {
-        let native = host.native(x, path)
-        if !exists(t, path) && follow {
+        let native = host.native(context, path)
+        if !exists(utility, path) && follow {
             if !create {
                 continue
             }
-            let h = sys.open(native, sys.Open.Update, 0o666) catch {
-                e => {
-                    t.warn("cannot touch {shell_quote_always(path)}: {host.reason(e)}")
+            let handle = sys.open(native, sys.Open.Update, 0o666) catch {
+                failure => {
+                    utility.warn("cannot touch {shell_quote_always(path)}: {host.reason(failure)}")
                     continue
                 }
             }
-            sys.close_on(h)
+            sys.close_on(handle)
         }
         sys.set_times(native, (stamp when access), (stamp when modify), follow) catch {
-            e => t.warn("setting times of {shell_quote_always(path)}: {host.reason(e)}")
+            failure => utility.warn("setting times of {shell_quote_always(path)}: {host.reason(failure)}")
         }
     }
-    t.finish()
+    utility.finish()
 }
 
 /// Seconds since the epoch for touch -t `[[CC]YY]MMDDhhmm[.ss]`, in UTC.
-fn touch_stamp(s: str) -> i64? {
-    let dot = text.index_byte(s, '.')
-    let main = s[..dot] when dot >= 0 else s
-    let seconds = (text.parse_int(s[dot + 1..]) or return none) when dot >= 0 else 0
+fn touch_stamp(input: str) -> i64? {
+    let dot = text.index_byte(input, '.')
+    let main = input[..dot] when dot >= 0 else input
+    let seconds = (text.parse_int(input[dot + 1..]) or return none) when dot >= 0 else 0
     if !text.is_digits(main) {
         return none
     }
@@ -329,8 +329,8 @@ fn touch_stamp(s: str) -> i64? {
             rest = main[4..]
         }
         10 => {
-            let yy = text.parse_int(main[..2]) or return none
-            year = 2000 + yy when yy < 69 else 1900 + yy
+            let short_year = text.parse_int(main[..2]) or return none
+            year = 2000 + short_year when short_year < 69 else 1900 + short_year
             rest = main[2..]
         }
         8 => {

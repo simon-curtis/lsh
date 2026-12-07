@@ -16,87 +16,87 @@ struct UniqConfig {
     grouping: str = ""
 }
 
-fn uniq_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "uniq")
+fn uniq_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "uniq")
     let spec = Spec {
         shorts: "cdDuif:s:w:z"
         longs: ["count/c", "repeated/d", "all-repeated?/D", "unique/u", "ignore-case/i", "skip-fields=/f", "skip-chars=/s", "check-chars=/w", "zero-terminated/z", "group?"]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
-    var c = UniqConfig {}
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    var config = UniqConfig {}
     for opt in parsed.list {
         match opt.key {
             "c" => {
-                c.count = true
+                config.count = true
             }
             "d" => {
-                c.repeated = true
+                config.repeated = true
             }
             "D" => {
-                c.all_repeated = true
-                c.all_method = uniq_method(t, opt.value, "none", ["none", "prepend", "separate"], "--all-repeated") ?? return bad_usage(t, 1)
+                config.all_repeated = true
+                config.all_method = uniq_method(utility, opt.value, "none", ["none", "prepend", "separate"], "--all-repeated") ?? return bad_usage(utility, 1)
             }
             "group" => {
-                c.grouping = uniq_method(t, opt.value, "separate", ["separate", "prepend", "append", "both"], "--group") ?? return bad_usage(t, 1)
+                config.grouping = uniq_method(utility, opt.value, "separate", ["separate", "prepend", "append", "both"], "--group") ?? return bad_usage(utility, 1)
             }
             "u" => {
-                c.unique = true
+                config.unique = true
             }
             "i" => {
-                c.fold = true
+                config.fold = true
             }
             "z" => {
-                c.delim = 0
+                config.delim = 0
             }
             _ => {
-                let n = integer(opt.value) ?? {
-                    t.warn("{opt.value}: invalid number")
-                    return t.finish()
+                let number = integer(opt.value) ?? {
+                    utility.warn("{opt.value}: invalid number")
+                    return utility.finish()
                 }
                 match opt.key {
                     "f" => {
-                        c.skip_fields = n
+                        config.skip_fields = number
                     }
                     "s" => {
-                        c.skip_chars = n
+                        config.skip_chars = number
                     }
                     _ => {
-                        c.width = n
+                        config.width = number
                     }
                 }
             }
         }
     }
-    if c.grouping.len > 0 && (c.count || c.repeated || c.all_repeated || c.unique) {
-        t.warn("--group is mutually exclusive with -c/-d/-D/-u")
-        return bad_usage(t, 1)
+    if config.grouping.len > 0 && (config.count || config.repeated || config.all_repeated || config.unique) {
+        utility.warn("--group is mutually exclusive with -c/-d/-D/-u")
+        return bad_usage(utility, 1)
     }
     let ops = parsed.operands
     if ops.len > 2 {
-        t.warn("extra operand '{ops[2]}'")
-        return bad_usage(t, 1)
+        utility.warn("extra operand '{ops[2]}'")
+        return bad_usage(utility, 1)
     }
     let input = ops[0] when ops.len > 0 else "-"
-    let src = open_source(t, input) ?? return t.finish()
+    let src = open_source(utility, input) ?? return utility.finish()
     if ops.len == 2 {
-        let h = sys.open(host.native(x, ops[1]), sys.Open.Truncate, 0o666) catch {
-            e => {
-                t.warn("{ops[1]}: {host.reason(e)}")
-                return t.finish()
+        let handle = sys.open(host.native(context, ops[1]), sys.Open.Truncate, 0o666) catch {
+            failure => {
+                utility.warn("{ops[1]}: {host.reason(failure)}")
+                return utility.finish()
             }
         }
-        t.o = host.out(h.fd)
-        uniq_run(t, c, input, src.fd)
-        t.o.flush()
-        sys.close_on(h)
+        utility.o = host.out(handle.fd)
+        uniq_run(utility, config, input, src.fd)
+        utility.o.flush()
+        sys.close_on(handle)
     } else {
-        uniq_run(t, c, input, src.fd)
+        uniq_run(utility, config, input, src.fd)
     }
     close_source(src)
-    t.finish()
+    utility.finish()
 }
 
-fn uniq_method(t: *Tool, value: str, fallback: str, choices: str[], flag: str) -> str? {
+fn uniq_method(utility: *Tool, value: str, fallback: str, choices: str[], flag: str) -> str? {
     if value.len == 0 {
         return fallback
     }
@@ -105,87 +105,87 @@ fn uniq_method(t: *Tool, value: str, fallback: str, choices: str[], flag: str) -
             return value
         }
     }
-    t.bad_choice(value, flag, choices)
+    utility.bad_choice(value, flag, choices)
     none
 }
 
-fn uniq_key(c: UniqConfig, line: str) -> str {
-    var p = 0
-    for _ in 0..c.skip_fields {
-        for p < line.len && (line[p] == ' ' || line[p] == '\t') {
-            p += 1
+fn uniq_key(config: UniqConfig, line: str) -> str {
+    var offset = 0
+    for _ in 0..config.skip_fields {
+        for offset < line.len && (line[offset] == ' ' || line[offset] == '\t') {
+            offset += 1
         }
-        for p < line.len && line[p] != ' ' && line[p] != '\t' {
-            p += 1
+        for offset < line.len && line[offset] != ' ' && line[offset] != '\t' {
+            offset += 1
         }
     }
-    p += c.skip_chars
-    if p > line.len {
-        p = line.len
+    offset += config.skip_chars
+    if offset > line.len {
+        offset = line.len
     }
-    var key = line[p..]
-    if c.width >= 0 && key.len > c.width {
-        key = key[..c.width]
+    var key = line[offset..]
+    if config.width >= 0 && key.len > config.width {
+        key = key[..config.width]
     }
-    text.upper(key) when c.fold else key
+    text.upper(key) when config.fold else key
 }
 
-fn uniq_run(t: *Tool, c: UniqConfig, path: str, fd: i64) {
-    let r = reader(t.x, fd, c.delim)
+fn uniq_run(utility: *Tool, config: UniqConfig, path: str, descriptor: i64) {
+    let line_reader = reader(utility.x, descriptor, config.delim)
     var group: str[] = []
     var key = ""
     var shown = 0
-    for !t.o.failed {
-        let l = r.next_line() ?? break
-        let k = uniq_key(c, l.text)
-        if group.len > 0 && k == key {
-            group.push(l.text)
+    for !utility.o.failed {
+        let line = line_reader.next_line() ?? break
+        let candidate = uniq_key(config, line.text)
+        if group.len > 0 && candidate == key {
+            group.push(line.text)
             continue
         }
-        shown += uniq_group(t, c, group, shown)
-        group = [l.text]
-        key = k
+        shown += uniq_group(utility, config, group, shown)
+        group = [line.text]
+        key = candidate
     }
-    shown += uniq_group(t, c, group, shown)
-    if shown > 0 && (c.grouping == "append" || c.grouping == "both") {
-        t.o.put(str([c.delim]))
+    shown += uniq_group(utility, config, group, shown)
+    if shown > 0 && (config.grouping == "append" || config.grouping == "both") {
+        utility.o.put(str([config.delim]))
     }
-    report_failure(t, path, r)
+    report_failure(utility, path, line_reader)
 }
 
 /// Prints one group of equal lines as the options ask and returns how many groups it printed, 0 or 1. `shown` counts the groups printed before it.
-fn uniq_group(t: *Tool, c: UniqConfig, group: str[], shown: i64) -> i64 {
+fn uniq_group(utility: *Tool, config: UniqConfig, group: str[], shown: i64) -> i64 {
     if group.len == 0 {
         return 0
     }
     let dup = group.len > 1
-    if c.grouping.len > 0 {
-        if shown > 0 || c.grouping == "prepend" || c.grouping == "both" {
-            t.o.put(str([c.delim]))
+    if config.grouping.len > 0 {
+        if shown > 0 || config.grouping == "prepend" || config.grouping == "both" {
+            utility.o.put(str([config.delim]))
         }
         for line in group {
-            t.put_record(line, c.delim)
+            utility.put_record(line, config.delim)
         }
         return 1
     }
-    if c.all_repeated {
+    if config.all_repeated {
         if !dup {
             return 0
         }
-        if shown > 0 && c.all_method == "separate" || c.all_method == "prepend" {
-            t.o.put(str([c.delim]))
+        if shown > 0 && config.all_method == "separate" || config.all_method == "prepend" {
+            utility.o.put(str([config.delim]))
         }
         for line in group {
-            t.put_record(line, c.delim)
+            utility.put_record(line, config.delim)
         }
         return 1
     }
-    if c.repeated && !dup || c.unique && dup {
+    if config.repeated && !dup || config.unique && dup {
         return 0
     }
-    if c.count {
-        t.o.put("{group.len,7} ")
+    if config.count {
+        utility.o.put("{group.len,7} ")
     }
-    t.put_record(group[0], c.delim)
+    utility.put_record(group[0], config.delim)
     1
 }

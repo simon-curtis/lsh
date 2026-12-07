@@ -11,22 +11,22 @@ struct Span {
     all_but: bool
 }
 
-fn span_value(t: *Tool, value: str, bytes: bool) -> Span? {
-    var v = value
-    var s = Span { count: 0, bytes, from_start: false, all_but: false }
-    if v.len > 0 && v[0] == '+' {
-        s.from_start = true
-        v = v[1..]
-    } else if v.len > 0 && v[0] == '-' {
-        s.all_but = true
-        v = v[1..]
+fn span_value(utility: *Tool, value: str, bytes: bool) -> Span? {
+    var digits = value
+    var span = Span { count: 0, bytes, from_start: false, all_but: false }
+    if digits.len > 0 && digits[0] == '+' {
+        span.from_start = true
+        digits = digits[1..]
+    } else if digits.len > 0 && digits[0] == '-' {
+        span.all_but = true
+        digits = digits[1..]
     }
-    s.count = size_value(v) ?? {
+    span.count = size_value(digits) ?? {
         let what = "bytes" when bytes else "lines"
-        t.warn("invalid number of {what}: '{value}'")
+        utility.warn("invalid number of {what}: '{value}'")
         return none
     }
-    s
+    span
 }
 
 /// The `-NUM[bcl]` form as a span, or `none` when `arg` is not one.
@@ -34,13 +34,13 @@ fn dash_span(arg: str) -> Span? {
     if arg.len < 2 || (arg[0] != '-' && arg[0] != '+') || arg[1] < '0' || arg[1] > '9' {
         return none
     }
-    var i = 1
-    var n = 0
-    for i < arg.len && arg[i] >= '0' && arg[i] <= '9' {
-        n = n * 10 + i64(arg[i] - '0')
-        i += 1
+    var index = 1
+    var count = 0
+    for index < arg.len && arg[index] >= '0' && arg[index] <= '9' {
+        count = count * 10 + i64(arg[index] - '0')
+        index += 1
     }
-    let unit = arg[i..]
+    let unit = arg[index..]
     let bytes = unit == "c" || unit == "b" || unit == "k" || unit == "m"
     if unit.len > 1 || !(bytes || unit == "l" || unit == "") {
         return none
@@ -51,7 +51,7 @@ fn dash_span(arg: str) -> Span? {
         "m" => 1024 * 1024
         _ => 1
     }
-    Span { count: n * scale, bytes, from_start: arg[0] == '+', all_but: false }
+    Span { count: count * scale, bytes, from_start: arg[0] == '+', all_but: false }
 }
 
 fn display_name(path: str) -> str {
@@ -63,7 +63,7 @@ struct Framing {
     delim: u8
 }
 
-fn framing(t: *Tool, parsed: Opts, files: str[]) -> Framing {
+fn framing(utility: *Tool, parsed: Opts, files: str[]) -> Framing {
     var quiet = false
     var verbose = false
     var delim: u8 = '\n'
@@ -86,24 +86,24 @@ fn framing(t: *Tool, parsed: Opts, files: str[]) -> Framing {
     Framing { headers: verbose || files.len > 1 && !quiet, delim }
 }
 
-fn put_header(t: *Tool, f: Framing, path: str, first: bool) {
-    if !f.headers {
+fn put_header(utility: *Tool, frame: Framing, path: str, first: bool) {
+    if !frame.headers {
         return
     }
     if !first {
-        t.o.put("\n")
+        utility.o.put("\n")
     }
-    t.o.put("==> {shell_quote(display_name(path))} <==\n")
+    utility.o.put("==> {shell_quote(display_name(path))} <==\n")
 }
 
-fn head_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "head")
+fn head_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "head")
     var rest = args[1..]
-    var s = Span { count: 10, bytes: false, from_start: false, all_but: false }
+    var span = Span { count: 10, bytes: false, from_start: false, all_but: false }
     if rest.len > 0 && text.starts_with(rest[0], "-") {
         match dash_span(rest[0]) {
             some(dashed) => {
-                s = dashed
+                span = dashed
                 rest = rest[1..]
             }
             none => {}
@@ -113,117 +113,117 @@ fn head_main(x: host.Io, args: str[]) -> i64 {
         shorts: "c:n:qvz"
         longs: ["bytes=/c", "lines=/n", "quiet/q", "silent/q", "verbose/v", "zero-terminated/z"]
     }
-    let parsed = options(t, rest, spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 1)
     for opt in parsed.list {
         if opt.key == "c" || opt.key == "n" {
-            s = span_value(t, opt.value, opt.key == "c") ?? return t.finish()
+            span = span_value(utility, opt.value, opt.key == "c") ?? return utility.finish()
         }
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
-    let f = framing(t, parsed, files)
-    for i, path in files {
-        let src = open_source(t, path) ?? continue
-        put_header(t, f, path, i == 0)
-        if s.all_but {
-            head_all_but(t, s, f, path, src.fd)
-        } else if s.bytes {
-            head_bytes(t, s.count, path, src.fd)
+    let frame = framing(utility, parsed, files)
+    for index, path in files {
+        let src = open_source(utility, path) ?? continue
+        put_header(utility, frame, path, index == 0)
+        if span.all_but {
+            head_all_but(utility, span, frame, path, src.fd)
+        } else if span.bytes {
+            head_bytes(utility, span.count, path, src.fd)
         } else {
-            head_lines(t, s.count, f.delim, path, src.fd)
+            head_lines(utility, span.count, frame.delim, path, src.fd)
         }
         close_source(src)
     }
-    t.finish()
+    utility.finish()
 }
 
-/// Copies the first `count` records of `fd` without holding a whole record, so an endless record cannot exhaust memory. The descriptor is left just after the last record written when it can seek, as GNU head leaves it.
-fn head_lines(t: *Tool, count: i64, delim: u8, path: str, fd: i64) {
+/// Copies the first `count` records of `descriptor` without holding a whole record, so an endless record cannot exhaust memory. The descriptor is left just after the last record written when it can seek, as GNU head leaves it.
+fn head_lines(utility: *Tool, count: i64, delim: u8, path: str, descriptor: i64) {
     let buf = io.buffer(65536)
     var left = count
-    for left > 0 && !t.o.failed {
-        let n = read_chunk(t, path, fd, buf)
-        if n == 0 {
+    for left > 0 && !utility.o.failed {
+        let length = read_chunk(utility, path, descriptor, buf)
+        if length == 0 {
             return
         }
-        var used = n
-        for i in 0..n {
-            if buf[i] == delim {
+        var used = length
+        for offset in 0..length {
+            if buf[offset] == delim {
                 left -= 1
                 if left == 0 {
-                    used = i + 1
+                    used = offset + 1
                     break
                 }
             }
         }
-        t.o.put_bytes(buf[..used])
-        if used < n {
-            let _ = sys.seek(fd, used - n, sys.Seek.FromCurrent) or 0
+        utility.o.put_bytes(buf[..used])
+        if used < length {
+            let _ = sys.seek(descriptor, used - length, sys.Seek.FromCurrent) or 0
         }
     }
 }
 
-fn head_bytes(t: *Tool, count: i64, path: str, fd: i64) {
+fn head_bytes(utility: *Tool, count: i64, path: str, descriptor: i64) {
     let buf = io.buffer(65536)
     var left = count
-    for left > 0 && !t.o.failed {
+    for left > 0 && !utility.o.failed {
         let want = left when left < buf.len else buf.len
-        let n = read_chunk(t, path, fd, buf[..want])
-        if n == 0 {
+        let length = read_chunk(utility, path, descriptor, buf[..want])
+        if length == 0 {
             return
         }
-        t.o.put_bytes(buf[..n])
-        left -= n
+        utility.o.put_bytes(buf[..length])
+        left -= length
     }
 }
 
-fn head_all_but(t: *Tool, s: Span, f: Framing, path: str, fd: i64) {
-    let data = whole(t, path, fd) ?? return
-    if s.bytes {
-        t.o.put(data[..(data.len - s.count) when data.len > s.count else 0])
+fn head_all_but(utility: *Tool, span: Span, frame: Framing, path: str, descriptor: i64) {
+    let data = whole(utility, path, descriptor) ?? return
+    if span.bytes {
+        utility.o.put(data[..(data.len - span.count) when data.len > span.count else 0])
         return
     }
-    let starts = line_starts(data, f.delim)
-    let keep = starts.len - s.count
+    let starts = line_starts(data, frame.delim)
+    let keep = starts.len - span.count
     if keep <= 0 {
         return
     }
     let end = starts[keep] when keep < starts.len else data.len
-    t.o.put(data[..end])
+    utility.o.put(data[..end])
 }
 
 /// The offset where each record of `data` starts.
 fn line_starts(data: str, delim: u8) -> i64[] {
     var starts: i64[] = []
-    var at = 0
-    for at < data.len {
-        starts.push(at)
-        var i = at
-        for i < data.len && data[i] != delim {
-            i += 1
+    var position = 0
+    for position < data.len {
+        starts.push(position)
+        var index = position
+        for index < data.len && data[index] != delim {
+            index += 1
         }
-        at = i + 1
+        position = index + 1
     }
     starts
 }
 
-fn whole(t: *Tool, path: str, fd: i64) -> str? {
-    let data = host.read_stream(t.x, fd) catch {
-        e => {
-            t.warn("{path}: {host.reason(e)}")
+fn whole(utility: *Tool, path: str, descriptor: i64) -> str? {
+    let data = host.read_stream(utility.x, descriptor) catch {
+        failure => {
+            utility.warn("{path}: {host.reason(failure)}")
             return none
         }
     }
     str(data)
 }
 
-fn tail_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "tail")
+fn tail_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "tail")
     var rest = args[1..]
-    var s = Span { count: 10, bytes: false, from_start: false, all_but: false }
+    var span = Span { count: 10, bytes: false, from_start: false, all_but: false }
     if rest.len > 0 && rest.len <= 2 && (rest.len == 1 || rest[1] == "-" || !text.starts_with(rest[1], "-")) {
         match dash_span(rest[0]) {
             some(dashed) => {
-                s = dashed
+                span = dashed
                 rest = rest[1..]
             }
             none => {}
@@ -233,36 +233,36 @@ fn tail_main(x: host.Io, args: str[]) -> i64 {
         shorts: "c:n:qvz"
         longs: ["bytes=/c", "lines=/n", "quiet/q", "silent/q", "verbose/v", "zero-terminated/z"]
     }
-    let parsed = options(t, rest, spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 1)
     for opt in parsed.list {
         if opt.key == "c" || opt.key == "n" {
-            s = span_value(t, opt.value, opt.key == "c") ?? return t.finish()
+            span = span_value(utility, opt.value, opt.key == "c") ?? return utility.finish()
         }
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
-    let f = framing(t, parsed, files)
-    for i, path in files {
-        let src = open_source(t, path) ?? continue
-        put_header(t, f, path, i == 0)
-        let data = whole(t, path, src.fd)
+    let frame = framing(utility, parsed, files)
+    for index, path in files {
+        let src = open_source(utility, path) ?? continue
+        put_header(utility, frame, path, index == 0)
+        let data = whole(utility, path, src.fd)
         close_source(src)
-        let d = data ?? continue
-        t.o.put(tail_part(s, f.delim, d))
+        let content = data ?? continue
+        utility.o.put(tail_part(span, frame.delim, content))
     }
-    t.finish()
+    utility.finish()
 }
 
-fn tail_part(s: Span, delim: u8, data: str) -> str {
-    if s.bytes {
-        if s.from_start {
-            let from = s.count - 1 when s.count > 0 else 0
+fn tail_part(span: Span, delim: u8, data: str) -> str {
+    if span.bytes {
+        if span.from_start {
+            let from = span.count - 1 when span.count > 0 else 0
             return data[from..] when from < data.len else ""
         }
-        return data[data.len - s.count..] when s.count < data.len else data
+        return data[data.len - span.count..] when span.count < data.len else data
     }
     let starts = line_starts(data, delim)
-    let index = s.count - 1 when s.from_start else starts.len - s.count
-    if s.from_start && s.count == 0 {
+    let index = span.count - 1 when span.from_start else starts.len - span.count
+    if span.from_start && span.count == 0 {
         return data
     }
     if index >= starts.len {

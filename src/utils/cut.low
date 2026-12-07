@@ -54,33 +54,33 @@ fn cut_list(list: str, fields: bool) -> CutList {
                 return cut_problem("invalid {kind} {shell_quote_always(bound)}")
             }
         }
-        let lo = 1 when lo_text.len == 0 else text.parse_int(lo_text) or 0
-        let hi = unbounded when hi_text.len == 0 else text.parse_int(hi_text) or 0
-        if lo < 1 {
+        let lower = 1 when lo_text.len == 0 else text.parse_int(lo_text) or 0
+        let upper = unbounded when hi_text.len == 0 else text.parse_int(hi_text) or 0
+        if lower < 1 {
             return cut_problem(from_one)
         }
-        if hi < lo {
+        if upper < lower {
             return cut_problem("invalid decreasing range")
         }
-        ranges.push(Range { lo, hi })
+        ranges.push(Range { lo: lower, hi: upper })
     }
-    for i in 1..ranges.len {
-        let v = ranges[i]
-        var j = i - 1
-        for j >= 0 && ranges[j].lo > v.lo {
-            ranges[j + 1] = ranges[j]
-            j -= 1
+    for index in 1..ranges.len {
+        let current = ranges[index]
+        var position = index - 1
+        for position >= 0 && ranges[position].lo > current.lo {
+            ranges[position + 1] = ranges[position]
+            position -= 1
         }
-        ranges[j + 1] = v
+        ranges[position + 1] = current
     }
     var merged: Range[] = []
-    for r in ranges {
-        if merged.len > 0 && r.lo <= merged[merged.len - 1].hi + 1 {
-            if r.hi > merged[merged.len - 1].hi {
-                merged[merged.len - 1].hi = r.hi
+    for range in ranges {
+        if merged.len > 0 && range.lo <= merged[merged.len - 1].hi + 1 {
+            if range.hi > merged[merged.len - 1].hi {
+                merged[merged.len - 1].hi = range.hi
             }
         } else {
-            merged.push(r)
+            merged.push(range)
         }
     }
     CutList { ranges: merged, problem: "" }
@@ -89,11 +89,11 @@ fn cut_list(list: str, fields: bool) -> CutList {
 fn complement_ranges(ranges: Range[]) -> Range[] {
     var out: Range[] = []
     var next = 1
-    for r in ranges {
-        if r.lo > next {
-            out.push(Range { lo: next, hi: r.lo - 1 })
+    for range in ranges {
+        if range.lo > next {
+            out.push(Range { lo: next, hi: range.lo - 1 })
         }
-        next = r.hi + 1 when r.hi < unbounded else unbounded
+        next = range.hi + 1 when range.hi < unbounded else unbounded
     }
     if next < unbounded {
         out.push(Range { lo: next, hi: unbounded })
@@ -101,14 +101,14 @@ fn complement_ranges(ranges: Range[]) -> Range[] {
     out
 }
 
-fn cut_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "cut")
+fn cut_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "cut")
     let spec = Spec {
         shorts: "b:c:d:f:nsz"
         longs: ["bytes=/b", "characters=/c", "delimiter=/d", "fields=/f", "only-delimited/s", "complement", "output-delimiter=", "zero-terminated/z"]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
-    var c = CutConfig {}
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    var config = CutConfig {}
     for opt in parsed.list {
         let mode = match opt.key {
             "b" => CutMode.Bytes
@@ -116,111 +116,111 @@ fn cut_main(x: host.Io, args: str[]) -> i64 {
             "f" => CutMode.Fields
             _ => CutMode.Unset
         }
-        if mode != Unset && !c.cut_select(t, mode, opt.value) {
-            return bad_usage(t, 1)
+        if mode != Unset && !config.cut_select(utility, mode, opt.value) {
+            return bad_usage(utility, 1)
         }
         match opt.key {
             "d" => {
                 if opt.value.len > 1 {
-                    t.warn("the delimiter must be a single character")
-                    return bad_usage(t, 1)
+                    utility.warn("the delimiter must be a single character")
+                    return bad_usage(utility, 1)
                 }
-                c.delim = opt.value[0] when opt.value.len == 1 else 0
+                config.delim = opt.value[0] when opt.value.len == 1 else 0
             }
             "s" => {
-                c.only_delimited = true
+                config.only_delimited = true
             }
             "complement" => {
-                c.complement = true
+                config.complement = true
             }
             "output-delimiter" => {
-                c.output = opt.value
+                config.output = opt.value
             }
             "z" => {
-                c.end = 0
+                config.end = 0
             }
             _ => {}
         }
     }
-    if c.mode == Unset {
-        t.warn("you must specify a list of bytes, characters, or fields")
-        return bad_usage(t, 1)
+    if config.mode == Unset {
+        utility.warn("you must specify a list of bytes, characters, or fields")
+        return bad_usage(utility, 1)
     }
-    if c.complement {
-        c.ranges = complement_ranges(c.ranges)
+    if config.complement {
+        config.ranges = complement_ranges(config.ranges)
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     for path in files {
-        let src = open_source(t, path) ?? continue
-        let r = reader(x, src.fd, c.end)
-        for !t.o.failed {
-            let l = r.next_line() ?? break
-            if c.mode == Bytes {
-                cut_bytes(t, c, l.text)
+        let src = open_source(utility, path) ?? continue
+        let line_reader = reader(context, src.fd, config.end)
+        for !utility.o.failed {
+            let line = line_reader.next_line() ?? break
+            if config.mode == Bytes {
+                cut_bytes(utility, config, line.text)
             } else {
-                cut_fields(t, c, l.text)
+                cut_fields(utility, config, line.text)
             }
         }
-        report_failure(t, path, r)
+        report_failure(utility, path, line_reader)
         close_source(src)
     }
-    t.finish()
+    utility.finish()
 }
 
-fn cut_select(mut c: CutConfig, t: *Tool, mode: CutMode, list: str) -> bool {
-    if c.mode != Unset {
-        t.warn("only one type of list may be specified")
+fn cut_select(mut config: CutConfig, utility: *Tool, mode: CutMode, list: str) -> bool {
+    if config.mode != Unset {
+        utility.warn("only one type of list may be specified")
         return false
     }
-    c.mode = mode
+    config.mode = mode
     let parsed = cut_list(list, mode == Fields)
     if parsed.problem.len > 0 {
-        t.warn(parsed.problem)
+        utility.warn(parsed.problem)
         return false
     }
-    c.ranges = parsed.ranges
+    config.ranges = parsed.ranges
     true
 }
 
-fn cut_bytes(t: *Tool, c: CutConfig, line: str) {
+fn cut_bytes(utility: *Tool, config: CutConfig, line: str) {
     var first = true
-    for r in c.ranges {
-        if r.lo > line.len {
+    for range in config.ranges {
+        if range.lo > line.len {
             break
         }
-        let hi = r.hi when r.hi < line.len else line.len
+        let upper = range.hi when range.hi < line.len else line.len
         if !first {
-            t.o.put(c.output ?? "")
+            utility.o.put(config.output ?? "")
         }
         first = false
-        t.o.put(line[r.lo - 1..hi])
+        utility.o.put(line[range.lo - 1..upper])
     }
-    t.o.put_bytes([c.end])
+    utility.o.put_bytes([config.end])
 }
 
-fn cut_fields(t: *Tool, c: CutConfig, line: str) {
-    if text.index_byte(line, c.delim) < 0 {
-        if !c.only_delimited {
-            t.o.put(line)
-            t.o.put_bytes([c.end])
+fn cut_fields(utility: *Tool, config: CutConfig, line: str) {
+    if text.index_byte(line, config.delim) < 0 {
+        if !config.only_delimited {
+            utility.o.put(line)
+            utility.o.put_bytes([config.end])
         }
         return
     }
-    let fields = text.split(line, c.delim)
-    let joiner = c.output ?? line[text.index_byte(line, c.delim)..text.index_byte(line, c.delim) + 1]
+    let fields = text.split(line, config.delim)
+    let joiner = config.output ?? line[text.index_byte(line, config.delim)..text.index_byte(line, config.delim) + 1]
     var first = true
-    for r in c.ranges {
-        if r.lo > fields.len {
+    for range in config.ranges {
+        if range.lo > fields.len {
             break
         }
-        let hi = r.hi when r.hi < fields.len else fields.len
-        for i in r.lo - 1..hi {
+        let upper = range.hi when range.hi < fields.len else fields.len
+        for index in range.lo - 1..upper {
             if !first {
-                t.o.put(joiner)
+                utility.o.put(joiner)
             }
             first = false
-            t.o.put(fields[i])
+            utility.o.put(fields[index])
         }
     }
-    t.o.put_bytes([c.end])
+    utility.o.put_bytes([config.end])
 }

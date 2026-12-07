@@ -2,12 +2,12 @@ import host
 import std/os
 
 fn system_identity() -> Identity {
-    let v = host.windows_version()
+    let version = host.windows_version()
     Identity {
         kernel: "Windows_NT"
         node: os.hostname() or "localhost"
-        release: "{v[0]}.{v[1]}"
-        version: "{v[2]}"
+        release: "{version[0]}.{version[1]}"
+        version: "{version[2]}"
         machine: "x86_64"
         system: "MS/Windows"
     }

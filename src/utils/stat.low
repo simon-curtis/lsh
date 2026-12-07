@@ -4,13 +4,13 @@ import std/sys
 import std/text
 
 /// Shows file status as GNU `stat` does, in its default layout or through `-c`, `--format` and `--printf` directives. Windows gives no change time or fractions of a second, so `%z` is the modification time and fractions are zero. Where the system gives no link count, `%h` is 1 for a file and 2 for a directory.
-fn stat_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "stat")
+fn stat_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "stat")
     let spec = Spec { shorts: "Lc:", longs: ["dereference/L", "format=/c", "printf="] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     if parsed.operands.len == 0 {
-        t.warn("missing operand")
-        return bad_usage(t, 1)
+        utility.warn("missing operand")
+        return bad_usage(utility, 1)
     }
     var follow = false
     var format = "  File: %N\n  Size: %-10s\tBlocks: %-10b IO Block: %-6o %F\nDevice: %Hd,%Ld\tInode: %-11i Links: %h\nAccess: (%04a/%10.10A)  Uid: (%5u/%8U)   Gid: (%5g/%8G)\nAccess: %x\nModify: %y\nChange: %z\n Birth: %w\n"
@@ -29,58 +29,58 @@ fn stat_main(x: host.Io, args: str[]) -> i64 {
         }
     }
     for name in parsed.operands {
-        let st = stat_with(t, name, follow) catch {
-            e => {
-                t.warn("cannot statx {shell_quote_always(name)}: {host.reason(e)}")
+        let stat = stat_with(utility, name, follow) catch {
+            failure => {
+                utility.warn("cannot statx {shell_quote_always(name)}: {host.reason(failure)}")
                 continue
             }
         }
-        t.o.put(t.stat_format(format, name, st, host.file_extra(host.native(x, name), follow)))
+        utility.o.put(utility.stat_format(format, name, stat, host.file_extra(host.native(context, name), follow)))
     }
-    t.finish()
+    utility.finish()
 }
 
-fn stat_format(t: *Tool, format: str, name: str, st: sys.Stat, extra: host.FileExtra?) -> str {
+fn stat_format(utility: *Tool, format: str, name: str, stat: sys.Stat, extra: host.FileExtra?) -> str {
     var out = ""
-    var i = 0
-    for i < format.len {
-        if format[i] != '%' || i + 1 >= format.len {
-            out += format[i..i + 1]
-            i += 1
+    var start = 0
+    for start < format.len {
+        if format[start] != '%' || start + 1 >= format.len {
+            out += format[start..start + 1]
+            start += 1
             continue
         }
-        var j = i + 1
-        for j < format.len && text.contains("-0#+ '", format[j..j + 1]) {
-            j += 1
+        var index = start + 1
+        for index < format.len && text.contains("-0#+ '", format[index..index + 1]) {
+            index += 1
         }
-        let flags = format[i + 1..j]
-        let width_at = j
-        for j < format.len && format[j] >= '0' && format[j] <= '9' {
-            j += 1
+        let flags = format[start + 1..index]
+        let width_at = index
+        for index < format.len && format[index] >= '0' && format[index] <= '9' {
+            index += 1
         }
-        let width = text.parse_int(format[width_at..j]) or 0
+        let width = text.parse_int(format[width_at..index]) or 0
         var precision = -1
-        if j < format.len && format[j] == '.' {
-            let at = j + 1
-            j = at
-            for j < format.len && format[j] >= '0' && format[j] <= '9' {
-                j += 1
+        if index < format.len && format[index] == '.' {
+            let digits_start = index + 1
+            index = digits_start
+            for index < format.len && format[index] >= '0' && format[index] <= '9' {
+                index += 1
             }
-            precision = text.parse_int(format[at..j]) or 0
+            precision = text.parse_int(format[digits_start..index]) or 0
         }
         var part = ""
-        if j < format.len && (format[j] == 'H' || format[j] == 'L') && j + 1 < format.len && format[j + 1] == 'd' {
-            part = "{stat_major(st.device)}" when format[j] == 'H' else "{stat_minor(st.device)}"
-            j += 1
-        } else if j < format.len {
-            part = t.stat_directive(format[j], name, st, extra, flags)
+        if index < format.len && (format[index] == 'H' || format[index] == 'L') && index + 1 < format.len && format[index + 1] == 'd' {
+            part = "{stat_major(stat.device)}" when format[index] == 'H' else "{stat_minor(stat.device)}"
+            index += 1
+        } else if index < format.len {
+            part = utility.stat_directive(format[index], name, stat, extra, flags)
         }
-        j += 1
+        index += 1
         if precision >= 0 && precision < part.len {
             part = part[..precision]
         }
         out += stat_pad(part, width, flags)
-        i = j
+        start = index
     }
     out
 }
@@ -96,76 +96,76 @@ fn stat_pad(part: str, width: i64, flags: str) -> str {
     text.pad_left(part, width, '0' when text.contains(flags, "0") && numeric else ' ')
 }
 
-fn stat_directive(t: *Tool, c: u8, name: str, st: sys.Stat, extra: host.FileExtra?, flags: str) -> str {
-    match c {
-        'a' => ("0" when text.contains(flags, "#") else "") + stat_octal(st.mode)
-        'A' => ls_mode(st)
-        'b' => "{ls_blocks(st) * 2}"
+fn stat_directive(utility: *Tool, directive: u8, name: str, stat: sys.Stat, extra: host.FileExtra?, flags: str) -> str {
+    match directive {
+        'a' => ("0" when text.contains(flags, "#") else "") + stat_octal(stat.mode)
+        'A' => ls_mode(stat)
+        'b' => "{ls_blocks(stat) * 2}"
         'B' => "512"
-        'd' => "{st.device}"
-        'f' => stat_hex(stat_type_bits(st) | st.mode)
-        'F' => stat_kind(st)
-        'g' => "{st.gid}"
-        'G' => stat_group(st.gid)
-        'h' => stat_links(st, extra)
-        'i' => "{st.inode}"
+        'd' => "{stat.device}"
+        'f' => stat_hex(stat_type_bits(stat) | stat.mode)
+        'F' => stat_kind(stat)
+        'g' => "{stat.gid}"
+        'G' => stat_group(stat.gid)
+        'h' => stat_links(stat, extra)
+        'i' => "{stat.inode}"
         'n' => name
-        'N' => t.stat_quoted(name, st)
+        'N' => utility.stat_quoted(name, stat)
         'o' => "4096"
-        's' => "{st.size}"
-        'u' => "{st.uid}"
-        'U' => stat_user(st.uid)
-        'w' => stat_birth(t, extra)
+        's' => "{stat.size}"
+        'u' => "{stat.uid}"
+        'U' => stat_user(stat.uid)
+        'w' => stat_birth(utility, extra)
         'W' => "{stat_created(extra)}"
-        'x' => t.stat_time(st.accessed)
-        'X' => "{st.accessed}"
-        'y' => t.stat_time(st.modified)
-        'Y' => "{st.modified}"
-        'z' => t.stat_time(st.modified)
-        'Z' => "{st.modified}"
+        'x' => utility.stat_time(stat.accessed)
+        'X' => "{stat.accessed}"
+        'y' => utility.stat_time(stat.modified)
+        'Y' => "{stat.modified}"
+        'z' => utility.stat_time(stat.modified)
+        'Z' => "{stat.modified}"
         '%' => "%"
         _ => "?"
     }
 }
 
-fn stat_links(st: sys.Stat, extra: host.FileExtra?) -> str {
+fn stat_links(stat: sys.Stat, extra: host.FileExtra?) -> str {
     match extra {
-        some(e) => "{e.links}"
-        none => "2" when st.kind == sys.Kind.Dir else "1"
+        some(details) => "{details.links}"
+        none => "2" when stat.kind == sys.Kind.Dir else "1"
     }
 }
 
 fn stat_created(extra: host.FileExtra?) -> i64 {
     match extra {
-        some(e) => e.created
+        some(details) => details.created
         none => 0
     }
 }
 
-fn stat_birth(t: *Tool, extra: host.FileExtra?) -> str {
+fn stat_birth(utility: *Tool, extra: host.FileExtra?) -> str {
     match extra {
-        some(e) => t.stat_time(e.created)
+        some(details) => utility.stat_time(details.created)
         none => "-"
     }
 }
 
-fn stat_time(t: *Tool, epoch: i64) -> str {
-    format_time(t.x, "%Y-%m-%d %H:%M:%S.000000000 %z", epoch)
+fn stat_time(utility: *Tool, epoch: i64) -> str {
+    format_time(utility.x, "%Y-%m-%d %H:%M:%S.000000000 %z", epoch)
 }
 
-fn stat_quoted(t: *Tool, name: str, st: sys.Stat) -> str {
-    if st.kind != sys.Kind.Symlink {
+fn stat_quoted(utility: *Tool, name: str, stat: sys.Stat) -> str {
+    if stat.kind != sys.Kind.Symlink {
         return name
     }
-    let target = sys.readlink(host.native(t.x, name)) or return name
+    let target = sys.readlink(host.native(utility.x, name)) or return name
     "{name} -> {target}"
 }
 
-fn stat_kind(st: sys.Stat) -> str {
-    match st.kind {
+fn stat_kind(stat: sys.Stat) -> str {
+    match stat.kind {
         Dir => "directory"
         Symlink => "symbolic link"
-        Regular => "regular empty file" when st.size == 0 else "regular file"
+        Regular => "regular empty file" when stat.size == 0 else "regular file"
         Fifo => "fifo"
         Socket => "socket"
         BlockDevice => "block special file"
@@ -174,8 +174,8 @@ fn stat_kind(st: sys.Stat) -> str {
     }
 }
 
-fn stat_type_bits(st: sys.Stat) -> i64 {
-    match st.kind {
+fn stat_type_bits(stat: sys.Stat) -> i64 {
+    match stat.kind {
         Dir => 0o40000
         Symlink => 0o120000
         Regular => 0o100000
@@ -205,12 +205,12 @@ fn stat_minor(device: i64) -> i64 {
     (device & 0xFF) | ((device >> 12) & ~0xFF & 0xFFFFFFFF)
 }
 
-fn stat_octal(n: i64) -> str {
-    if n == 0 {
+fn stat_octal(value: i64) -> str {
+    if value == 0 {
         return "0"
     }
     var out = ""
-    var rest = n
+    var rest = value
     for rest > 0 {
         out = text.from_char(u32('0' + u8(rest % 8))) + out
         rest /= 8
@@ -218,9 +218,9 @@ fn stat_octal(n: i64) -> str {
     out
 }
 
-fn stat_hex(n: i64) -> str {
+fn stat_hex(value: i64) -> str {
     var out = ""
-    var rest = n
+    var rest = value
     for {
         out = "0123456789abcdef"[rest % 16..rest % 16 + 1] + out
         rest /= 16
@@ -232,18 +232,18 @@ fn stat_hex(n: i64) -> str {
 }
 
 /// The `--printf` format with its backslash escapes decoded: `\n`, `\t`, `\\`, `\"`, `\a`, `\b`, `\f`, `\r`, `\v`, octal `\NNN` and hexadecimal `\xHH`.
-fn stat_escapes(s: str) -> str {
+fn stat_escapes(input: str) -> str {
     var out: u8[] = []
-    var i = 0
-    for i < s.len {
-        if s[i] != '\\' || i + 1 >= s.len {
-            out.push(s[i])
-            i += 1
+    var index = 0
+    for index < input.len {
+        if input[index] != '\\' || index + 1 >= input.len {
+            out.push(input[index])
+            index += 1
             continue
         }
-        let c = s[i + 1]
-        i += 2
-        match c {
+        let letter = input[index + 1]
+        index += 2
+        match letter {
             'n' => out.push('\n')
             't' => out.push('\t')
             'a' => out.push(7)
@@ -252,27 +252,27 @@ fn stat_escapes(s: str) -> str {
             'r' => out.push('\r')
             'v' => out.push(11)
             'x' => {
-                var v = 0
-                var n = 0
-                for n < 2 && i < s.len && text.digit(s[i], 16) >= 0 {
-                    v = v * 16 + text.digit(s[i], 16)
-                    i += 1
-                    n += 1
+                var value = 0
+                var consumed = 0
+                for consumed < 2 && index < input.len && text.digit(input[index], 16) >= 0 {
+                    value = value * 16 + text.digit(input[index], 16)
+                    index += 1
+                    consumed += 1
                 }
-                out.push(u8(v))
+                out.push(u8(value))
             }
             _ => {
-                if c >= '0' && c <= '7' {
-                    var v = i64(c - '0')
-                    var n = 1
-                    for n < 3 && i < s.len && s[i] >= '0' && s[i] <= '7' {
-                        v = v * 8 + i64(s[i] - '0')
-                        i += 1
-                        n += 1
+                if letter >= '0' && letter <= '7' {
+                    var value = i64(letter - '0')
+                    var consumed = 1
+                    for consumed < 3 && index < input.len && input[index] >= '0' && input[index] <= '7' {
+                        value = value * 8 + i64(input[index] - '0')
+                        index += 1
+                        consumed += 1
                     }
-                    out.push(u8(v))
+                    out.push(u8(value))
                 } else {
-                    out.push(c)
+                    out.push(letter)
                 }
             }
         }

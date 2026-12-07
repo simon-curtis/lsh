@@ -13,69 +13,69 @@ struct Tool {
     passed: bool = false
 }
 
-fn tool(x: host.Io, name: str) -> *Tool {
-    new(Tool { x, name, o: host.out_for(x, x.stdout), status: 0 })
+fn tool(context: host.Io, name: str) -> *Tool {
+    new(Tool { x: context, name, o: host.out_for(context, context.stdout), status: 0 })
 }
 
 /// Reports `message` as `name: message`, after the output written so far, and marks the run as failed.
-fn warn(t: *Tool, message: str) {
-    t.note(message)
-    t.status = 1
+fn warn(utility: *Tool, message: str) {
+    utility.note(message)
+    utility.status = 1
 }
 
 /// Reports `message` as `name: message` after the output written so far, leaving the status alone.
-fn note(t: *Tool, message: str) {
-    t.o.flush()
-    host.complain(t.x, t.name, message)
+fn note(utility: *Tool, message: str) {
+    utility.o.flush()
+    host.complain(utility.x, utility.name, message)
 }
 
 /// Reports a bad option, or, when the real program can run in the tool's place, marks the command as passed on without a word.
-fn refuse(t: *Tool, message: str) {
-    if t.x.may_pass {
-        t.passed = true
+fn refuse(utility: *Tool, message: str) {
+    if utility.x.may_pass {
+        utility.passed = true
         return
     }
-    t.warn(message)
+    utility.warn(message)
 }
 
 /// Whether the options ask for colour on this output: `always`, or `auto` on a terminal, with `bare` the meaning of the option without a value.
-fn wants_color(t: *Tool, parsed: Opts, bare: str) -> bool {
+fn wants_color(utility: *Tool, parsed: Opts, bare: str) -> bool {
     var when = "never"
-    for o in parsed.list {
-        if o.key == "color" || o.key == "colour" {
-            when = o.value when o.value.len > 0 else bare
+    for option in parsed.list {
+        if option.key == "color" || option.key == "colour" {
+            when = option.value when option.value.len > 0 else bare
         }
     }
     match when {
         "always" => true
         "yes" => true
         "force" => true
-        "auto" => sys.is_terminal(t.x.stdout)
-        "tty" => sys.is_terminal(t.x.stdout)
-        "if-tty" => sys.is_terminal(t.x.stdout)
+        "auto" => sys.is_terminal(utility.x.stdout)
+        "tty" => sys.is_terminal(utility.x.stdout)
+        "if-tty" => sys.is_terminal(utility.x.stdout)
         _ => false
     }
 }
 
-fn give_up(t: *Tool, status: i64) -> i64 {
-    t.status = status
-    t.finish()
+fn give_up(utility: *Tool, status: i64) -> i64 {
+    utility.status = status
+    utility.finish()
 }
 
-fn finish(t: *Tool) -> i64 {
-    t.o.flush()
-    if t.o.failed && t.status == 0 {
-        return t.write_failure(1)
+fn finish(utility: *Tool) -> i64 {
+    utility.o.flush()
+    if utility.o.failed && utility.status == 0 {
+        return utility.write_failure(1)
     }
-    t.status
+    utility.status
 }
 
 /// The status for output that could not be written: 141 for a pipe whose reader has gone, as SIGPIPE gives a process, and `status` for any other failure.
-fn write_failure(t: *Tool, status: i64) -> i64 {
-    if t.o.interrupted {
+fn write_failure(utility: *Tool, status: i64) -> i64 {
+    if utility.o.interrupted {
         return 130
     }
-    141 when t.o.broken else status
+    141 when utility.o.broken else status
 }
 
 struct Opt {
@@ -118,11 +118,11 @@ fn long_of(entry: str) -> Long {
     Long { name, key: key when key.len > 0 else name, arg }
 }
 
-fn short_arg(shorts: str, c: u8) -> u8? {
-    for i in 0..shorts.len {
-        if shorts[i] == c && shorts[i] != ':' && shorts[i] != '?' {
-            if i + 1 < shorts.len && (shorts[i + 1] == ':' || shorts[i + 1] == '?') {
-                return shorts[i + 1]
+fn short_arg(shorts: str, byte: u8) -> u8? {
+    for index in 0..shorts.len {
+        if shorts[index] == byte && shorts[index] != ':' && shorts[index] != '?' {
+            if index + 1 < shorts.len && (shorts[index + 1] == ':' || shorts[index + 1] == '?') {
+                return shorts[index + 1]
             }
             return ' '
         }
@@ -130,129 +130,129 @@ fn short_arg(shorts: str, c: u8) -> u8? {
     none
 }
 
-fn match_long(t: *Tool, spec: Spec, name: str) -> Long? {
+fn match_long(utility: *Tool, spec: Spec, name: str) -> Long? {
     var found: Long[] = []
     for entry in spec.longs {
-        let l = long_of(entry)
-        if l.name == name {
-            return l
+        let long = long_of(entry)
+        if long.name == name {
+            return long
         }
-        if text.starts_with(l.name, name) {
-            found.push(l)
+        if text.starts_with(long.name, name) {
+            found.push(long)
         }
     }
     if found.len == 1 {
         return found[0]
     }
     if found.len > 1 {
-        t.refuse("option '--{name}' is ambiguous")
+        utility.refuse("option '--{name}' is ambiguous")
         return none
     }
-    t.refuse("unrecognized option '--{name}'")
+    utility.refuse("unrecognized option '--{name}'")
     none
 }
 
-fn looks_numeric(a: str) -> bool {
-    a.len > 1 && a[0] == '-' && (a[1] >= '0' && a[1] <= '9' || a[1] == '.')
+fn looks_numeric(argument: str) -> bool {
+    argument.len > 1 && argument[0] == '-' && (argument[1] >= '0' && argument[1] <= '9' || argument[1] == '.')
 }
 
 /// Parses `args` (without the utility name) the way GNU getopt_long does, permuting operands unless `spec.in_order`. Reports a bad option and returns `none`.
-fn options(t: *Tool, args: str[], spec: Spec) -> Opts? {
-    var o = Opts { list: [], operands: [] }
-    var i = 0
-    for i < args.len {
-        let a = args[i]
-        i += 1
-        if a == "--" {
-            for j in i..args.len {
-                o.operands.push(args[j])
+fn options(utility: *Tool, args: str[], spec: Spec) -> Opts? {
+    var parsed = Opts { list: [], operands: [] }
+    var index = 0
+    for index < args.len {
+        let argument = args[index]
+        index += 1
+        if argument == "--" {
+            for position in index..args.len {
+                parsed.operands.push(args[position])
             }
-            return o
+            return parsed
         }
-        if a.len < 2 || a[0] != '-' || (spec.numeric && looks_numeric(a)) {
-            o.operands.push(a)
+        if argument.len < 2 || argument[0] != '-' || (spec.numeric && looks_numeric(argument)) {
+            parsed.operands.push(argument)
             if spec.in_order {
-                for j in i..args.len {
-                    o.operands.push(args[j])
+                for position in index..args.len {
+                    parsed.operands.push(args[position])
                 }
-                return o
+                return parsed
             }
             continue
         }
-        if a[1] == '-' {
-            let body = a[2..]
-            let eq = text.index_byte(body, '=')
-            let name = body[..eq] when eq >= 0 else body
-            let l = match_long(t, spec, name) ?? return none
-            if eq >= 0 {
-                if l.arg == ' ' {
-                    t.refuse("option '--{l.name}' doesn't allow an argument")
+        if argument[1] == '-' {
+            let body = argument[2..]
+            let equals = text.index_byte(body, '=')
+            let name = body[..equals] when equals >= 0 else body
+            let long = match_long(utility, spec, name) ?? return none
+            if equals >= 0 {
+                if long.arg == ' ' {
+                    utility.refuse("option '--{long.name}' doesn't allow an argument")
                     return none
                 }
-                o.list.push(Opt { key: l.key, value: body[eq + 1..] })
-            } else if l.arg == '=' {
-                if i >= args.len {
-                    t.refuse("option '--{l.name}' requires an argument")
+                parsed.list.push(Opt { key: long.key, value: body[equals + 1..] })
+            } else if long.arg == '=' {
+                if index >= args.len {
+                    utility.refuse("option '--{long.name}' requires an argument")
                     return none
                 }
-                o.list.push(Opt { key: l.key, value: args[i] })
-                i += 1
+                parsed.list.push(Opt { key: long.key, value: args[index] })
+                index += 1
             } else {
-                o.list.push(Opt { key: l.key, value: "" })
+                parsed.list.push(Opt { key: long.key, value: "" })
             }
             continue
         }
-        var k = 1
-        for k < a.len {
-            let c = a[k]
-            let kind = short_arg(spec.shorts, c) ?? {
-                t.refuse("invalid option -- '{a[k..k + 1]}'")
+        var offset = 1
+        for offset < argument.len {
+            let byte = argument[offset]
+            let kind = short_arg(spec.shorts, byte) ?? {
+                utility.refuse("invalid option -- '{argument[offset..offset + 1]}'")
                 return none
             }
-            k += 1
+            offset += 1
             if kind == ' ' {
-                o.list.push(Opt { key: a[k - 1..k], value: "" })
+                parsed.list.push(Opt { key: argument[offset - 1..offset], value: "" })
                 continue
             }
-            if k < a.len {
-                o.list.push(Opt { key: a[k - 1..k], value: a[k..] })
+            if offset < argument.len {
+                parsed.list.push(Opt { key: argument[offset - 1..offset], value: argument[offset..] })
             } else if kind == '?' {
-                o.list.push(Opt { key: a[k - 1..k], value: "" })
-            } else if i < args.len {
-                o.list.push(Opt { key: a[k - 1..k], value: args[i] })
-                i += 1
+                parsed.list.push(Opt { key: argument[offset - 1..offset], value: "" })
+            } else if index < args.len {
+                parsed.list.push(Opt { key: argument[offset - 1..offset], value: args[index] })
+                index += 1
             } else {
-                t.refuse("option requires an argument -- '{a[k - 1..k]}'")
+                utility.refuse("option requires an argument -- '{argument[offset - 1..offset]}'")
                 return none
             }
             break
         }
     }
-    o
+    parsed
 }
 
 /// Reports a value outside `choices` for `flag` with the list of valid ones, as GNU argmatch does.
-fn bad_choice(t: *Tool, value: str, flag: str, choices: str[]) {
+fn bad_choice(utility: *Tool, value: str, flag: str, choices: str[]) {
     var message = "invalid argument {shell_quote_always(value)} for {shell_quote_always(flag)}\nValid arguments are:"
     for choice in choices {
         message += "\n  - {shell_quote_always(choice)}"
     }
-    t.refuse(message)
+    utility.refuse(message)
 }
 
 /// Refuses an option GNU has and this utility does not carry out, so a script stops with an error rather than getting a different result.
-fn unsupported(t: *Tool, key: str, status: i64) -> i64 {
+fn unsupported(utility: *Tool, key: str, status: i64) -> i64 {
     let flag = "-" + key when key.len == 1 else "--" + key
-    t.refuse("option '{flag}' is not supported")
-    t.give_up(status)
+    utility.refuse("option '{flag}' is not supported")
+    utility.give_up(status)
 }
 
-fn bad_usage(t: *Tool, status: i64) -> i64 {
-    if t.passed {
+fn bad_usage(utility: *Tool, status: i64) -> i64 {
+    if utility.passed {
         return host.passed_on
     }
-    sys.write_all(t.x.stderr, bytes("Try '{t.name} --help' for more information.\n")) or {}
-    t.o.flush()
+    sys.write_all(utility.x.stderr, bytes("Try '{utility.name} --help' for more information.\n")) or {}
+    utility.o.flush()
     status
 }
 
@@ -262,50 +262,50 @@ struct Source {
     handle: sys.FdHandle?
 }
 
-fn open_source(t: *Tool, path: str) -> Source? {
+fn open_source(utility: *Tool, path: str) -> Source? {
     if path == "-" {
-        return Source { fd: t.x.stdin, handle: none }
+        return Source { fd: utility.x.stdin, handle: none }
     }
-    open_file(t, path)
+    open_file(utility, path)
 }
 
 /// Opens the file `path`, taking `-` as a file name too.
-fn open_file(t: *Tool, path: str) -> Source? {
-    match host.shared_stream(t.x, path) {
-        some(fd) => {
-            if fd < 0 {
-                t.warn("{path}: No such file or directory")
+fn open_file(utility: *Tool, path: str) -> Source? {
+    match host.shared_stream(utility.x, path) {
+        some(descriptor) => {
+            if descriptor < 0 {
+                utility.warn("{path}: No such file or directory")
                 return none
             }
-            return Source { fd, handle: none }
+            return Source { fd: descriptor, handle: none }
         }
         none => {}
     }
     match host.open_device(path) {
-        some(fd) => return Source { fd, handle: some(sys.wrap(fd)) }
+        some(descriptor) => return Source { fd: descriptor, handle: some(sys.wrap(descriptor)) }
         none => {}
     }
-    let h = sys.open(host.native(t.x, path), sys.Open.Read, 0) catch {
-        e => {
-            t.warn("{path}: {host.reason(e)}")
+    let handle = sys.open(host.native(utility.x, path), sys.Open.Read, 0) catch {
+        failure => {
+            utility.warn("{path}: {host.reason(failure)}")
             return none
         }
     }
-    Source { fd: h.fd, handle: h }
+    Source { fd: handle.fd, handle: handle }
 }
 
-fn close_source(s: Source) {
-    match s.handle {
-        some(h) => sys.close_on(h)
+fn close_source(source: Source) {
+    match source.handle {
+        some(handle) => sys.close_on(handle)
         none => {}
     }
 }
 
 /// Reads all of `path`, or standard input for `-`, reporting a failure as `name: path: reason`.
-fn slurp(t: *Tool, path: str) -> str? {
-    let data = host.read_input(t.x, path) catch {
-        e => {
-            t.warn("{path}: {host.reason(e)}")
+fn slurp(utility: *Tool, path: str) -> str? {
+    let data = host.read_input(utility.x, path) catch {
+        failure => {
+            utility.warn("{path}: {host.reason(failure)}")
             return none
         }
     }
@@ -316,10 +316,10 @@ fn slurp(t: *Tool, path: str) -> str? {
 fn records(data: str, delim: u8) -> str[] {
     var out: str[] = []
     var start = 0
-    for i in 0..data.len {
-        if data[i] == delim {
-            out.push(data[start..i])
-            start = i + 1
+    for index in 0..data.len {
+        if data[index] == delim {
+            out.push(data[start..index])
+            start = index + 1
         }
     }
     if start < data.len {
@@ -345,103 +345,103 @@ struct Reader {
     failure: io.Error?
 }
 
-fn reader(x: host.Io, fd: i64, delim: u8) -> *Reader {
-    new(Reader { x, fd, delim, buf: io.buffer(65536), start: 0, end: 0, eof: false, failure: none })
+fn reader(context: host.Io, descriptor: i64, delim: u8) -> *Reader {
+    new(Reader { x: context, fd: descriptor, delim, buf: io.buffer(65536), start: 0, end: 0, eof: false, failure: none })
 }
 
-fn next_line(r: *Reader) -> Line? {
-    var scanned = r.start
+fn next_line(line_reader: *Reader) -> Line? {
+    var scanned = line_reader.start
     for {
-        for i in scanned..r.end {
-            if r.buf[i] == r.delim {
-                let s = str(r.buf[r.start..i])
-                r.start = i + 1
-                return Line { text: s, ended: true }
+        for index in scanned..line_reader.end {
+            if line_reader.buf[index] == line_reader.delim {
+                let content = str(line_reader.buf[line_reader.start..index])
+                line_reader.start = index + 1
+                return Line { text: content, ended: true }
             }
         }
-        if r.eof {
-            if r.start < r.end {
-                let s = str(r.buf[r.start..r.end])
-                r.start = r.end
-                return Line { text: s, ended: false }
+        if line_reader.eof {
+            if line_reader.start < line_reader.end {
+                let content = str(line_reader.buf[line_reader.start..line_reader.end])
+                line_reader.start = line_reader.end
+                return Line { text: content, ended: false }
             }
             return none
         }
-        scanned = r.end - r.start
-        r.refill()
-        scanned += r.start
+        scanned = line_reader.end - line_reader.start
+        line_reader.refill()
+        scanned += line_reader.start
     }
 }
 
-fn refill(r: *Reader) {
-    if r.start > 0 {
-        let kept = r.end - r.start
-        let _ = io.copy(r.buf, r.buf[r.start..r.end])
-        r.start = 0
-        r.end = kept
+fn refill(line_reader: *Reader) {
+    if line_reader.start > 0 {
+        let kept = line_reader.end - line_reader.start
+        let _ = io.copy(line_reader.buf, line_reader.buf[line_reader.start..line_reader.end])
+        line_reader.start = 0
+        line_reader.end = kept
     }
-    if r.end == r.buf.len {
-        let grown = io.buffer(r.buf.len * 2)
-        let _ = io.copy(grown, r.buf)
-        r.buf = grown
+    if line_reader.end == line_reader.buf.len {
+        let grown = io.buffer(line_reader.buf.len * 2)
+        let _ = io.copy(grown, line_reader.buf)
+        line_reader.buf = grown
     }
-    let n = host.read(r.x, r.fd, r.buf[r.end..]) catch {
+    let count = host.read(line_reader.x, line_reader.fd, line_reader.buf[line_reader.end..]) catch {
         Aborted => 0
-        e => {
-            r.failure = e
+        failure => {
+            line_reader.failure = failure
             0
         }
     }
-    if n == 0 {
-        r.eof = true
+    if count == 0 {
+        line_reader.eof = true
     }
-    r.end += n
+    line_reader.end += count
 }
 
 /// Reads up to `buf.len` bytes, returning 0 at the end or on a failure it reports.
-fn read_chunk(t: *Tool, path: str, fd: i64, buf: u8[]) -> i64 {
-    host.read(t.x, fd, buf) catch {
+fn read_chunk(utility: *Tool, path: str, descriptor: i64, buf: u8[]) -> i64 {
+    host.read(utility.x, descriptor, buf) catch {
         Aborted => 0
-        e => {
-            t.warn("{path}: {host.reason(e)}")
+        failure => {
+            utility.warn("{path}: {host.reason(failure)}")
             0
         }
     }
 }
 
-fn report_failure(t: *Tool, path: str, r: *Reader) {
-    match r.failure {
-        some(e) => t.warn("{path}: {host.reason(e)}")
+fn report_failure(utility: *Tool, path: str, line_reader: *Reader) {
+    match line_reader.failure {
+        some(failure) => utility.warn("{path}: {host.reason(failure)}")
         none => {}
     }
 }
 
-fn put_record(t: *Tool, s: str, delim: u8) {
-    t.o.put(s)
-    t.o.put_bytes([delim])
+fn put_record(utility: *Tool, record: str, delim: u8) {
+    utility.o.put(record)
+    utility.o.put_bytes([delim])
 }
 
 /// A decimal integer with an optional sign, or `none`.
-fn integer(s: str) -> i64? {
-    if s.len == 0 {
+fn integer(input: str) -> i64? {
+    if input.len == 0 {
         return none
     }
-    let body = s[1..] when s[0] == '+' else s
+    let body = input[1..] when input[0] == '+' else input
     text.parse_int(body) or none
 }
 
 /// A size such as `10`, `2K`, `1MB` or `3b`, as GNU head and tail read them.
-fn size_value(s: str) -> i64? {
-    var n = 0
-    var i = 0
-    for i < s.len && s[i] >= '0' && s[i] <= '9' {
-        n = n * 10 + i64(s[i] - '0')
-        i += 1
+fn size_value(input: str) -> i64? {
+    var total = 0
+    var index = 0
+    for index < input.len && input[index] >= '0' && input[index] <= '9' {
+        total = total * 10 + i64(input[index] - '0')
+        index += 1
     }
-    if i == 0 {
+    if index == 0 {
         return none
     }
-    let unit = s[i..]
+    let unit = input[index..]
     let scale: i64 = match unit {
         "" => 1
         "b" => 512
@@ -458,7 +458,7 @@ fn size_value(s: str) -> i64? {
         "GB" => 1000 * 1000 * 1000
         _ => return none
     }
-    n * scale
+    total * scale
 }
 
 fn base_name(path: str) -> str {
@@ -466,12 +466,12 @@ fn base_name(path: str) -> str {
     for end > 1 && path[end - 1] == '/' {
         end -= 1
     }
-    let p = path[..end]
-    let slash = text.last_index_byte(p, '/')
-    if slash < 0 || p == "/" {
-        return p
+    let trimmed = path[..end]
+    let slash = text.last_index_byte(trimmed, '/')
+    if slash < 0 || trimmed == "/" {
+        return trimmed
     }
-    p[slash + 1..]
+    trimmed[slash + 1..]
 }
 
 fn join_path(dir: str, name: str) -> str {
@@ -485,15 +485,15 @@ fn join_path(dir: str, name: str) -> str {
 fn shell_quote(name: str) -> str {
     var plain = name.len > 0
     var only_apostrophes = true
-    for i in 0..name.len {
-        let c = name[i]
-        let safe = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || text.contains("_./,:@%+=-", name[i..i + 1])
+    for index in 0..name.len {
+        let byte = name[index]
+        let safe = byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || text.contains("_./,:@%+=-", name[index..index + 1])
         if !safe {
             plain = false
-            if c != '\'' && !(c >= 32 && c < 127 && !text.contains("\"$`\\!", name[i..i + 1])) {
+            if byte != '\'' && !(byte >= 32 && byte < 127 && !text.contains("\"$`\\!", name[index..index + 1])) {
                 only_apostrophes = false
             }
-            if c == '"' || c == '$' || c == '`' || c == '\\' || c == '!' {
+            if byte == '"' || byte == '$' || byte == '`' || byte == '\\' || byte == '!' {
                 only_apostrophes = false
             }
         }

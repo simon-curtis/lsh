@@ -16,140 +16,140 @@ struct CatState {
     fresh: bool
 }
 
-fn cat_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "cat")
+fn cat_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "cat")
     let spec = Spec {
         shorts: "AbeEnstTuv"
         longs: ["show-all/A", "number-nonblank/b", "show-ends/E", "number/n", "squeeze-blank/s", "show-tabs/T", "show-nonprinting/v"]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
-    var c = CatOptions {}
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    var settings = CatOptions {}
     for opt in parsed.list {
         match opt.key {
             "A" => {
-                c.nonprinting = true
-                c.ends = true
-                c.tabs = true
+                settings.nonprinting = true
+                settings.ends = true
+                settings.tabs = true
             }
             "b" => {
-                c.nonblank = true
+                settings.nonblank = true
             }
             "e" => {
-                c.nonprinting = true
-                c.ends = true
+                settings.nonprinting = true
+                settings.ends = true
             }
             "E" => {
-                c.ends = true
+                settings.ends = true
             }
             "n" => {
-                c.number = true
+                settings.number = true
             }
             "s" => {
-                c.squeeze = true
+                settings.squeeze = true
             }
             "t" => {
-                c.nonprinting = true
-                c.tabs = true
+                settings.nonprinting = true
+                settings.tabs = true
             }
             "T" => {
-                c.tabs = true
+                settings.tabs = true
             }
             "v" => {
-                c.nonprinting = true
+                settings.nonprinting = true
             }
             _ => {}
         }
     }
-    let plain = !(c.number || c.nonblank || c.squeeze || c.ends || c.tabs || c.nonprinting)
+    let plain = !(settings.number || settings.nonblank || settings.squeeze || settings.ends || settings.tabs || settings.nonprinting)
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     let state = new(CatState { line: 0, blanks: 0, fresh: true })
     for path in files {
-        let src = open_source(t, path) ?? continue
+        let src = open_source(utility, path) ?? continue
         if plain {
-            cat_copy(t, path, src.fd)
+            cat_copy(utility, path, src.fd)
         } else {
-            cat_lines(t, c, state, path, src.fd)
+            cat_lines(utility, settings, state, path, src.fd)
         }
         close_source(src)
-        if t.o.failed {
+        if utility.o.failed {
             break
         }
     }
-    t.finish()
+    utility.finish()
 }
 
-fn cat_copy(t: *Tool, path: str, fd: i64) {
-    t.o.flush()
+fn cat_copy(utility: *Tool, path: str, descriptor: i64) {
+    utility.o.flush()
     let buf = io.buffer(65536)
-    for !t.o.failed {
-        let n = read_chunk(t, path, fd, buf)
-        if n == 0 {
+    for !utility.o.failed {
+        let count = read_chunk(utility, path, descriptor, buf)
+        if count == 0 {
             return
         }
-        t.o.put_bytes(buf[..n])
-        t.o.flush()
+        utility.o.put_bytes(buf[..count])
+        utility.o.flush()
     }
 }
 
-fn cat_lines(t: *Tool, c: CatOptions, state: *CatState, path: str, fd: i64) {
-    let r = reader(t.x, fd, '\n')
-    for !t.o.failed {
-        let l = r.next_line() ?? break
-        let blank = l.text.len == 0 && state.fresh
+fn cat_lines(utility: *Tool, settings: CatOptions, state: *CatState, path: str, descriptor: i64) {
+    let line_reader = reader(utility.x, descriptor, '\n')
+    for !utility.o.failed {
+        let line = line_reader.next_line() ?? break
+        let blank = line.text.len == 0 && state.fresh
         if blank {
             state.blanks += 1
-            if c.squeeze && state.blanks > 1 {
+            if settings.squeeze && state.blanks > 1 {
                 continue
             }
         } else {
             state.blanks = 0
         }
-        if state.fresh && (c.nonblank && !blank || c.number && !c.nonblank) {
+        if state.fresh && (settings.nonblank && !blank || settings.number && !settings.nonblank) {
             state.line += 1
-            t.o.put("{state.line,6}\t")
+            utility.o.put("{state.line,6}\t")
         }
-        t.o.put(cat_visible(c, l.text))
-        if l.ended {
-            if c.ends {
-                t.o.put("$")
+        utility.o.put(cat_visible(settings, line.text))
+        if line.ended {
+            if settings.ends {
+                utility.o.put("$")
             }
-            t.o.put("\n")
+            utility.o.put("\n")
         }
-        state.fresh = l.ended
+        state.fresh = line.ended
     }
-    report_failure(t, path, r)
+    report_failure(utility, path, line_reader)
 }
 
-fn cat_visible(c: CatOptions, s: str) -> str {
-    if !c.tabs && !c.nonprinting {
-        return s
+fn cat_visible(settings: CatOptions, content: str) -> str {
+    if !settings.tabs && !settings.nonprinting {
+        return content
     }
     var out: u8[] = []
-    for i in 0..s.len {
-        var b = s[i]
-        if b == '\t' {
-            if c.tabs {
+    for index in 0..content.len {
+        var byte = content[index]
+        if byte == '\t' {
+            if settings.tabs {
                 io.append(mut out, bytes("^I"))
             } else {
-                out.push(b)
+                out.push(byte)
             }
             continue
         }
-        if !c.nonprinting {
-            out.push(b)
+        if !settings.nonprinting {
+            out.push(byte)
             continue
         }
-        if b >= 128 {
+        if byte >= 128 {
             io.append(mut out, bytes("M-"))
-            b -= 128
+            byte -= 128
         }
-        match b {
+        match byte {
             < 32 => {
                 out.push('^')
-                out.push(b + 64)
+                out.push(byte + 64)
             }
             127 => io.append(mut out, bytes("^?"))
-            _ => out.push(b)
+            _ => out.push(byte)
         }
     }
     str(out)

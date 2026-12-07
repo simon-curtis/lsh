@@ -36,8 +36,8 @@ struct DiffSide {
     lines: str[]
 }
 
-fn diff_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "diff")
+fn diff_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "diff")
     let spec = Spec {
         shorts: "abBC:cdEiNpqrsTtU:uwyZ"
         longs: [
@@ -47,289 +47,289 @@ fn diff_main(x: host.Io, args: str[]) -> i64 {
             "speed-large-files", "horizon-lines="
         ]
     }
-    let parsed = options(t, args[1..], spec) ?? return diff_usage(t)
-    var o = DiffOptions {}
+    let parsed = options(utility, args[1..], spec) ?? return diff_usage(utility)
+    var settings = DiffOptions {}
     for opt in parsed.list {
         match opt.key {
             "a" => {
-                o.text = true
+                settings.text = true
             }
             "b" => {
-                o.space_change = true
+                settings.space_change = true
             }
             "w" => {
-                o.all_space = true
+                settings.all_space = true
             }
             "Z" => {
-                o.trailing_space = true
+                settings.trailing_space = true
             }
-            "B" => return unsupported(t, opt.key, 2)
-            "E" => return unsupported(t, opt.key, 2)
-            "t" => return unsupported(t, opt.key, 2)
-            "T" => return unsupported(t, opt.key, 2)
+            "B" => return unsupported(utility, opt.key, 2)
+            "E" => return unsupported(utility, opt.key, 2)
+            "t" => return unsupported(utility, opt.key, 2)
+            "T" => return unsupported(utility, opt.key, 2)
             "i" => {
-                o.ignore_case = true
+                settings.ignore_case = true
             }
             "p" => {
-                o.functions = true
-                if o.format == DiffFormat.Normal {
-                    o.format = DiffFormat.Context
+                settings.functions = true
+                if settings.format == DiffFormat.Normal {
+                    settings.format = DiffFormat.Context
                 }
             }
             "q" => {
-                o.format = Brief
+                settings.format = Brief
             }
             "r" => {
-                o.recursive = true
+                settings.recursive = true
             }
             "N" => {
-                o.new_file = true
+                settings.new_file = true
             }
             "s" => {
-                o.report_same = true
+                settings.report_same = true
             }
             "normal" => {
-                o.format = Normal
+                settings.format = Normal
             }
             "strip-trailing-cr" => {
-                o.strip_cr = true
+                settings.strip_cr = true
             }
-            "label" => o.labels.push(opt.value)
+            "label" => settings.labels.push(opt.value)
             "u" => {
-                o.format = Unified
-                o.context = diff_context_value(t, opt.value) ?? return t.give_up(2)
+                settings.format = Unified
+                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
             }
             "U" => {
-                o.format = Unified
-                o.context = diff_context_value(t, opt.value) ?? return t.give_up(2)
+                settings.format = Unified
+                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
             }
             "c" => {
-                o.format = Context
-                o.context = diff_context_value(t, opt.value) ?? return t.give_up(2)
+                settings.format = Context
+                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
             }
             "C" => {
-                o.format = Context
-                o.context = diff_context_value(t, opt.value) ?? return t.give_up(2)
+                settings.format = Context
+                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
             }
-            "y" => return unsupported(t, opt.key, 2)
+            "y" => return unsupported(utility, opt.key, 2)
             _ => {}
         }
     }
     let ops = parsed.operands
     if ops.len < 2 {
-        t.warn("missing operand after {shell_quote_always(ops[0])}" when ops.len == 1 else "missing operand")
-        return diff_usage(t)
+        utility.warn("missing operand after {shell_quote_always(ops[0])}" when ops.len == 1 else "missing operand")
+        return diff_usage(utility)
     }
     if ops.len > 2 {
-        t.warn("extra operand {shell_quote_always(ops[2])}")
-        return diff_usage(t)
+        utility.warn("extra operand {shell_quote_always(ops[2])}")
+        return diff_usage(utility)
     }
-    o.switches = diff_switches(args[1..], ops)
-    t.give_up(diff_paths(t, o, ops[0], ops[1]))
+    settings.switches = diff_switches(args[1..], ops)
+    utility.give_up(diff_paths(utility, settings, ops[0], ops[1]))
 }
 
-fn diff_usage(t: *Tool) -> i64 {
-    t.warn("Try 'diff --help' for more information.")
-    t.give_up(2)
+fn diff_usage(utility: *Tool) -> i64 {
+    utility.warn("Try 'diff --help' for more information.")
+    utility.give_up(2)
 }
 
-fn diff_context_value(t: *Tool, value: str) -> i64? {
+fn diff_context_value(utility: *Tool, value: str) -> i64? {
     if value.len == 0 {
         return 3
     }
-    let n = integer(value) ?? -1
-    if n < 0 {
-        t.warn("invalid context length {shell_quote_always(value)}")
+    let length = integer(value) ?? -1
+    if length < 0 {
+        utility.warn("invalid context length {shell_quote_always(value)}")
         return none
     }
-    n
+    length
 }
 
 /// The arguments other than the two operands, which a directory comparison repeats before each pair of files it compares.
 fn diff_switches(args: str[], ops: str[]) -> str {
     let skip = [-1, -1]
-    var k = args.len - 1
+    var position = args.len - 1
     for side in [1, 0] {
-        for k >= 0 && args[k] != ops[side] {
-            k -= 1
+        for position >= 0 && args[position] != ops[side] {
+            position -= 1
         }
-        skip[side] = k
-        k -= 1
+        skip[side] = position
+        position -= 1
     }
     var out = ""
-    for i, a in args {
-        if i != skip[0] && i != skip[1] {
-            out += a + " "
+    for index, argument in args {
+        if index != skip[0] && index != skip[1] {
+            out += argument + " "
         }
     }
     out
 }
 
-fn diff_worse(a: i64, b: i64) -> i64 {
-    a when a > b else b
+fn diff_worse(first: i64, second: i64) -> i64 {
+    first when first > second else second
 }
 
-fn diff_kind(t: *Tool, path: str) -> sys.Kind? {
+fn diff_kind(utility: *Tool, path: str) -> sys.Kind? {
     if path == "-" {
         return sys.Kind.Other
     }
-    let st = stat_of(t, path) or return none
-    st.kind
+    let stat = stat_of(utility, path) or return none
+    stat.kind
 }
 
-fn diff_paths(t: *Tool, o: DiffOptions, a: str, b: str) -> i64 {
-    let ka = diff_kind(t, a)
-    let kb = diff_kind(t, b)
-    if ka == none || kb == none {
-        if ka != kb && o.new_file {
-            return diff_files(t, o, a, b, false)
+fn diff_paths(utility: *Tool, settings: DiffOptions, first: str, second: str) -> i64 {
+    let first_kind = diff_kind(utility, first)
+    let second_kind = diff_kind(utility, second)
+    if first_kind == none || second_kind == none {
+        if first_kind != second_kind && settings.new_file {
+            return diff_files(utility, settings, first, second, false)
         }
-        if ka == none {
-            t.warn("{a}: No such file or directory")
+        if first_kind == none {
+            utility.warn("{first}: No such file or directory")
         }
-        if kb == none {
-            t.warn("{b}: No such file or directory")
+        if second_kind == none {
+            utility.warn("{second}: No such file or directory")
         }
         return 2
     }
-    let a_dir = ka == sys.Kind.Dir
-    let b_dir = kb == sys.Kind.Dir
+    let a_dir = first_kind == sys.Kind.Dir
+    let b_dir = second_kind == sys.Kind.Dir
     if a_dir && b_dir {
-        return diff_dirs(t, o, a, b)
+        return diff_dirs(utility, settings, first, second)
     }
     if a_dir {
-        return diff_files(t, o, join_path(a, base_name(b)), b, false)
+        return diff_files(utility, settings, join_path(first, base_name(second)), second, false)
     }
     if b_dir {
-        return diff_files(t, o, a, join_path(b, base_name(a)), false)
+        return diff_files(utility, settings, first, join_path(second, base_name(first)), false)
     }
-    diff_files(t, o, a, b, false)
+    diff_files(utility, settings, first, second, false)
 }
 
-fn diff_children(t: *Tool, o: DiffOptions, path: str) -> str[]? {
-    if o.new_file && !exists(t, path) {
+fn diff_children(utility: *Tool, settings: DiffOptions, path: str) -> str[]? {
+    if settings.new_file && !exists(utility, path) {
         return []
     }
-    child_names(t, path) catch {
-        e => {
-            t.warn("{path}: {host.reason(e)}")
+    child_names(utility, path) catch {
+        failure => {
+            utility.warn("{path}: {host.reason(failure)}")
             return none
         }
     }
 }
 
-fn diff_dirs(t: *Tool, o: DiffOptions, a: str, b: str) -> i64 {
-    let left = diff_children(t, o, a) ?? return 2
-    let right = diff_children(t, o, b) ?? return 2
+fn diff_dirs(utility: *Tool, settings: DiffOptions, first: str, second: str) -> i64 {
+    let left = diff_children(utility, settings, first) ?? return 2
+    let right = diff_children(utility, settings, second) ?? return 2
     let seen: [str: bool] = [:]
     var names: str[] = []
-    for n in left {
-        seen[n] = true
-        names.push(n)
+    for name in left {
+        seen[name] = true
+        names.push(name)
     }
     let in_right: [str: bool] = [:]
-    for n in right {
-        in_right[n] = true
-        if seen[n] == none {
-            names.push(n)
+    for name in right {
+        in_right[name] = true
+        if seen[name] == none {
+            names.push(name)
         }
     }
     sort_names(mut names)
     var status = 0
     for name in names {
-        status = diff_worse(status, diff_entry(t, o, a, b, name, seen[name] != none, in_right[name] != none))
+        status = diff_worse(status, diff_entry(utility, settings, first, second, name, seen[name] != none, in_right[name] != none))
     }
     status
 }
 
-fn diff_entry(t: *Tool, o: DiffOptions, a: str, b: str, name: str, in_a: bool, in_b: bool) -> i64 {
-    let pa = join_path(a, name)
-    let pb = join_path(b, name)
-    if !(in_a && in_b) && !o.new_file {
-        t.o.line("Only in {a when in_a else b}: {name}")
+fn diff_entry(utility: *Tool, settings: DiffOptions, first: str, second: str, name: str, in_a: bool, in_b: bool) -> i64 {
+    let first_path = join_path(first, name)
+    let second_path = join_path(second, name)
+    if !(in_a && in_b) && !settings.new_file {
+        utility.o.line("Only in {first when in_a else second}: {name}")
         return 1
     }
-    let da = in_a && is_directory(t, pa)
-    let db = in_b && is_directory(t, pb)
-    if in_a && in_b && da != db {
-        let ka = "directory" when da else "regular file"
-        let kb = "directory" when db else "regular file"
-        t.o.line("File {pa} is a {ka} while file {pb} is a {kb}")
+    let first_directory = in_a && is_directory(utility, first_path)
+    let second_directory = in_b && is_directory(utility, second_path)
+    if in_a && in_b && first_directory != second_directory {
+        let first_kind = "directory" when first_directory else "regular file"
+        let second_kind = "directory" when second_directory else "regular file"
+        utility.o.line("File {first_path} is a {first_kind} while file {second_path} is a {second_kind}")
         return 1
     }
-    if !(da || db) {
-        return diff_files(t, o, pa, pb, true)
+    if !(first_directory || second_directory) {
+        return diff_files(utility, settings, first_path, second_path, true)
     }
-    if o.recursive {
-        return diff_dirs(t, o, pa, pb)
+    if settings.recursive {
+        return diff_dirs(utility, settings, first_path, second_path)
     }
     if in_a && in_b {
-        t.o.line("Common subdirectories: {pa} and {pb}")
+        utility.o.line("Common subdirectories: {first_path} and {second_path}")
         return 0
     }
-    t.o.line("Only in {a when in_a else b}: {name}")
+    utility.o.line("Only in {first when in_a else second}: {name}")
     1
 }
 
-fn diff_read(t: *Tool, o: DiffOptions, path: str) -> str? {
-    if o.new_file && path != "-" && !exists(t, path) {
+fn diff_read(utility: *Tool, settings: DiffOptions, path: str) -> str? {
+    if settings.new_file && path != "-" && !exists(utility, path) {
         return ""
     }
-    let data = slurp(t, path) ?? return none
-    text.replace(data, "\r\n", "\n") when o.strip_cr else data
+    let data = slurp(utility, path) ?? return none
+    text.replace(data, "\r\n", "\n") when settings.strip_cr else data
 }
 
-fn diff_modified(t: *Tool, path: str) -> i64 {
-    let st = stat_of(t, path) or return 0
-    st.modified
+fn diff_modified(utility: *Tool, path: str) -> i64 {
+    let stat = stat_of(utility, path) or return 0
+    stat.modified
 }
 
 /// The file name and modification time a unified or context header shows.
-fn diff_title(t: *Tool, path: str) -> str {
-    let stamp = time.now() when path == "-" else diff_modified(t, path)
-    let b = broken_in(date_zone(t.x, false), stamp)
-    "{path}\t" + strftime("%Y-%m-%d %H:%M:%S.000000000 %z", b)
+fn diff_title(utility: *Tool, path: str) -> str {
+    let stamp = time.now() when path == "-" else diff_modified(utility, path)
+    let broken = broken_in(date_zone(utility.x, false), stamp)
+    "{path}\t" + strftime("%Y-%m-%d %H:%M:%S.000000000 %z", broken)
 }
 
-fn diff_files(t: *Tool, o: DiffOptions, a: str, b: str, nested: bool) -> i64 {
-    let da = diff_read(t, o, a) ?? return 2
-    let db = diff_read(t, o, b) ?? return 2
-    if da == db {
-        if o.report_same {
-            t.o.line("Files {a} and {b} are identical")
+fn diff_files(utility: *Tool, settings: DiffOptions, first: str, second: str, nested: bool) -> i64 {
+    let first_data = diff_read(utility, settings, first) ?? return 2
+    let second_data = diff_read(utility, settings, second) ?? return 2
+    if first_data == second_data {
+        if settings.report_same {
+            utility.o.line("Files {first} and {second} are identical")
         }
         return 0
     }
-    if !o.text && (text.index_byte(da, 0) >= 0 || text.index_byte(db, 0) >= 0) {
-        t.o.line("Binary files {a} and {b} differ")
+    if !settings.text && (text.index_byte(first_data, 0) >= 0 || text.index_byte(second_data, 0) >= 0) {
+        utility.o.line("Binary files {first} and {second} differ")
         return 1
     }
-    let before = diff.lines(da)
-    let after = diff.lines(db)
-    let edits = diff_edits(o, before, after)
+    let before = diff.lines(first_data)
+    let after = diff.lines(second_data)
+    let edits = diff_edits(settings, before, after)
     if !diff_changed(edits) {
         return 0
     }
-    if o.format == Brief {
-        t.o.line("Files {a} and {b} differ")
+    if settings.format == Brief {
+        utility.o.line("Files {first} and {second} differ")
         return 1
     }
     if nested {
-        t.o.line("diff {o.switches}{a} {b}")
+        utility.o.line("diff {settings.switches}{first} {second}")
     }
-    let left = DiffSide { title: o.labels[0] when o.labels.len > 0 else diff_title(t, a), lines: before }
-    let right = DiffSide { title: o.labels[1] when o.labels.len > 1 else diff_title(t, b), lines: after }
-    match o.format {
-        Unified => diff_unified(t, o, left, right, edits)
-        Context => diff_context(t, o, left, right, edits)
-        _ => diff_normal(t, left, right, edits)
+    let left = DiffSide { title: settings.labels[0] when settings.labels.len > 0 else diff_title(utility, first), lines: before }
+    let right = DiffSide { title: settings.labels[1] when settings.labels.len > 1 else diff_title(utility, second), lines: after }
+    match settings.format {
+        Unified => diff_unified(utility, settings, left, right, edits)
+        Context => diff_context(utility, settings, left, right, edits)
+        _ => diff_normal(utility, left, right, edits)
     }
     1
 }
 
 fn diff_changed(edits: diff.Edit[]) -> bool {
-    for e in edits {
-        if e.op != diff.Op.Equal {
+    for edit in edits {
+        if edit.op != diff.Op.Equal {
             return true
         }
     }
@@ -337,24 +337,24 @@ fn diff_changed(edits: diff.Edit[]) -> bool {
 }
 
 /// The line as the comparison sees it under `-i`, `-b` and `-w`.
-fn diff_key(o: DiffOptions, line: str) -> str {
-    let s = text.lower(line) when o.ignore_case else line
-    if o.all_space {
+fn diff_key(settings: DiffOptions, line: str) -> str {
+    let content = text.lower(line) when settings.ignore_case else line
+    if settings.all_space {
         var out = ""
-        for c in bytes(s) {
-            if c != ' ' && c != '\t' && c != '\r' && c != 12 && c != 11 {
-                out += str([c])
+        for byte in bytes(content) {
+            if byte != ' ' && byte != '\t' && byte != '\r' && byte != 12 && byte != 11 {
+                out += str([byte])
             }
         }
         return out
     }
-    if o.space_change {
-        let ended = text.ends_with(s, "\n")
-        let body = text.trim_end(s)
+    if settings.space_change {
+        let ended = text.ends_with(content, "\n")
+        let body = text.trim_end(content)
         var out = ""
         var blank = false
-        for c in bytes(body) {
-            if c == ' ' || c == '\t' {
+        for byte in bytes(body) {
+            if byte == ' ' || byte == '\t' {
                 blank = true
                 continue
             }
@@ -362,124 +362,124 @@ fn diff_key(o: DiffOptions, line: str) -> str {
                 out += " "
                 blank = false
             }
-            out += str([c])
+            out += str([byte])
         }
         return out + "\n" when ended else out
     }
-    if o.trailing_space {
-        return text.trim_end(s) + "\n" when text.ends_with(s, "\n") else text.trim_end(s)
+    if settings.trailing_space {
+        return text.trim_end(content) + "\n" when text.ends_with(content, "\n") else text.trim_end(content)
     }
-    s
+    content
 }
 
-fn diff_edits(o: DiffOptions, before: str[], after: str[]) -> diff.Edit[] {
+fn diff_edits(settings: DiffOptions, before: str[], after: str[]) -> diff.Edit[] {
     let table: [str: i64] = [:]
-    let x = diff_ids(o, table, before)
-    let y = diff_ids(o, table, after)
-    let edits = diff.diff(x, y)
-    var removed = slices.repeat([false], x.len)
-    var added = slices.repeat([false], y.len)
-    for e in edits {
-        match e.op {
+    let before_ids = diff_ids(settings, table, before)
+    let after_ids = diff_ids(settings, table, after)
+    let edits = diff.diff(before_ids, after_ids)
+    var removed = slices.repeat([false], before_ids.len)
+    var added = slices.repeat([false], after_ids.len)
+    for edit in edits {
+        match edit.op {
             Delete => {
-                removed[e.old_at] = true
+                removed[edit.old_at] = true
             }
             Insert => {
-                added[e.new_at] = true
+                added[edit.new_at] = true
             }
             _ => {}
         }
     }
-    diff_shift(mut removed, added, x)
-    diff_shift(mut added, removed, y)
+    diff_shift(mut removed, added, before_ids)
+    diff_shift(mut added, removed, after_ids)
     diff_script(removed, added)
 }
 
-fn diff_ids(o: DiffOptions, table: [str: i64], rows: str[]) -> i64[] {
+fn diff_ids(settings: DiffOptions, table: [str: i64], rows: str[]) -> i64[] {
     var out: i64[] = []
     for row in rows {
-        let key = diff_key(o, row)
+        let key = diff_key(settings, row)
         let known = table[key] ?? -1
         if known >= 0 {
             out.push(known)
         } else {
-            let id = table.len
-            table[key] = id
-            out.push(id)
+            let identifier = table.len
+            table[key] = identifier
+            out.push(identifier)
         }
     }
     out
 }
 
-fn diff_flag(flags: bool[], i: i64) -> bool {
-    i >= 0 && i < flags.len && flags[i]
+fn diff_flag(flags: bool[], index: i64) -> bool {
+    index >= 0 && index < flags.len && flags[index]
 }
 
 /// Slides each run of changed lines as GNU diff does: back to merge with an earlier run, then forward as far as it goes, then back to line up with a change in the other file.
 fn diff_shift(mut changed: bool[], other: bool[], ids: i64[]) {
     let end = changed.len
-    var i = 0
-    var j = 0
+    var index = 0
+    var other_index = 0
     for {
-        for i < end && !changed[i] {
-            for diff_flag(other, j) {
-                j += 1
+        for index < end && !changed[index] {
+            for diff_flag(other, other_index) {
+                other_index += 1
             }
-            j += 1
-            i += 1
+            other_index += 1
+            index += 1
         }
-        if i == end {
+        if index == end {
             return
         }
-        var start = i
-        i += 1
-        for diff_flag(changed, i) {
-            i += 1
+        var start = index
+        index += 1
+        for diff_flag(changed, index) {
+            index += 1
         }
-        for diff_flag(other, j) {
-            j += 1
+        for diff_flag(other, other_index) {
+            other_index += 1
         }
         var corresponding = end
         var length = -1
-        for length != i - start {
-            length = i - start
-            for start > 0 && ids[start - 1] == ids[i - 1] {
+        for length != index - start {
+            length = index - start
+            for start > 0 && ids[start - 1] == ids[index - 1] {
                 start -= 1
                 changed[start] = true
-                i -= 1
-                changed[i] = false
+                index -= 1
+                changed[index] = false
                 for diff_flag(changed, start - 1) {
                     start -= 1
                 }
-                j -= 1
-                for diff_flag(other, j) {
-                    j -= 1
+                other_index -= 1
+                for diff_flag(other, other_index) {
+                    other_index -= 1
                 }
             }
-            corresponding = i when diff_flag(other, j - 1) else end
-            for i != end && ids[start] == ids[i] {
+            corresponding = index when diff_flag(other, other_index - 1) else end
+            for index != end && ids[start] == ids[index] {
                 changed[start] = false
                 start += 1
-                changed[i] = true
-                i += 1
-                for diff_flag(changed, i) {
-                    i += 1
+                changed[index] = true
+                index += 1
+                for diff_flag(changed, index) {
+                    index += 1
                 }
-                j += 1
-                for diff_flag(other, j) {
-                    j += 1
-                    corresponding = i
+                other_index += 1
+                for diff_flag(other, other_index) {
+                    other_index += 1
+                    corresponding = index
                 }
             }
         }
-        for corresponding < i {
+        for corresponding < index {
             start -= 1
             changed[start] = true
-            i -= 1
-            changed[i] = false
-            j -= 1
-            for diff_flag(other, j) {
-                j -= 1
+            index -= 1
+            changed[index] = false
+            other_index -= 1
+            for diff_flag(other, other_index) {
+                other_index -= 1
             }
         }
     }
@@ -487,29 +487,29 @@ fn diff_shift(mut changed: bool[], other: bool[], ids: i64[]) {
 
 fn diff_script(removed: bool[], added: bool[]) -> diff.Edit[] {
     var out: diff.Edit[] = []
-    var i = 0
-    var j = 0
-    for i < removed.len || j < added.len {
-        if i < removed.len && removed[i] {
-            out.push(diff.Edit { op: diff.Op.Delete, old_at: i, new_at: j })
-            i += 1
-        } else if j < added.len && added[j] {
-            out.push(diff.Edit { op: diff.Op.Insert, old_at: i, new_at: j })
-            j += 1
+    var removed_index = 0
+    var added_index = 0
+    for removed_index < removed.len || added_index < added.len {
+        if removed_index < removed.len && removed[removed_index] {
+            out.push(diff.Edit { op: diff.Op.Delete, old_at: removed_index, new_at: added_index })
+            removed_index += 1
+        } else if added_index < added.len && added[added_index] {
+            out.push(diff.Edit { op: diff.Op.Insert, old_at: removed_index, new_at: added_index })
+            added_index += 1
         } else {
-            out.push(diff.Edit { op: diff.Op.Equal, old_at: i, new_at: j })
-            i += 1
-            j += 1
+            out.push(diff.Edit { op: diff.Op.Equal, old_at: removed_index, new_at: added_index })
+            removed_index += 1
+            added_index += 1
         }
     }
     out
 }
 
-fn diff_put(t: *Tool, mark: str, line: str) {
+fn diff_put(utility: *Tool, mark: str, line: str) {
     if text.ends_with(line, "\n") {
-        t.o.put(mark + line)
+        utility.o.put(mark + line)
     } else {
-        t.o.put(mark + line + "\n\\ No newline at end of file\n")
+        utility.o.put(mark + line + "\n\\ No newline at end of file\n")
     }
 }
 
@@ -520,62 +520,62 @@ fn diff_range(first: i64, count: i64, sep: str) -> str {
     "{first + 1}{sep}{first + count}"
 }
 
-fn diff_normal(t: *Tool, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
-    for h in diff.hunks(edits, 0) {
-        let old = diff_range(h.old_start, h.old_count, ",")
-        let new_range = diff_range(h.new_start, h.new_count, ",")
-        let op = "a" when h.old_count == 0 else ("d" when h.new_count == 0 else "c")
-        t.o.line("{old}{op}{new_range}")
-        for e in h.edits {
-            if e.op == diff.Op.Delete {
-                diff_put(t, "< ", left.lines[e.old_at])
+fn diff_normal(utility: *Tool, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
+    for hunk in diff.hunks(edits, 0) {
+        let old = diff_range(hunk.old_start, hunk.old_count, ",")
+        let new_range = diff_range(hunk.new_start, hunk.new_count, ",")
+        let operator = "a" when hunk.old_count == 0 else ("d" when hunk.new_count == 0 else "c")
+        utility.o.line("{old}{operator}{new_range}")
+        for edit in hunk.edits {
+            if edit.op == diff.Op.Delete {
+                diff_put(utility, "< ", left.lines[edit.old_at])
             }
         }
-        if h.old_count > 0 && h.new_count > 0 {
-            t.o.line("---")
+        if hunk.old_count > 0 && hunk.new_count > 0 {
+            utility.o.line("---")
         }
-        for e in h.edits {
-            if e.op == diff.Op.Insert {
-                diff_put(t, "> ", right.lines[e.new_at])
-            }
-        }
-    }
-}
-
-fn diff_unified(t: *Tool, o: DiffOptions, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
-    t.o.line("--- {left.title}")
-    t.o.line("+++ {right.title}")
-    for h in diff.hunks(edits, o.context) {
-        t.o.line(diff.hunk_header(h) + function_before(o, left, h.old_start))
-        for e in h.edits {
-            match e.op {
-                Equal => diff_put(t, " ", left.lines[e.old_at])
-                Delete => diff_put(t, "-", left.lines[e.old_at])
-                Insert => diff_put(t, "+", right.lines[e.new_at])
+        for edit in hunk.edits {
+            if edit.op == diff.Op.Insert {
+                diff_put(utility, "> ", right.lines[edit.new_at])
             }
         }
     }
 }
 
-fn diff_context(t: *Tool, o: DiffOptions, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
-    t.o.line("*** {left.title}")
-    t.o.line("--- {right.title}")
-    for h in diff.hunks(edits, o.context) {
-        t.o.line("***************" + function_before(o, left, h.old_start))
-        let marks = diff_marks(h.edits)
-        t.o.line("*** {diff_range(h.old_start, h.old_count, ",")} ****")
-        if h.old_count > 0 && diff_has(h.edits, diff.Op.Delete) {
-            for k, e in h.edits {
-                if e.op != diff.Op.Insert {
-                    diff_put(t, marks[k], left.lines[e.old_at])
+fn diff_unified(utility: *Tool, settings: DiffOptions, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
+    utility.o.line("--- {left.title}")
+    utility.o.line("+++ {right.title}")
+    for hunk in diff.hunks(edits, settings.context) {
+        utility.o.line(diff.hunk_header(hunk) + function_before(settings, left, hunk.old_start))
+        for edit in hunk.edits {
+            match edit.op {
+                Equal => diff_put(utility, " ", left.lines[edit.old_at])
+                Delete => diff_put(utility, "-", left.lines[edit.old_at])
+                Insert => diff_put(utility, "+", right.lines[edit.new_at])
+            }
+        }
+    }
+}
+
+fn diff_context(utility: *Tool, settings: DiffOptions, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
+    utility.o.line("*** {left.title}")
+    utility.o.line("--- {right.title}")
+    for hunk in diff.hunks(edits, settings.context) {
+        utility.o.line("***************" + function_before(settings, left, hunk.old_start))
+        let marks = diff_marks(hunk.edits)
+        utility.o.line("*** {diff_range(hunk.old_start, hunk.old_count, ",")} ****")
+        if hunk.old_count > 0 && diff_has(hunk.edits, diff.Op.Delete) {
+            for index, edit in hunk.edits {
+                if edit.op != diff.Op.Insert {
+                    diff_put(utility, marks[index], left.lines[edit.old_at])
                 }
             }
         }
-        t.o.line("--- {diff_range(h.new_start, h.new_count, ",")} ----")
-        if h.new_count > 0 && diff_has(h.edits, diff.Op.Insert) {
-            for k, e in h.edits {
-                if e.op != diff.Op.Delete {
-                    diff_put(t, marks[k], right.lines[e.new_at])
+        utility.o.line("--- {diff_range(hunk.new_start, hunk.new_count, ",")} ----")
+        if hunk.new_count > 0 && diff_has(hunk.edits, diff.Op.Insert) {
+            for index, edit in hunk.edits {
+                if edit.op != diff.Op.Delete {
+                    diff_put(utility, marks[index], right.lines[edit.new_at])
                 }
             }
         }
@@ -583,27 +583,27 @@ fn diff_context(t: *Tool, o: DiffOptions, left: DiffSide, right: DiffSide, edits
 }
 
 /// With `-p`, a space and the last line before the 0-based line `start` that begins with a letter, `$` or `_`, cut to 40 bytes as GNU diff does.
-fn function_before(o: DiffOptions, side: DiffSide, start: i64) -> str {
-    if !o.functions {
+fn function_before(settings: DiffOptions, side: DiffSide, start: i64) -> str {
+    if !settings.functions {
         return ""
     }
-    var i = start - 1
-    for i >= 0 {
-        let line = text.trim_end(side.lines[i])
+    var index = start - 1
+    for index >= 0 {
+        let line = text.trim_end(side.lines[index])
         if line.len > 0 {
-            let c = line[0]
-            if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '$' || c == '_' {
+            let byte = line[0]
+            if (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || byte == '$' || byte == '_' {
                 return " " + line[..(40 when line.len > 40 else line.len)]
             }
         }
-        i -= 1
+        index -= 1
     }
     ""
 }
 
-fn diff_has(edits: diff.Edit[], op: diff.Op) -> bool {
-    for e in edits {
-        if e.op == op {
+fn diff_has(edits: diff.Edit[], operator: diff.Op) -> bool {
+    for edit in edits {
+        if edit.op == operator {
             return true
         }
     }
@@ -613,22 +613,22 @@ fn diff_has(edits: diff.Edit[], op: diff.Op) -> bool {
 /// The context-format mark of each edit: `!` inside a run that both deletes and inserts, else `-` or `+`.
 fn diff_marks(edits: diff.Edit[]) -> str[] {
     var marks: str[] = []
-    var i = 0
-    for i < edits.len {
-        if edits[i].op == diff.Op.Equal {
+    var index = 0
+    for index < edits.len {
+        if edits[index].op == diff.Op.Equal {
             marks.push("  ")
-            i += 1
+            index += 1
             continue
         }
-        var j = i
-        for j < edits.len && edits[j].op != diff.Op.Equal {
-            j += 1
+        var run_end = index
+        for run_end < edits.len && edits[run_end].op != diff.Op.Equal {
+            run_end += 1
         }
-        let mixed = diff_has(edits[i..j], diff.Op.Delete) && diff_has(edits[i..j], diff.Op.Insert)
-        for k in i..j {
-            marks.push("! " when mixed else ("- " when edits[k].op == diff.Op.Delete else "+ "))
+        let mixed = diff_has(edits[index..run_end], diff.Op.Delete) && diff_has(edits[index..run_end], diff.Op.Insert)
+        for position in index..run_end {
+            marks.push("! " when mixed else ("- " when edits[position].op == diff.Op.Delete else "+ "))
         }
-        i = j
+        index = run_end
     }
     marks
 }

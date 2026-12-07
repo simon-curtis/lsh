@@ -25,19 +25,19 @@ struct WcScan {
     column: i64
 }
 
-fn utf8_locale(x: host.Io) -> bool {
-    let value = x.env["LC_ALL"] ?? x.env["LC_CTYPE"] ?? x.env["LANG"] ?? ""
+fn utf8_locale(context: host.Io) -> bool {
+    let value = context.env["LC_ALL"] ?? context.env["LC_CTYPE"] ?? context.env["LANG"] ?? ""
     let lower = text.lower(value)
     text.contains(lower, "utf-8") || text.contains(lower, "utf8")
 }
 
-fn wc_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "wc")
+fn wc_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "wc")
     let spec = Spec {
         shorts: "clLmw"
         longs: ["bytes/c", "chars/m", "lines/l", "max-line-length/L", "words/w", "total="]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var show = WcShow { lines: false, words: false, chars: false, bytes: false, longest: false }
     var total_mode = "auto"
     for opt in parsed.list {
@@ -67,36 +67,36 @@ fn wc_main(x: host.Io, args: str[]) -> i64 {
         show = WcShow { lines: true, words: true, chars: false, bytes: true, longest: false }
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
-    let width = wc_width(t, show, files)
-    let utf8 = utf8_locale(x)
+    let width = wc_width(utility, show, files)
+    let utf8 = utf8_locale(context)
     var total = Counts {}
     for path in files {
-        let src = open_source(t, path) ?? continue
-        let c = wc_count(t, path, src.fd, utf8)
+        let src = open_source(utility, path) ?? continue
+        let counts = wc_count(utility, path, src.fd, utf8)
         close_source(src)
-        total.lines += c.lines
-        total.words += c.words
-        total.chars += c.chars
-        total.bytes += c.bytes
-        if c.longest > total.longest {
-            total.longest = c.longest
+        total.lines += counts.lines
+        total.words += counts.words
+        total.chars += counts.chars
+        total.bytes += counts.bytes
+        if counts.longest > total.longest {
+            total.longest = counts.longest
         }
         if total_mode != "only" {
-            wc_put(t, show, width, c, path when parsed.operands.len > 0 else "")
+            wc_put(utility, show, width, counts, path when parsed.operands.len > 0 else "")
         }
     }
     let wanted = total_mode == "always" || total_mode == "only" || total_mode == "auto" && files.len > 1
     if wanted {
-        wc_put(t, show, width, total, "" when total_mode == "only" else "total")
+        wc_put(utility, show, width, total, "" when total_mode == "only" else "total")
     }
-    t.finish()
+    utility.finish()
 }
 
-fn wc_width(t: *Tool, show: WcShow, files: str[]) -> i64 {
+fn wc_width(utility: *Tool, show: WcShow, files: str[]) -> i64 {
     let shown = [show.lines, show.words, show.chars, show.bytes, show.longest]
     var count = 0
-    for s in shown {
-        if s {
+    for enabled in shown {
+        if enabled {
             count += 1
         }
     }
@@ -106,9 +106,9 @@ fn wc_width(t: *Tool, show: WcShow, files: str[]) -> i64 {
     var minimum = 1
     var regular = 0
     for path in files {
-        let st = stat_input(t, path) ?? continue
-        if st.kind == sys.Kind.Regular {
-            regular += st.size
+        let info = stat_input(utility, path) ?? continue
+        if info.kind == sys.Kind.Regular {
+            regular += info.size
         } else {
             minimum = 7
         }
@@ -121,76 +121,76 @@ fn wc_width(t: *Tool, show: WcShow, files: str[]) -> i64 {
     width when width > minimum else minimum
 }
 
-fn stat_input(t: *Tool, path: str) -> sys.Stat? {
+fn stat_input(utility: *Tool, path: str) -> sys.Stat? {
     if path == "-" {
-        return sys.fstat(t.x.stdin) or none
+        return sys.fstat(utility.x.stdin) or none
     }
-    host.stat(t.x, path, true) or none
+    host.stat(utility.x, path, true) or none
 }
 
-fn wc_count(t: *Tool, path: str, fd: i64, utf8: bool) -> Counts {
+fn wc_count(utility: *Tool, path: str, descriptor: i64, utf8: bool) -> Counts {
     var scan = WcScan { counts: Counts {}, in_word: false, column: 0 }
     let buf = io.buffer(65536)
     for {
-        let n = read_chunk(t, path, fd, buf)
-        if n == 0 {
+        let count = read_chunk(utility, path, descriptor, buf)
+        if count == 0 {
             break
         }
-        wc_chunk(mut scan, buf[..n], utf8)
+        wc_chunk(mut scan, buf[..count], utf8)
     }
     scan.counts
 }
 
-fn wc_chunk(mut s: WcScan, chunk: u8[], utf8: bool) {
-    s.counts.bytes += chunk.len
-    for b in chunk {
-        if !utf8 || b < 0x80 || b >= 0xC0 {
-            s.counts.chars += 1
+fn wc_chunk(mut scan: WcScan, chunk: u8[], utf8: bool) {
+    scan.counts.bytes += chunk.len
+    for byte in chunk {
+        if !utf8 || byte < 0x80 || byte >= 0xC0 {
+            scan.counts.chars += 1
         }
-        match b {
+        match byte {
             '\n' => {
-                s.counts.lines += 1
-                s.column = 0
+                scan.counts.lines += 1
+                scan.column = 0
             }
             '\r' => {
-                s.column = 0
+                scan.column = 0
             }
             12 => {
-                s.column = 0
+                scan.column = 0
             }
             '\t' => {
-                s.column += 8 - s.column % 8
+                scan.column += 8 - scan.column % 8
             }
             _ => {
-                if b >= 32 && b < 127 || utf8 && b >= 0xC0 {
-                    s.column += 1
+                if byte >= 32 && byte < 127 || utf8 && byte >= 0xC0 {
+                    scan.column += 1
                 }
             }
         }
-        if s.column > s.counts.longest {
-            s.counts.longest = s.column
+        if scan.column > scan.counts.longest {
+            scan.counts.longest = scan.column
         }
-        let space = b == ' ' || b >= '\t' && b <= '\r'
+        let space = byte == ' ' || byte >= '\t' && byte <= '\r'
         if space {
-            s.in_word = false
-        } else if !s.in_word {
-            s.in_word = true
-            s.counts.words += 1
+            scan.in_word = false
+        } else if !scan.in_word {
+            scan.in_word = true
+            scan.counts.words += 1
         }
     }
 }
 
-fn wc_put(t: *Tool, show: WcShow, width: i64, c: Counts, name: str) {
+fn wc_put(utility: *Tool, show: WcShow, width: i64, counts: Counts, name: str) {
     var fields: str[] = []
-    let values = [c.lines, c.words, c.chars, c.bytes, c.longest]
+    let values = [counts.lines, counts.words, counts.chars, counts.bytes, counts.longest]
     let chosen = [show.lines, show.words, show.chars, show.bytes, show.longest]
-    for i, v in values {
-        if chosen[i] {
-            fields.push(text.pad_left("{v}", width, ' '))
+    for index, value in values {
+        if chosen[index] {
+            fields.push(text.pad_left("{value}", width, ' '))
         }
     }
     if name.len > 0 {
         fields.push(name)
     }
-    t.o.line(text.join(fields, " "))
+    utility.o.line(text.join(fields, " "))
 }

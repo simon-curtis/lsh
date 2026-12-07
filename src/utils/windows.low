@@ -21,16 +21,16 @@ fn windows_table() -> [str: fn(host.Io, str[]) -> i64] {
     ]
 }
 
-fn hostname_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "hostname")
-    t.o.line(os.hostname() or "localhost")
-    t.finish()
+fn hostname_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "hostname")
+    utility.o.line(os.hostname() or "localhost")
+    utility.finish()
 }
 
 /// The locale a category takes: `LC_ALL`, then the category, then `LANG`, skipping empty ones, then `C.UTF-8`.
-fn locale_of(x: host.Io, category: str) -> str {
+fn locale_of(context: host.Io, category: str) -> str {
     for name in ["LC_ALL", category, "LANG"] {
-        let value = x.env[name] ?? ""
+        let value = context.env[name] ?? ""
         if value.len > 0 {
             return value
         }
@@ -38,16 +38,16 @@ fn locale_of(x: host.Io, category: str) -> str {
     "C.UTF-8"
 }
 
-fn locale_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "locale")
-    let _ = options(t, args[1..], Spec { shorts: "aAmv", longs: ["all-locales/a"] }) ?? return bad_usage(t, 1)
-    let lang = x.env["LANG"] ?? ""
-    t.o.line("LANG={lang}")
+fn locale_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "locale")
+    let _ = options(utility, args[1..], Spec { shorts: "aAmv", longs: ["all-locales/a"] }) ?? return bad_usage(utility, 1)
+    let lang = context.env["LANG"] ?? ""
+    utility.o.line("LANG={lang}")
     for category in ["LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES"] {
-        t.o.line("{category}=\"{locale_of(x, category)}\"")
+        utility.o.line("{category}=\"{locale_of(context, category)}\"")
     }
-    t.o.line("LC_ALL={x.env["LC_ALL"] ?? ""}")
-    t.finish()
+    utility.o.line("LC_ALL={context.env["LC_ALL"] ?? ""}")
+    utility.finish()
 }
 
 /// The text that clears a VT terminal, and with `scrollback` its scrollback too.
@@ -56,19 +56,19 @@ fn clear_text(scrollback: bool) -> str {
 }
 
 /// Clears the screen, and its scrollback unless `-x` is given, as `clear` does for `xterm-256color`.
-fn clear_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "clear")
-    let parsed = options(t, args[1..], Spec { shorts: "T:Vx" }) ?? return bad_usage(t, 1)
+fn clear_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "clear")
+    let parsed = options(utility, args[1..], Spec { shorts: "T:Vx" }) ?? return bad_usage(utility, 1)
     if parsed.operands.len > 0 {
-        t.warn("extra operand {shell_quote_always(parsed.operands[0])}")
-        return bad_usage(t, 1)
+        utility.warn("extra operand {shell_quote_always(parsed.operands[0])}")
+        return bad_usage(utility, 1)
     }
     var scrollback = true
     for opt in parsed.list {
         match opt.key {
             "V" => {
-                t.o.line("lsh clear")
-                return t.finish()
+                utility.o.line("lsh clear")
+                return utility.finish()
             }
             "x" => {
                 scrollback = false
@@ -76,21 +76,21 @@ fn clear_main(x: host.Io, args: str[]) -> i64 {
             _ => {}
         }
     }
-    t.o.put(clear_text(scrollback))
-    t.finish()
+    utility.o.put(clear_text(scrollback))
+    utility.finish()
 }
 
 /// Resets the terminal to its initial state.
-fn reset_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "reset")
-    t.o.put("\x1bc")
-    t.finish()
+fn reset_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "reset")
+    utility.o.put("\x1bc")
+    utility.finish()
 }
 
 /// Prints terminal capabilities as `tput` does for `xterm-256color`, the terminal Windows Terminal and the Windows console emulate. Each capability takes the numbers after it as its parameters, and `-S` reads one capability per line from standard input.
-fn tput_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "tput")
-    let parsed = options(t, args[1..], Spec { shorts: "T:SVx", in_order: true }) ?? return bad_usage(t, 2)
+fn tput_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "tput")
+    let parsed = options(utility, args[1..], Spec { shorts: "T:SVx", in_order: true }) ?? return bad_usage(utility, 2)
     var from_input = false
     var scrollback = true
     for opt in parsed.list {
@@ -99,8 +99,8 @@ fn tput_main(x: host.Io, args: str[]) -> i64 {
                 from_input = true
             }
             "V" => {
-                t.o.line("lsh tput")
-                return t.finish()
+                utility.o.line("lsh tput")
+                return utility.finish()
             }
             "x" => {
                 scrollback = false
@@ -110,63 +110,63 @@ fn tput_main(x: host.Io, args: str[]) -> i64 {
     }
     if !from_input {
         if parsed.operands.len == 0 {
-            t.note("usage: tput [-V] [-S] [-T term] [-x] capname")
+            utility.note("usage: tput [-V] [-S] [-T term] [-x] capname")
             return 2
         }
-        t.put_capabilities(parsed.operands, scrollback)
-        return t.finish()
+        utility.put_capabilities(parsed.operands, scrollback)
+        return utility.finish()
     }
-    let input = t.slurp("-") ?? return t.finish()
+    let input = utility.slurp("-") ?? return utility.finish()
     for line in records(input, '\n') {
-        t.put_capabilities(text.fields(line), scrollback)
+        utility.put_capabilities(text.fields(line), scrollback)
     }
-    t.finish()
+    utility.finish()
 }
 
-fn put_capabilities(t: *Tool, words: str[], scrollback: bool) {
-    var i = 0
-    for i < words.len {
-        let name = words[i]
-        i += 1
+fn put_capabilities(utility: *Tool, words: str[], scrollback: bool) {
+    var index = 0
+    for index < words.len {
+        let name = words[index]
+        index += 1
         var params: i64[] = []
-        for params.len < parameter_count(name) && i < words.len {
-            let n = text.parse_int(words[i]) or break
-            params.push(n)
-            i += 1
+        for params.len < parameter_count(name) && index < words.len {
+            let parameter = text.parse_int(words[index]) or break
+            params.push(parameter)
+            index += 1
         }
         for params.len < 2 {
             params.push(0)
         }
-        t.put_capability(name, params, scrollback)
+        utility.put_capability(name, params, scrollback)
     }
 }
 
-fn put_capability(t: *Tool, name: str, p: i64[], scrollback: bool) {
+fn put_capability(utility: *Tool, name: str, parameters: i64[], scrollback: bool) {
     match fixed_strings()[name] {
-        some(s) => {
-            t.o.put(s)
+        some(sequence) => {
+            utility.o.put(sequence)
             return
         }
         none => {}
     }
     match name {
-        "setaf" => t.o.put(color(p[0], 3, 9, 38))
-        "setab" => t.o.put(color(p[0], 4, 10, 48))
-        "cup" => t.o.put("\x1b[{p[0] + 1};{p[1] + 1}H")
-        "csr" => t.o.put("\x1b[{p[0] + 1};{p[1] + 1}r")
-        "hpa" => t.o.put("\x1b[{p[0] + 1}G")
-        "vpa" => t.o.put("\x1b[{p[0] + 1}d")
-        "clear" => t.o.put(clear_text(scrollback))
-        "cols" => t.o.line("{t.screen_size().columns}")
-        "lines" => t.o.line("{t.screen_size().rows}")
-        "colors" => t.o.line("256")
-        "it" => t.o.line("8")
-        "pairs" => t.o.line("65536")
-        "longname" => t.o.put("xterm with 256 colors")
+        "setaf" => utility.o.put(color(parameters[0], 3, 9, 38))
+        "setab" => utility.o.put(color(parameters[0], 4, 10, 48))
+        "cup" => utility.o.put("\x1b[{parameters[0] + 1};{parameters[1] + 1}H")
+        "csr" => utility.o.put("\x1b[{parameters[0] + 1};{parameters[1] + 1}r")
+        "hpa" => utility.o.put("\x1b[{parameters[0] + 1}G")
+        "vpa" => utility.o.put("\x1b[{parameters[0] + 1}d")
+        "clear" => utility.o.put(clear_text(scrollback))
+        "cols" => utility.o.line("{utility.screen_size().columns}")
+        "lines" => utility.o.line("{utility.screen_size().rows}")
+        "colors" => utility.o.line("256")
+        "it" => utility.o.line("8")
+        "pairs" => utility.o.line("65536")
+        "longname" => utility.o.put("xterm with 256 colors")
         _ => {
             match counted_moves()[name] {
                 some(letter) => {
-                    t.o.put("\x1b[{p[0]}{letter}")
+                    utility.o.put("\x1b[{parameters[0]}{letter}")
                     return
                 }
                 none => {}
@@ -175,11 +175,11 @@ fn put_capability(t: *Tool, name: str, p: i64[], scrollback: bool) {
                 return
             }
             if slices.contains(false_flags(), name) {
-                t.status = 1
+                utility.status = 1
                 return
             }
-            host.complain(t.x, "tput", "unknown terminfo capability '{name}'")
-            t.status = 4
+            host.complain(utility.x, "tput", "unknown terminfo capability '{name}'")
+            utility.status = 4
         }
     }
 }
@@ -194,27 +194,27 @@ fn parameter_count(name: str) -> i64 {
     0
 }
 
-/// The SGR sequence for colour `n`: the eight base colours after `base`, the bright eight after `bright`, and the rest of the 256 through `extended;5`.
-fn color(n: i64, base: i64, bright: i64, extended: i64) -> str {
-    match n {
-        < 8 => "\x1b[{base}{n}m"
-        < 16 => "\x1b[{bright}{n - 8}m"
-        _ => "\x1b[{extended};5;{n}m"
+/// The SGR sequence for colour `number`: the eight base colours after `base`, the bright eight after `bright`, and the rest of the 256 through `extended;5`.
+fn color(number: i64, base: i64, bright: i64, extended: i64) -> str {
+    match number {
+        < 8 => "\x1b[{base}{number}m"
+        < 16 => "\x1b[{bright}{number - 8}m"
+        _ => "\x1b[{extended};5;{number}m"
     }
 }
 
 /// The columns and rows of the terminal: `COLUMNS` and `LINES` where set, then the console on standard output, error or input, then 80 by 24.
-fn screen_size(t: *Tool) -> term.Size {
+fn screen_size(utility: *Tool) -> term.Size {
     var size = term.Size { columns: 80, rows: 24 }
-    for fd in [t.x.stdout, t.x.stderr, t.x.stdin] {
-        let s = term.size(fd) or continue
-        if s.columns > 0 {
-            size = s
+    for descriptor in [utility.x.stdout, utility.x.stderr, utility.x.stdin] {
+        let measured = term.size(descriptor) or continue
+        if measured.columns > 0 {
+            size = measured
             break
         }
     }
-    size.columns = text.parse_int(t.x.env["COLUMNS"] ?? "") or size.columns
-    size.rows = text.parse_int(t.x.env["LINES"] ?? "") or size.rows
+    size.columns = text.parse_int(utility.x.env["COLUMNS"] ?? "") or size.columns
+    size.rows = text.parse_int(utility.x.env["LINES"] ?? "") or size.rows
     size
 }
 
@@ -290,10 +290,10 @@ fn false_flags() -> str[] {
 }
 
 /// Runs a command and ends it, with every process it started, once the duration passes, as GNU `timeout` does. Windows' own `timeout.exe` only waits. The command runs in a new lsh in a job object, so ending the job ends everything the command started, and a command that is an lsh tool runs without a program for it.
-fn timeout_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "timeout")
+fn timeout_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "timeout")
     let spec = Spec { shorts: "s:k:v", longs: ["signal=/s", "kill-after=/k", "verbose/v", "preserve-status", "foreground"], in_order: true }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 125)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 125)
     var signal = 15
     var preserve = false
     var verbose = false
@@ -301,14 +301,14 @@ fn timeout_main(x: host.Io, args: str[]) -> i64 {
         match opt.key {
             "s" => {
                 signal = signal_number(opt.value) ?? {
-                    t.warn("{shell_quote_always(opt.value)}: invalid signal")
-                    return bad_usage(t, 125)
+                    utility.warn("{shell_quote_always(opt.value)}: invalid signal")
+                    return bad_usage(utility, 125)
                 }
             }
             "k" => {
                 if duration_seconds(opt.value) == none {
-                    t.warn("invalid time interval {shell_quote_always(opt.value)}")
-                    return bad_usage(t, 125)
+                    utility.warn("invalid time interval {shell_quote_always(opt.value)}")
+                    return bad_usage(utility, 125)
                 }
             }
             "v" => {
@@ -321,13 +321,13 @@ fn timeout_main(x: host.Io, args: str[]) -> i64 {
         }
     }
     if parsed.operands.len < 2 {
-        return bad_usage(t, 125)
+        return bad_usage(utility, 125)
     }
     let seconds = duration_seconds(parsed.operands[0]) ?? {
-        t.warn("invalid time interval {shell_quote_always(parsed.operands[0])}")
-        return bad_usage(t, 125)
+        utility.warn("invalid time interval {shell_quote_always(parsed.operands[0])}")
+        return bad_usage(utility, 125)
     }
-    let child = t.start_command(parsed.operands[1..]) ?? return 125
+    let child = utility.start_command(parsed.operands[1..]) ?? return 125
     let done = chan[i64](1)
     spawn report_exit(child, done)
     let deadline = time.now_nanos() + i64(seconds * 1e9)
@@ -336,7 +336,7 @@ fn timeout_main(x: host.Io, args: str[]) -> i64 {
             status = <-done => return status ?? 1
             after(20) => {}
         }
-        if x.stopped() {
+        if context.stopped() {
             process.kill_on(child, signals.Signal.Terminate) or {}
             return 130
         }
@@ -345,7 +345,7 @@ fn timeout_main(x: host.Io, args: str[]) -> i64 {
         }
     }
     if verbose {
-        t.note("sending signal {signal_name(signal)} to command {shell_quote_always(parsed.operands[1])}")
+        utility.note("sending signal {signal_name(signal)} to command {shell_quote_always(parsed.operands[1])}")
     }
     process.kill_on(child, signals.Signal.Terminate) or {}
     let _ = <-done
@@ -356,27 +356,27 @@ fn timeout_main(x: host.Io, args: str[]) -> i64 {
 }
 
 /// Starts `argv` in a new lsh with this command's streams, directory and environment, in a job object of its own.
-fn start_command(t: *Tool, argv: str[]) -> *process.ChildHandle? {
+fn start_command(utility: *Tool, argv: str[]) -> *process.ChildHandle? {
     let self = os.executable() catch {
-        e => {
-            t.warn("cannot find lsh: {host.reason(e)}")
+        failure => {
+            utility.warn("cannot find lsh: {host.reason(failure)}")
             return none
         }
     }
     var shell_args = ["-c", "\"$@\"", "timeout"]
-    for a in argv {
-        shell_args.push(a)
+    for argument in argv {
+        shell_args.push(argument)
     }
     var cmd = process.command(self, shell_args)
-    cmd.env = some(t.x.env)
-    cmd.dir = host.native(t.x, t.x.cwd)
-    cmd.stdin = process.Stdio.Descriptor(t.x.stdin)
-    cmd.stdout = process.Stdio.Descriptor(t.x.stdout)
-    cmd.stderr = process.Stdio.Descriptor(t.x.stderr)
+    cmd.env = some(utility.x.env)
+    cmd.dir = host.native(utility.x, utility.x.cwd)
+    cmd.stdin = process.Stdio.Descriptor(utility.x.stdin)
+    cmd.stdout = process.Stdio.Descriptor(utility.x.stdout)
+    cmd.stderr = process.Stdio.Descriptor(utility.x.stderr)
     cmd.group = true
     let child = process.start_handle(cmd) catch {
-        e => {
-            t.warn("failed to run command {shell_quote_always(argv[0])}: {host.reason(e)}")
+        failure => {
+            utility.warn("failed to run command {shell_quote_always(argv[0])}: {host.reason(failure)}")
             return none
         }
     }
@@ -398,19 +398,19 @@ fn report_exit(child: *process.ChildHandle, done: chan[i64]) {
 
 /// The number of a signal given by number or by name, with or without `SIG`.
 fn signal_number(name: str) -> i64? {
-    let n = text.parse_int(name) or -1
-    if n >= 0 {
-        return some(n)
+    let number = text.parse_int(name) or -1
+    if number >= 0 {
+        return some(number)
     }
     let names = ["HUP": 1, "INT": 2, "QUIT": 3, "KILL": 9, "USR1": 10, "USR2": 12, "ALRM": 14, "TERM": 15]
     names[text.trim_prefix(text.upper(name), "SIG")]
 }
 
-fn signal_name(n: i64) -> str {
+fn signal_name(target: i64) -> str {
     for name, number in ["HUP": 1, "INT": 2, "QUIT": 3, "KILL": 9, "USR1": 10, "USR2": 12, "ALRM": 14, "TERM": 15] {
-        if number == n {
+        if number == target {
             return name
         }
     }
-    "{n}"
+    "{target}"
 }

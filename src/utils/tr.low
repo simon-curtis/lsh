@@ -11,29 +11,29 @@ struct TrSet {
 
 fn class_members(name: str) -> u8[]? {
     var out: u8[] = []
-    for b in 0..256 {
-        let c = u8(b)
-        let lower = c >= 'a' && c <= 'z'
-        let upper = c >= 'A' && c <= 'Z'
-        let digit = c >= '0' && c <= '9'
-        let graph = c > 32 && c < 127
+    for code in 0..256 {
+        let byte = u8(code)
+        let lower = byte >= 'a' && byte <= 'z'
+        let upper = byte >= 'A' && byte <= 'Z'
+        let digit = byte >= '0' && byte <= '9'
+        let graph = byte > 32 && byte < 127
         let member = match name {
             "alnum" => lower || upper || digit
             "alpha" => lower || upper
-            "blank" => c == ' ' || c == '\t'
-            "cntrl" => c < 32 || c == 127
+            "blank" => byte == ' ' || byte == '\t'
+            "cntrl" => byte < 32 || byte == 127
             "digit" => digit
             "graph" => graph
             "lower" => lower
-            "print" => graph || c == ' '
+            "print" => graph || byte == ' '
             "punct" => graph && !(lower || upper || digit)
-            "space" => c == ' ' || c >= '\t' && c <= '\r'
+            "space" => byte == ' ' || byte >= '\t' && byte <= '\r'
             "upper" => upper
-            "xdigit" => digit || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+            "xdigit" => digit || byte >= 'a' && byte <= 'f' || byte >= 'A' && byte <= 'F'
             _ => return none
         }
         if member {
-            out.push(c)
+            out.push(byte)
         }
     }
     out
@@ -44,21 +44,21 @@ struct Escaped {
     next: i64
 }
 
-fn escaped(s: str, at: i64) -> Escaped {
-    if s[at] != '\\' || at + 1 >= s.len {
-        return Escaped { value: s[at], next: at + 1 }
+fn escaped(input: str, position: i64) -> Escaped {
+    if input[position] != '\\' || position + 1 >= input.len {
+        return Escaped { value: input[position], next: position + 1 }
     }
-    let c = s[at + 1]
-    if c >= '0' && c <= '7' {
-        var v = 0
-        var i = at + 1
-        for i < s.len && i < at + 4 && s[i] >= '0' && s[i] <= '7' && v * 8 + i64(s[i] - '0') < 256 {
-            v = v * 8 + i64(s[i] - '0')
-            i += 1
+    let letter = input[position + 1]
+    if letter >= '0' && letter <= '7' {
+        var number = 0
+        var index = position + 1
+        for index < input.len && index < position + 4 && input[index] >= '0' && input[index] <= '7' && number * 8 + i64(input[index] - '0') < 256 {
+            number = number * 8 + i64(input[index] - '0')
+            index += 1
         }
-        return Escaped { value: u8(v), next: i }
+        return Escaped { value: u8(number), next: index }
     }
-    let value: u8 = match c {
+    let value: u8 = match letter {
         'n' => '\n'
         't' => '\t'
         'r' => '\r'
@@ -66,95 +66,95 @@ fn escaped(s: str, at: i64) -> Escaped {
         'b' => 8
         'f' => 12
         'v' => 11
-        _ => c
+        _ => letter
     }
-    Escaped { value, next: at + 2 }
+    Escaped { value, next: position + 2 }
 }
 
-fn tr_set(t: *Tool, s: str, translating: bool) -> TrSet? {
+fn tr_set(utility: *Tool, input: str, translating: bool) -> TrSet? {
     var set = TrSet { chars: [], fill_at: -1, fill: 0 }
-    var i = 0
-    for i < s.len {
-        if s[i] == '[' && i + 1 < s.len && s[i + 1] == ':' {
-            let close = text.index(s[i + 2..], ":]")
+    var index = 0
+    for index < input.len {
+        if input[index] == '[' && index + 1 < input.len && input[index + 1] == ':' {
+            let close = text.index(input[index + 2..], ":]")
             if close >= 0 {
-                let name = s[i + 2..i + 2 + close]
+                let name = input[index + 2..index + 2 + close]
                 if translating && name != "upper" && name != "lower" {
-                    t.warn("when translating, the only character classes that may appear in string2 are 'upper' and 'lower'")
+                    utility.warn("when translating, the only character classes that may appear in string2 are 'upper' and 'lower'")
                     return none
                 }
                 let members = class_members(name) ?? {
-                    t.warn("invalid character class '{name}'")
+                    utility.warn("invalid character class '{name}'")
                     return none
                 }
                 io.append(mut set.chars, members)
-                i += close + 4
+                index += close + 4
                 continue
             }
         }
-        if s[i] == '[' && i + 3 < s.len && s[i + 1] == '=' {
-            let e = escaped(s, i + 2)
-            if e.next + 1 < s.len && s[e.next] == '=' && s[e.next + 1] == ']' {
+        if input[index] == '[' && index + 3 < input.len && input[index + 1] == '=' {
+            let character = escaped(input, index + 2)
+            if character.next + 1 < input.len && input[character.next] == '=' && input[character.next + 1] == ']' {
                 if translating {
-                    t.warn("[=c=] expressions may not appear in string2 when translating")
+                    utility.warn("[=c=] expressions may not appear in string2 when translating")
                     return none
                 }
-                set.chars.push(e.value)
-                i = e.next + 2
+                set.chars.push(character.value)
+                index = character.next + 2
                 continue
             }
         }
-        if s[i] == '[' && i + 2 < s.len {
-            let e = escaped(s, i + 1)
-            if e.next < s.len && s[e.next] == '*' {
-                let close = text.index_byte(s[e.next..], ']')
+        if input[index] == '[' && index + 2 < input.len {
+            let character = escaped(input, index + 1)
+            if character.next < input.len && input[character.next] == '*' {
+                let close = text.index_byte(input[character.next..], ']')
                 if close >= 0 {
-                    let count_text = s[e.next + 1..e.next + close]
+                    let count_text = input[character.next + 1..character.next + close]
                     if count_text.len == 0 {
                         set.fill_at = set.chars.len
-                        set.fill = e.value
+                        set.fill = character.value
                     } else {
                         let base = 8 when count_text[0] == '0' else 10
-                        let n = text.parse_radix(count_text, base) or {
-                            t.warn("invalid repeat count '{count_text}' in [c*n] construct")
+                        let repeat = text.parse_radix(count_text, base) or {
+                            utility.warn("invalid repeat count '{count_text}' in [c*n] construct")
                             return none
                         }
-                        for _ in 0..n {
-                            set.chars.push(e.value)
+                        for _ in 0..repeat {
+                            set.chars.push(character.value)
                         }
-                        if n == 0 {
+                        if repeat == 0 {
                             set.fill_at = set.chars.len
-                            set.fill = e.value
+                            set.fill = character.value
                         }
                     }
-                    i = e.next + close + 1
+                    index = character.next + close + 1
                     continue
                 }
             }
         }
-        let e = escaped(s, i)
-        if e.next + 1 < s.len && s[e.next] == '-' {
-            let hi = escaped(s, e.next + 1)
-            if hi.value < e.value {
-                t.warn("range-endpoints of '{s[i..hi.next]}' are in reverse collating sequence order")
+        let character = escaped(input, index)
+        if character.next + 1 < input.len && input[character.next] == '-' {
+            let range_end = escaped(input, character.next + 1)
+            if range_end.value < character.value {
+                utility.warn("range-endpoints of '{input[index..range_end.next]}' are in reverse collating sequence order")
                 return none
             }
-            for c in i64(e.value)..i64(hi.value) + 1 {
-                set.chars.push(u8(c))
+            for code in i64(character.value)..i64(range_end.value) + 1 {
+                set.chars.push(u8(code))
             }
-            i = hi.next
+            index = range_end.next
             continue
         }
-        set.chars.push(e.value)
-        i = e.next
+        set.chars.push(character.value)
+        index = character.next
     }
     set
 }
 
-fn tr_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "tr")
+fn tr_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "tr")
     let spec = Spec { shorts: "cCdst", longs: ["complement/c", "delete/d", "squeeze-repeats/s", "truncate-set1/t"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var complement = false
     var delete = false
     var squeeze = false
@@ -183,108 +183,108 @@ fn tr_main(x: host.Io, args: str[]) -> i64 {
     let wanted = 2 when !delete && !squeeze || delete && squeeze else 1
     let allowed = 2 when squeeze else wanted
     if ops.len < wanted || ops.len > allowed {
-        t.warn("missing operand" when ops.len < wanted else "extra operand '{ops[allowed]}'")
-        return bad_usage(t, 1)
+        utility.warn("missing operand" when ops.len < wanted else "extra operand '{ops[allowed]}'")
+        return bad_usage(utility, 1)
     }
-    let first = tr_set(t, ops[0], false) ?? return t.finish()
+    let first = tr_set(utility, ops[0], false) ?? return utility.finish()
     var set1 = first.chars
     if complement {
         var inside: bool[] = []
         for _ in 0..256 {
             inside.push(false)
         }
-        for c in set1 {
-            inside[c] = true
+        for byte in set1 {
+            inside[byte] = true
         }
         set1 = []
-        for b in 0..256 {
-            if !inside[b] {
-                set1.push(u8(b))
+        for code in 0..256 {
+            if !inside[code] {
+                set1.push(u8(code))
             }
         }
     }
     var map: u8[] = []
     var deleted: bool[] = []
     var squeezable: bool[] = []
-    for b in 0..256 {
-        map.push(u8(b))
+    for code in 0..256 {
+        map.push(u8(code))
         deleted.push(false)
         squeezable.push(false)
     }
     if ops.len == 2 {
-        let second = tr_set(t, ops[1], !delete) ?? return t.finish()
+        let second = tr_set(utility, ops[1], !delete) ?? return utility.finish()
         let set2 = tr_expand(second, set1.len)
         if delete {
-            for c in set2 {
-                squeezable[c] = true
+            for byte in set2 {
+                squeezable[byte] = true
             }
         } else {
             if set2.len == 0 && set1.len > 0 {
-                t.warn("when not truncating set1, string2 must be non-empty")
-                return t.finish()
+                utility.warn("when not truncating set1, string2 must be non-empty")
+                return utility.finish()
             }
-            let n = set1.len when !truncate || set1.len < set2.len else set2.len
-            for i in 0..n {
-                map[set1[i]] = set2[i] when i < set2.len else set2[set2.len - 1]
+            let count = set1.len when !truncate || set1.len < set2.len else set2.len
+            for index in 0..count {
+                map[set1[index]] = set2[index] when index < set2.len else set2[set2.len - 1]
             }
             if squeeze {
-                for c in set2 {
-                    squeezable[c] = true
+                for byte in set2 {
+                    squeezable[byte] = true
                 }
             }
         }
     } else if squeeze && !delete {
-        for c in set1 {
-            squeezable[c] = true
+        for byte in set1 {
+            squeezable[byte] = true
         }
     }
     if delete {
-        for c in set1 {
-            deleted[c] = true
+        for byte in set1 {
+            deleted[byte] = true
         }
     }
-    tr_stream(t, map, deleted, squeezable, squeeze)
-    t.finish()
+    tr_stream(utility, map, deleted, squeezable, squeeze)
+    utility.finish()
 }
 
-fn tr_expand(s: TrSet, target: i64) -> u8[] {
-    if s.fill_at < 0 {
-        return s.chars
+fn tr_expand(set: TrSet, target: i64) -> u8[] {
+    if set.fill_at < 0 {
+        return set.chars
     }
     var out: u8[] = []
-    for i in 0..s.fill_at {
-        out.push(s.chars[i])
+    for index in 0..set.fill_at {
+        out.push(set.chars[index])
     }
-    let extra = target - s.chars.len
+    let extra = target - set.chars.len
     for _ in 0..extra {
-        out.push(s.fill)
+        out.push(set.fill)
     }
-    for i in s.fill_at..s.chars.len {
-        out.push(s.chars[i])
+    for index in set.fill_at..set.chars.len {
+        out.push(set.chars[index])
     }
     out
 }
 
-fn tr_stream(t: *Tool, map: u8[], deleted: bool[], squeezable: bool[], squeeze: bool) {
+fn tr_stream(utility: *Tool, map: u8[], deleted: bool[], squeezable: bool[], squeeze: bool) {
     let buf = io.buffer(65536)
     var last = -1
-    for !t.o.failed {
-        let n = read_chunk(t, "standard input", t.x.stdin, buf)
-        if n == 0 {
+    for !utility.o.failed {
+        let length = read_chunk(utility, "standard input", utility.x.stdin, buf)
+        if length == 0 {
             return
         }
         var out: u8[] = []
-        for b in buf[..n] {
-            if deleted[b] {
+        for byte in buf[..length] {
+            if deleted[byte] {
                 continue
             }
-            let c = map[b]
-            if squeeze && squeezable[c] && i64(c) == last {
+            let mapped = map[byte]
+            if squeeze && squeezable[mapped] && i64(mapped) == last {
                 continue
             }
-            last = i64(c)
-            out.push(c)
+            last = i64(mapped)
+            out.push(mapped)
         }
-        t.o.put_bytes(out)
+        utility.o.put_bytes(out)
     }
 }

@@ -1,44 +1,44 @@
 import host
 import std/text
 
-fn rev_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "rev")
-    let parsed = options(t, args[1..], Spec {}) ?? return bad_usage(t, 1)
-    let utf8 = utf8_locale(x)
+fn rev_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "rev")
+    let parsed = options(utility, args[1..], Spec {}) ?? return bad_usage(utility, 1)
+    let utf8 = utf8_locale(context)
     let from_stdin = parsed.operands.len == 0
     let files = ["-"] when from_stdin else parsed.operands
     for path in files {
-        let opened = open_source(t, path) when from_stdin else open_file(t, path)
+        let opened = open_source(utility, path) when from_stdin else open_file(utility, path)
         let src = opened ?? continue
-        let r = reader(x, src.fd, '\n')
-        for !t.o.failed {
-            let l = r.next_line() ?? break
-            t.o.put(text.reverse(l.text) when utf8 else reverse_bytes(l.text))
-            if l.ended {
-                t.o.put("\n")
+        let line_reader = reader(context, src.fd, '\n')
+        for !utility.o.failed {
+            let line = line_reader.next_line() ?? break
+            utility.o.put(text.reverse(line.text) when utf8 else reverse_bytes(line.text))
+            if line.ended {
+                utility.o.put("\n")
             }
         }
-        report_failure(t, path, r)
+        report_failure(utility, path, line_reader)
         close_source(src)
     }
-    t.finish()
+    utility.finish()
 }
 
-fn reverse_bytes(s: str) -> str {
-    let out = bytes(s)
-    let n = out.len
-    for i in 0..n / 2 {
-        let c = out[i]
-        out[i] = out[n - 1 - i]
-        out[n - 1 - i] = c
+fn reverse_bytes(content: str) -> str {
+    let out = bytes(content)
+    let length = out.len
+    for index in 0..length / 2 {
+        let byte = out[index]
+        out[index] = out[length - 1 - index]
+        out[length - 1 - index] = byte
     }
     str(out)
 }
 
-fn tac_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "tac")
+fn tac_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "tac")
     let spec = Spec { shorts: "bs:", longs: ["before/b", "separator=/s"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var separator = "\n"
     var before = false
     for opt in parsed.list {
@@ -53,15 +53,15 @@ fn tac_main(x: host.Io, args: str[]) -> i64 {
         }
     }
     if separator.len == 0 {
-        t.warn("separator cannot be empty")
-        return t.finish()
+        utility.warn("separator cannot be empty")
+        return utility.finish()
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     for path in files {
-        let data = slurp(t, path) ?? continue
-        t.o.put(tac_text(data, separator, before))
+        let data = slurp(utility, path) ?? continue
+        utility.o.put(tac_text(data, separator, before))
     }
-    t.finish()
+    utility.finish()
 }
 
 fn tac_text(data: str, separator: str, before: bool) -> str {
@@ -69,11 +69,11 @@ fn tac_text(data: str, separator: str, before: bool) -> str {
     var start = 0
     var from = 0
     for {
-        let at = text.index(data[from..], separator)
-        if at < 0 {
+        let position = text.index(data[from..], separator)
+        if position < 0 {
             break
         }
-        let found = from + at
+        let found = from + position
         let cut = found when before else found + separator.len
         if cut > start {
             pieces.push(data[start..cut])
@@ -85,10 +85,10 @@ fn tac_text(data: str, separator: str, before: bool) -> str {
         pieces.push(data[start..])
     }
     var out: u8[] = []
-    var i = pieces.len - 1
-    for i >= 0 {
-        text.append(mut out, pieces[i])
-        i -= 1
+    var index = pieces.len - 1
+    for index >= 0 {
+        text.append(mut out, pieces[index])
+        index -= 1
     }
     str(out)
 }

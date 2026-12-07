@@ -27,365 +27,365 @@ struct AwkStream {
     cmd: str
 }
 
-fn awk_reader(x: host.Io, fd: i64, handle: sys.FdHandle?) -> *AwkReader {
-    new(AwkReader { x, fd, handle, data: "", pos: 0, eof: false, chunk: io.buffer(65536), temp: "", status: 0 })
+fn awk_reader(context: host.Io, descriptor: i64, handle: sys.FdHandle?) -> *AwkReader {
+    new(AwkReader { x: context, fd: descriptor, handle, data: "", pos: 0, eof: false, chunk: io.buffer(65536), temp: "", status: 0 })
 }
 
 /// Reads more input after the unread rest. Returns false at the end.
-fn ar_fill(r: *AwkReader) -> bool {
-    if r.eof {
+fn ar_fill(line_reader: *AwkReader) -> bool {
+    if line_reader.eof {
         return false
     }
-    let n = host.read(r.x, r.fd, r.chunk) or 0
-    if n == 0 {
-        r.eof = true
+    let length = host.read(line_reader.x, line_reader.fd, line_reader.chunk) or 0
+    if length == 0 {
+        line_reader.eof = true
         return false
     }
-    let fresh = str(r.chunk[..n])
-    r.data = fresh when r.pos >= r.data.len else r.data[r.pos..] + fresh
-    r.pos = 0
+    let fresh = str(line_reader.chunk[..length])
+    line_reader.data = fresh when line_reader.pos >= line_reader.data.len else line_reader.data[line_reader.pos..] + fresh
+    line_reader.pos = 0
     true
 }
 
-fn ar_close(r: *AwkReader) {
-    match r.handle {
-        some(h) => sys.close_on(h)
+fn ar_close(line_reader: *AwkReader) {
+    match line_reader.handle {
+        some(handle) => sys.close_on(handle)
         none => {}
     }
-    r.handle = none
-    if r.temp.len > 0 {
-        sys.unlink(r.temp) or {}
-        r.temp = ""
+    line_reader.handle = none
+    if line_reader.temp.len > 0 {
+        sys.unlink(line_reader.temp) or {}
+        line_reader.temp = ""
     }
 }
 
-fn ak_set_rt(a: *Awk, s: str) {
-    a.globals[awk_rt] = awk_str(s)
+fn ak_set_rt(awk: *Awk, terminator: str) {
+    awk.globals[awk_rt] = awk_str(terminator)
 }
 
-/// The next record of `r` as `RS` delimits it. Under `--csv` a record goes on past a newline inside quotes, and a carriage return before a newline is dropped.
-fn ak_read_record(a: *Awk, r: *AwkReader) -> str? {
-    if !a.csv {
-        return a.ak_read_delimited(r)
+/// The next record of `line_reader` as `RS` delimits it. Under `--csv` a record goes on past a newline inside quotes, and a carriage return before a newline is dropped.
+fn ak_read_record(awk: *Awk, line_reader: *AwkReader) -> str? {
+    if !awk.csv {
+        return awk.ak_read_delimited(line_reader)
     }
-    var rec = a.ak_read_delimited(r) ?? return none
+    var rec = awk.ak_read_delimited(line_reader) ?? return none
     for text.count(rec, "\"") % 2 == 1 {
-        let more = a.ak_read_delimited(r) ?? break
+        let more = awk.ak_read_delimited(line_reader) ?? break
         rec = rec + "\n" + more
     }
     text.trim_suffix(rec, "\r")
 }
 
-fn ak_read_delimited(a: *Awk, r: *AwkReader) -> str? {
-    match a.rs.len {
-        0 => a.ak_read_paragraph(r)
-        1 => a.ak_read_until(r, a.rs[0])
+fn ak_read_delimited(awk: *Awk, line_reader: *AwkReader) -> str? {
+    match awk.rs.len {
+        0 => awk.ak_read_paragraph(line_reader)
+        1 => awk.ak_read_until(line_reader, awk.rs[0])
         _ => {
-            match a.rs_re {
-                some(re) => a.ak_read_regex(r, re)
-                none => a.ak_read_until(r, '\n')
+            match awk.rs_re {
+                some(pattern) => awk.ak_read_regex(line_reader, pattern)
+                none => awk.ak_read_until(line_reader, '\n')
             }
         }
     }
 }
 
-fn ak_read_until(a: *Awk, r: *AwkReader, c: u8) -> str? {
+fn ak_read_until(awk: *Awk, line_reader: *AwkReader, byte: u8) -> str? {
     var scanned = 0
     for {
-        let k = text.index_byte(r.data[r.pos + scanned..], c)
-        if k >= 0 {
-            let end = r.pos + scanned + k
-            let rec = r.data[r.pos..end]
-            r.pos = end + 1
-            a.ak_set_rt(r.data[end..end + 1])
+        let offset = text.index_byte(line_reader.data[line_reader.pos + scanned..], byte)
+        if offset >= 0 {
+            let end = line_reader.pos + scanned + offset
+            let rec = line_reader.data[line_reader.pos..end]
+            line_reader.pos = end + 1
+            awk.ak_set_rt(line_reader.data[end..end + 1])
             return rec
         }
-        scanned = r.data.len - r.pos
-        if !r.ar_fill() {
-            if r.pos >= r.data.len {
+        scanned = line_reader.data.len - line_reader.pos
+        if !line_reader.ar_fill() {
+            if line_reader.pos >= line_reader.data.len {
                 return none
             }
-            let rec = r.data[r.pos..]
-            r.pos = r.data.len
-            a.ak_set_rt("")
+            let rec = line_reader.data[line_reader.pos..]
+            line_reader.pos = line_reader.data.len
+            awk.ak_set_rt("")
             return rec
         }
     }
 }
 
 /// A record of paragraph mode: lines up to a blank line, with the run of newlines after it as `RT`.
-fn ak_read_paragraph(a: *Awk, r: *AwkReader) -> str? {
+fn ak_read_paragraph(awk: *Awk, line_reader: *AwkReader) -> str? {
     for {
-        for r.pos < r.data.len && r.data[r.pos] == '\n' {
-            r.pos += 1
+        for line_reader.pos < line_reader.data.len && line_reader.data[line_reader.pos] == '\n' {
+            line_reader.pos += 1
         }
-        if r.pos < r.data.len {
+        if line_reader.pos < line_reader.data.len {
             break
         }
-        if !r.ar_fill() {
+        if !line_reader.ar_fill() {
             return none
         }
     }
     var scanned = 0
     for {
-        let k = text.index(r.data[r.pos + scanned..], "\n\n")
-        if k >= 0 {
-            let end = scanned + k
+        let offset = text.index(line_reader.data[line_reader.pos + scanned..], "\n\n")
+        if offset >= 0 {
+            let end = scanned + offset
             var stop = end
             for {
-                for r.pos + stop < r.data.len && r.data[r.pos + stop] == '\n' {
+                for line_reader.pos + stop < line_reader.data.len && line_reader.data[line_reader.pos + stop] == '\n' {
                     stop += 1
                 }
-                if r.pos + stop < r.data.len || !r.ar_fill() {
+                if line_reader.pos + stop < line_reader.data.len || !line_reader.ar_fill() {
                     break
                 }
             }
-            let rec = r.data[r.pos..r.pos + end]
-            a.ak_set_rt(r.data[r.pos + end..r.pos + stop])
-            r.pos += stop
+            let rec = line_reader.data[line_reader.pos..line_reader.pos + end]
+            awk.ak_set_rt(line_reader.data[line_reader.pos + end..line_reader.pos + stop])
+            line_reader.pos += stop
             return rec
         }
-        scanned = r.data.len - r.pos - 1
+        scanned = line_reader.data.len - line_reader.pos - 1
         if scanned < 0 {
             scanned = 0
         }
-        if !r.ar_fill() {
-            let rest = r.data[r.pos..]
-            r.pos = r.data.len
+        if !line_reader.ar_fill() {
+            let rest = line_reader.data[line_reader.pos..]
+            line_reader.pos = line_reader.data.len
             var end = rest.len
             for end > 0 && rest[end - 1] == '\n' {
                 end -= 1
             }
-            a.ak_set_rt(rest[end..])
+            awk.ak_set_rt(rest[end..])
             return rest[..end]
         }
     }
 }
 
-fn ak_read_regex(a: *Awk, r: *AwkReader, re: regex.Regex) -> str? {
+fn ak_read_regex(awk: *Awk, line_reader: *AwkReader, pattern: regex.Regex) -> str? {
     for {
-        let rest = r.data[r.pos..]
-        match regex.find(re, rest) {
-            some(m) => {
-                if regex.end(m) > regex.start(m) && (regex.end(m) < rest.len || r.eof) {
-                    let rec = rest[..regex.start(m)]
-                    a.ak_set_rt(regex.text(m))
-                    r.pos += regex.end(m)
+        let rest = line_reader.data[line_reader.pos..]
+        match regex.find(pattern, rest) {
+            some(found) => {
+                if regex.end(found) > regex.start(found) && (regex.end(found) < rest.len || line_reader.eof) {
+                    let rec = rest[..regex.start(found)]
+                    awk.ak_set_rt(regex.text(found))
+                    line_reader.pos += regex.end(found)
                     return rec
                 }
             }
             none => {}
         }
-        if r.eof {
+        if line_reader.eof {
             if rest.len == 0 {
                 return none
             }
-            r.pos = r.data.len
-            a.ak_set_rt("")
+            line_reader.pos = line_reader.data.len
+            awk.ak_set_rt("")
             return rest
         }
-        let _ = r.ar_fill()
+        let _ = line_reader.ar_fill()
     }
 }
 
 /// The stream a `print` or `printf` writes to, opened on first use.
-fn ak_output(a: *Awk, out: AwkRedirect[]) -> *AwkStream? {
+fn ak_output(awk: *Awk, out: AwkRedirect[]) -> *AwkStream? {
     if out.len == 0 {
-        return a.stdout_stream
+        return awk.stdout_stream
     }
-    let r = out[0]
-    let name = a.ak_text(a.ak_eval(r.target))
-    match a.outs[name] {
-        some(st) => return st
+    let redirect = out[0]
+    let name = awk.ak_text(awk.ak_eval(redirect.target))
+    match awk.outs[name] {
+        some(existing) => return existing
         none => {}
     }
-    let st = a.ak_open_output(r.kind, name) ?? return none
-    a.outs[name] = st
-    st
+    let stream = awk.ak_open_output(redirect.kind, name) ?? return none
+    awk.outs[name] = stream
+    stream
 }
 
-fn ak_open_output(a: *Awk, kind: u8, name: str) -> *AwkStream? {
+fn ak_open_output(awk: *Awk, kind: u8, name: str) -> *AwkStream? {
     if kind != '|' {
         if name == "/dev/stdout" {
-            return a.stdout_stream
+            return awk.stdout_stream
         }
         if name == "/dev/stderr" {
-            return a.stderr_stream
+            return awk.stderr_stream
         }
         let how = sys.Open.Append when kind == 'a' else sys.Open.Truncate
-        let h = sys.open(host.native(a.t.x, name), how, 0o666) catch {
-            e => {
-                a.ak_fatal("can't redirect to `{name}' ({host.reason(e)})")
+        let handle = sys.open(host.native(awk.t.x, name), how, 0o666) catch {
+            failure => {
+                awk.ak_fatal("can't redirect to `{name}' ({host.reason(failure)})")
                 return none
             }
         }
-        return new(AwkStream { o: host.out(h.fd), kind: 'f', handle: h, temp: "", cmd: "" })
+        return new(AwkStream { o: host.out(handle.fd), kind: 'f', handle, temp: "", cmd: "" })
     }
-    let temp = a.ak_temp_name()
-    let h = sys.open(temp, sys.Open.Truncate, 0o600) catch {
-        e => {
-            a.ak_fatal("can't open pipe `{name}' for output ({host.reason(e)})")
+    let temp = awk.ak_temp_name()
+    let handle = sys.open(temp, sys.Open.Truncate, 0o600) catch {
+        failure => {
+            awk.ak_fatal("can't open pipe `{name}' for output ({host.reason(failure)})")
             return none
         }
     }
-    new(AwkStream { o: host.out(h.fd), kind: 'p', handle: h, temp, cmd: name })
+    new(AwkStream { o: host.out(handle.fd), kind: 'p', handle, temp, cmd: name })
 }
 
 /// A path for a temporary file, under `TMPDIR` or `/tmp`, as the operating system names it.
-fn ak_temp_name(a: *Awk) -> str {
-    let dir = text.trim_suffix(a.t.x.env["TMPDIR"] ?? "/tmp", "/")
+fn ak_temp_name(awk: *Awk) -> str {
+    let dir = text.trim_suffix(awk.t.x.env["TMPDIR"] ?? "/tmp", "/")
     let suffix = text.encode_hex(sys.random_bytes(8) or [1, 2, 3, 4, 5, 6, 7, 8])
-    host.native(a.t.x, "{dir}/lsh-awk-{suffix}")
+    host.native(awk.t.x, "{dir}/lsh-awk-{suffix}")
 }
 
 /// Runs `cmd` through `sh -c` with the given standard input and output, after flushing every output.
-fn ak_shell(a: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
-    a.ak_flush_all()
-    a.ak_command(cmd, stdin, stdout)
+fn ak_shell(awk: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
+    awk.ak_flush_all()
+    awk.ak_command(cmd, stdin, stdout)
 }
 
-fn ak_command(a: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
-    var child = a.t.x
+fn ak_command(awk: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
+    var child = awk.t.x
     child.stdin = stdin
     child.stdout = stdout
     child.run(child, ["sh", "-c", cmd])
 }
 
-fn ak_flush_all(a: *Awk) {
-    a.t.o.flush()
-    a.stderr_stream.o.flush()
-    for _, st in a.outs {
-        st.o.flush()
+fn ak_flush_all(awk: *Awk) {
+    awk.t.o.flush()
+    awk.stderr_stream.o.flush()
+    for _, stream in awk.outs {
+        stream.o.flush()
     }
 }
 
 /// Closes an output and returns the status `close` gives: the command's exit status for a pipe.
-fn ak_close_stream(a: *Awk, st: *AwkStream) -> i64 {
-    a.ak_flush_all()
-    a.ak_finish_stream(st)
+fn ak_close_stream(awk: *Awk, stream: *AwkStream) -> i64 {
+    awk.ak_flush_all()
+    awk.ak_finish_stream(stream)
 }
 
 /// Closes an output without flushing the others first, as gawk does for every output at exit before it flushes standard output.
-fn ak_finish_stream(a: *Awk, st: *AwkStream) -> i64 {
-    st.o.flush()
-    let h = st.handle ?? return 0
-    sys.close_on(h)
-    st.handle = none
-    if st.kind != 'p' {
+fn ak_finish_stream(awk: *Awk, stream: *AwkStream) -> i64 {
+    stream.o.flush()
+    let handle = stream.handle ?? return 0
+    sys.close_on(handle)
+    stream.handle = none
+    if stream.kind != 'p' {
         return 0
     }
-    let input = sys.open(st.temp, sys.Open.Read, 0) catch {
+    let input = sys.open(stream.temp, sys.Open.Read, 0) catch {
         _ => return -1
     }
-    let status = a.ak_command(st.cmd, input.fd, a.t.x.stdout)
+    let status = awk.ak_command(stream.cmd, input.fd, awk.t.x.stdout)
     sys.close_on(input)
-    sys.unlink(st.temp) or {}
+    sys.unlink(stream.temp) or {}
     status
 }
 
-fn ak_input_file(a: *Awk, name: str) -> *AwkReader? {
-    match a.ins[name] {
-        some(r) => return r
+fn ak_input_file(awk: *Awk, name: str) -> *AwkReader? {
+    match awk.ins[name] {
+        some(existing) => return existing
         none => {}
     }
-    var r = awk_reader(a.t.x, a.t.x.stdin, none)
+    var line_reader = awk_reader(awk.t.x, awk.t.x.stdin, none)
     if name != "-" && name != "/dev/stdin" {
-        let h = sys.open(host.native(a.t.x, name), sys.Open.Read, 0) catch {
+        let handle = sys.open(host.native(awk.t.x, name), sys.Open.Read, 0) catch {
             _ => return none
         }
-        r = awk_reader(a.t.x, h.fd, h)
+        line_reader = awk_reader(awk.t.x, handle.fd, handle)
     }
-    a.ins[name] = r
-    r
+    awk.ins[name] = line_reader
+    line_reader
 }
 
 /// The output of `cmd`, run to completion into a temporary file on first use.
-fn ak_input_command(a: *Awk, cmd: str) -> *AwkReader? {
-    match a.ins[cmd] {
-        some(r) => return r
+fn ak_input_command(awk: *Awk, cmd: str) -> *AwkReader? {
+    match awk.ins[cmd] {
+        some(existing) => return existing
         none => {}
     }
-    let temp = a.ak_temp_name()
-    let w = sys.open(temp, sys.Open.Truncate, 0o600) catch {
+    let temp = awk.ak_temp_name()
+    let output = sys.open(temp, sys.Open.Truncate, 0o600) catch {
         _ => return none
     }
-    let status = a.ak_shell(cmd, a.t.x.stdin, w.fd)
-    sys.close_on(w)
-    let h = sys.open(temp, sys.Open.Read, 0) catch {
+    let status = awk.ak_shell(cmd, awk.t.x.stdin, output.fd)
+    sys.close_on(output)
+    let handle = sys.open(temp, sys.Open.Read, 0) catch {
         _ => {
             sys.unlink(temp) or {}
             return none
         }
     }
-    let r = awk_reader(a.t.x, h.fd, h)
-    r.temp = temp
-    r.status = status
-    a.ins[cmd] = r
-    r
+    let line_reader = awk_reader(awk.t.x, handle.fd, handle)
+    line_reader.temp = temp
+    line_reader.status = status
+    awk.ins[cmd] = line_reader
+    line_reader
 }
 
-fn ak_getline(a: *Awk, kind: u8, target: AwkExpr[], source: AwkExpr[]) -> AwkCell {
+fn ak_getline(awk: *Awk, kind: u8, target: AwkExpr[], source: AwkExpr[]) -> AwkCell {
     if kind == 'm' {
-        let rec = a.ak_next_main() ?? return awk_num(0.0)
-        a.ak_take_line(target, rec)
+        let rec = awk.ak_next_main() ?? return awk_num(0.0)
+        awk.ak_take_line(target, rec)
         return awk_num(1.0)
     }
-    let name = a.ak_text(a.ak_eval(source[0]))
-    let r = a.ak_input(kind, name) ?? return awk_num(-1.0)
-    let rec = a.ak_read_record(r) ?? return awk_num(0.0)
-    a.ak_take_line(target, rec)
+    let name = awk.ak_text(awk.ak_eval(source[0]))
+    let line_reader = awk.ak_input(kind, name) ?? return awk_num(-1.0)
+    let rec = awk.ak_read_record(line_reader) ?? return awk_num(0.0)
+    awk.ak_take_line(target, rec)
     awk_num(1.0)
 }
 
-fn ak_input(a: *Awk, kind: u8, name: str) -> *AwkReader? {
+fn ak_input(awk: *Awk, kind: u8, name: str) -> *AwkReader? {
     if kind == '|' {
-        return a.ak_input_command(name)
+        return awk.ak_input_command(name)
     }
-    a.ak_input_file(name)
+    awk.ak_input_file(name)
 }
 
-fn ak_take_line(a: *Awk, target: AwkExpr[], rec: str) {
+fn ak_take_line(awk: *Awk, target: AwkExpr[], rec: str) {
     if target.len == 0 {
-        a.ak_set_record(rec)
+        awk.ak_set_record(rec)
         return
     }
-    a.ak_store(a.ak_place(target[0]), awk_strnum(rec))
+    awk.ak_store(awk.ak_place(target[0]), awk_strnum(rec))
 }
 
 /// Closes the file, command or output `name` and returns its status, or -1 when nothing of that name is open.
-fn ak_close_name(a: *Awk, name: str) -> i64 {
+fn ak_close_name(awk: *Awk, name: str) -> i64 {
     var result = -1
-    match a.outs[name] {
-        some(st) => {
-            result = a.ak_close_stream(st)
-            a.outs.delete(name)
+    match awk.outs[name] {
+        some(stream) => {
+            result = awk.ak_close_stream(stream)
+            awk.outs.delete(name)
         }
         none => {}
     }
-    match a.ins[name] {
-        some(r) => {
-            result = r.status
-            r.ar_close()
-            a.ins.delete(name)
+    match awk.ins[name] {
+        some(line_reader) => {
+            result = line_reader.status
+            line_reader.ar_close()
+            awk.ins.delete(name)
         }
         none => {}
     }
     result
 }
 
-fn ak_close_all(a: *Awk) {
-    for _, st in a.outs {
-        let _ = a.ak_finish_stream(st)
+fn ak_close_all(awk: *Awk) {
+    for _, stream in awk.outs {
+        let _ = awk.ak_finish_stream(stream)
     }
-    a.outs = [:]
-    for _, r in a.ins {
-        r.ar_close()
+    awk.outs = [:]
+    for _, line_reader in awk.ins {
+        line_reader.ar_close()
     }
-    a.ins = [:]
-    match a.main {
-        some(r) => r.ar_close()
+    awk.ins = [:]
+    match awk.main {
+        some(line_reader) => line_reader.ar_close()
         none => {}
     }
-    a.t.o.flush()
-    a.stderr_stream.o.flush()
+    awk.t.o.flush()
+    awk.stderr_stream.o.flush()
 }

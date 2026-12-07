@@ -58,14 +58,14 @@ struct GrepRun {
     last_number: i64
 }
 
-fn grep_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "grep")
+fn grep_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "grep")
     var rest: str[] = []
-    for a in args[1..] {
-        if a.len > 1 && a[0] == '-' && text.is_digits(a[1..]) {
-            rest.push("--context=" + a[1..])
+    for argument in args[1..] {
+        if argument.len > 1 && argument[0] == '-' && text.is_digits(argument[1..]) {
+            rest.push("--context=" + argument[1..])
         } else {
-            rest.push(a)
+            rest.push(argument)
         }
     }
     let spec = Spec {
@@ -80,63 +80,63 @@ fn grep_main(x: host.Io, args: str[]) -> i64 {
             "initial-tab/T", "directories=", "devices=/D", "binary/U"
         ]
     }
-    let parsed = options(t, rest, spec) ?? return bad_usage(t, 2)
-    if x.may_pass && t.wants_color(parsed, "auto") {
+    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 2)
+    if context.may_pass && utility.wants_color(parsed, "auto") {
         return host.passed_on
     }
-    var c = GrepConfig {}
+    var config = GrepConfig {}
     var given = false
     var names = 0
     for opt in parsed.list {
         match opt.key {
             "E" => {
-                c.syntax = Extended
+                config.syntax = Extended
             }
             "F" => {
-                c.syntax = Fixed
+                config.syntax = Fixed
             }
             "G" => {
-                c.syntax = Basic
+                config.syntax = Basic
             }
             "P" => {
-                c.syntax = Perl
+                config.syntax = Perl
             }
             "e" => {
                 given = true
-                for p in text.split(opt.value, '\n') {
-                    c.patterns.push(p)
+                for pattern in text.split(opt.value, '\n') {
+                    config.patterns.push(pattern)
                 }
             }
             "f" => {
                 given = true
-                let data = slurp(t, opt.value) ?? return t.give_up(2)
-                for p in records(data, '\n') {
-                    c.patterns.push(p)
+                let data = slurp(utility, opt.value) ?? return utility.give_up(2)
+                for pattern in records(data, '\n') {
+                    config.patterns.push(pattern)
                 }
             }
             "i" => {
-                c.ignore_case = true
+                config.ignore_case = true
             }
             "y" => {
-                c.ignore_case = true
+                config.ignore_case = true
             }
             "no-ignore-case" => {
-                c.ignore_case = false
+                config.ignore_case = false
             }
             "v" => {
-                c.invert = true
+                config.invert = true
             }
             "c" => {
-                c.count = true
+                config.count = true
             }
             "l" => {
-                c.files_with = true
+                config.files_with = true
             }
             "L" => {
-                c.files_without = true
+                config.files_without = true
             }
             "n" => {
-                c.numbers = true
+                config.numbers = true
             }
             "H" => {
                 names = 1
@@ -145,80 +145,80 @@ fn grep_main(x: host.Io, args: str[]) -> i64 {
                 names = -1
             }
             "o" => {
-                c.only = true
+                config.only = true
             }
             "q" => {
-                c.quiet = true
+                config.quiet = true
             }
             "s" => {
-                c.silent = true
+                config.silent = true
             }
             "w" => {
-                c.words = true
+                config.words = true
             }
             "x" => {
-                c.lines = true
+                config.lines = true
             }
             "r" => {
-                c.recursive = true
+                config.recursive = true
             }
             "R" => {
-                c.recursive = true
-                c.follow = true
+                config.recursive = true
+                config.follow = true
             }
             "b" => {
-                c.byte_offset = true
+                config.byte_offset = true
             }
             "z" => {
-                c.end = 0
+                config.end = 0
             }
             "Z" => {
-                c.null_names = true
+                config.null_names = true
             }
             "label" => {
-                c.label = opt.value
+                config.label = opt.value
             }
             "a" => {
-                c.binary_files = "text"
+                config.binary_files = "text"
             }
             "I" => {
-                c.binary_files = "without-match"
+                config.binary_files = "without-match"
             }
             "binary-files" => {
                 if opt.value != "binary" && opt.value != "text" && opt.value != "without-match" {
-                    t.warn("invalid argument {shell_quote_always(opt.value)} for '--binary-files'")
-                    return bad_usage(t, 2)
+                    utility.warn("invalid argument {shell_quote_always(opt.value)} for '--binary-files'")
+                    return bad_usage(utility, 2)
                 }
-                c.binary_files = opt.value
+                config.binary_files = opt.value
             }
             "include" => {
-                c.includes.push(opt.value)
+                config.includes.push(opt.value)
             }
             "exclude" => {
-                c.excludes.push(opt.value)
+                config.excludes.push(opt.value)
             }
             "exclude-dir" => {
-                c.exclude_dirs.push(opt.value)
+                config.exclude_dirs.push(opt.value)
             }
             _ => {
                 if opt.key == "A" || opt.key == "B" || opt.key == "C" || opt.key == "m" {
-                    let n = integer(opt.value) ?? {
-                        t.warn("{opt.value}: invalid context length argument" when opt.key != "m" else "invalid max count")
-                        return t.give_up(2)
+                    let length = integer(opt.value) ?? {
+                        utility.warn("{opt.value}: invalid context length argument" when opt.key != "m" else "invalid max count")
+                        return utility.give_up(2)
                     }
                     match opt.key {
                         "A" => {
-                            c.after = n
+                            config.after = length
                         }
                         "B" => {
-                            c.before = n
+                            config.before = length
                         }
                         "C" => {
-                            c.after = n
-                            c.before = n
+                            config.after = length
+                            config.before = length
                         }
                         _ => {
-                            c.max = n
+                            config.max = length
                         }
                     }
                 }
@@ -228,86 +228,86 @@ fn grep_main(x: host.Io, args: str[]) -> i64 {
     var operands = parsed.operands
     if !given {
         if operands.len == 0 {
-            host.complain(x, "Usage", "grep [OPTION]... PATTERNS [FILE]...")
-            return bad_usage(t, 2)
+            host.complain(context, "Usage", "grep [OPTION]... PATTERNS [FILE]...")
+            return bad_usage(utility, 2)
         }
-        for p in text.split(operands[0], '\n') {
-            c.patterns.push(p)
+        for pattern in text.split(operands[0], '\n') {
+            config.patterns.push(pattern)
         }
         operands = operands[1..]
     }
-    let m = grep_matcher(t, c) ?? return t.give_up(2)
+    let matcher = grep_matcher(utility, config) ?? return utility.give_up(2)
     if operands.len == 0 {
-        operands = ["."] when c.recursive else ["-"]
+        operands = ["."] when config.recursive else ["-"]
     }
-    let implicit = c.recursive && parsed.operands.len == (0 when given else 1)
-    c.names = names
-    if names == 0 && (operands.len > 1 || c.recursive) {
-        c.names = 1
+    let implicit = config.recursive && parsed.operands.len == (0 when given else 1)
+    config.names = names
+    if names == 0 && (operands.len > 1 || config.recursive) {
+        config.names = 1
     }
-    let run = new(GrepRun { t, c, m, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
+    let run = new(GrepRun { t: utility, c: config, m: matcher, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
     for path in operands {
-        if c.recursive && path != "-" {
+        if config.recursive && path != "-" {
             grep_tree(run, path, implicit, true)
         } else {
             grep_file(run, path, path)
         }
-        if run.matched && c.quiet || t.o.failed {
+        if run.matched && config.quiet || utility.o.failed {
             break
         }
     }
-    t.o.flush()
-    if t.o.failed {
-        return t.write_failure(1)
+    utility.o.flush()
+    if utility.o.failed {
+        return utility.write_failure(1)
     }
-    if run.errors && !(c.quiet && run.matched) {
+    if run.errors && !(config.quiet && run.matched) {
         return 2
     }
     0 when run.matched else 1
 }
 
-fn grep_matcher(t: *Tool, c: GrepConfig) -> Matcher? {
+fn grep_matcher(utility: *Tool, config: GrepConfig) -> Matcher? {
     var parts: str[] = []
-    for p in c.patterns {
-        let pattern = match c.syntax {
-            Fixed => literal_pattern(p)
-            Perl => p
+    for raw in config.patterns {
+        let pattern = match config.syntax {
+            Fixed => literal_pattern(raw)
+            Perl => raw
             _ => {
-                let tr = translate(p, Dialect { extended: c.syntax == Extended })
-                if tr.problem.len > 0 {
-                    t.warn(tr.problem)
+                let translated = translate(raw, Dialect { extended: config.syntax == Extended })
+                if translated.problem.len > 0 {
+                    utility.warn(translated.problem)
                     return none
                 }
-                tr.pattern
+                translated.pattern
             }
         }
         parts.push("(?:{pattern})")
     }
     var joined = text.join(parts, "|")
-    if c.lines {
+    if config.lines {
         joined = "^(?:{joined})\\z"
     }
     var inner: regex.Regex? = none
-    if c.words {
+    if config.words {
         let word = "[A-Za-z0-9_]"
         let not_word = "[^A-Za-z0-9_]"
         let tail = "(?:{not_word}|\\z)"
-        inner = compile_pattern("{not_word}({joined}){tail}", c.ignore_case, false) catch {
+        inner = compile_pattern("{not_word}({joined}){tail}", config.ignore_case, false) catch {
             Invalid(_, message) => {
-                t.warn(message)
+                utility.warn(message)
                 return none
             }
         }
         joined = "(?:^|{not_word})({joined}){tail}"
         let _ = word
     }
-    let re = compile_pattern(joined, c.ignore_case, false) catch {
+    let compiled = compile_pattern(joined, config.ignore_case, false) catch {
         Invalid(_, message) => {
-            t.warn(message)
+            utility.warn(message)
             return none
         }
     }
-    Matcher { re, inner, words: c.words }
+    Matcher { re: compiled, inner, words: config.words }
 }
 
 struct Hit {
@@ -315,20 +315,20 @@ struct Hit {
     end: i64
 }
 
-/// The matches of `m` in `line` from left to right, as grep -o reports them.
-fn grep_hits(m: Matcher, line: str) -> Hit[] {
+/// The matches of `matcher` in `line` from left to right, as grep -o reports them.
+fn grep_hits(matcher: Matcher, line: str) -> Hit[] {
     var hits: Hit[] = []
-    if !m.words {
-        for found in regex.find_all(m.re, line) {
+    if !matcher.words {
+        for found in regex.find_all(matcher.re, line) {
             hits.push(Hit { start: regex.start(found), end: regex.end(found) })
         }
         return hits
     }
     var from = 0
     for from <= line.len {
-        let re = m.re when from == 0 else m.inner ?? m.re
+        let expression = matcher.re when from == 0 else matcher.inner ?? matcher.re
         let base = 0 when from == 0 else from - 1
-        let found = regex.find(re, line[base..]) ?? break
+        let found = regex.find(expression, line[base..]) ?? break
         let span = regex.span(found, 1) ?? break
         let hit = Hit { start: base + span.start, end: base + span.end }
         hits.push(hit)
@@ -345,16 +345,16 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     if run.t.o.failed {
         return
     }
-    let st = host.stat(run.t.x, path, top || run.c.follow) catch {
-        e => {
-            grep_problem(run, "{path}: {host.reason(e)}")
+    let stat = host.stat(run.t.x, path, top || run.c.follow) catch {
+        failure => {
+            grep_problem(run, "{path}: {host.reason(failure)}")
             return
         }
     }
-    if st.kind == sys.Kind.Symlink {
+    if stat.kind == sys.Kind.Symlink {
         return
     }
-    if st.kind != sys.Kind.Dir {
+    if stat.kind != sys.Kind.Dir {
         let shown = path[2..] when implicit && text.starts_with(path, "./") else path
         if top || grep_included(run.c, base_name(path)) {
             grep_file(run, path, shown)
@@ -365,15 +365,15 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
         return
     }
     let entries = sys.list_dir(host.native_dir(run.t.x, path)) catch {
-        e => {
-            grep_problem(run, "{path}: {host.reason(e)}")
+        failure => {
+            grep_problem(run, "{path}: {host.reason(failure)}")
             return
         }
     }
     var children: str[] = []
-    for e in entries {
-        if e.name != "." && e.name != ".." {
-            children.push(e.name)
+    for entry in entries {
+        if entry.name != "." && entry.name != ".." {
+            children.push(entry.name)
         }
     }
     sort_names(mut children)
@@ -385,16 +385,16 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     }
 }
 
-fn grep_included(c: GrepConfig, name: str) -> bool {
-    if glob_any(c.excludes, name) {
+fn grep_included(config: GrepConfig, name: str) -> bool {
+    if glob_any(config.excludes, name) {
         return false
     }
-    c.includes.len == 0 || glob_any(c.includes, name)
+    config.includes.len == 0 || glob_any(config.includes, name)
 }
 
 fn glob_any(globs: str[], name: str) -> bool {
-    for g in globs {
-        if glob_match(g, name, false) {
+    for glob in globs {
+        if glob_match(glob, name, false) {
             return true
         }
     }
@@ -419,62 +419,62 @@ struct GrepFile {
 }
 
 fn grep_file(run: *GrepRun, path: str, shown: str) {
-    let t = run.t
-    let c = run.c
-    let name = c.label when path == "-" else shown
+    let utility = run.t
+    let config = run.c
+    let name = config.label when path == "-" else shown
     if path != "-" {
-        let st = host.stat(t.x, path, true) catch {
-            e => {
-                grep_problem(run, "{path}: {host.reason(e)}")
+        let stat = host.stat(utility.x, path, true) catch {
+            failure => {
+                grep_problem(run, "{path}: {host.reason(failure)}")
                 return
             }
         }
-        if st.kind == sys.Kind.Dir {
+        if stat.kind == sys.Kind.Dir {
             grep_problem(run, "{path}: Is a directory")
             return
         }
     }
-    var src = Source { fd: t.x.stdin, handle: none }
+    var src = Source { fd: utility.x.stdin, handle: none }
     if path != "-" {
-        let h = sys.open(host.native(t.x, path), sys.Open.Read, 0) catch {
-            e => {
-                grep_problem(run, "{path}: {host.reason(e)}")
+        let handle = sys.open(host.native(utility.x, path), sys.Open.Read, 0) catch {
+            failure => {
+                grep_problem(run, "{path}: {host.reason(failure)}")
                 return
             }
         }
-        src = Source { fd: h.fd, handle: h }
+        src = Source { fd: handle.fd, handle: handle }
     }
-    let r = reader(run.t.x, src.fd, c.end)
+    let line_reader = reader(run.t.x, src.fd, config.end)
     run.files += 1
-    let f = new(GrepFile { name, index: run.files, count: 0, after_left: 0, pending: [], pending_start: 0, pending_offsets: [] })
-    let listing = c.files_with || c.files_without
-    let silent = c.quiet || listing || c.count
+    let file_state = new(GrepFile { name, index: run.files, count: 0, after_left: 0, pending: [], pending_start: 0, pending_offsets: [] })
+    let listing = config.files_with || config.files_without
+    let silent = config.quiet || listing || config.count
     var number = 0
     var offset = 0
     var binary = false
-    for !t.o.failed {
-        if c.max >= 0 && f.count >= c.max && f.after_left == 0 {
+    for !utility.o.failed {
+        if config.max >= 0 && file_state.count >= config.max && file_state.after_left == 0 {
             break
         }
-        let l = r.next_line() ?? break
+        let line = line_reader.next_line() ?? break
         number += 1
         let line_offset = offset
-        offset += l.text.len + 1
-        if !binary && c.binary_files != "text" && c.end != 0 && text.index_byte(l.text, 0) >= 0 {
-            if c.binary_files == "without-match" {
+        offset += line.text.len + 1
+        if !binary && config.binary_files != "text" && config.end != 0 && text.index_byte(line.text, 0) >= 0 {
+            if config.binary_files == "without-match" {
                 break
             }
             binary = true
         }
-        let limited = c.max >= 0 && f.count >= c.max
-        let selected = !limited && grep_selects(run, l.text)
+        let limited = config.max >= 0 && file_state.count >= config.max
+        let selected = !limited && grep_selects(run, line.text)
         if selected {
-            f.count += 1
+            file_state.count += 1
             run.matched = true
-            if c.quiet {
+            if config.quiet {
                 break
             }
-            if listing && !c.count {
+            if listing && !config.count {
                 break
             }
             if silent {
@@ -483,105 +483,105 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
             if binary {
                 continue
             }
-            grep_flush_before(run, f)
-            grep_line(run, f, l.text, number, line_offset, ':')
-            f.after_left = c.after
+            grep_flush_before(run, file_state)
+            grep_line(run, file_state, line.text, number, line_offset, ':')
+            file_state.after_left = config.after
             continue
         }
         if silent || binary {
             continue
         }
-        if f.after_left > 0 {
-            f.after_left -= 1
-            grep_line(run, f, l.text, number, line_offset, '-')
+        if file_state.after_left > 0 {
+            file_state.after_left -= 1
+            grep_line(run, file_state, line.text, number, line_offset, '-')
             continue
         }
-        if c.before > 0 {
-            f.pending.push(l.text)
-            f.pending_offsets.push(line_offset)
-            if f.pending.len > c.before {
-                f.pending = f.pending[1..]
-                f.pending_offsets = f.pending_offsets[1..]
+        if config.before > 0 {
+            file_state.pending.push(line.text)
+            file_state.pending_offsets.push(line_offset)
+            if file_state.pending.len > config.before {
+                file_state.pending = file_state.pending[1..]
+                file_state.pending_offsets = file_state.pending_offsets[1..]
             }
-            f.pending_start = number - f.pending.len + 1
+            file_state.pending_start = number - file_state.pending.len + 1
         }
     }
-    report_failure(t, path, r)
+    report_failure(utility, path, line_reader)
     close_source(src)
-    grep_finish_file(run, f, binary)
+    grep_finish_file(run, file_state, binary)
 }
 
-fn grep_finish_file(run: *GrepRun, f: *GrepFile, binary: bool) {
-    let t = run.t
-    let c = run.c
-    let terminator = "\0" when c.null_names else "\n"
-    if c.quiet {
+fn grep_finish_file(run: *GrepRun, file_state: *GrepFile, binary: bool) {
+    let utility = run.t
+    let config = run.c
+    let terminator = "\0" when config.null_names else "\n"
+    if config.quiet {
         return
     }
-    if c.count {
-        if c.files_with && f.count == 0 || c.files_without && f.count > 0 {
+    if config.count {
+        if config.files_with && file_state.count == 0 || config.files_without && file_state.count > 0 {
             return
         }
-        if c.names > 0 {
-            t.o.put(f.name + (":" when !c.null_names else "\0"))
+        if config.names > 0 {
+            utility.o.put(file_state.name + (":" when !config.null_names else "\0"))
         }
-        t.o.put("{f.count}\n")
+        utility.o.put("{file_state.count}\n")
         return
     }
-    if c.files_with && f.count > 0 || c.files_without && f.count == 0 {
-        t.o.put(f.name + terminator)
+    if config.files_with && file_state.count > 0 || config.files_without && file_state.count == 0 {
+        utility.o.put(file_state.name + terminator)
         return
     }
-    if binary && f.count > 0 && !c.files_with && !c.files_without {
-        t.o.flush()
-        t.note("{f.name}: binary file matches")
+    if binary && file_state.count > 0 && !config.files_with && !config.files_without {
+        utility.o.flush()
+        utility.note("{file_state.name}: binary file matches")
     }
 }
 
-fn grep_flush_before(run: *GrepRun, f: *GrepFile) {
-    for i, line in f.pending {
-        grep_line(run, f, line, f.pending_start + i, f.pending_offsets[i], '-')
+fn grep_flush_before(run: *GrepRun, file_state: *GrepFile) {
+    for index, line in file_state.pending {
+        grep_line(run, file_state, line, file_state.pending_start + index, file_state.pending_offsets[index], '-')
     }
-    f.pending = []
-    f.pending_offsets = []
+    file_state.pending = []
+    file_state.pending_offsets = []
 }
 
-fn grep_line(run: *GrepRun, f: *GrepFile, line: str, number: i64, offset: i64, sep: u8) {
-    let t = run.t
-    let c = run.c
-    let context = c.before > 0 || c.after > 0
-    if context && run.last_file >= 0 && !(run.last_file == f.index && run.last_number + 1 == number) {
-        t.o.put("--\n")
+fn grep_line(run: *GrepRun, file_state: *GrepFile, line: str, number: i64, offset: i64, sep: u8) {
+    let utility = run.t
+    let config = run.c
+    let context = config.before > 0 || config.after > 0
+    if context && run.last_file >= 0 && !(run.last_file == file_state.index && run.last_number + 1 == number) {
+        utility.o.put("--\n")
     }
-    run.last_file = f.index
+    run.last_file = file_state.index
     run.last_number = number
     var prefix = ""
-    if c.names > 0 {
-        prefix += f.name + ("\0" when c.null_names else str([sep]))
+    if config.names > 0 {
+        prefix += file_state.name + ("\0" when config.null_names else str([sep]))
     }
-    if c.numbers {
+    if config.numbers {
         prefix += "{number}" + str([sep])
     }
-    if !c.only || c.invert {
-        if c.only {
+    if !config.only || config.invert {
+        if config.only {
             return
         }
-        if c.byte_offset {
+        if config.byte_offset {
             prefix += "{offset}" + str([sep])
         }
-        t.o.put(prefix + line)
-        t.o.put_bytes([c.end])
+        utility.o.put(prefix + line)
+        utility.o.put_bytes([config.end])
         return
     }
-    for h in grep_hits(run.m, line) {
-        if h.end == h.start {
+    for hit in grep_hits(run.m, line) {
+        if hit.end == hit.start {
             continue
         }
-        var p = prefix
-        if c.byte_offset {
-            p += "{offset + h.start}:"
+        var hit_prefix = prefix
+        if config.byte_offset {
+            hit_prefix += "{offset + hit.start}:"
         }
-        t.o.put(p + line[h.start..h.end])
-        t.o.put_bytes([c.end])
+        utility.o.put(hit_prefix + line[hit.start..hit.end])
+        utility.o.put_bytes([config.end])
     }
 }

@@ -1,10 +1,10 @@
 import host
 import std/text
 
-fn basename_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "basename")
+fn basename_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "basename")
     let spec = Spec { shorts: "as:z", longs: ["multiple/a", "suffix=/s", "zero/z"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var multiple = false
     var suffix = ""
     var end = "\n"
@@ -25,13 +25,13 @@ fn basename_main(x: host.Io, args: str[]) -> i64 {
     }
     var names = parsed.operands
     if names.len == 0 {
-        t.warn("missing operand")
-        return bad_usage(t, 1)
+        utility.warn("missing operand")
+        return bad_usage(utility, 1)
     }
     if !multiple {
         if names.len > 2 {
-            t.warn("extra operand '{names[2]}'")
-            return bad_usage(t, 1)
+            utility.warn("extra operand '{names[2]}'")
+            return bad_usage(utility, 1)
         }
         if names.len == 2 {
             suffix = names[1]
@@ -39,9 +39,9 @@ fn basename_main(x: host.Io, args: str[]) -> i64 {
         }
     }
     for name in names {
-        t.o.put(strip_suffix(base_name(name), suffix) + end)
+        utility.o.put(strip_suffix(base_name(name), suffix) + end)
     }
-    t.finish()
+    utility.finish()
 }
 
 fn strip_suffix(name: str, suffix: str) -> str {
@@ -68,17 +68,17 @@ fn dir_name(path: str) -> str {
     path[..end]
 }
 
-fn dirname_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "dirname")
+fn dirname_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "dirname")
     let spec = Spec { shorts: "z", longs: ["zero/z"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     let end = "\0" when parsed.list.len > 0 else "\n"
     if parsed.operands.len == 0 {
-        t.warn("missing operand")
-        return bad_usage(t, 1)
+        utility.warn("missing operand")
+        return bad_usage(utility, 1)
     }
     for path in parsed.operands {
-        t.o.put(dir_name(path) + end)
+        utility.o.put(dir_name(path) + end)
     }
-    t.finish()
+    utility.finish()
 }

@@ -1,59 +1,59 @@
-fn is_digit(c: u8) -> bool {
-    c >= '0' && c <= '9'
+fn is_digit(byte: u8) -> bool {
+    byte >= '0' && byte <= '9'
 }
 
-fn is_alpha(c: u8) -> bool {
-    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+fn is_alpha(byte: u8) -> bool {
+    byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z'
 }
 
-fn version_order(s: str, at: i64) -> i64 {
-    if at >= s.len {
+fn version_order(name: str, position: i64) -> i64 {
+    if position >= name.len {
         return 0
     }
-    let c = s[at]
-    if is_digit(c) {
+    let byte = name[position]
+    if is_digit(byte) {
         return 0
     }
-    if is_alpha(c) {
-        return i64(c)
+    if is_alpha(byte) {
+        return i64(byte)
     }
-    if c == '~' {
+    if byte == '~' {
         return -1
     }
-    i64(c) + 256
+    i64(byte) + 256
 }
 
-fn version_rev_compare(a: str, b: str) -> i64 {
-    var i = 0
-    var j = 0
-    for i < a.len || j < b.len {
+fn version_rev_compare(left: str, right: str) -> i64 {
+    var left_index = 0
+    var right_index = 0
+    for left_index < left.len || right_index < right.len {
         var first = 0
-        for i < a.len && !is_digit(a[i]) || j < b.len && !is_digit(b[j]) {
-            let x = version_order(a, i)
-            let y = version_order(b, j)
-            if x != y {
-                return x - y
+        for left_index < left.len && !is_digit(left[left_index]) || right_index < right.len && !is_digit(right[right_index]) {
+            let left_order = version_order(left, left_index)
+            let right_order = version_order(right, right_index)
+            if left_order != right_order {
+                return left_order - right_order
             }
-            i += 1
-            j += 1
+            left_index += 1
+            right_index += 1
         }
-        for i < a.len && a[i] == '0' {
-            i += 1
+        for left_index < left.len && left[left_index] == '0' {
+            left_index += 1
         }
-        for j < b.len && b[j] == '0' {
-            j += 1
+        for right_index < right.len && right[right_index] == '0' {
+            right_index += 1
         }
-        for i < a.len && j < b.len && is_digit(a[i]) && is_digit(b[j]) {
+        for left_index < left.len && right_index < right.len && is_digit(left[left_index]) && is_digit(right[right_index]) {
             if first == 0 {
-                first = i64(a[i]) - i64(b[j])
+                first = i64(left[left_index]) - i64(right[right_index])
             }
-            i += 1
-            j += 1
+            left_index += 1
+            right_index += 1
         }
-        if i < a.len && is_digit(a[i]) {
+        if left_index < left.len && is_digit(left[left_index]) {
             return 1
         }
-        if j < b.len && is_digit(b[j]) {
+        if right_index < right.len && is_digit(right[right_index]) {
             return -1
         }
         if first != 0 {
@@ -63,17 +63,17 @@ fn version_rev_compare(a: str, b: str) -> i64 {
     0
 }
 
-/// The length of `s` without its file suffix, the trailing run of `.letter[alnum~]*` parts.
-fn version_prefix(s: str) -> i64 {
+/// The length of `name` without its file suffix, the trailing run of `.letter[alnum~]*` parts.
+fn version_prefix(name: str) -> i64 {
     var prefix = 0
-    var i = 0
-    for i < s.len {
-        i += 1
-        prefix = i
-        for i + 1 < s.len && s[i] == '.' && (is_alpha(s[i + 1]) || s[i + 1] == '~') {
-            i += 2
-            for i < s.len && (is_alpha(s[i]) || is_digit(s[i]) || s[i] == '~') {
-                i += 1
+    var index = 0
+    for index < name.len {
+        index += 1
+        prefix = index
+        for index + 1 < name.len && name[index] == '.' && (is_alpha(name[index + 1]) || name[index + 1] == '~') {
+            index += 2
+            for index < name.len && (is_alpha(name[index]) || is_digit(name[index]) || name[index] == '~') {
+                index += 1
             }
         }
     }
@@ -81,28 +81,28 @@ fn version_prefix(s: str) -> i64 {
 }
 
 /// Compares two names as GNU filevercmp does for `sort -V` and `ls -v`.
-fn version_compare(a: str, b: str) -> i64 {
-    if a.len == 0 || b.len == 0 {
-        return (0 when a.len == 0 else 1) - (0 when b.len == 0 else 1)
+fn version_compare(left: str, right: str) -> i64 {
+    if left.len == 0 || right.len == 0 {
+        return (0 when left.len == 0 else 1) - (0 when right.len == 0 else 1)
     }
-    if a[0] == '.' {
-        if b[0] != '.' {
+    if left[0] == '.' {
+        if right[0] != '.' {
             return -1
         }
-        if a == "." || b == "." {
-            return (0 when a == "." else 1) - (0 when b == "." else 1)
+        if left == "." || right == "." {
+            return (0 when left == "." else 1) - (0 when right == "." else 1)
         }
-        if a == ".." || b == ".." {
-            return (0 when a == ".." else 1) - (0 when b == ".." else 1)
+        if left == ".." || right == ".." {
+            return (0 when left == ".." else 1) - (0 when right == ".." else 1)
         }
-    } else if b[0] == '.' {
+    } else if right[0] == '.' {
         return 1
     }
-    let ap = version_prefix(a)
-    let bp = version_prefix(b)
-    let result = version_rev_compare(a[..ap], b[..bp])
-    if result != 0 || ap == a.len && bp == b.len {
+    let left_prefix = version_prefix(left)
+    let right_prefix = version_prefix(right)
+    let result = version_rev_compare(left[..left_prefix], right[..right_prefix])
+    if result != 0 || left_prefix == left.len && right_prefix == right.len {
         return result
     }
-    version_rev_compare(a, b)
+    version_rev_compare(left, right)
 }

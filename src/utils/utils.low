@@ -60,7 +60,7 @@ fn table() -> [str: fn(host.Io, str[]) -> i64] {
 /// The utility called `name`, which takes its arguments with the name first.
 pub fn find(name: str) -> (fn(host.Io, str[]) -> i64)? {
     match table()[name] {
-        some(u) => return u
+        some(utility) => return utility
         none => {}
     }
     if !host.windows {

@@ -53,54 +53,54 @@ struct FindEntry {
     st: sys.Stat
 }
 
-fn find_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "find")
-    var i = 1
+fn find_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "find")
+    var position = 1
     var follow = false
     var follow_start = false
-    for i < args.len && args[i].len > 1 && args[i][0] == '-' && find_is_traversal(args[i]) {
-        for c in bytes(args[i][1..]) {
-            follow = c == 'L'
-            follow_start = c == 'H'
+    for position < args.len && args[position].len > 1 && args[position][0] == '-' && find_is_traversal(args[position]) {
+        for byte in bytes(args[position][1..]) {
+            follow = byte == 'L'
+            follow_start = byte == 'H'
         }
-        i += 1
+        position += 1
     }
-    if i < args.len && args[i] == "--" {
-        i += 1
+    if position < args.len && args[position] == "--" {
+        position += 1
     }
     var starts: str[] = []
-    for i < args.len && !find_starts_expression(args[i]) {
-        starts.push(args[i])
-        i += 1
+    for position < args.len && !find_starts_expression(args[position]) {
+        starts.push(args[position])
+        position += 1
     }
     if starts.len == 0 {
         starts.push(".")
     }
-    let p = new(FindParser {
-        t, args: args[i..], i: 0, nodes: [], has_action: false, max_depth: -1, min_depth: 0, depth_first: false, follow, failed: false
+    let parser = new(FindParser {
+        t: utility, args: args[position..], i: 0, nodes: [], has_action: false, max_depth: -1, min_depth: 0, depth_first: false, follow, failed: false
     })
     var root = -1
-    if p.args.len > 0 {
-        root = find_comma(p)
-        if !p.failed && p.i < p.args.len {
-            find_error(p, "unexpected `{p.args[p.i]}'" when p.args[p.i] == ")" else "paths must precede expression: `{p.args[p.i]}'")
+    if parser.args.len > 0 {
+        root = find_comma(parser)
+        if !parser.failed && parser.i < parser.args.len {
+            find_error(parser, "unexpected `{parser.args[parser.i]}'" when parser.args[parser.i] == ")" else "paths must precede expression: `{parser.args[parser.i]}'")
         }
     }
-    if p.failed {
-        return t.give_up(1)
+    if parser.failed {
+        return utility.give_up(1)
     }
-    if !p.has_action {
-        let print = find_node(p, FindNode { op: "-print" })
-        root = print when root < 0 else find_node(p, FindNode { op: "-a", left: root, right: print })
+    if !parser.has_action {
+        let print = find_node(parser, FindNode { op: "-print" })
+        root = print when root < 0 else find_node(parser, FindNode { op: "-a", left: root, right: print })
     }
     let run = new(FindRun {
-        t
-        nodes: p.nodes
+        t: utility
+        nodes: parser.nodes
         root
-        max_depth: p.max_depth
-        min_depth: p.min_depth
-        depth_first: p.depth_first
-        follow: p.follow
+        max_depth: parser.max_depth
+        min_depth: parser.min_depth
+        depth_first: parser.depth_first
+        follow: parser.follow
         follow_start
         now: time.now()
         batches: [:]
@@ -116,255 +116,255 @@ fn find_main(x: host.Io, args: str[]) -> i64 {
     for index, paths in run.batches {
         find_flush_batch(run, index, paths)
     }
-    t.finish()
+    utility.finish()
 }
 
-fn find_is_traversal(a: str) -> bool {
-    for c in bytes(a[1..]) {
-        if c != 'H' && c != 'L' && c != 'P' {
+fn find_is_traversal(argument: str) -> bool {
+    for byte in bytes(argument[1..]) {
+        if byte != 'H' && byte != 'L' && byte != 'P' {
             return false
         }
     }
     true
 }
 
-fn find_starts_expression(a: str) -> bool {
-    a == "(" || a == "!" || a == ")" || a == "," || a.len > 1 && a[0] == '-'
+fn find_starts_expression(argument: str) -> bool {
+    argument == "(" || argument == "!" || argument == ")" || argument == "," || argument.len > 1 && argument[0] == '-'
 }
 
-fn find_node(p: *FindParser, n: FindNode) -> i64 {
-    p.nodes.push(n)
-    p.nodes.len - 1
+fn find_node(parser: *FindParser, node: FindNode) -> i64 {
+    parser.nodes.push(node)
+    parser.nodes.len - 1
 }
 
-fn find_error(p: *FindParser, message: str) {
-    if !p.failed {
-        p.t.warn(message)
-        p.failed = true
+fn find_error(parser: *FindParser, message: str) {
+    if !parser.failed {
+        parser.t.warn(message)
+        parser.failed = true
     }
 }
 
-fn find_comma(p: *FindParser) -> i64 {
-    var left = find_or(p)
-    for !p.failed && p.i < p.args.len && p.args[p.i] == "," {
-        p.i += 1
-        let right = find_or(p)
-        left = find_node(p, FindNode { op: ",", left, right })
-    }
-    left
-}
-
-fn find_or(p: *FindParser) -> i64 {
-    var left = find_and(p)
-    for !p.failed && p.i < p.args.len && (p.args[p.i] == "-o" || p.args[p.i] == "-or") {
-        p.i += 1
-        let right = find_and(p)
-        left = find_node(p, FindNode { op: "-o", left, right })
+fn find_comma(parser: *FindParser) -> i64 {
+    var left = find_or(parser)
+    for !parser.failed && parser.i < parser.args.len && parser.args[parser.i] == "," {
+        parser.i += 1
+        let right = find_or(parser)
+        left = find_node(parser, FindNode { op: ",", left, right })
     }
     left
 }
 
-fn find_and(p: *FindParser) -> i64 {
-    var left = find_unary(p)
-    for !p.failed && p.i < p.args.len {
-        let a = p.args[p.i]
-        if a == ")" || a == "," || a == "-o" || a == "-or" {
+fn find_or(parser: *FindParser) -> i64 {
+    var left = find_and(parser)
+    for !parser.failed && parser.i < parser.args.len && (parser.args[parser.i] == "-o" || parser.args[parser.i] == "-or") {
+        parser.i += 1
+        let right = find_and(parser)
+        left = find_node(parser, FindNode { op: "-o", left, right })
+    }
+    left
+}
+
+fn find_and(parser: *FindParser) -> i64 {
+    var left = find_unary(parser)
+    for !parser.failed && parser.i < parser.args.len {
+        let argument = parser.args[parser.i]
+        if argument == ")" || argument == "," || argument == "-o" || argument == "-or" {
             break
         }
-        if a == "-a" || a == "-and" {
-            p.i += 1
+        if argument == "-a" || argument == "-and" {
+            parser.i += 1
         }
-        let right = find_unary(p)
-        left = find_node(p, FindNode { op: "-a", left, right })
+        let right = find_unary(parser)
+        left = find_node(parser, FindNode { op: "-a", left, right })
     }
     left
 }
 
-fn find_unary(p: *FindParser) -> i64 {
-    if p.i >= p.args.len {
-        let before = p.args[p.i - 1] when p.i > 0 else ""
-        find_error(p, "expected an expression after '{before}'")
+fn find_unary(parser: *FindParser) -> i64 {
+    if parser.i >= parser.args.len {
+        let before = parser.args[parser.i - 1] when parser.i > 0 else ""
+        find_error(parser, "expected an expression after '{before}'")
         return -1
     }
-    let a = p.args[p.i]
-    p.i += 1
-    if a == "!" || a == "-not" {
-        let inner = find_unary(p)
-        return find_node(p, FindNode { op: "!", left: inner })
+    let argument = parser.args[parser.i]
+    parser.i += 1
+    if argument == "!" || argument == "-not" {
+        let inner = find_unary(parser)
+        return find_node(parser, FindNode { op: "!", left: inner })
     }
-    if a == "(" {
-        let inner = find_comma(p)
-        if p.failed {
+    if argument == "(" {
+        let inner = find_comma(parser)
+        if parser.failed {
             return inner
         }
-        if p.i >= p.args.len || p.args[p.i] != ")" {
-            find_error(p, "invalid expression; I was expecting to find a ')' somewhere but did not see one.")
+        if parser.i >= parser.args.len || parser.args[parser.i] != ")" {
+            find_error(parser, "invalid expression; I was expecting to find a ')' somewhere but did not see one.")
             return inner
         }
-        p.i += 1
+        parser.i += 1
         return inner
     }
-    if a == "-o" || a == "-or" || a == "-a" || a == "-and" || a == "," {
-        find_error(p, "invalid expression; you have used a binary operator '{a}' with nothing before it.")
+    if argument == "-o" || argument == "-or" || argument == "-a" || argument == "-and" || argument == "," {
+        find_error(parser, "invalid expression; you have used a binary operator '{argument}' with nothing before it.")
         return -1
     }
-    if a == ")" {
-        find_error(p, "invalid expression; you have too many ')'")
+    if argument == ")" {
+        find_error(parser, "invalid expression; you have too many ')'")
         return -1
     }
-    find_primary(p, a)
+    find_primary(parser, argument)
 }
 
-fn find_argument(p: *FindParser, name: str) -> str? {
-    if p.i >= p.args.len {
-        find_error(p, "missing argument to `{name}'")
+fn find_argument(parser: *FindParser, name: str) -> str? {
+    if parser.i >= parser.args.len {
+        find_error(parser, "missing argument to `{name}'")
         return none
     }
-    p.i += 1
-    p.args[p.i - 1]
+    parser.i += 1
+    parser.args[parser.i - 1]
 }
 
-fn find_depth_value(p: *FindParser, name: str) -> i64 {
-    let v = find_argument(p, name) ?? return 0
-    let n = integer(v) ?? -1
-    if n < 0 {
-        find_error(p, "Expected a positive decimal integer argument to {name}, but got '{v}'")
+fn find_depth_value(parser: *FindParser, name: str) -> i64 {
+    let value = find_argument(parser, name) ?? return 0
+    let depth = integer(value) ?? -1
+    if depth < 0 {
+        find_error(parser, "Expected a positive decimal integer argument to {name}, but got '{value}'")
     }
-    n
+    depth
 }
 
 /// Splits `+N`, `-N` and `N` into a comparison and a number.
-fn find_numeric(p: *FindParser, name: str, v: str, n: FindNode) -> FindNode {
-    var node = n
-    var body = v
+fn find_numeric(parser: *FindParser, name: str, value: str, template: FindNode) -> FindNode {
+    var node = template
+    var body = value
     if body.len > 0 && (body[0] == '+' || body[0] == '-') {
         node.compare = 1 when body[0] == '+' else -1
         body = body[1..]
     }
     node.number = integer(body) ?? {
-        find_error(p, "invalid argument `{v}' to `{name}'")
+        find_error(parser, "invalid argument `{value}' to `{name}'")
         return node
     }
     node
 }
 
-fn find_primary(p: *FindParser, name: str) -> i64 {
+fn find_primary(parser: *FindParser, name: str) -> i64 {
     match name {
-        "-true" => return find_node(p, FindNode { op: name })
-        "-false" => return find_node(p, FindNode { op: name })
-        "-prune" => return find_node(p, FindNode { op: name })
-        "-empty" => return find_node(p, FindNode { op: name })
+        "-true" => return find_node(parser, FindNode { op: name })
+        "-false" => return find_node(parser, FindNode { op: name })
+        "-prune" => return find_node(parser, FindNode { op: name })
+        "-empty" => return find_node(parser, FindNode { op: name })
         "-quit" => {
-            p.has_action = true
-            return find_node(p, FindNode { op: name })
+            parser.has_action = true
+            return find_node(parser, FindNode { op: name })
         }
         "-maxdepth" => {
-            p.max_depth = find_depth_value(p, name)
-            return find_node(p, FindNode { op: "-true" })
+            parser.max_depth = find_depth_value(parser, name)
+            return find_node(parser, FindNode { op: "-true" })
         }
         "-mindepth" => {
-            p.min_depth = find_depth_value(p, name)
-            return find_node(p, FindNode { op: "-true" })
+            parser.min_depth = find_depth_value(parser, name)
+            return find_node(parser, FindNode { op: "-true" })
         }
         "-depth" => {
-            p.depth_first = true
-            return find_node(p, FindNode { op: "-true" })
+            parser.depth_first = true
+            return find_node(parser, FindNode { op: "-true" })
         }
         "-d" => {
-            p.depth_first = true
-            return find_node(p, FindNode { op: "-true" })
+            parser.depth_first = true
+            return find_node(parser, FindNode { op: "-true" })
         }
         "-follow" => {
-            p.follow = true
-            return find_node(p, FindNode { op: "-true" })
+            parser.follow = true
+            return find_node(parser, FindNode { op: "-true" })
         }
-        "-xdev" => return find_node(p, FindNode { op: "-true" })
-        "-mount" => return find_node(p, FindNode { op: "-true" })
-        "-noleaf" => return find_node(p, FindNode { op: "-true" })
-        "-nowarn" => return find_node(p, FindNode { op: "-true" })
-        "-warn" => return find_node(p, FindNode { op: "-true" })
-        "-ignore_readdir_race" => return find_node(p, FindNode { op: "-true" })
+        "-xdev" => return find_node(parser, FindNode { op: "-true" })
+        "-mount" => return find_node(parser, FindNode { op: "-true" })
+        "-noleaf" => return find_node(parser, FindNode { op: "-true" })
+        "-nowarn" => return find_node(parser, FindNode { op: "-true" })
+        "-warn" => return find_node(parser, FindNode { op: "-true" })
+        "-ignore_readdir_race" => return find_node(parser, FindNode { op: "-true" })
         "-print" => {
-            p.has_action = true
-            return find_node(p, FindNode { op: name })
+            parser.has_action = true
+            return find_node(parser, FindNode { op: name })
         }
         "-print0" => {
-            p.has_action = true
-            return find_node(p, FindNode { op: name })
+            parser.has_action = true
+            return find_node(parser, FindNode { op: name })
         }
         "-delete" => {
-            p.has_action = true
-            p.depth_first = true
-            return find_node(p, FindNode { op: name })
+            parser.has_action = true
+            parser.depth_first = true
+            return find_node(parser, FindNode { op: name })
         }
-        "-exec" => return find_exec(p, name)
-        "-execdir" => return find_exec(p, name)
+        "-exec" => return find_exec(parser, name)
+        "-execdir" => return find_exec(parser, name)
         _ => {}
     }
     let valued = " -name -iname -path -wholename -ipath -iwholename -lname -ilname -type -xtype -newer -size -mtime -atime -ctime -mmin -amin -cmin -perm -user -group -uid -gid -inum -printf -regextype "
     if !text.contains(valued, " {name} ") {
-        find_error(p, "unknown predicate `{name}'")
+        find_error(parser, "unknown predicate `{name}'")
         return -1
     }
-    let v = find_argument(p, name) ?? return -1
+    let value = find_argument(parser, name) ?? return -1
     match name {
-        "-name" => find_node(p, FindNode { op: "-name", args: [v] })
-        "-iname" => find_node(p, FindNode { op: "-name", args: [v], fold: true })
-        "-path" => find_node(p, FindNode { op: "-path", args: [v] })
-        "-wholename" => find_node(p, FindNode { op: "-path", args: [v] })
-        "-ipath" => find_node(p, FindNode { op: "-path", args: [v], fold: true })
-        "-iwholename" => find_node(p, FindNode { op: "-path", args: [v], fold: true })
-        "-lname" => find_node(p, FindNode { op: "-lname", args: [v] })
-        "-ilname" => find_node(p, FindNode { op: "-lname", args: [v], fold: true })
-        "-type" => find_type(p, name, v)
-        "-xtype" => find_type(p, name, v)
-        "-newer" => find_newer(p, v)
-        "-size" => find_size(p, v)
-        "-mtime" => find_node(p, find_numeric(p, name, v, FindNode { op: "-mtime", unit: 86400 }))
-        "-atime" => find_node(p, find_numeric(p, name, v, FindNode { op: "-atime", unit: 86400 }))
-        "-ctime" => find_node(p, find_numeric(p, name, v, FindNode { op: "-mtime", unit: 86400 }))
-        "-mmin" => find_node(p, find_numeric(p, name, v, FindNode { op: "-mtime", unit: 60 }))
-        "-amin" => find_node(p, find_numeric(p, name, v, FindNode { op: "-atime", unit: 60 }))
-        "-cmin" => find_node(p, find_numeric(p, name, v, FindNode { op: "-mtime", unit: 60 }))
-        "-perm" => find_perm(p, v)
-        "-user" => find_node(p, FindNode { op: name, args: [v] })
-        "-group" => find_node(p, FindNode { op: name, args: [v] })
-        "-uid" => find_node(p, find_numeric(p, name, v, FindNode { op: name }))
-        "-gid" => find_node(p, find_numeric(p, name, v, FindNode { op: name }))
-        "-inum" => find_node(p, find_numeric(p, name, v, FindNode { op: name }))
+        "-name" => find_node(parser, FindNode { op: "-name", args: [value] })
+        "-iname" => find_node(parser, FindNode { op: "-name", args: [value], fold: true })
+        "-path" => find_node(parser, FindNode { op: "-path", args: [value] })
+        "-wholename" => find_node(parser, FindNode { op: "-path", args: [value] })
+        "-ipath" => find_node(parser, FindNode { op: "-path", args: [value], fold: true })
+        "-iwholename" => find_node(parser, FindNode { op: "-path", args: [value], fold: true })
+        "-lname" => find_node(parser, FindNode { op: "-lname", args: [value] })
+        "-ilname" => find_node(parser, FindNode { op: "-lname", args: [value], fold: true })
+        "-type" => find_type(parser, name, value)
+        "-xtype" => find_type(parser, name, value)
+        "-newer" => find_newer(parser, value)
+        "-size" => find_size(parser, value)
+        "-mtime" => find_node(parser, find_numeric(parser, name, value, FindNode { op: "-mtime", unit: 86400 }))
+        "-atime" => find_node(parser, find_numeric(parser, name, value, FindNode { op: "-atime", unit: 86400 }))
+        "-ctime" => find_node(parser, find_numeric(parser, name, value, FindNode { op: "-mtime", unit: 86400 }))
+        "-mmin" => find_node(parser, find_numeric(parser, name, value, FindNode { op: "-mtime", unit: 60 }))
+        "-amin" => find_node(parser, find_numeric(parser, name, value, FindNode { op: "-atime", unit: 60 }))
+        "-cmin" => find_node(parser, find_numeric(parser, name, value, FindNode { op: "-mtime", unit: 60 }))
+        "-perm" => find_perm(parser, value)
+        "-user" => find_node(parser, FindNode { op: name, args: [value] })
+        "-group" => find_node(parser, FindNode { op: name, args: [value] })
+        "-uid" => find_node(parser, find_numeric(parser, name, value, FindNode { op: name }))
+        "-gid" => find_node(parser, find_numeric(parser, name, value, FindNode { op: name }))
+        "-inum" => find_node(parser, find_numeric(parser, name, value, FindNode { op: name }))
         "-printf" => {
-            p.has_action = true
-            find_node(p, FindNode { op: name, args: [v] })
+            parser.has_action = true
+            find_node(parser, FindNode { op: name, args: [value] })
         }
-        _ => find_node(p, FindNode { op: "-true" })
+        _ => find_node(parser, FindNode { op: "-true" })
     }
 }
 
-fn find_type(p: *FindParser, name: str, v: str) -> i64 {
-    for letter in text.split(v, ',') {
+fn find_type(parser: *FindParser, name: str, value: str) -> i64 {
+    for letter in text.split(value, ',') {
         if letter.len != 1 || !text.contains("bcdpflsD", letter) {
-            find_error(p, "Unknown argument to {name}: {letter}")
+            find_error(parser, "Unknown argument to {name}: {letter}")
             return -1
         }
     }
-    find_node(p, FindNode { op: name, args: text.split(v, ',') })
+    find_node(parser, FindNode { op: name, args: text.split(value, ',') })
 }
 
-fn find_newer(p: *FindParser, v: str) -> i64 {
-    let st = stat_with(p.t, v, true) catch {
-        e => {
-            find_error(p, "'{v}': {host.reason(e)}")
+fn find_newer(parser: *FindParser, value: str) -> i64 {
+    let stat = stat_with(parser.t, value, true) catch {
+        failure => {
+            find_error(parser, "'{value}': {host.reason(failure)}")
             return -1
         }
     }
-    find_node(p, FindNode { op: "-newer", number: st.modified })
+    find_node(parser, FindNode { op: "-newer", number: stat.modified })
 }
 
-fn find_size(p: *FindParser, v: str) -> i64 {
-    var body = v
+fn find_size(parser: *FindParser, value: str) -> i64 {
+    var body = value
     var unit = 512
     if body.len > 0 {
-        let u = match body[body.len - 1] {
+        let scale = match body[body.len - 1] {
             'c' => 1
             'w' => 2
             'b' => 512
@@ -373,115 +373,115 @@ fn find_size(p: *FindParser, v: str) -> i64 {
             'G' => 1073741824
             _ => 0
         }
-        if u > 0 {
-            unit = u
+        if scale > 0 {
+            unit = scale
             body = body[..body.len - 1]
         }
     }
-    find_node(p, find_numeric(p, "-size", body, FindNode { op: "-size", unit }))
+    find_node(parser, find_numeric(parser, "-size", body, FindNode { op: "-size", unit }))
 }
 
-fn find_perm(p: *FindParser, v: str) -> i64 {
-    var body = v
+fn find_perm(parser: *FindParser, value: str) -> i64 {
+    var body = value
     var compare = 0
     if body.len > 0 && (body[0] == '-' || body[0] == '/') {
         compare = -1 when body[0] == '-' else 1
         body = body[1..]
     }
     let mode = mode_value(body, 0, false) ?? {
-        find_error(p, "invalid mode '{v}'")
+        find_error(parser, "invalid mode '{value}'")
         return -1
     }
-    find_node(p, FindNode { op: "-perm", number: mode, compare })
+    find_node(parser, FindNode { op: "-perm", number: mode, compare })
 }
 
-fn find_exec(p: *FindParser, name: str) -> i64 {
-    p.has_action = true
+fn find_exec(parser: *FindParser, name: str) -> i64 {
+    parser.has_action = true
     var words: str[] = []
-    for p.i < p.args.len {
-        let a = p.args[p.i]
-        p.i += 1
-        if a == ";" {
-            return find_node(p, FindNode { op: name, args: words })
+    for parser.i < parser.args.len {
+        let argument = parser.args[parser.i]
+        parser.i += 1
+        if argument == ";" {
+            return find_node(parser, FindNode { op: name, args: words })
         }
-        if a == "+" && words.len > 0 && words[words.len - 1] == "{{}}" {
-            return find_node(p, FindNode { op: name, args: words[..words.len - 1], compare: 1 })
+        if argument == "+" && words.len > 0 && words[words.len - 1] == "{{}}" {
+            return find_node(parser, FindNode { op: name, args: words[..words.len - 1], compare: 1 })
         }
-        words.push(a)
+        words.push(argument)
     }
-    find_error(p, "missing argument to `{name}'")
+    find_error(parser, "missing argument to `{name}'")
     -1
 }
 
 fn find_start(run: *FindRun, start: str) {
-    let st = stat_with(run.t, start, run.follow || run.follow_start) catch {
-        e => {
-            run.t.warn("'{start}': {host.reason(e)}")
+    let stat = stat_with(run.t, start, run.follow || run.follow_start) catch {
+        failure => {
+            run.t.warn("'{start}': {host.reason(failure)}")
             return
         }
     }
-    find_visit(run, FindEntry { path: start, start, depth: 0, st })
+    find_visit(run, FindEntry { path: start, start, depth: 0, st: stat })
 }
 
-fn find_visit(run: *FindRun, e: FindEntry) {
+fn find_visit(run: *FindRun, entry: FindEntry) {
     if run.t.o.failed {
         run.quit = true
         return
     }
-    let within = run.max_depth < 0 || e.depth < run.max_depth
-    let eligible = e.depth >= run.min_depth
+    let within = run.max_depth < 0 || entry.depth < run.max_depth
+    let eligible = entry.depth >= run.min_depth
     run.pruned = false
     if eligible && !run.depth_first {
-        let _ = find_eval(run, run.root, e)
+        let _ = find_eval(run, run.root, entry)
     }
     if run.quit {
         return
     }
-    if e.st.kind == sys.Kind.Dir && within && (run.depth_first || !run.pruned) {
-        let names = child_names(run.t, e.path) catch {
-            err => {
-                run.t.warn("'{e.path}': {host.reason(err)}")
+    if entry.st.kind == sys.Kind.Dir && within && (run.depth_first || !run.pruned) {
+        let names = child_names(run.t, entry.path) catch {
+            failure => {
+                run.t.warn("'{entry.path}': {host.reason(failure)}")
                 return
             }
         }
         for name in names {
-            let child = e.path + name when text.ends_with(e.path, "/") else e.path + "/" + name
-            let st = stat_with(run.t, child, run.follow) catch {
-                err => {
-                    run.t.warn("'{child}': {host.reason(err)}")
+            let child = entry.path + name when text.ends_with(entry.path, "/") else entry.path + "/" + name
+            let stat = stat_with(run.t, child, run.follow) catch {
+                failure => {
+                    run.t.warn("'{child}': {host.reason(failure)}")
                     continue
                 }
             }
-            find_visit(run, FindEntry { path: child, start: e.start, depth: e.depth + 1, st })
+            find_visit(run, FindEntry { path: child, start: entry.start, depth: entry.depth + 1, st: stat })
             if run.quit {
                 return
             }
         }
     }
     if eligible && run.depth_first {
-        let _ = find_eval(run, run.root, e)
+        let _ = find_eval(run, run.root, entry)
     }
 }
 
 fn find_base(path: str) -> str {
-    var p = path
-    for p.len > 1 && p[p.len - 1] == '/' {
-        p = p[..p.len - 1]
+    var trimmed = path
+    for trimmed.len > 1 && trimmed[trimmed.len - 1] == '/' {
+        trimmed = trimmed[..trimmed.len - 1]
     }
-    let slash = text.last_index_byte(p, '/')
-    p[slash + 1..] when slash >= 0 && p.len > 1 else p
+    let slash = text.last_index_byte(trimmed, '/')
+    trimmed[slash + 1..] when slash >= 0 && trimmed.len > 1 else trimmed
 }
 
-fn find_compare(n: FindNode, value: i64) -> bool {
-    match n.compare {
-        1 => value > n.number
-        -1 => value < n.number
-        _ => value == n.number
+fn find_compare(node: FindNode, value: i64) -> bool {
+    match node.compare {
+        1 => value > node.number
+        -1 => value < node.number
+        _ => value == node.number
     }
 }
 
-fn find_type_letter(st: sys.Stat) -> str {
-    match st.kind {
+fn find_type_letter(stat: sys.Stat) -> str {
+    match stat.kind {
         Regular => "f"
         Dir => "d"
         Symlink => "l"
@@ -493,15 +493,15 @@ fn find_type_letter(st: sys.Stat) -> str {
     }
 }
 
-fn find_eval(run: *FindRun, index: i64, e: FindEntry) -> bool {
-    let n = run.nodes[index]
-    match n.op {
-        "-a" => find_eval(run, n.left, e) && !run.quit && find_eval(run, n.right, e)
-        "-o" => find_eval(run, n.left, e) || !run.quit && find_eval(run, n.right, e)
-        "!" => !find_eval(run, n.left, e)
+fn find_eval(run: *FindRun, index: i64, entry: FindEntry) -> bool {
+    let node = run.nodes[index]
+    match node.op {
+        "-a" => find_eval(run, node.left, entry) && !run.quit && find_eval(run, node.right, entry)
+        "-o" => find_eval(run, node.left, entry) || !run.quit && find_eval(run, node.right, entry)
+        "!" => !find_eval(run, node.left, entry)
         "," => {
-            let _ = find_eval(run, n.left, e)
-            !run.quit && find_eval(run, n.right, e)
+            let _ = find_eval(run, node.left, entry)
+            !run.quit && find_eval(run, node.right, entry)
         }
         "-true" => true
         "-false" => false
@@ -513,53 +513,53 @@ fn find_eval(run: *FindRun, index: i64, e: FindEntry) -> bool {
             run.quit = true
             true
         }
-        "-name" => glob_match(n.args[0], find_base(e.path), n.fold)
-        "-path" => glob_match(n.args[0], e.path, n.fold)
+        "-name" => glob_match(node.args[0], find_base(entry.path), node.fold)
+        "-path" => glob_match(node.args[0], entry.path, node.fold)
         "-lname" => {
-            if e.st.kind != sys.Kind.Symlink {
+            if entry.st.kind != sys.Kind.Symlink {
                 return false
             }
-            let target = sys.readlink(host.native(run.t.x, e.path)) or return false
-            glob_match(n.args[0], target, n.fold)
+            let target = sys.readlink(host.native(run.t.x, entry.path)) or return false
+            glob_match(node.args[0], target, node.fold)
         }
-        "-type" => find_type_matches(n, e.st)
+        "-type" => find_type_matches(node, entry.st)
         "-xtype" => {
-            let st = stat_with(run.t, e.path, e.st.kind == sys.Kind.Symlink) or e.st
-            find_type_matches(n, st)
+            let stat = stat_with(run.t, entry.path, entry.st.kind == sys.Kind.Symlink) or entry.st
+            find_type_matches(node, stat)
         }
-        "-empty" => find_empty(run, e)
-        "-newer" => e.st.modified > n.number
-        "-size" => find_compare(n, (e.st.size + n.unit - 1) / n.unit)
-        "-mtime" => find_compare(n, floor_div(run.now - e.st.modified, n.unit))
-        "-atime" => find_compare(n, floor_div(run.now - e.st.accessed, n.unit))
-        "-perm" => find_perm_matches(n, e.st.mode & 0o7777)
-        "-user" => find_owner(n.args[0], e.st.uid, true)
-        "-group" => find_owner(n.args[0], e.st.gid, false)
-        "-uid" => find_compare(n, e.st.uid)
-        "-gid" => find_compare(n, e.st.gid)
-        "-inum" => find_compare(n, e.st.inode)
+        "-empty" => find_empty(run, entry)
+        "-newer" => entry.st.modified > node.number
+        "-size" => find_compare(node, (entry.st.size + node.unit - 1) / node.unit)
+        "-mtime" => find_compare(node, floor_div(run.now - entry.st.modified, node.unit))
+        "-atime" => find_compare(node, floor_div(run.now - entry.st.accessed, node.unit))
+        "-perm" => find_perm_matches(node, entry.st.mode & 0o7777)
+        "-user" => find_owner(node.args[0], entry.st.uid, true)
+        "-group" => find_owner(node.args[0], entry.st.gid, false)
+        "-uid" => find_compare(node, entry.st.uid)
+        "-gid" => find_compare(node, entry.st.gid)
+        "-inum" => find_compare(node, entry.st.inode)
         "-print" => {
-            run.t.o.line(e.path)
+            run.t.o.line(entry.path)
             true
         }
         "-print0" => {
-            run.t.o.put(e.path + "\0")
+            run.t.o.put(entry.path + "\0")
             true
         }
         "-printf" => {
-            run.t.o.put(find_printf(run, n.args[0], e))
+            run.t.o.put(find_printf(run, node.args[0], entry))
             true
         }
-        "-delete" => find_delete(run, e)
-        "-exec" => find_exec_run(run, index, n, e)
-        "-execdir" => find_exec_run(run, index, n, e)
+        "-delete" => find_delete(run, entry)
+        "-exec" => find_exec_run(run, index, node, entry)
+        "-execdir" => find_exec_run(run, index, node, entry)
         _ => false
     }
 }
 
-fn find_type_matches(n: FindNode, st: sys.Stat) -> bool {
-    let letter = find_type_letter(st)
-    for want in n.args {
+fn find_type_matches(node: FindNode, stat: sys.Stat) -> bool {
+    let letter = find_type_letter(stat)
+    for want in node.args {
         if want == letter || letter == "p" && text.contains("bcps", want) {
             return true
         }
@@ -567,97 +567,97 @@ fn find_type_matches(n: FindNode, st: sys.Stat) -> bool {
     false
 }
 
-fn find_perm_matches(n: FindNode, mode: i64) -> bool {
-    match n.compare {
-        -1 => mode & n.number == n.number
-        1 => n.number == 0 || mode & n.number != 0
-        _ => mode == n.number
+fn find_perm_matches(node: FindNode, mode: i64) -> bool {
+    match node.compare {
+        -1 => mode & node.number == node.number
+        1 => node.number == 0 || mode & node.number != 0
+        _ => mode == node.number
     }
 }
 
-fn find_owner(want: str, id: i64, user: bool) -> bool {
+fn find_owner(want: str, identifier: i64, user: bool) -> bool {
     if text.is_digits(want) {
-        return integer(want) == id
+        return integer(want) == identifier
     }
     if user {
-        let u = os.lookup_user(id) ?? return false
-        return u.name == want
+        let account = os.lookup_user(identifier) ?? return false
+        return account.name == want
     }
-    let g = os.lookup_group(id) ?? return false
-    g.name == want
+    let group = os.lookup_group(identifier) ?? return false
+    group.name == want
 }
 
-fn find_empty(run: *FindRun, e: FindEntry) -> bool {
-    match e.st.kind {
-        Regular => e.st.size == 0
+fn find_empty(run: *FindRun, entry: FindEntry) -> bool {
+    match entry.st.kind {
+        Regular => entry.st.size == 0
         Dir => {
-            let names = child_names(run.t, e.path) or return false
+            let names = child_names(run.t, entry.path) or return false
             names.len == 0
         }
         _ => false
     }
 }
 
-fn find_delete(run: *FindRun, e: FindEntry) -> bool {
-    if e.path == "." {
+fn find_delete(run: *FindRun, entry: FindEntry) -> bool {
+    if entry.path == "." {
         return true
     }
-    find_remove(run, e) catch {
-        err => {
-            run.t.warn("cannot delete '{e.path}': {host.reason(err)}")
+    find_remove(run, entry) catch {
+        failure => {
+            run.t.warn("cannot delete '{entry.path}': {host.reason(failure)}")
             return false
         }
     }
     true
 }
 
-fn find_remove(run: *FindRun, e: FindEntry) ! io.Error {
-    let native = host.native(run.t.x, e.path)
-    if e.st.kind == sys.Kind.Dir {
+fn find_remove(run: *FindRun, entry: FindEntry) ! io.Error {
+    let native = host.native(run.t.x, entry.path)
+    if entry.st.kind == sys.Kind.Dir {
         sys.rmdir(native)?
     } else {
         sys.unlink(native)?
     }
 }
 
-fn find_exec_run(run: *FindRun, index: i64, n: FindNode, e: FindEntry) -> bool {
-    let in_dir = n.op == "-execdir"
-    let target = "./" + find_base(e.path) when in_dir else e.path
-    if n.compare == 1 && !in_dir {
+fn find_exec_run(run: *FindRun, index: i64, node: FindNode, entry: FindEntry) -> bool {
+    let in_dir = node.op == "-execdir"
+    let target = "./" + find_base(entry.path) when in_dir else entry.path
+    if node.compare == 1 && !in_dir {
         var paths = run.batches[index] ?? []
         paths.push(target)
         run.batches[index] = paths
         return true
     }
     var argv: str[] = []
-    for word in n.args {
+    for word in node.args {
         argv.push(text.replace(word, "{{}}", target))
     }
-    if n.compare == 1 {
+    if node.compare == 1 {
         argv.push(target)
     }
     var child = run.t.x
     if in_dir {
-        child.cwd = host.absolute(run.t.x, find_parent(e.path))
+        child.cwd = host.absolute(run.t.x, find_parent(entry.path))
     }
     run.t.o.flush()
     let code = child.run(child, argv)
-    if code != 0 && n.compare == 1 {
+    if code != 0 && node.compare == 1 {
         run.t.status = 1
     }
     code == 0
 }
 
 fn find_parent(path: str) -> str {
-    var p = path
-    for p.len > 1 && p[p.len - 1] == '/' {
-        p = p[..p.len - 1]
+    var trimmed = path
+    for trimmed.len > 1 && trimmed[trimmed.len - 1] == '/' {
+        trimmed = trimmed[..trimmed.len - 1]
     }
-    let slash = text.last_index_byte(p, '/')
+    let slash = text.last_index_byte(trimmed, '/')
     if slash < 0 {
         return "."
     }
-    p[..slash] when slash > 0 else "/"
+    trimmed[..slash] when slash > 0 else "/"
 }
 
 fn find_flush_batch(run: *FindRun, index: i64, paths: str[]) {
@@ -672,121 +672,121 @@ fn find_flush_batch(run: *FindRun, index: i64, paths: str[]) {
 }
 
 /// `format` expanded for one entry as `-printf` does.
-fn find_printf(run: *FindRun, format: str, e: FindEntry) -> str {
+fn find_printf(run: *FindRun, format: str, entry: FindEntry) -> str {
     var out = ""
-    var i = 0
-    for i < format.len {
-        let c = format[i]
-        if c == '\\' && i + 1 < format.len {
-            if format[i + 1] == 'c' {
+    var position = 0
+    for position < format.len {
+        let byte = format[position]
+        if byte == '\\' && position + 1 < format.len {
+            if format[position + 1] == 'c' {
                 return out
             }
-            let esc = escaped(format, i)
+            let esc = escaped(format, position)
             out += str([esc.value])
-            i = esc.next
+            position = esc.next
             continue
         }
-        if c != '%' || i + 1 >= format.len {
-            out += str([c])
-            i += 1
+        if byte != '%' || position + 1 >= format.len {
+            out += str([byte])
+            position += 1
             continue
         }
-        var j = i + 1
-        for j < format.len && text.contains("-+ #0", format[j..j + 1]) {
-            j += 1
+        var flags_end = position + 1
+        for flags_end < format.len && text.contains("-+ #0", format[flags_end..flags_end + 1]) {
+            flags_end += 1
         }
-        for j < format.len && format[j] >= '0' && format[j] <= '9' {
-            j += 1
+        for flags_end < format.len && format[flags_end] >= '0' && format[flags_end] <= '9' {
+            flags_end += 1
         }
-        let flags = format[i + 1..j]
-        if j >= format.len {
-            out += format[i..]
+        let flags = format[position + 1..flags_end]
+        if flags_end >= format.len {
+            out += format[position..]
             break
         }
-        let d = format[j]
-        i = j + 1
+        let directive = format[flags_end]
+        position = flags_end + 1
         var piece = ""
-        match d {
+        match directive {
             '%' => {
                 piece = "%"
             }
             'p' => {
-                piece = e.path
+                piece = entry.path
             }
             'f' => {
-                piece = find_base(e.path)
+                piece = find_base(entry.path)
             }
             'h' => {
-                piece = find_parent(e.path) when text.index_byte(e.path, '/') >= 0 else "."
+                piece = find_parent(entry.path) when text.index_byte(entry.path, '/') >= 0 else "."
             }
             'H' => {
-                piece = e.start
+                piece = entry.start
             }
             'P' => {
-                piece = text.trim_prefix(text.trim_prefix(e.path, e.start), "/")
+                piece = text.trim_prefix(text.trim_prefix(entry.path, entry.start), "/")
             }
             'd' => {
-                piece = "{e.depth}"
+                piece = "{entry.depth}"
             }
             's' => {
-                piece = "{e.st.size}"
+                piece = "{entry.st.size}"
             }
             'k' => {
-                piece = "{(e.st.size + 1023) / 1024}"
+                piece = "{(entry.st.size + 1023) / 1024}"
             }
             'm' => {
-                piece = text.radix(e.st.mode & 0o7777, 8)
+                piece = text.radix(entry.st.mode & 0o7777, 8)
             }
             'M' => {
-                piece = ls_mode(e.st)
+                piece = ls_mode(entry.st)
             }
             'y' => {
-                piece = find_type_letter(e.st)
+                piece = find_type_letter(entry.st)
             }
             'Y' => {
-                let st = stat_with(run.t, e.path, true) or e.st
-                piece = find_type_letter(st)
+                let stat = stat_with(run.t, entry.path, true) or entry.st
+                piece = find_type_letter(stat)
             }
             'l' => {
-                if e.st.kind == sys.Kind.Symlink {
-                    piece = sys.readlink(host.native(run.t.x, e.path)) or ""
+                if entry.st.kind == sys.Kind.Symlink {
+                    piece = sys.readlink(host.native(run.t.x, entry.path)) or ""
                 }
             }
             'u' => {
-                piece = find_owner_name(e.st.uid, true)
+                piece = find_owner_name(entry.st.uid, true)
             }
             'g' => {
-                piece = find_owner_name(e.st.gid, false)
+                piece = find_owner_name(entry.st.gid, false)
             }
             'U' => {
-                piece = "{e.st.uid}"
+                piece = "{entry.st.uid}"
             }
             'G' => {
-                piece = "{e.st.gid}"
+                piece = "{entry.st.gid}"
             }
             'i' => {
-                piece = "{e.st.inode}"
+                piece = "{entry.st.inode}"
             }
             'T' => {
-                if i < format.len {
-                    piece = find_time(run, format[i], e.st.modified)
-                    i += 1
+                if position < format.len {
+                    piece = find_time(run, format[position], entry.st.modified)
+                    position += 1
                 }
             }
             'A' => {
-                if i < format.len {
-                    piece = find_time(run, format[i], e.st.accessed)
-                    i += 1
+                if position < format.len {
+                    piece = find_time(run, format[position], entry.st.accessed)
+                    position += 1
                 }
             }
             't' => {
-                piece = strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), e.st.modified))
+                piece = strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), entry.st.modified))
             }
             'a' => {
-                piece = strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), e.st.accessed))
+                piece = strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), entry.st.accessed))
             }
             _ => {
-                piece = format[j - flags.len - 1..i]
+                piece = format[flags_end - flags.len - 1..position]
             }
         }
         out += find_pad(piece, flags)
@@ -795,11 +795,11 @@ fn find_printf(run: *FindRun, format: str, e: FindEntry) -> str {
 }
 
 fn find_pad(piece: str, flags: str) -> str {
-    var k = 0
-    for k < flags.len && !(flags[k] >= '1' && flags[k] <= '9') {
-        k += 1
+    var position = 0
+    for position < flags.len && !(flags[position] >= '1' && flags[position] <= '9') {
+        position += 1
     }
-    let width = integer(flags[k..]) ?? 0 when k < flags.len else 0
+    let width = integer(flags[position..]) ?? 0 when position < flags.len else 0
     if piece.len >= width {
         return piece
     }
@@ -807,21 +807,21 @@ fn find_pad(piece: str, flags: str) -> str {
     piece + fill when text.contains(flags, "-") else fill + piece
 }
 
-fn find_time(run: *FindRun, k: u8, stamp: i64) -> str {
-    let b = broken_in(date_zone(run.t.x, false), stamp)
-    match k {
+fn find_time(run: *FindRun, specifier: u8, stamp: i64) -> str {
+    let broken = broken_in(date_zone(run.t.x, false), stamp)
+    match specifier {
         '@' => "{stamp}.0000000000"
-        '+' => strftime("%Y-%m-%d+%H:%M:%S.0000000000", b)
-        'S' => strftime("%S.0000000000", b)
-        _ => strftime("%" + str([k]), b)
+        '+' => strftime("%Y-%m-%d+%H:%M:%S.0000000000", broken)
+        'S' => strftime("%S.0000000000", broken)
+        _ => strftime("%" + str([specifier]), broken)
     }
 }
 
-fn find_owner_name(id: i64, user: bool) -> str {
+fn find_owner_name(identifier: i64, user: bool) -> str {
     if user {
-        let u = os.lookup_user(id) ?? return "{id}"
-        return u.name
+        let account = os.lookup_user(identifier) ?? return "{identifier}"
+        return account.name
     }
-    let g = os.lookup_group(id) ?? return "{id}"
-    g.name
+    let group = os.lookup_group(identifier) ?? return "{identifier}"
+    group.name
 }

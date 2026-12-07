@@ -181,8 +181,8 @@ fn awk_specials() -> str[] {
     ]
 }
 
-fn awk_keyword(w: str) -> bool {
-    match w {
+fn awk_keyword(word: str) -> bool {
+    match word {
         "BEGIN" => true
         "END" => true
         "BEGINFILE" => true
@@ -212,8 +212,8 @@ fn awk_keyword(w: str) -> bool {
     }
 }
 
-fn awk_builtin_id(w: str) -> AwkBuiltin? {
-    match w {
+fn awk_builtin_id(word: str) -> AwkBuiltin? {
+    match word {
         "length" => AwkBuiltin.Length
         "substr" => AwkBuiltin.Substr
         "index" => AwkBuiltin.Index
@@ -255,25 +255,25 @@ fn awk_builtin_id(w: str) -> AwkBuiltin? {
     }
 }
 
-fn awk_is_word_start(c: u8) -> bool {
-    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+fn awk_is_word_start(byte: u8) -> bool {
+    byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte == '_'
 }
 
-fn awk_is_digit(c: u8) -> bool {
-    c >= '0' && c <= '9'
+fn awk_is_digit(byte: u8) -> bool {
+    byte >= '0' && byte <= '9'
 }
 
 /// Whether a `/` after `prev` divides rather than starting a regex.
 fn awk_divides_after(prev: AwkToken?) -> bool {
-    let t = prev ?? return false
-    match t.kind {
+    let token = prev ?? return false
+    match token.kind {
         'n' => true
         's' => true
         'w' => true
         'b' => true
         'r' => true
-        'k' => t.text == "getline"
-        'o' => t.text == ")" || t.text == "]" || t.text == "$" || t.text == "++" || t.text == "--"
+        'k' => token.text == "getline"
+        'o' => token.text == ")" || token.text == "]" || token.text == "$" || token.text == "++" || token.text == "--"
         _ => false
     }
 }
@@ -285,16 +285,16 @@ fn awk_operators() -> str[] {
     ]
 }
 
-/// The value of an escape sequence in a string after its backslash at `s[i]`, and the index after it.
+/// The value of an escape sequence in a string after its backslash at `content[index]`, and the index after it.
 struct AwkEscape {
     bytes: u8[]
     next: i64
     plain: bool
 }
 
-fn awk_escape(s: str, i: i64) -> AwkEscape {
-    let c = s[i]
-    let simple: u8 = match c {
+fn awk_escape(content: str, index: i64) -> AwkEscape {
+    let byte = content[index]
+    let simple: u8 = match byte {
         'n' => '\n'
         't' => '\t'
         'r' => '\r'
@@ -308,76 +308,76 @@ fn awk_escape(s: str, i: i64) -> AwkEscape {
         _ => 0
     }
     if simple != 0 {
-        return AwkEscape { bytes: [simple], next: i + 1, plain: false }
+        return AwkEscape { bytes: [simple], next: index + 1, plain: false }
     }
-    if c >= '0' && c <= '7' {
-        var v = 0
-        var k = i
-        for k < s.len && k < i + 3 && s[k] >= '0' && s[k] <= '7' {
-            v = v * 8 + i64(s[k] - '0')
-            k += 1
+    if byte >= '0' && byte <= '7' {
+        var value = 0
+        var position = index
+        for position < content.len && position < index + 3 && content[position] >= '0' && content[position] <= '7' {
+            value = value * 8 + i64(content[position] - '0')
+            position += 1
         }
-        return AwkEscape { bytes: [u8(v & 255)], next: k, plain: false }
+        return AwkEscape { bytes: [u8(value & 255)], next: position, plain: false }
     }
-    if c == 'x' && i + 1 < s.len && text.hex_digit(s[i + 1]) >= 0 {
-        var v = 0
-        var k = i + 1
-        for k < s.len && k < i + 3 && text.hex_digit(s[k]) >= 0 {
-            v = v * 16 + text.hex_digit(s[k])
-            k += 1
+    if byte == 'x' && index + 1 < content.len && text.hex_digit(content[index + 1]) >= 0 {
+        var value = 0
+        var position = index + 1
+        for position < content.len && position < index + 3 && text.hex_digit(content[position]) >= 0 {
+            value = value * 16 + text.hex_digit(content[position])
+            position += 1
         }
-        return AwkEscape { bytes: [u8(v)], next: k, plain: false }
+        return AwkEscape { bytes: [u8(value)], next: position, plain: false }
     }
-    AwkEscape { bytes: [c], next: i + 1, plain: true }
+    AwkEscape { bytes: [byte], next: index + 1, plain: true }
 }
 
 /// The text of a string literal or a `-v` value with its escapes replaced.
-fn awk_unescape(s: str) -> str {
-    if text.index_byte(s, '\\') < 0 {
-        return s
+fn awk_unescape(content: str) -> str {
+    if text.index_byte(content, '\\') < 0 {
+        return content
     }
     var out: u8[] = []
-    var i = 0
-    for i < s.len {
-        if s[i] == '\\' && i + 1 < s.len {
-            let e = awk_escape(s, i + 1)
-            for b in e.bytes {
-                out.push(b)
+    var index = 0
+    for index < content.len {
+        if content[index] == '\\' && index + 1 < content.len {
+            let escape = awk_escape(content, index + 1)
+            for byte in escape.bytes {
+                out.push(byte)
             }
-            i = e.next
+            index = escape.next
             continue
         }
-        out.push(s[i])
-        i += 1
+        out.push(content[index])
+        index += 1
     }
     str(out)
 }
 
 /// A number literal of program text: decimal with an optional fraction and exponent, `0x` hexadecimal or `0` octal.
-fn awk_source_number(s: str) -> f64 {
-    if s.len > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') {
-        var v = 0.0
-        for k in 2..s.len {
-            v = v * 16.0 + f64(text.hex_digit(s[k]))
+fn awk_source_number(content: str) -> f64 {
+    if content.len > 2 && content[0] == '0' && (content[1] == 'x' || content[1] == 'X') {
+        var value = 0.0
+        for index in 2..content.len {
+            value = value * 16.0 + f64(text.hex_digit(content[index]))
         }
-        return v
+        return value
     }
-    if s.len > 1 && s[0] == '0' {
+    if content.len > 1 && content[0] == '0' {
         var octal = true
-        for k in 0..s.len {
-            if s[k] < '0' || s[k] > '7' {
+        for index in 0..content.len {
+            if content[index] < '0' || content[index] > '7' {
                 octal = false
             }
         }
         if octal {
-            var v = 0.0
-            for k in 0..s.len {
-                v = v * 8.0 + f64(s[k] - '0')
+            var value = 0.0
+            for index in 0..content.len {
+                value = value * 8.0 + f64(content[index] - '0')
             }
-            return v
+            return value
         }
     }
-    text.parse_float(s) or 0.0
+    text.parse_float(content) or 0.0
 }
 
 struct AwkLexed {
@@ -388,169 +388,169 @@ struct AwkLexed {
 
 fn awk_lex(src: str) -> AwkLexed {
     var toks: AwkToken[] = []
-    var i = 0
+    var index = 0
     var last: AwkToken? = none
     let ops = awk_operators()
-    for i < src.len {
-        let c = src[i]
-        if c == ' ' || c == '\t' || c == '\r' {
-            i += 1
+    for index < src.len {
+        let current = src[index]
+        if current == ' ' || current == '\t' || current == '\r' {
+            index += 1
             continue
         }
-        if c == '\\' && i + 1 < src.len && (src[i + 1] == '\n' || src[i + 1] == '\r') {
-            i += 2
-            if i < src.len && src[i - 1] == '\r' && src[i] == '\n' {
-                i += 1
+        if current == '\\' && index + 1 < src.len && (src[index + 1] == '\n' || src[index + 1] == '\r') {
+            index += 2
+            if index < src.len && src[index - 1] == '\r' && src[index] == '\n' {
+                index += 1
             }
             continue
         }
-        if c == '#' {
-            for i < src.len && src[i] != '\n' {
-                i += 1
+        if current == '#' {
+            for index < src.len && src[index] != '\n' {
+                index += 1
             }
             continue
         }
-        let start = i
+        let start = index
         var tok = AwkToken { kind: 'o', text: "", at: start }
-        if c == '\n' {
+        if current == '\n' {
             tok = AwkToken { kind: 'N', text: "\n", at: start }
-            i += 1
-        } else if awk_is_digit(c) || c == '.' && i + 1 < src.len && awk_is_digit(src[i + 1]) {
-            if c == '0' && i + 1 < src.len && (src[i + 1] == 'x' || src[i + 1] == 'X') && i + 2 < src.len && text.hex_digit(src[i + 2]) >= 0 {
-                i += 2
-                for i < src.len && text.hex_digit(src[i]) >= 0 {
-                    i += 1
+            index += 1
+        } else if awk_is_digit(current) || current == '.' && index + 1 < src.len && awk_is_digit(src[index + 1]) {
+            if current == '0' && index + 1 < src.len && (src[index + 1] == 'x' || src[index + 1] == 'X') && index + 2 < src.len && text.hex_digit(src[index + 2]) >= 0 {
+                index += 2
+                for index < src.len && text.hex_digit(src[index]) >= 0 {
+                    index += 1
                 }
             } else {
-                for i < src.len && awk_is_digit(src[i]) {
-                    i += 1
+                for index < src.len && awk_is_digit(src[index]) {
+                    index += 1
                 }
-                if i < src.len && src[i] == '.' {
-                    i += 1
-                    for i < src.len && awk_is_digit(src[i]) {
-                        i += 1
+                if index < src.len && src[index] == '.' {
+                    index += 1
+                    for index < src.len && awk_is_digit(src[index]) {
+                        index += 1
                     }
                 }
-                if i < src.len && (src[i] == 'e' || src[i] == 'E') {
-                    var k = i + 1
-                    if k < src.len && (src[k] == '+' || src[k] == '-') {
-                        k += 1
+                if index < src.len && (src[index] == 'e' || src[index] == 'E') {
+                    var exponent_end = index + 1
+                    if exponent_end < src.len && (src[exponent_end] == '+' || src[exponent_end] == '-') {
+                        exponent_end += 1
                     }
-                    if k < src.len && awk_is_digit(src[k]) {
-                        i = k
-                        for i < src.len && awk_is_digit(src[i]) {
-                            i += 1
+                    if exponent_end < src.len && awk_is_digit(src[exponent_end]) {
+                        index = exponent_end
+                        for index < src.len && awk_is_digit(src[index]) {
+                            index += 1
                         }
                     }
                 }
             }
-            let t = src[start..i]
-            let has_point = text.index_byte(t, '.') >= 0 || text.index_byte(text.lower(t), 'e') >= 0 && !(t.len > 1 && (t[1] == 'x' || t[1] == 'X'))
-            tok = AwkToken { kind: 'n', text: t, num: text.parse_float(t) or 0.0 when has_point else awk_source_number(t), at: start }
-        } else if awk_is_word_start(c) {
-            for i < src.len && (awk_is_word_start(src[i]) || awk_is_digit(src[i])) {
-                i += 1
+            let number_text = src[start..index]
+            let has_point = text.index_byte(number_text, '.') >= 0 || text.index_byte(text.lower(number_text), 'e') >= 0 && !(number_text.len > 1 && (number_text[1] == 'x' || number_text[1] == 'X'))
+            tok = AwkToken { kind: 'n', text: number_text, num: text.parse_float(number_text) or 0.0 when has_point else awk_source_number(number_text), at: start }
+        } else if awk_is_word_start(current) {
+            for index < src.len && (awk_is_word_start(src[index]) || awk_is_digit(src[index])) {
+                index += 1
             }
-            let w = src[start..i]
+            let word = src[start..index]
             var kind: u8 = 'w'
-            if awk_keyword(w) {
+            if awk_keyword(word) {
                 kind = 'k'
-            } else if awk_builtin_id(w) != none {
+            } else if awk_builtin_id(word) != none {
                 kind = 'b'
-            } else if i < src.len && src[i] == '(' {
+            } else if index < src.len && src[index] == '(' {
                 kind = 'f'
             }
-            tok = AwkToken { kind, text: w, at: start }
-        } else if c == '"' {
-            i += 1
+            tok = AwkToken { kind, text: word, at: start }
+        } else if current == '"' {
+            index += 1
             var out: u8[] = []
             var closed = false
-            for i < src.len {
-                let d = src[i]
-                if d == '"' {
+            for index < src.len {
+                let inner = src[index]
+                if inner == '"' {
                     closed = true
-                    i += 1
+                    index += 1
                     break
                 }
-                if d == '\n' {
+                if inner == '\n' {
                     break
                 }
-                if d == '\\' && i + 1 < src.len {
-                    if src[i + 1] == '\n' {
-                        i += 2
+                if inner == '\\' && index + 1 < src.len {
+                    if src[index + 1] == '\n' {
+                        index += 2
                         continue
                     }
-                    let e = awk_escape(src, i + 1)
-                    for b in e.bytes {
-                        out.push(b)
+                    let escape = awk_escape(src, index + 1)
+                    for byte in escape.bytes {
+                        out.push(byte)
                     }
-                    i = e.next
+                    index = escape.next
                     continue
                 }
-                out.push(d)
-                i += 1
+                out.push(inner)
+                index += 1
             }
             if !closed {
                 return AwkLexed { toks, problem: "unterminated string", at: start }
             }
             tok = AwkToken { kind: 's', text: str(out), at: start }
-        } else if c == '/' && !awk_divides_after(last) {
-            i += 1
+        } else if current == '/' && !awk_divides_after(last) {
+            index += 1
             var in_bracket = false
             var closed = false
-            for i < src.len {
-                let d = src[i]
-                if d == '\n' {
+            for index < src.len {
+                let inner = src[index]
+                if inner == '\n' {
                     break
                 }
-                if d == '\\' && i + 1 < src.len {
-                    i += 2
+                if inner == '\\' && index + 1 < src.len {
+                    index += 2
                     continue
                 }
-                if d == '[' && !in_bracket {
+                if inner == '[' && !in_bracket {
                     in_bracket = true
-                    i += 1
-                    if i < src.len && src[i] == '^' {
-                        i += 1
+                    index += 1
+                    if index < src.len && src[index] == '^' {
+                        index += 1
                     }
-                    if i < src.len && src[i] == ']' {
-                        i += 1
+                    if index < src.len && src[index] == ']' {
+                        index += 1
                     }
                     continue
                 }
-                if d == '[' && in_bracket && i + 1 < src.len && (src[i + 1] == ':' || src[i + 1] == '.' || src[i + 1] == '=') {
-                    let close = text.index(src[i + 2..], str([src[i + 1], ']']))
+                if inner == '[' && in_bracket && index + 1 < src.len && (src[index + 1] == ':' || src[index + 1] == '.' || src[index + 1] == '=') {
+                    let close = text.index(src[index + 2..], str([src[index + 1], ']']))
                     if close >= 0 {
-                        i += close + 4
+                        index += close + 4
                         continue
                     }
                 }
-                if d == ']' && in_bracket {
+                if inner == ']' && in_bracket {
                     in_bracket = false
                 }
-                if d == '/' && !in_bracket {
+                if inner == '/' && !in_bracket {
                     closed = true
                     break
                 }
-                i += 1
+                index += 1
             }
             if !closed {
                 return AwkLexed { toks, problem: "unterminated regexp", at: start }
             }
-            tok = AwkToken { kind: 'r', text: src[start + 1..i], at: start }
-            i += 1
+            tok = AwkToken { kind: 'r', text: src[start + 1..index], at: start }
+            index += 1
         } else {
             var found = ""
-            for op in ops {
-                if text.starts_with(src[i..], op) {
-                    found = op
+            for operator in ops {
+                if text.starts_with(src[index..], operator) {
+                    found = operator
                     break
                 }
             }
             if found.len == 0 {
-                return AwkLexed { toks, problem: "invalid char '{src[i..i + 1]}' in expression", at: start }
+                return AwkLexed { toks, problem: "invalid char '{src[index..index + 1]}' in expression", at: start }
             }
-            i += found.len
+            index += found.len
             if found == "**" {
                 found = "^"
             } else if found == "**=" {
@@ -568,520 +568,520 @@ fn awk_lex(src: str) -> AwkLexed {
 /// Parses the joined program text. `files` names where each piece of `src` came from.
 fn awk_parse(src: str, files: AwkSource[]) -> AwkProgram ! AwkSyntax {
     let lexed = awk_lex(src)
-    let p = new(AwkParser {
+    let parser = new(AwkParser {
         src, files, toks: lexed.toks, i: 0,
         prog: AwkProgram { rules: [], funcs: [], globals: [], regexes: [], sources: [], plain: [], literals: [] },
         global_slots: [:], func_slots: [:], params: [], in_function: false, printing: false, loops: 0, problem: ""
     })
     for name in awk_specials() {
-        let _ = p.ap_global(name)
+        let _ = parser.ap_global(name)
     }
     if lexed.problem.len > 0 {
-        fail AwkSyntax.Rejected(p.ap_message(lexed.at, lexed.problem), 1)
+        fail AwkSyntax.Rejected(parser.ap_message(lexed.at, lexed.problem), 1)
     }
-    p.ap_program()
-    if p.problem.len > 0 {
-        fail AwkSyntax.Rejected(p.problem, 2 when text.contains(p.problem, ": fatal: ") else 1)
+    parser.ap_program()
+    if parser.problem.len > 0 {
+        fail AwkSyntax.Rejected(parser.problem, 2 when text.contains(parser.problem, ": fatal: ") else 1)
     }
-    for f in p.prog.funcs {
-        if !f.defined {
-            fail AwkSyntax.Rejected(p.ap_fatal(f.at, "function `{f.name}' not defined"), 2)
+    for func in parser.prog.funcs {
+        if !func.defined {
+            fail AwkSyntax.Rejected(parser.ap_fatal(func.at, "function `{func.name}' not defined"), 2)
         }
     }
-    p.prog
+    parser.prog
 }
 
-fn ap_global(p: *AwkParser, name: str) -> i64 {
-    match p.global_slots[name] {
+fn ap_global(parser: *AwkParser, name: str) -> i64 {
+    match parser.global_slots[name] {
         some(slot) => return slot
         none => {}
     }
-    let slot = p.prog.globals.len
-    p.prog.globals.push(name)
-    p.global_slots[name] = slot
+    let slot = parser.prog.globals.len
+    parser.prog.globals.push(name)
+    parser.global_slots[name] = slot
     slot
 }
 
-fn ap_func(p: *AwkParser, name: str, at: i64) -> i64 {
-    match p.func_slots[name] {
+fn ap_func(parser: *AwkParser, name: str, position: i64) -> i64 {
+    match parser.func_slots[name] {
         some(slot) => return slot
         none => {}
     }
-    let slot = p.prog.funcs.len
-    p.prog.funcs.push(AwkFunc { name, at })
-    p.func_slots[name] = slot
+    let slot = parser.prog.funcs.len
+    parser.prog.funcs.push(AwkFunc { name, at: position })
+    parser.func_slots[name] = slot
     slot
 }
 
-/// Where `at` falls: the source's name and the line number and text there.
+/// Where `position` falls: the source's name and the line number and text there.
 struct AwkWhere {
     label: str
     line: str
     column: i64
 }
 
-fn ap_where(p: *AwkParser, at: i64) -> AwkWhere {
+fn ap_where(parser: *AwkParser, position: i64) -> AwkWhere {
     var name = "cmd. line"
     var base = 0
-    for f in p.files {
-        if f.start <= at {
-            name = f.name
-            base = f.start
+    for source in parser.files {
+        if source.start <= position {
+            name = source.name
+            base = source.start
         }
     }
     var line_no = 1
     var line_start = base
-    for k in base..at {
-        if k < p.src.len && p.src[k] == '\n' {
+    for offset in base..position {
+        if offset < parser.src.len && parser.src[offset] == '\n' {
             line_no += 1
-            line_start = k + 1
+            line_start = offset + 1
         }
     }
     var line_end = line_start
-    for line_end < p.src.len && p.src[line_end] != '\n' {
+    for line_end < parser.src.len && parser.src[line_end] != '\n' {
         line_end += 1
     }
-    AwkWhere { label: "{name}:{line_no}", line: p.src[line_start..line_end], column: at - line_start }
+    AwkWhere { label: "{name}:{line_no}", line: parser.src[line_start..line_end], column: position - line_start }
 }
 
-fn ap_message(p: *AwkParser, at: i64, message: str) -> str {
-    let w = p.ap_where(at)
-    let pad = text.repeat(" ", w.column)
-    "awk: {w.label}: {w.line}\nawk: {w.label}: {pad}^ {message}"
+fn ap_message(parser: *AwkParser, position: i64, message: str) -> str {
+    let location = parser.ap_where(position)
+    let pad = text.repeat(" ", location.column)
+    "awk: {location.label}: {location.line}\nawk: {location.label}: {pad}^ {message}"
 }
 
-fn ap_fatal(p: *AwkParser, at: i64, message: str) -> str {
-    let w = p.ap_where(at)
-    "awk: {w.label}: fatal: {message}"
+fn ap_fatal(parser: *AwkParser, position: i64, message: str) -> str {
+    let location = parser.ap_where(position)
+    "awk: {location.label}: fatal: {message}"
 }
 
-fn ap_tok(p: *AwkParser) -> AwkToken {
-    p.toks[p.i]
+fn ap_tok(parser: *AwkParser) -> AwkToken {
+    parser.toks[parser.i]
 }
 
-fn ap_ahead(p: *AwkParser, n: i64) -> AwkToken {
-    let k = p.i + n
-    p.toks[k] when k < p.toks.len else p.toks[p.toks.len - 1]
+fn ap_ahead(parser: *AwkParser, distance: i64) -> AwkToken {
+    let ahead = parser.i + distance
+    parser.toks[ahead] when ahead < parser.toks.len else parser.toks[parser.toks.len - 1]
 }
 
-fn ap_is(p: *AwkParser, op: str) -> bool {
-    let t = p.toks[p.i]
-    (t.kind == 'o' || t.kind == 'k') && t.text == op
+fn ap_is(parser: *AwkParser, operator: str) -> bool {
+    let token = parser.toks[parser.i]
+    (token.kind == 'o' || token.kind == 'k') && token.text == operator
 }
 
-fn ap_error(p: *AwkParser) {
-    if p.problem.len == 0 {
-        p.problem = p.ap_message(p.toks[p.i].at, "syntax error")
+fn ap_error(parser: *AwkParser) {
+    if parser.problem.len == 0 {
+        parser.problem = parser.ap_message(parser.toks[parser.i].at, "syntax error")
     }
-    p.i = p.toks.len - 1
+    parser.i = parser.toks.len - 1
 }
 
-fn ap_fail(p: *AwkParser, message: str) {
-    if p.problem.len == 0 {
-        p.problem = p.ap_message(p.toks[p.i].at, message)
+fn ap_fail(parser: *AwkParser, message: str) {
+    if parser.problem.len == 0 {
+        parser.problem = parser.ap_message(parser.toks[parser.i].at, message)
     }
-    p.i = p.toks.len - 1
+    parser.i = parser.toks.len - 1
 }
 
-fn ap_expect(p: *AwkParser, op: str) {
-    if p.ap_is(op) {
-        p.i += 1
+fn ap_expect(parser: *AwkParser, operator: str) {
+    if parser.ap_is(operator) {
+        parser.i += 1
         return
     }
-    p.ap_error()
+    parser.ap_error()
 }
 
-fn ap_newlines(p: *AwkParser) {
-    for p.toks[p.i].kind == 'N' {
-        p.i += 1
+fn ap_newlines(parser: *AwkParser) {
+    for parser.toks[parser.i].kind == 'N' {
+        parser.i += 1
     }
 }
 
-fn ap_failed(p: *AwkParser) -> bool {
-    p.problem.len > 0
+fn ap_failed(parser: *AwkParser) -> bool {
+    parser.problem.len > 0
 }
 
-fn ap_program(p: *AwkParser) {
-    for !p.ap_failed() {
-        let t = p.ap_tok()
-        if t.kind == 'E' {
+fn ap_program(parser: *AwkParser) {
+    for !parser.ap_failed() {
+        let token = parser.ap_tok()
+        if token.kind == 'E' {
             return
         }
-        if t.kind == 'N' || t.kind == 'o' && t.text == ";" {
-            p.i += 1
+        if token.kind == 'N' || token.kind == 'o' && token.text == ";" {
+            parser.i += 1
             continue
         }
-        if t.kind == 'k' && (t.text == "function" || t.text == "func") {
-            p.ap_function()
+        if token.kind == 'k' && (token.text == "function" || token.text == "func") {
+            parser.ap_function()
             continue
         }
-        p.ap_rule()
+        parser.ap_rule()
     }
 }
 
-fn ap_function(p: *AwkParser) {
-    p.i += 1
-    let name_tok = p.ap_tok()
+fn ap_function(parser: *AwkParser) {
+    parser.i += 1
+    let name_tok = parser.ap_tok()
     if name_tok.kind != 'w' && name_tok.kind != 'f' {
-        p.ap_error()
+        parser.ap_error()
         return
     }
-    p.i += 1
-    let slot = p.ap_func(name_tok.text, name_tok.at)
-    if p.prog.funcs[slot].defined {
-        p.ap_fail("function name `{name_tok.text}' previously defined")
+    parser.i += 1
+    let slot = parser.ap_func(name_tok.text, name_tok.at)
+    if parser.prog.funcs[slot].defined {
+        parser.ap_fail("function name `{name_tok.text}' previously defined")
         return
     }
-    p.ap_expect("(")
+    parser.ap_expect("(")
     var params: str[] = []
-    p.ap_newlines()
-    for !p.ap_is(")") && !p.ap_failed() {
-        let t = p.ap_tok()
-        if t.kind != 'w' {
-            p.ap_error()
+    parser.ap_newlines()
+    for !parser.ap_is(")") && !parser.ap_failed() {
+        let token = parser.ap_tok()
+        if token.kind != 'w' {
+            parser.ap_error()
             return
         }
-        params.push(t.text)
-        p.i += 1
-        p.ap_newlines()
-        if p.ap_is(",") {
-            p.i += 1
-            p.ap_newlines()
+        params.push(token.text)
+        parser.i += 1
+        parser.ap_newlines()
+        if parser.ap_is(",") {
+            parser.i += 1
+            parser.ap_newlines()
         }
     }
-    p.ap_expect(")")
-    p.ap_newlines()
-    p.prog.funcs[slot].params = params
-    p.prog.funcs[slot].defined = true
-    p.params = params
-    p.in_function = true
-    let body = p.ap_block()
-    p.in_function = false
-    p.params = []
-    p.prog.funcs[slot].body = body
+    parser.ap_expect(")")
+    parser.ap_newlines()
+    parser.prog.funcs[slot].params = params
+    parser.prog.funcs[slot].defined = true
+    parser.params = params
+    parser.in_function = true
+    let body = parser.ap_block()
+    parser.in_function = false
+    parser.params = []
+    parser.prog.funcs[slot].body = body
 }
 
-fn ap_rule(p: *AwkParser) {
-    let t = p.ap_tok()
+fn ap_rule(parser: *AwkParser) {
+    let token = parser.ap_tok()
     var rule = AwkRule { kind: 'p' }
-    if t.kind == 'k' && (t.text == "BEGIN" || t.text == "END" || t.text == "BEGINFILE" || t.text == "ENDFILE") {
-        rule.kind = match t.text {
+    if token.kind == 'k' && (token.text == "BEGIN" || token.text == "END" || token.text == "BEGINFILE" || token.text == "ENDFILE") {
+        rule.kind = match token.text {
             "BEGIN" => 'B'
             "END" => 'E'
             "BEGINFILE" => 'F'
             _ => 'G'
         }
-        p.i += 1
-        if !p.ap_is("{{") {
-            p.ap_fail("{t.text} blocks must have an action part")
+        parser.i += 1
+        if !parser.ap_is("{{") {
+            parser.ap_fail("{token.text} blocks must have an action part")
             return
         }
-        rule.body = p.ap_block()
-        p.prog.rules.push(rule)
+        rule.body = parser.ap_block()
+        parser.prog.rules.push(rule)
         return
     }
-    if !p.ap_is("{{") {
-        rule.first = [p.ap_expr()]
-        if p.ap_is(",") {
-            p.i += 1
-            p.ap_newlines()
+    if !parser.ap_is("{{") {
+        rule.first = [parser.ap_expr()]
+        if parser.ap_is(",") {
+            parser.i += 1
+            parser.ap_newlines()
             rule.kind = 'r'
-            rule.second = [p.ap_expr()]
+            rule.second = [parser.ap_expr()]
         }
     }
-    if p.ap_is("{{") {
-        rule.body = p.ap_block()
+    if parser.ap_is("{{") {
+        rule.body = parser.ap_block()
     } else {
         rule.printing = true
     }
-    p.prog.rules.push(rule)
+    parser.prog.rules.push(rule)
 }
 
-fn ap_block(p: *AwkParser) -> AwkStmt[] {
-    p.ap_expect("{{")
+fn ap_block(parser: *AwkParser) -> AwkStmt[] {
+    parser.ap_expect("{{")
     var body: AwkStmt[] = []
-    for !p.ap_failed() {
-        let t = p.ap_tok()
-        if t.kind == 'N' || t.kind == 'o' && t.text == ";" {
-            p.i += 1
+    for !parser.ap_failed() {
+        let token = parser.ap_tok()
+        if token.kind == 'N' || token.kind == 'o' && token.text == ";" {
+            parser.i += 1
             continue
         }
-        if t.kind == 'o' && t.text == "}}" {
-            p.i += 1
+        if token.kind == 'o' && token.text == "}}" {
+            parser.i += 1
             return body
         }
-        if t.kind == 'E' {
-            p.ap_error()
+        if token.kind == 'E' {
+            parser.ap_error()
             return body
         }
-        body.push(p.ap_statement())
+        body.push(parser.ap_statement())
     }
     body
 }
 
 /// Ends a simple statement at `;`, a newline, or before `}`.
-fn ap_end_simple(p: *AwkParser) {
-    let t = p.ap_tok()
-    if t.kind == 'N' || t.kind == 'o' && t.text == ";" {
-        p.i += 1
+fn ap_end_simple(parser: *AwkParser) {
+    let token = parser.ap_tok()
+    if token.kind == 'N' || token.kind == 'o' && token.text == ";" {
+        parser.i += 1
         return
     }
-    if t.kind == 'o' && t.text == "}}" || t.kind == 'E' {
+    if token.kind == 'o' && token.text == "}}" || token.kind == 'E' {
         return
     }
-    p.ap_error()
+    parser.ap_error()
 }
 
 /// A statement used as the body of `if`, `while` or `for`, after any newlines.
-fn ap_body(p: *AwkParser) -> AwkStmt[] {
-    p.ap_newlines()
-    if p.ap_is(";") {
-        p.i += 1
+fn ap_body(parser: *AwkParser) -> AwkStmt[] {
+    parser.ap_newlines()
+    if parser.ap_is(";") {
+        parser.i += 1
         return []
     }
-    [p.ap_statement()]
+    [parser.ap_statement()]
 }
 
-fn ap_loop_body(p: *AwkParser) -> AwkStmt[] {
-    p.loops += 1
-    let body = p.ap_body()
-    p.loops -= 1
+fn ap_loop_body(parser: *AwkParser) -> AwkStmt[] {
+    parser.loops += 1
+    let body = parser.ap_body()
+    parser.loops -= 1
     body
 }
 
-fn ap_statement(p: *AwkParser) -> AwkStmt {
-    let t = p.ap_tok()
-    if t.kind == 'o' && t.text == "{{" {
-        return AwkStmt.Block(p.ap_block())
+fn ap_statement(parser: *AwkParser) -> AwkStmt {
+    let token = parser.ap_tok()
+    if token.kind == 'o' && token.text == "{{" {
+        return AwkStmt.Block(parser.ap_block())
     }
-    if t.kind != 'k' {
-        let e = p.ap_expr()
-        p.ap_end_simple()
-        return AwkStmt.Eval(e)
+    if token.kind != 'k' {
+        let expression = parser.ap_expr()
+        parser.ap_end_simple()
+        return AwkStmt.Eval(expression)
     }
-    match t.text {
+    match token.text {
         "if" => {
-            p.i += 1
-            p.ap_expect("(")
-            let test = p.ap_expr()
-            p.ap_expect(")")
-            let yes = p.ap_body()
-            let saved = p.i
-            for p.ap_tok().kind == 'N' || p.ap_is(";") {
-                p.i += 1
+            parser.i += 1
+            parser.ap_expect("(")
+            let test = parser.ap_expr()
+            parser.ap_expect(")")
+            let yes = parser.ap_body()
+            let saved = parser.i
+            for parser.ap_tok().kind == 'N' || parser.ap_is(";") {
+                parser.i += 1
             }
-            if p.ap_is("else") {
-                p.i += 1
-                return AwkStmt.If(test, yes, p.ap_body())
+            if parser.ap_is("else") {
+                parser.i += 1
+                return AwkStmt.If(test, yes, parser.ap_body())
             }
-            p.i = saved
+            parser.i = saved
             return AwkStmt.If(test, yes, [])
         }
         "while" => {
-            p.i += 1
-            p.ap_expect("(")
-            let test = p.ap_expr()
-            p.ap_expect(")")
-            if p.ap_is(";") {
-                p.i += 1
+            parser.i += 1
+            parser.ap_expect("(")
+            let test = parser.ap_expr()
+            parser.ap_expect(")")
+            if parser.ap_is(";") {
+                parser.i += 1
                 return AwkStmt.While(test, [])
             }
-            return AwkStmt.While(test, p.ap_loop_body())
+            return AwkStmt.While(test, parser.ap_loop_body())
         }
         "do" => {
-            p.i += 1
-            let body = p.ap_loop_body()
-            for p.ap_tok().kind == 'N' || p.ap_is(";") {
-                p.i += 1
+            parser.i += 1
+            let body = parser.ap_loop_body()
+            for parser.ap_tok().kind == 'N' || parser.ap_is(";") {
+                parser.i += 1
             }
-            if !p.ap_is("while") {
-                p.ap_error()
+            if !parser.ap_is("while") {
+                parser.ap_error()
                 return AwkStmt.Break
             }
-            p.i += 1
-            p.ap_expect("(")
-            let test = p.ap_expr()
-            p.ap_expect(")")
-            p.ap_end_simple()
+            parser.i += 1
+            parser.ap_expect("(")
+            let test = parser.ap_expr()
+            parser.ap_expect(")")
+            parser.ap_end_simple()
             return AwkStmt.Do(body, test)
         }
-        "for" => return p.ap_for()
-        "switch" => return p.ap_switch()
+        "for" => return parser.ap_for()
+        "switch" => return parser.ap_switch()
         "break" => {
-            if p.loops == 0 {
-                p.ap_fail("`break' is not allowed outside a loop or switch")
+            if parser.loops == 0 {
+                parser.ap_fail("`break' is not allowed outside a loop or switch")
             }
-            p.i += 1
-            p.ap_end_simple()
+            parser.i += 1
+            parser.ap_end_simple()
             return AwkStmt.Break
         }
         "continue" => {
-            if p.loops == 0 {
-                p.ap_fail("`continue' is not allowed outside a loop")
+            if parser.loops == 0 {
+                parser.ap_fail("`continue' is not allowed outside a loop")
             }
-            p.i += 1
-            p.ap_end_simple()
+            parser.i += 1
+            parser.ap_end_simple()
             return AwkStmt.Continue
         }
         "next" => {
-            p.i += 1
-            p.ap_end_simple()
+            parser.i += 1
+            parser.ap_end_simple()
             return AwkStmt.Next
         }
         "nextfile" => {
-            p.i += 1
-            p.ap_end_simple()
+            parser.i += 1
+            parser.ap_end_simple()
             return AwkStmt.NextFile
         }
         "exit" => {
-            p.i += 1
-            let code = p.ap_optional_expr()
-            p.ap_end_simple()
+            parser.i += 1
+            let code = parser.ap_optional_expr()
+            parser.ap_end_simple()
             return AwkStmt.Exit(code)
         }
         "return" => {
-            p.i += 1
-            if !p.in_function {
-                p.i -= 1
-                p.ap_fail("`return' used outside function context")
+            parser.i += 1
+            if !parser.in_function {
+                parser.i -= 1
+                parser.ap_fail("`return' used outside function context")
                 return AwkStmt.Break
             }
-            let value = p.ap_optional_expr()
-            p.ap_end_simple()
+            let value = parser.ap_optional_expr()
+            parser.ap_end_simple()
             return AwkStmt.Return(value)
         }
         "delete" => {
-            p.i += 1
-            let name = p.ap_tok()
+            parser.i += 1
+            let name = parser.ap_tok()
             if name.kind != 'w' {
-                p.ap_error()
+                parser.ap_error()
                 return AwkStmt.Break
             }
-            p.i += 1
-            let arr = p.ap_var(name.text)
-            if p.ap_is("[") {
-                p.i += 1
-                let keys = p.ap_expr_list("]")
-                p.ap_expect("]")
-                p.ap_end_simple()
+            parser.i += 1
+            let arr = parser.ap_var(name.text)
+            if parser.ap_is("[") {
+                parser.i += 1
+                let keys = parser.ap_expr_list("]")
+                parser.ap_expect("]")
+                parser.ap_end_simple()
                 return AwkStmt.Delete(arr, keys)
             }
-            p.ap_end_simple()
+            parser.ap_end_simple()
             return AwkStmt.DeleteAll(arr)
         }
-        "print" => return p.ap_print(false)
-        "printf" => return p.ap_print(true)
+        "print" => return parser.ap_print(false)
+        "printf" => return parser.ap_print(true)
         _ => {
-            let e = p.ap_expr()
-            p.ap_end_simple()
-            return AwkStmt.Eval(e)
+            let expression = parser.ap_expr()
+            parser.ap_end_simple()
+            return AwkStmt.Eval(expression)
         }
     }
 }
 
-fn ap_optional_expr(p: *AwkParser) -> AwkExpr[] {
-    let t = p.ap_tok()
-    if t.kind == 'N' || t.kind == 'E' || t.kind == 'o' && (t.text == ";" || t.text == "}}") {
+fn ap_optional_expr(parser: *AwkParser) -> AwkExpr[] {
+    let token = parser.ap_tok()
+    if token.kind == 'N' || token.kind == 'E' || token.kind == 'o' && (token.text == ";" || token.text == "}}") {
         return []
     }
-    [p.ap_expr()]
+    [parser.ap_expr()]
 }
 
-fn ap_for(p: *AwkParser) -> AwkStmt {
-    p.i += 1
-    p.ap_expect("(")
-    let a = p.ap_ahead(0)
-    let b = p.ap_ahead(1)
-    let c = p.ap_ahead(2)
-    let d = p.ap_ahead(3)
-    if a.kind == 'w' && b.kind == 'k' && b.text == "in" && c.kind == 'w' && d.kind == 'o' && d.text == ")" {
-        p.i += 4
-        let target = AwkExpr.Var(p.ap_var(a.text))
-        let arr = p.ap_var(c.text)
-        return AwkStmt.ForIn(target, arr, p.ap_loop_body())
+fn ap_for(parser: *AwkParser) -> AwkStmt {
+    parser.i += 1
+    parser.ap_expect("(")
+    let variable_token = parser.ap_ahead(0)
+    let in_token = parser.ap_ahead(1)
+    let array_token = parser.ap_ahead(2)
+    let close_token = parser.ap_ahead(3)
+    if variable_token.kind == 'w' && in_token.kind == 'k' && in_token.text == "in" && array_token.kind == 'w' && close_token.kind == 'o' && close_token.text == ")" {
+        parser.i += 4
+        let target = AwkExpr.Var(parser.ap_var(variable_token.text))
+        let arr = parser.ap_var(array_token.text)
+        return AwkStmt.ForIn(target, arr, parser.ap_loop_body())
     }
     var init: AwkStmt[] = []
-    if !p.ap_is(";") {
-        init.push(AwkStmt.Eval(p.ap_expr()))
+    if !parser.ap_is(";") {
+        init.push(AwkStmt.Eval(parser.ap_expr()))
     }
-    p.ap_expect(";")
-    p.ap_newlines()
+    parser.ap_expect(";")
+    parser.ap_newlines()
     var test: AwkExpr[] = []
-    if !p.ap_is(";") {
-        test.push(p.ap_expr())
+    if !parser.ap_is(";") {
+        test.push(parser.ap_expr())
     }
-    p.ap_expect(";")
-    p.ap_newlines()
+    parser.ap_expect(";")
+    parser.ap_newlines()
     var step: AwkStmt[] = []
-    if !p.ap_is(")") {
-        step.push(AwkStmt.Eval(p.ap_expr()))
+    if !parser.ap_is(")") {
+        step.push(AwkStmt.Eval(parser.ap_expr()))
     }
-    p.ap_expect(")")
-    if p.ap_is(";") {
-        p.i += 1
+    parser.ap_expect(")")
+    if parser.ap_is(";") {
+        parser.i += 1
         return AwkStmt.For(init, test, step, [])
     }
-    AwkStmt.For(init, test, step, p.ap_loop_body())
+    AwkStmt.For(init, test, step, parser.ap_loop_body())
 }
 
-fn ap_switch(p: *AwkParser) -> AwkStmt {
-    p.i += 1
-    p.ap_expect("(")
-    let subject = p.ap_expr()
-    p.ap_expect(")")
-    p.ap_newlines()
-    p.ap_expect("{{")
+fn ap_switch(parser: *AwkParser) -> AwkStmt {
+    parser.i += 1
+    parser.ap_expect("(")
+    let subject = parser.ap_expr()
+    parser.ap_expect(")")
+    parser.ap_newlines()
+    parser.ap_expect("{{")
     var cases: AwkCase[] = []
-    p.loops += 1
-    for !p.ap_failed() {
-        let t = p.ap_tok()
-        if t.kind == 'N' || t.kind == 'o' && t.text == ";" {
-            p.i += 1
+    parser.loops += 1
+    for !parser.ap_failed() {
+        let token = parser.ap_tok()
+        if token.kind == 'N' || token.kind == 'o' && token.text == ";" {
+            parser.i += 1
             continue
         }
-        if t.kind == 'o' && t.text == "}}" {
-            p.i += 1
+        if token.kind == 'o' && token.text == "}}" {
+            parser.i += 1
             break
         }
         var test: AwkExpr[] = []
-        if t.kind == 'k' && t.text == "case" {
-            p.i += 1
-            test.push(p.ap_unary())
-        } else if !(t.kind == 'k' && t.text == "default") {
-            p.ap_error()
+        if token.kind == 'k' && token.text == "case" {
+            parser.i += 1
+            test.push(parser.ap_unary())
+        } else if !(token.kind == 'k' && token.text == "default") {
+            parser.ap_error()
             break
         } else {
-            p.i += 1
+            parser.i += 1
         }
-        p.ap_expect(":")
+        parser.ap_expect(":")
         var body: AwkStmt[] = []
-        for !p.ap_failed() {
-            let u = p.ap_tok()
-            if u.kind == 'N' || u.kind == 'o' && u.text == ";" {
-                p.i += 1
+        for !parser.ap_failed() {
+            let body_token = parser.ap_tok()
+            if body_token.kind == 'N' || body_token.kind == 'o' && body_token.text == ";" {
+                parser.i += 1
                 continue
             }
-            if u.kind == 'o' && u.text == "}}" || u.kind == 'k' && (u.text == "case" || u.text == "default") || u.kind == 'E' {
+            if body_token.kind == 'o' && body_token.text == "}}" || body_token.kind == 'k' && (body_token.text == "case" || body_token.text == "default") || body_token.kind == 'E' {
                 break
             }
-            body.push(p.ap_statement())
+            body.push(parser.ap_statement())
         }
         cases.push(AwkCase { test, body })
     }
-    p.loops -= 1
+    parser.loops -= 1
     AwkStmt.Switch(subject, cases)
 }
 
-fn ap_print(p: *AwkParser, formatted: bool) -> AwkStmt {
-    p.i += 1
+fn ap_print(parser: *AwkParser, formatted: bool) -> AwkStmt {
+    parser.i += 1
     var args: AwkExpr[] = []
-    let t = p.ap_tok()
-    let ends = t.kind == 'N' || t.kind == 'E' || t.kind == 'o' && (t.text == ";" || t.text == "}}" || t.text == ">" || t.text == ">>" || t.text == "|")
+    let token = parser.ap_tok()
+    let ends = token.kind == 'N' || token.kind == 'E' || token.kind == 'o' && (token.text == ";" || token.text == "}}" || token.text == ">" || token.text == ">>" || token.text == "|")
     if !ends {
-        let saved = p.printing
-        p.printing = true
-        args = p.ap_expr_list("")
-        p.printing = saved
+        let saved = parser.printing
+        parser.printing = true
+        args = parser.ap_expr_list("")
+        parser.printing = saved
     }
     if args.len == 1 {
         match args[0] {
@@ -1092,24 +1092,24 @@ fn ap_print(p: *AwkParser, formatted: bool) -> AwkStmt {
         }
     }
     var out: AwkRedirect[] = []
-    let r = p.ap_tok()
-    if r.kind == 'o' && (r.text == ">" || r.text == ">>" || r.text == "|") {
-        p.i += 1
-        let kind: u8 = match r.text {
+    let redirect = parser.ap_tok()
+    if redirect.kind == 'o' && (redirect.text == ">" || redirect.text == ">>" || redirect.text == "|") {
+        parser.i += 1
+        let kind: u8 = match redirect.text {
             ">" => '>'
             ">>" => 'a'
             _ => '|'
         }
-        let saved = p.printing
-        p.printing = true
-        let target = p.ap_concat()
-        p.printing = saved
+        let saved = parser.printing
+        parser.printing = true
+        let target = parser.ap_concat()
+        parser.printing = saved
         out.push(AwkRedirect { kind, target })
     }
-    p.ap_end_simple()
+    parser.ap_end_simple()
     if formatted {
         if args.len == 0 {
-            p.ap_error()
+            parser.ap_error()
         }
         return AwkStmt.Printf(args, out)
     }
@@ -1117,39 +1117,39 @@ fn ap_print(p: *AwkParser, formatted: bool) -> AwkStmt {
 }
 
 /// Expressions separated by commas, up to `close` or the end of a `print` list.
-fn ap_expr_list(p: *AwkParser, close: str) -> AwkExpr[] {
+fn ap_expr_list(parser: *AwkParser, close: str) -> AwkExpr[] {
     var items: AwkExpr[] = []
-    if close.len > 0 && p.ap_is(close) {
+    if close.len > 0 && parser.ap_is(close) {
         return items
     }
-    for !p.ap_failed() {
-        items.push(p.ap_expr())
-        if !p.ap_is(",") {
+    for !parser.ap_failed() {
+        items.push(parser.ap_expr())
+        if !parser.ap_is(",") {
             break
         }
-        p.i += 1
-        p.ap_newlines()
+        parser.i += 1
+        parser.ap_newlines()
     }
     items
 }
 
-fn ap_var(p: *AwkParser, name: str) -> AwkVar {
-    if p.in_function {
-        for k, param in p.params {
+fn ap_var(parser: *AwkParser, name: str) -> AwkVar {
+    if parser.in_function {
+        for index, param in parser.params {
             if param == name {
-                return AwkVar.Local(k)
+                return AwkVar.Local(index)
             }
         }
     }
-    AwkVar.Global(p.ap_global(name))
+    AwkVar.Global(parser.ap_global(name))
 }
 
-fn ap_expr(p: *AwkParser) -> AwkExpr {
-    p.ap_ternary()
+fn ap_expr(parser: *AwkParser) -> AwkExpr {
+    parser.ap_ternary()
 }
 
-fn awk_is_lvalue(e: AwkExpr) -> bool {
-    match e {
+fn awk_is_lvalue(expression: AwkExpr) -> bool {
+    match expression {
         Var(_) => true
         Field(_) => true
         Element(_, _) => true
@@ -1157,21 +1157,21 @@ fn awk_is_lvalue(e: AwkExpr) -> bool {
     }
 }
 
-fn ap_ternary(p: *AwkParser) -> AwkExpr {
-    let test = p.ap_or()
-    let t = p.ap_tok()
-    if t.kind == 'o' && t.text == "?" {
-        p.i += 1
-        p.ap_newlines()
-        let yes = p.ap_ternary()
-        p.ap_newlines()
-        p.ap_expect(":")
-        p.ap_newlines()
-        let no = p.ap_ternary()
-        return AwkExpr.Cond(new(test), new(yes), new(no))
+fn ap_ternary(parser: *AwkParser) -> AwkExpr {
+    let test = parser.ap_or()
+    let token = parser.ap_tok()
+    if token.kind == 'o' && token.text == "?" {
+        parser.i += 1
+        parser.ap_newlines()
+        let yes = parser.ap_ternary()
+        parser.ap_newlines()
+        parser.ap_expect(":")
+        parser.ap_newlines()
+        let otherwise = parser.ap_ternary()
+        return AwkExpr.Cond(new(test), new(yes), new(otherwise))
     }
-    if t.kind == 'o' && awk_is_lvalue(test) {
-        let op: u8 = match t.text {
+    if token.kind == 'o' && awk_is_lvalue(test) {
+        let operator: u8 = match token.text {
             "=" => '='
             "+=" => '+'
             "-=" => '-'
@@ -1181,122 +1181,122 @@ fn ap_ternary(p: *AwkParser) -> AwkExpr {
             "^=" => '^'
             _ => 0
         }
-        if op != 0 {
-            p.i += 1
-            p.ap_newlines()
-            let value = p.ap_ternary()
-            return AwkExpr.Assign(op, new(test), new(value))
+        if operator != 0 {
+            parser.i += 1
+            parser.ap_newlines()
+            let value = parser.ap_ternary()
+            return AwkExpr.Assign(operator, new(test), new(value))
         }
     }
     test
 }
 
-fn ap_or(p: *AwkParser) -> AwkExpr {
-    var left = p.ap_and()
-    for p.ap_is("||") {
-        p.i += 1
-        p.ap_newlines()
-        let right = p.ap_and()
+fn ap_or(parser: *AwkParser) -> AwkExpr {
+    var left = parser.ap_and()
+    for parser.ap_is("||") {
+        parser.i += 1
+        parser.ap_newlines()
+        let right = parser.ap_and()
         left = AwkExpr.Or(new(left), new(right))
     }
     left
 }
 
-fn ap_and(p: *AwkParser) -> AwkExpr {
-    var left = p.ap_in()
-    for p.ap_is("&&") {
-        p.i += 1
-        p.ap_newlines()
-        let right = p.ap_in()
+fn ap_and(parser: *AwkParser) -> AwkExpr {
+    var left = parser.ap_in()
+    for parser.ap_is("&&") {
+        parser.i += 1
+        parser.ap_newlines()
+        let right = parser.ap_in()
         left = AwkExpr.And(new(left), new(right))
     }
     left
 }
 
-fn ap_in(p: *AwkParser) -> AwkExpr {
-    var left = p.ap_match()
-    for p.ap_is("in") {
-        p.i += 1
-        let name = p.ap_tok()
+fn ap_in(parser: *AwkParser) -> AwkExpr {
+    var left = parser.ap_match()
+    for parser.ap_is("in") {
+        parser.i += 1
+        let name = parser.ap_tok()
         if name.kind != 'w' {
-            p.ap_error()
+            parser.ap_error()
             return left
         }
-        p.i += 1
-        left = AwkExpr.In([left], p.ap_var(name.text))
+        parser.i += 1
+        left = AwkExpr.In([left], parser.ap_var(name.text))
     }
     left
 }
 
-fn ap_match(p: *AwkParser) -> AwkExpr {
-    var left = p.ap_compare()
-    for p.ap_is("~") || p.ap_is("!~") {
-        let negate = p.ap_is("!~")
-        p.i += 1
-        let right = p.ap_compare()
+fn ap_match(parser: *AwkParser) -> AwkExpr {
+    var left = parser.ap_compare()
+    for parser.ap_is("~") || parser.ap_is("!~") {
+        let negate = parser.ap_is("!~")
+        parser.i += 1
+        let right = parser.ap_compare()
         left = AwkExpr.Matches(negate, new(left), new(right))
     }
     left
 }
 
-fn ap_compare(p: *AwkParser) -> AwkExpr {
-    let left = p.ap_concat()
-    let t = p.ap_tok()
-    if t.kind != 'o' {
+fn ap_compare(parser: *AwkParser) -> AwkExpr {
+    let left = parser.ap_concat()
+    let token = parser.ap_tok()
+    if token.kind != 'o' {
         return left
     }
-    let op: u8 = match t.text {
+    let operator: u8 = match token.text {
         "<" => '<'
         "<=" => 'l'
-        ">" => '>' when !p.printing else 0
+        ">" => '>' when !parser.printing else 0
         ">=" => 'g'
         "==" => '='
         "!=" => '!'
         _ => 0
     }
-    if op == 0 {
+    if operator == 0 {
         return left
     }
-    p.i += 1
-    let right = p.ap_concat()
-    AwkExpr.Compare(op, new(left), new(right))
+    parser.i += 1
+    let right = parser.ap_concat()
+    AwkExpr.Compare(operator, new(left), new(right))
 }
 
 /// Whether the current token can start the next operand of a concatenation.
-fn ap_starts_operand(p: *AwkParser) -> bool {
-    let t = p.ap_tok()
-    match t.kind {
+fn ap_starts_operand(parser: *AwkParser) -> bool {
+    let token = parser.ap_tok()
+    match token.kind {
         'n' => true
         's' => true
         'w' => true
         'f' => true
         'b' => true
-        'k' => t.text == "getline"
-        'o' => t.text == "$" || t.text == "(" || t.text == "++" || t.text == "--"
+        'k' => token.text == "getline"
+        'o' => token.text == "$" || token.text == "(" || token.text == "++" || token.text == "--"
         _ => false
     }
 }
 
-fn ap_concat(p: *AwkParser) -> AwkExpr {
-    var left = p.ap_additive()
+fn ap_concat(parser: *AwkParser) -> AwkExpr {
+    var left = parser.ap_additive()
     var parts: AwkExpr[] = []
-    for !p.ap_failed() {
-        if p.ap_is("|") && p.ap_ahead(1).kind == 'k' && p.ap_ahead(1).text == "getline" {
-            p.i += 2
+    for !parser.ap_failed() {
+        if parser.ap_is("|") && parser.ap_ahead(1).kind == 'k' && parser.ap_ahead(1).text == "getline" {
+            parser.i += 2
             if parts.len > 0 {
                 parts.push(left)
                 left = AwkExpr.Concat(parts)
                 parts = []
             }
-            let target = p.ap_getline_target()
+            let target = parser.ap_getline_target()
             left = AwkExpr.Getline('|', target, [left])
             continue
         }
-        if !p.ap_starts_operand() {
+        if !parser.ap_starts_operand() {
             break
         }
         parts.push(left)
-        left = p.ap_additive()
+        left = parser.ap_additive()
     }
     if parts.len > 0 {
         parts.push(left)
@@ -1305,288 +1305,288 @@ fn ap_concat(p: *AwkParser) -> AwkExpr {
     left
 }
 
-fn ap_additive(p: *AwkParser) -> AwkExpr {
-    var left = p.ap_multiplicative()
-    for p.ap_is("+") || p.ap_is("-") {
-        let op = p.ap_tok().text[0]
-        p.i += 1
-        let right = p.ap_multiplicative()
-        left = AwkExpr.Arith(op, new(left), new(right))
+fn ap_additive(parser: *AwkParser) -> AwkExpr {
+    var left = parser.ap_multiplicative()
+    for parser.ap_is("+") || parser.ap_is("-") {
+        let operator = parser.ap_tok().text[0]
+        parser.i += 1
+        let right = parser.ap_multiplicative()
+        left = AwkExpr.Arith(operator, new(left), new(right))
     }
     left
 }
 
-fn ap_multiplicative(p: *AwkParser) -> AwkExpr {
-    var left = p.ap_unary()
-    for p.ap_is("*") || p.ap_is("/") || p.ap_is("%") {
-        let op = p.ap_tok().text[0]
-        p.i += 1
-        let right = p.ap_unary()
-        left = AwkExpr.Arith(op, new(left), new(right))
+fn ap_multiplicative(parser: *AwkParser) -> AwkExpr {
+    var left = parser.ap_unary()
+    for parser.ap_is("*") || parser.ap_is("/") || parser.ap_is("%") {
+        let operator = parser.ap_tok().text[0]
+        parser.i += 1
+        let right = parser.ap_unary()
+        left = AwkExpr.Arith(operator, new(left), new(right))
     }
     left
 }
 
-fn ap_unary(p: *AwkParser) -> AwkExpr {
-    if p.ap_is("!") {
-        p.i += 1
-        let a = p.ap_unary()
-        return AwkExpr.Not(new(a))
+fn ap_unary(parser: *AwkParser) -> AwkExpr {
+    if parser.ap_is("!") {
+        parser.i += 1
+        let operand = parser.ap_unary()
+        return AwkExpr.Not(new(operand))
     }
-    if p.ap_is("-") {
-        p.i += 1
-        let a = p.ap_unary()
-        return AwkExpr.Negate(new(a))
+    if parser.ap_is("-") {
+        parser.i += 1
+        let operand = parser.ap_unary()
+        return AwkExpr.Negate(new(operand))
     }
-    if p.ap_is("+") {
-        p.i += 1
-        let a = p.ap_unary()
-        return AwkExpr.Plus(new(a))
+    if parser.ap_is("+") {
+        parser.i += 1
+        let operand = parser.ap_unary()
+        return AwkExpr.Plus(new(operand))
     }
-    p.ap_power()
+    parser.ap_power()
 }
 
-fn ap_power(p: *AwkParser) -> AwkExpr {
-    let base = p.ap_postfix()
-    if p.ap_is("^") {
-        p.i += 1
-        let exponent = p.ap_power_operand()
+fn ap_power(parser: *AwkParser) -> AwkExpr {
+    let base = parser.ap_postfix()
+    if parser.ap_is("^") {
+        parser.i += 1
+        let exponent = parser.ap_power_operand()
         return AwkExpr.Arith('^', new(base), new(exponent))
     }
     base
 }
 
 /// The right side of `^`, which may carry a sign and groups to the right.
-fn ap_power_operand(p: *AwkParser) -> AwkExpr {
-    if p.ap_is("-") {
-        p.i += 1
-        let a = p.ap_power_operand()
-        return AwkExpr.Negate(new(a))
+fn ap_power_operand(parser: *AwkParser) -> AwkExpr {
+    if parser.ap_is("-") {
+        parser.i += 1
+        let operand = parser.ap_power_operand()
+        return AwkExpr.Negate(new(operand))
     }
-    if p.ap_is("+") {
-        p.i += 1
-        let a = p.ap_power_operand()
-        return AwkExpr.Plus(new(a))
+    if parser.ap_is("+") {
+        parser.i += 1
+        let operand = parser.ap_power_operand()
+        return AwkExpr.Plus(new(operand))
     }
-    if p.ap_is("!") {
-        p.i += 1
-        let a = p.ap_power_operand()
-        return AwkExpr.Not(new(a))
+    if parser.ap_is("!") {
+        parser.i += 1
+        let operand = parser.ap_power_operand()
+        return AwkExpr.Not(new(operand))
     }
-    p.ap_power()
+    parser.ap_power()
 }
 
-fn ap_postfix(p: *AwkParser) -> AwkExpr {
-    let e = p.ap_primary()
-    if awk_is_lvalue(e) && (p.ap_is("++") || p.ap_is("--")) {
-        let delta = 1.0 when p.ap_is("++") else -1.0
-        p.i += 1
-        return AwkExpr.Step(false, delta, new(e))
+fn ap_postfix(parser: *AwkParser) -> AwkExpr {
+    let expression = parser.ap_primary()
+    if awk_is_lvalue(expression) && (parser.ap_is("++") || parser.ap_is("--")) {
+        let delta = 1.0 when parser.ap_is("++") else -1.0
+        parser.i += 1
+        return AwkExpr.Step(false, delta, new(expression))
     }
-    e
+    expression
 }
 
-fn ap_getline_target(p: *AwkParser) -> AwkExpr[] {
-    let t = p.ap_tok()
-    if t.kind == 'w' || t.kind == 'o' && t.text == "$" {
-        return [p.ap_lvalue()]
+fn ap_getline_target(parser: *AwkParser) -> AwkExpr[] {
+    let token = parser.ap_tok()
+    if token.kind == 'w' || token.kind == 'o' && token.text == "$" {
+        return [parser.ap_lvalue()]
     }
     []
 }
 
-fn ap_lvalue(p: *AwkParser) -> AwkExpr {
-    let t = p.ap_tok()
-    if t.kind == 'o' && t.text == "$" {
-        p.i += 1
-        let index = p.ap_field_operand()
+fn ap_lvalue(parser: *AwkParser) -> AwkExpr {
+    let token = parser.ap_tok()
+    if token.kind == 'o' && token.text == "$" {
+        parser.i += 1
+        let index = parser.ap_field_operand()
         return AwkExpr.Field(new(index))
     }
-    p.i += 1
-    let v = p.ap_var(t.text)
-    if p.ap_is("[") {
-        p.i += 1
-        let keys = p.ap_expr_list("]")
-        p.ap_expect("]")
-        return AwkExpr.Element(v, keys)
+    parser.i += 1
+    let variable = parser.ap_var(token.text)
+    if parser.ap_is("[") {
+        parser.i += 1
+        let keys = parser.ap_expr_list("]")
+        parser.ap_expect("]")
+        return AwkExpr.Element(variable, keys)
     }
-    AwkExpr.Var(v)
+    AwkExpr.Var(variable)
 }
 
 /// The operand of `$`: a primary, or a value with `++`, `--` or a sign before it.
-fn ap_field_operand(p: *AwkParser) -> AwkExpr {
-    if p.ap_is("++") || p.ap_is("--") || p.ap_is("-") || p.ap_is("+") || p.ap_is("!") {
-        return p.ap_unary_step()
+fn ap_field_operand(parser: *AwkParser) -> AwkExpr {
+    if parser.ap_is("++") || parser.ap_is("--") || parser.ap_is("-") || parser.ap_is("+") || parser.ap_is("!") {
+        return parser.ap_unary_step()
     }
-    p.ap_primary()
+    parser.ap_primary()
 }
 
-fn ap_unary_step(p: *AwkParser) -> AwkExpr {
-    if p.ap_is("++") || p.ap_is("--") {
-        let delta = 1.0 when p.ap_is("++") else -1.0
-        p.i += 1
-        let target = p.ap_primary()
+fn ap_unary_step(parser: *AwkParser) -> AwkExpr {
+    if parser.ap_is("++") || parser.ap_is("--") {
+        let delta = 1.0 when parser.ap_is("++") else -1.0
+        parser.i += 1
+        let target = parser.ap_primary()
         if !awk_is_lvalue(target) {
-            p.ap_error()
+            parser.ap_error()
         }
         return AwkExpr.Step(true, delta, new(target))
     }
-    p.ap_unary()
+    parser.ap_unary()
 }
 
-fn ap_primary(p: *AwkParser) -> AwkExpr {
-    let t = p.ap_tok()
-    match t.kind {
+fn ap_primary(parser: *AwkParser) -> AwkExpr {
+    let token = parser.ap_tok()
+    match token.kind {
         'n' => {
-            p.i += 1
-            return AwkExpr.Num(t.num)
+            parser.i += 1
+            return AwkExpr.Num(token.num)
         }
         's' => {
-            p.i += 1
-            return AwkExpr.Str(t.text)
+            parser.i += 1
+            return AwkExpr.Str(token.text)
         }
         'r' => {
-            p.i += 1
-            return AwkExpr.Regex(p.ap_regex(t.text, t.at))
+            parser.i += 1
+            return AwkExpr.Regex(parser.ap_regex(token.text, token.at))
         }
         'w' => {
-            p.i += 1
-            let v = p.ap_var(t.text)
-            if p.ap_is("[") {
-                p.i += 1
-                let saved = p.printing
-                p.printing = false
-                let keys = p.ap_expr_list("]")
-                p.printing = saved
-                p.ap_expect("]")
-                return AwkExpr.Element(v, keys)
+            parser.i += 1
+            let variable = parser.ap_var(token.text)
+            if parser.ap_is("[") {
+                parser.i += 1
+                let saved = parser.printing
+                parser.printing = false
+                let keys = parser.ap_expr_list("]")
+                parser.printing = saved
+                parser.ap_expect("]")
+                return AwkExpr.Element(variable, keys)
             }
-            return AwkExpr.Var(v)
+            return AwkExpr.Var(variable)
         }
         'f' => {
-            p.i += 1
-            let slot = p.ap_func(t.text, t.at)
-            p.ap_expect("(")
-            let args = p.ap_call_args()
+            parser.i += 1
+            let slot = parser.ap_func(token.text, token.at)
+            parser.ap_expect("(")
+            let args = parser.ap_call_args()
             return AwkExpr.Call(slot, args)
         }
-        'b' => return p.ap_builtin()
+        'b' => return parser.ap_builtin()
         'k' => {
-            if t.text == "getline" {
-                p.i += 1
-                let target = p.ap_getline_target()
-                if p.ap_is("<") {
-                    p.i += 1
-                    let source = p.ap_getline_file()
+            if token.text == "getline" {
+                parser.i += 1
+                let target = parser.ap_getline_target()
+                if parser.ap_is("<") {
+                    parser.i += 1
+                    let source = parser.ap_getline_file()
                     return AwkExpr.Getline('<', target, [source])
                 }
                 return AwkExpr.Getline('m', target, [])
             }
-            p.ap_error()
+            parser.ap_error()
             return AwkExpr.Num(0.0)
         }
         'o' => {}
         _ => {
-            p.ap_error()
+            parser.ap_error()
             return AwkExpr.Num(0.0)
         }
     }
-    match t.text {
+    match token.text {
         "$" => {
-            p.i += 1
-            let index = p.ap_field_operand()
+            parser.i += 1
+            let index = parser.ap_field_operand()
             return AwkExpr.Field(new(index))
         }
         "(" => {
-            p.i += 1
-            let saved = p.printing
-            p.printing = false
-            p.ap_newlines()
-            let items = p.ap_expr_list(")")
-            p.ap_newlines()
-            p.printing = saved
-            p.ap_expect(")")
+            parser.i += 1
+            let saved = parser.printing
+            parser.printing = false
+            parser.ap_newlines()
+            let items = parser.ap_expr_list(")")
+            parser.ap_newlines()
+            parser.printing = saved
+            parser.ap_expect(")")
             if items.len == 0 {
-                p.ap_error()
+                parser.ap_error()
                 return AwkExpr.Num(0.0)
             }
             if items.len > 1 {
-                if p.ap_is("in") {
-                    p.i += 1
-                    let name = p.ap_tok()
+                if parser.ap_is("in") {
+                    parser.i += 1
+                    let name = parser.ap_tok()
                     if name.kind != 'w' {
-                        p.ap_error()
+                        parser.ap_error()
                         return AwkExpr.Num(0.0)
                     }
-                    p.i += 1
-                    return AwkExpr.In(items, p.ap_var(name.text))
+                    parser.i += 1
+                    return AwkExpr.In(items, parser.ap_var(name.text))
                 }
                 return AwkExpr.Grouping(items)
             }
             return items[0]
         }
         "-" => {
-            p.i += 1
-            let a = p.ap_unary()
-            return AwkExpr.Negate(new(a))
+            parser.i += 1
+            let operand = parser.ap_unary()
+            return AwkExpr.Negate(new(operand))
         }
         "+" => {
-            p.i += 1
-            let a = p.ap_unary()
-            return AwkExpr.Plus(new(a))
+            parser.i += 1
+            let operand = parser.ap_unary()
+            return AwkExpr.Plus(new(operand))
         }
         "!" => {
-            p.i += 1
-            let a = p.ap_unary()
-            return AwkExpr.Not(new(a))
+            parser.i += 1
+            let operand = parser.ap_unary()
+            return AwkExpr.Not(new(operand))
         }
-        "++" => return p.ap_unary_step()
-        "--" => return p.ap_unary_step()
+        "++" => return parser.ap_unary_step()
+        "--" => return parser.ap_unary_step()
         _ => {
-            p.ap_error()
+            parser.ap_error()
             return AwkExpr.Num(0.0)
         }
     }
 }
 
 /// The file of `getline < file`: a value without concatenation, as gawk reads it.
-fn ap_getline_file(p: *AwkParser) -> AwkExpr {
-    let saved = p.printing
-    p.printing = true
-    let e = p.ap_additive()
-    p.printing = saved
-    e
+fn ap_getline_file(parser: *AwkParser) -> AwkExpr {
+    let saved = parser.printing
+    parser.printing = true
+    let file_expression = parser.ap_additive()
+    parser.printing = saved
+    file_expression
 }
 
-fn ap_call_args(p: *AwkParser) -> AwkExpr[] {
-    let saved = p.printing
-    p.printing = false
-    p.ap_newlines()
-    let args = p.ap_expr_list(")")
-    p.ap_newlines()
-    p.printing = saved
-    p.ap_expect(")")
+fn ap_call_args(parser: *AwkParser) -> AwkExpr[] {
+    let saved = parser.printing
+    parser.printing = false
+    parser.ap_newlines()
+    let args = parser.ap_expr_list(")")
+    parser.ap_newlines()
+    parser.printing = saved
+    parser.ap_expect(")")
     args
 }
 
-fn ap_builtin(p: *AwkParser) -> AwkExpr {
-    let t = p.ap_tok()
-    p.i += 1
-    let id = awk_builtin_id(t.text) ?? AwkBuiltin.Length
-    if !p.ap_is("(") {
-        if id == AwkBuiltin.Length {
-            return AwkExpr.Builtin(id, [])
+fn ap_builtin(parser: *AwkParser) -> AwkExpr {
+    let token = parser.ap_tok()
+    parser.i += 1
+    let identifier = awk_builtin_id(token.text) ?? AwkBuiltin.Length
+    if !parser.ap_is("(") {
+        if identifier == AwkBuiltin.Length {
+            return AwkExpr.Builtin(identifier, [])
         }
-        p.ap_error()
+        parser.ap_error()
         return AwkExpr.Num(0.0)
     }
-    p.i += 1
-    let args = p.ap_call_args()
-    let counts = awk_arity(id)
+    parser.i += 1
+    let args = parser.ap_call_args()
+    let counts = awk_arity(identifier)
     if args.len < counts.min || args.len > counts.max {
-        p.i -= 1
-        p.ap_fail("{t.text}: called with {args.len} arguments")
+        parser.i -= 1
+        parser.ap_fail("{token.text}: called with {args.len} arguments")
     }
-    AwkExpr.Builtin(id, args)
+    AwkExpr.Builtin(identifier, args)
 }
 
 struct AwkArity {
@@ -1594,8 +1594,8 @@ struct AwkArity {
     max: i64
 }
 
-fn awk_arity(id: AwkBuiltin) -> AwkArity {
-    match id {
+fn awk_arity(identifier: AwkBuiltin) -> AwkArity {
+    match identifier {
         Length => AwkArity { min: 0, max: 1 }
         Substr => AwkArity { min: 2, max: 3 }
         Index => AwkArity { min: 2, max: 2 }
@@ -1625,101 +1625,101 @@ fn awk_arity(id: AwkBuiltin) -> AwkArity {
 }
 
 /// Compiles a regex literal of the program, reporting a bad one as a syntax error.
-fn ap_regex(p: *AwkParser, source: str, at: i64) -> i64 {
-    let re = awk_compile(source, false) catch {
+fn ap_regex(parser: *AwkParser, source: str, position: i64) -> i64 {
+    let compiled = awk_compile(source, false) catch {
         Invalid(_, message) => {
-            p.problem = p.ap_fatal(at, "invalid regexp: {message}: /{source}/")
-            p.i = p.toks.len - 1
+            parser.problem = parser.ap_fatal(position, "invalid regexp: {message}: /{source}/")
+            parser.i = parser.toks.len - 1
             return 0
         }
     }
-    p.prog.regexes.push(re)
-    p.prog.sources.push(source)
+    parser.prog.regexes.push(compiled)
+    parser.prog.sources.push(source)
     let literal = awk_plain_text(source)
-    p.prog.plain.push(literal != none)
-    p.prog.literals.push(literal ?? "")
-    p.prog.regexes.len - 1
+    parser.prog.plain.push(literal != none)
+    parser.prog.literals.push(literal ?? "")
+    parser.prog.regexes.len - 1
 }
 
 /// An awk regex rewritten as a POSIX extended one: awk's escapes become the characters they name, `\y` is a word boundary, and a backslash inside brackets quotes the next character.
 fn awk_regex_text(src: str) -> str {
     var out: u8[] = []
-    var i = 0
+    var index = 0
     var in_bracket = false
-    for i < src.len {
-        let c = src[i]
-        if c == '[' && !in_bracket {
+    for index < src.len {
+        let current = src[index]
+        if current == '[' && !in_bracket {
             in_bracket = true
-            out.push(c)
-            i += 1
-            if i < src.len && src[i] == '^' {
+            out.push(current)
+            index += 1
+            if index < src.len && src[index] == '^' {
                 out.push('^')
-                i += 1
+                index += 1
             }
-            if i < src.len && src[i] == ']' {
+            if index < src.len && src[index] == ']' {
                 out.push(']')
-                i += 1
+                index += 1
             }
             continue
         }
-        if in_bracket && c == '[' && i + 1 < src.len && (src[i + 1] == ':' || src[i + 1] == '.' || src[i + 1] == '=') {
-            let close = text.index(src[i + 2..], str([src[i + 1], ']']))
+        if in_bracket && current == '[' && index + 1 < src.len && (src[index + 1] == ':' || src[index + 1] == '.' || src[index + 1] == '=') {
+            let close = text.index(src[index + 2..], str([src[index + 1], ']']))
             if close >= 0 {
-                for k in i..i + close + 4 {
-                    out.push(src[k])
+                for offset in index..index + close + 4 {
+                    out.push(src[offset])
                 }
-                i += close + 4
+                index += close + 4
                 continue
             }
         }
-        if in_bracket && c == ']' {
+        if in_bracket && current == ']' {
             in_bracket = false
-            out.push(c)
-            i += 1
+            out.push(current)
+            index += 1
             continue
         }
-        if c != '\\' || i + 1 >= src.len {
-            out.push(c)
-            i += 1
+        if current != '\\' || index + 1 >= src.len {
+            out.push(current)
+            index += 1
             continue
         }
-        let e = src[i + 1]
+        let following = src[index + 1]
         if in_bracket {
-            if e == '\\' || e == ']' || e == 'n' || e == 't' {
+            if following == '\\' || following == ']' || following == 'n' || following == 't' {
                 out.push('\\')
-                out.push(e)
-                i += 2
+                out.push(following)
+                index += 2
                 continue
             }
-            let esc = awk_escape(src, i + 1)
-            for b in esc.bytes {
-                if b == '\\' || b == ']' {
+            let esc = awk_escape(src, index + 1)
+            for byte in esc.bytes {
+                if byte == '\\' || byte == ']' {
                     out.push('\\')
                 }
-                out.push(b)
+                out.push(byte)
             }
-            i = esc.next
+            index = esc.next
             continue
         }
-        if e == 'y' {
+        if following == 'y' {
             text.append(mut out, "\\b")
-            i += 2
+            index += 2
             continue
         }
-        if e == '/' || e == '"' || e == 'a' || e == 'b' || e == 'f' || e == 'r' || e == 'v' || e >= '0' && e <= '7' || e == 'x' && i + 2 < src.len && text.hex_digit(src[i + 2]) >= 0 {
-            let esc = awk_escape(src, i + 1)
-            for b in esc.bytes {
-                if text.contains(".[]()*+?{{}}|^$\\", str([b])) {
+        if following == '/' || following == '"' || following == 'a' || following == 'b' || following == 'f' || following == 'r' || following == 'v' || following >= '0' && following <= '7' || following == 'x' && index + 2 < src.len && text.hex_digit(src[index + 2]) >= 0 {
+            let esc = awk_escape(src, index + 1)
+            for byte in esc.bytes {
+                if text.contains(".[]()*+?{{}}|^$\\", str([byte])) {
                     out.push('\\')
                 }
-                out.push(b)
+                out.push(byte)
             }
-            i = esc.next
+            index = esc.next
             continue
         }
         out.push('\\')
-        out.push(e)
-        i += 2
+        out.push(following)
+        index += 2
     }
     str(out)
 }
@@ -1730,31 +1730,31 @@ fn awk_plain_text(src: str) -> str? {
         return none
     }
     var out: u8[] = []
-    var i = 0
-    for i < src.len {
-        let c = src[i]
-        if c == '\\' {
-            if i + 1 >= src.len || !text.contains(".[]()*+?{{}}|^$\\/\"", src[i + 1..i + 2]) {
+    var index = 0
+    for index < src.len {
+        let current = src[index]
+        if current == '\\' {
+            if index + 1 >= src.len || !text.contains(".[]()*+?{{}}|^$\\/\"", src[index + 1..index + 2]) {
                 return none
             }
-            out.push(src[i + 1])
-            i += 2
+            out.push(src[index + 1])
+            index += 2
             continue
         }
-        if text.contains(".[]()*+?{{}}|^$", src[i..i + 1]) {
+        if text.contains(".[]()*+?{{}}|^$", src[index..index + 1]) {
             return none
         }
-        out.push(c)
-        i += 1
+        out.push(current)
+        index += 1
     }
     str(out)
 }
 
 /// Compiles an awk regex, where `.` also matches a newline.
 fn awk_compile(source: str, ignore_case: bool) -> regex.Regex ! regex.Error {
-    let tr = translate(awk_regex_text(source), Dialect { extended: true, sed: true })
-    if tr.problem.len > 0 {
-        fail regex.Error.Invalid(0, tr.problem)
+    let translated = translate(awk_regex_text(source), Dialect { extended: true, sed: true })
+    if translated.problem.len > 0 {
+        fail regex.Error.Invalid(0, translated.problem)
     }
-    compile_pattern(tr.pattern, ignore_case, true)?
+    compile_pattern(translated.pattern, ignore_case, true)?
 }

@@ -8,39 +8,39 @@ struct NlStyle {
     re: regex.Regex?
 }
 
-fn nl_style(t: *Tool, value: str, section: str) -> NlStyle? {
+fn nl_style(utility: *Tool, value: str, section: str) -> NlStyle? {
     if value == "a" || value == "t" || value == "n" {
         return NlStyle { kind: value[0], re: none }
     }
     if value.len > 0 && value[0] == 'p' {
-        let tr = translate(value[1..], Dialect {})
-        if tr.problem.len > 0 {
-            t.warn(tr.problem)
+        let translated = translate(value[1..], Dialect {})
+        if translated.problem.len > 0 {
+            utility.warn(translated.problem)
             return none
         }
-        let re = compile_pattern(tr.pattern, false, false) catch {
+        let compiled = compile_pattern(translated.pattern, false, false) catch {
             Invalid(_, message) => {
-                t.warn(message)
+                utility.warn(message)
                 return none
             }
         }
-        return NlStyle { kind: 'p', re }
+        return NlStyle { kind: 'p', re: compiled }
     }
-    t.warn("invalid {section} numbering style: {shell_quote_always(value)}")
+    utility.warn("invalid {section} numbering style: {shell_quote_always(value)}")
     none
 }
 
-fn nl_numbered(s: NlStyle, line: str) -> bool {
-    match s.kind {
+fn nl_numbered(style: NlStyle, line: str) -> bool {
+    match style.kind {
         'a' => true
         't' => line.len > 0
-        'p' => regex.is_match(s.re ?? return false, line)
+        'p' => regex.is_match(style.re ?? return false, line)
         _ => false
     }
 }
 
-fn nl_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "nl")
+fn nl_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "nl")
     let spec = Spec {
         shorts: "b:d:f:h:i:l:n:ps:v:w:"
         longs: [
@@ -48,7 +48,7 @@ fn nl_main(x: host.Io, args: str[]) -> i64 {
             "join-blank-lines=/l", "number-format=/n", "no-renumber/p", "number-separator=/s", "starting-line-number=/v", "number-width=/w"
         ]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     let styles = [NlStyle { kind: 'n', re: none }, NlStyle { kind: 't', re: none }, NlStyle { kind: 'n', re: none }]
     var format = "rn"
     var width = 6
@@ -61,13 +61,13 @@ fn nl_main(x: host.Io, args: str[]) -> i64 {
     for opt in parsed.list {
         match opt.key {
             "b" => {
-                styles[1] = nl_style(t, opt.value, "body") ?? return bad_usage(t, 1)
+                styles[1] = nl_style(utility, opt.value, "body") ?? return bad_usage(utility, 1)
             }
             "h" => {
-                styles[0] = nl_style(t, opt.value, "header") ?? return bad_usage(t, 1)
+                styles[0] = nl_style(utility, opt.value, "header") ?? return bad_usage(utility, 1)
             }
             "f" => {
-                styles[2] = nl_style(t, opt.value, "footer") ?? return bad_usage(t, 1)
+                styles[2] = nl_style(utility, opt.value, "footer") ?? return bad_usage(utility, 1)
             }
             "n" => {
                 format = opt.value
@@ -102,53 +102,53 @@ fn nl_main(x: host.Io, args: str[]) -> i64 {
     let blank = text.repeat(" ", width + separator.len)
     var empties = 0
     for path in files {
-        let src = open_source(t, path) ?? continue
-        let r = reader(x, src.fd, '\n')
-        for !t.o.failed {
-            let l = r.next_line() ?? break
-            let marker = nl_section(l.text, delims)
+        let src = open_source(utility, path) ?? continue
+        let line_reader = reader(context, src.fd, '\n')
+        for !utility.o.failed {
+            let line = line_reader.next_line() ?? break
+            let marker = nl_section(line.text, delims)
             if marker >= 0 {
                 section = marker
                 if renumber {
                     number = start
                 }
-                t.o.put("\n")
+                utility.o.put("\n")
                 continue
             }
-            var numbered = nl_numbered(styles[section], l.text)
+            var numbered = nl_numbered(styles[section], line.text)
             if numbered && join > 1 && styles[section].kind == 'a' {
-                empties = empties + 1 when l.text.len == 0 else 0
-                numbered = l.text.len > 0 || empties == join
+                empties = empties + 1 when line.text.len == 0 else 0
+                numbered = line.text.len > 0 || empties == join
                 if empties == join {
                     empties = 0
                 }
             }
             if numbered {
-                t.o.put(nl_number(number, format, width) + separator + l.text + "\n")
+                utility.o.put(nl_number(number, format, width) + separator + line.text + "\n")
                 number += step
             } else {
-                t.o.put(blank + l.text + "\n")
+                utility.o.put(blank + line.text + "\n")
             }
         }
-        report_failure(t, path, r)
+        report_failure(utility, path, line_reader)
         close_source(src)
     }
-    t.finish()
+    utility.finish()
 }
 
 fn nl_section(line: str, delims: str) -> i64 {
-    for k in 0..3 {
-        if line == text.repeat(delims, 3 - k) {
-            return k
+    for section_index in 0..3 {
+        if line == text.repeat(delims, 3 - section_index) {
+            return section_index
         }
     }
     -1
 }
 
-fn nl_number(n: i64, format: str, width: i64) -> str {
+fn nl_number(number: i64, format: str, width: i64) -> str {
     match format {
-        "ln" => text.pad_right("{n}", width, ' ')
-        "rz" => zero_pad("{n}", width)
-        _ => text.pad_left("{n}", width, ' ')
+        "ln" => text.pad_right("{number}", width, ' ')
+        "rz" => zero_pad("{number}", width)
+        _ => text.pad_left("{number}", width, ' ')
     }
 }

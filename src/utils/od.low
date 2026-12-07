@@ -18,117 +18,117 @@ struct OdOptions {
 }
 
 /// Dumps files in octal, hexadecimal, decimal or as characters, as GNU `od` does with `-A`, `-t`, `-w`, `-j`, `-N`, `-v` and the traditional `-bcdilosx`.
-fn od_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "od")
+fn od_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "od")
     let spec = Spec { shorts: "A:t:w::j:N:vbcdilosx", longs: ["address-radix=/A", "format=/t", "width?/w", "skip-bytes=/j", "read-bytes=/N", "output-duplicates/v"] }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
-    let o = t.od_options(parsed) ?? return t.finish()
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let settings = utility.od_options(parsed) ?? return utility.finish()
     var data: u8[] = []
     var read_any = false
     for name in (parsed.operands when parsed.operands.len > 0 else ["-"]) {
-        let body = t.slurp(name) ?? continue
+        let body = utility.slurp(name) ?? continue
         read_any = true
-        for b in bytes(body) {
-            data.push(b)
+        for byte in bytes(body) {
+            data.push(byte)
         }
     }
     if !read_any {
-        return t.finish()
+        return utility.finish()
     }
-    let start = o.skip when o.skip < data.len else data.len
-    let end = data.len when o.limit < 0 || start + o.limit > data.len else start + o.limit
-    t.od_dump(o, data[start..end], start)
-    t.finish()
+    let start = settings.skip when settings.skip < data.len else data.len
+    let end = data.len when settings.limit < 0 || start + settings.limit > data.len else start + settings.limit
+    utility.od_dump(settings, data[start..end], start)
+    utility.finish()
 }
 
-fn od_options(t: *Tool, parsed: Opts) -> OdOptions? {
-    var o = OdOptions { formats: [] }
+fn od_options(utility: *Tool, parsed: Opts) -> OdOptions? {
+    var settings = OdOptions { formats: [] }
     for opt in parsed.list {
         match opt.key {
             "A" => {
                 if opt.value.len != 1 || !text.contains("odxn", opt.value) {
-                    t.warn("invalid output address radix '{opt.value}'; it must be one character from [doxn]")
+                    utility.warn("invalid output address radix '{opt.value}'; it must be one character from [doxn]")
                     return none
                 }
-                o.radix = opt.value[0]
+                settings.radix = opt.value[0]
             }
             "t" => {
                 let parsed_formats = od_types(opt.value) ?? {
-                    t.warn(od_type_error(opt.value))
+                    utility.warn(od_type_error(opt.value))
                     return none
                 }
-                for f in parsed_formats {
-                    o.formats.push(f)
+                for format in parsed_formats {
+                    settings.formats.push(format)
                 }
             }
             "w" => {
-                o.per_line = 32 when opt.value.len == 0 else text.parse_int(opt.value) or 0
-                if o.per_line <= 0 {
-                    t.warn("invalid -w argument '{opt.value}'")
+                settings.per_line = 32 when opt.value.len == 0 else text.parse_int(opt.value) or 0
+                if settings.per_line <= 0 {
+                    utility.warn("invalid -w argument '{opt.value}'")
                     return none
                 }
             }
             "j" => {
-                o.skip = text.parse_int(opt.value) or -1
-                if o.skip < 0 {
-                    t.warn("invalid -j argument '{opt.value}'")
+                settings.skip = text.parse_int(opt.value) or -1
+                if settings.skip < 0 {
+                    utility.warn("invalid -j argument '{opt.value}'")
                     return none
                 }
             }
             "N" => {
-                o.limit = text.parse_int(opt.value) or -1
-                if o.limit < 0 {
-                    t.warn("invalid -N argument '{opt.value}'")
+                settings.limit = text.parse_int(opt.value) or -1
+                if settings.limit < 0 {
+                    utility.warn("invalid -N argument '{opt.value}'")
                     return none
                 }
             }
             "v" => {
-                o.verbose = true
+                settings.verbose = true
             }
             _ => {
                 let traditional = ["b": "o1", "c": "c", "d": "u2", "i": "d4", "l": "d8", "o": "o2", "s": "d2", "x": "x2"]
-                for f in od_types(traditional[opt.key] ?? "o2") ?? [] {
-                    o.formats.push(f)
+                for format in od_types(traditional[opt.key] ?? "o2") ?? [] {
+                    settings.formats.push(format)
                 }
             }
         }
     }
-    if o.formats.len == 0 {
-        o.formats = od_types("o2") ?? []
+    if settings.formats.len == 0 {
+        settings.formats = od_types("o2") ?? []
     }
-    some(o)
+    some(settings)
 }
 
 /// The formats in a `-t` type string such as `x1`, `d2`, `uL`, `c` or `x1c`.
 fn od_types(spec: str) -> OdFormat[]? {
     var out: OdFormat[] = []
-    var i = 0
-    for i < spec.len {
-        let kind = spec[i]
-        i += 1
+    var index = 0
+    for index < spec.len {
+        let kind = spec[index]
+        index += 1
         if kind == 'a' || kind == 'c' {
             out.push(OdFormat { kind, size: 1, width: 3 })
             continue
         }
-        if !text.contains("doux", spec[i - 1..i]) {
+        if !text.contains("doux", spec[index - 1..index]) {
             return none
         }
         var size = 4
-        if i < spec.len {
+        if index < spec.len {
             let letters = ["C": 1, "S": 2, "I": 4, "L": 8]
-            match letters[spec[i..i + 1]] {
-                some(n) => {
-                    size = n
-                    i += 1
+            match letters[spec[index..index + 1]] {
+                some(letter_size) => {
+                    size = letter_size
+                    index += 1
                 }
                 none => {
-                    var j = i
-                    for j < spec.len && spec[j] >= '0' && spec[j] <= '9' {
-                        j += 1
+                    var digits_end = index
+                    for digits_end < spec.len && spec[digits_end] >= '0' && spec[digits_end] <= '9' {
+                        digits_end += 1
                     }
-                    if j > i {
-                        size = text.parse_int(spec[i..j]) or 0
-                        i = j
+                    if digits_end > index {
+                        size = text.parse_int(spec[index..digits_end]) or 0
+                        index = digits_end
                     }
                 }
             }
@@ -142,9 +142,9 @@ fn od_types(spec: str) -> OdFormat[]? {
 }
 
 fn od_type_error(spec: str) -> str {
-    for c in spec {
-        if !text.contains("acdouxCSIL0123456789", text.from_char(u32(c))) {
-            return "invalid character '{text.from_char(u32(c))}' in type string '{spec}'"
+    for byte in spec {
+        if !text.contains("acdouxCSIL0123456789", text.from_char(u32(byte))) {
+            return "invalid character '{text.from_char(u32(byte))}' in type string '{spec}'"
         }
     }
     "invalid type string '{spec}'"
@@ -165,77 +165,77 @@ fn od_width(kind: u8, size: i64) -> i64 {
     }
 }
 
-fn od_address(radix: u8, n: i64) -> str {
+fn od_address(radix: u8, offset: i64) -> str {
     match radix {
-        'd' => text.pad_left("{n}", 7, '0')
-        'x' => text.pad_left(od_digits(u64(n), 16), 6, '0')
-        _ => text.pad_left(od_digits(u64(n), 8), 7, '0')
+        'd' => text.pad_left("{offset}", 7, '0')
+        'x' => text.pad_left(od_digits(u64(offset), 16), 6, '0')
+        _ => text.pad_left(od_digits(u64(offset), 8), 7, '0')
     }
 }
 
-fn od_dump(t: *Tool, o: OdOptions, data: u8[], first: i64) {
+fn od_dump(utility: *Tool, settings: OdOptions, data: u8[], first: i64) {
     var line_width = 0
-    for f in o.formats {
-        let w = (f.width + 1) * (o.per_line / f.size)
-        if w > line_width {
-            line_width = w
+    for format in settings.formats {
+        let width = (format.width + 1) * (settings.per_line / format.size)
+        if width > line_width {
+            line_width = width
         }
     }
-    let margin = 0 when o.radix == 'n' else od_address(o.radix, 0).len
-    var at = 0
+    let margin = 0 when settings.radix == 'n' else od_address(settings.radix, 0).len
+    var position = 0
     var previous: str? = none
     var starred = false
-    for at < data.len {
-        let end = at + o.per_line when at + o.per_line < data.len else data.len
-        let block = data[at..end]
-        if !o.verbose && block.len == o.per_line && previous == some(str(block)) {
+    for position < data.len {
+        let end = position + settings.per_line when position + settings.per_line < data.len else data.len
+        let block = data[position..end]
+        if !settings.verbose && block.len == settings.per_line && previous == some(str(block)) {
             if !starred {
-                t.o.line("*")
+                utility.o.line("*")
                 starred = true
             }
-            at = end
+            position = end
             continue
         }
         starred = false
         previous = some(str(block))
-        for k, f in o.formats {
+        for format_index, format in settings.formats {
             var line = ""
-            if o.radix != 'n' {
-                line = od_address(o.radix, first + at) when k == 0 else text.repeat(" ", margin)
+            if settings.radix != 'n' {
+                line = od_address(settings.radix, first + position) when format_index == 0 else text.repeat(" ", margin)
             }
-            let fields = o.per_line / f.size
-            let pad = line_width - f.width * fields
+            let fields = settings.per_line / format.size
+            let pad = line_width - format.width * fields
             var remaining = pad
-            var i = 0
-            for i * f.size < block.len {
-                let next = pad * (fields - i - 1) / fields
-                let shown = od_field(f, block, i * f.size)
-                line += text.pad_left(shown, remaining - next + f.width, ' ')
+            var field_index = 0
+            for field_index * format.size < block.len {
+                let next = pad * (fields - field_index - 1) / fields
+                let shown = od_field(format, block, field_index * format.size)
+                line += text.pad_left(shown, remaining - next + format.width, ' ')
                 remaining = next
-                i += 1
+                field_index += 1
             }
-            t.o.line(line)
+            utility.o.line(line)
         }
-        at = end
+        position = end
     }
-    if o.radix != 'n' {
-        t.o.line(od_address(o.radix, first + data.len))
+    if settings.radix != 'n' {
+        utility.o.line(od_address(settings.radix, first + data.len))
     }
 }
 
-fn od_field(f: OdFormat, block: u8[], at: i64) -> str {
+fn od_field(format: OdFormat, block: u8[], position: i64) -> str {
     var value: u64 = 0
-    for k in 0..f.size {
-        let b = u64(block[at + k]) when at + k < block.len else 0
-        value = value | (b << u64(8 * k))
+    for offset in 0..format.size {
+        let byte = u64(block[position + offset]) when position + offset < block.len else 0
+        value = value | (byte << u64(8 * offset))
     }
-    match f.kind {
-        'c' => od_char(block[at])
-        'a' => od_name(block[at] & 0x7F)
-        'x' => text.pad_left(od_digits(value, 16), f.width, '0')
-        'o' => text.pad_left(od_digits(value, 8), f.width, '0')
+    match format.kind {
+        'c' => od_char(block[position])
+        'a' => od_name(block[position] & 0x7F)
+        'x' => text.pad_left(od_digits(value, 16), format.width, '0')
+        'o' => text.pad_left(od_digits(value, 8), format.width, '0')
         'u' => "{value}"
-        _ => "{od_signed(value, f.size)}"
+        _ => "{od_signed(value, format.size)}"
     }
 }
 
@@ -248,8 +248,8 @@ fn od_signed(value: u64, size: i64) -> i64 {
     i64(value) - i64(top << 1) when value & top != 0 else i64(value)
 }
 
-fn od_char(b: u8) -> str {
-    match b {
+fn od_char(byte: u8) -> str {
+    match byte {
         0 => "\\0"
         7 => "\\a"
         8 => "\\b"
@@ -258,22 +258,22 @@ fn od_char(b: u8) -> str {
         11 => "\\v"
         12 => "\\f"
         13 => "\\r"
-        _ => text.from_char(u32(b)) when b >= 0x20 && b < 0x7F else text.pad_left(od_digits(u64(b), 8), 3, '0')
+        _ => text.from_char(u32(byte)) when byte >= 0x20 && byte < 0x7F else text.pad_left(od_digits(u64(byte), 8), 3, '0')
     }
 }
 
-fn od_name(b: u8) -> str {
-    if b == 0x7F {
+fn od_name(byte: u8) -> str {
+    if byte == 0x7F {
         return "del"
     }
-    if b == 0x20 {
+    if byte == 0x20 {
         return "sp"
     }
-    if b > 0x20 {
-        return text.from_char(u32(b))
+    if byte > 0x20 {
+        return text.from_char(u32(byte))
     }
     let names = ["nul", "soh", "stx", "etx", "eot", "enq", "ack", "bel", "bs", "ht", "nl", "vt", "ff", "cr", "so", "si", "dle", "dc1", "dc2", "dc3", "dc4", "nak", "syn", "etb", "can", "em", "sub", "esc", "fs", "gs", "rs", "us"]
-    names[i64(b)]
+    names[i64(byte)]
 }
 
 fn od_digits(value: u64, base: u64) -> str {
@@ -287,8 +287,8 @@ fn od_digits(value: u64, base: u64) -> str {
         rest /= base
     }
     var reversed: u8[] = []
-    for i in 0..out.len {
-        reversed.push(out[out.len - 1 - i])
+    for index in 0..out.len {
+        reversed.push(out[out.len - 1 - index])
     }
     str(reversed)
 }

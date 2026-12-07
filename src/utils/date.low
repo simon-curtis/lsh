@@ -21,25 +21,25 @@ struct Broken {
     zone: str
 }
 
-fn floor_div(a: i64, b: i64) -> i64 {
-    let q = a / b
-    q - 1 when a % b != 0 && (a < 0) != (b < 0) else q
+fn floor_div(dividend: i64, divisor: i64) -> i64 {
+    let quotient = dividend / divisor
+    quotient - 1 when dividend % divisor != 0 && (dividend < 0) != (divisor < 0) else quotient
 }
 
 fn broken_at(epoch: i64, offset_seconds: i64, zone_name: str) -> Broken {
     let local = epoch + offset_seconds
     let days = floor_div(local, 86400)
     let rest = local - days * 86400
-    let c = calendar.civil_from_days(days)
+    let civil = calendar.civil_from_days(days)
     Broken {
-        year: c.year
-        month: c.month
-        day: c.day
+        year: civil.year
+        month: civil.month
+        day: civil.day
         hour: rest / 3600
         minute: rest / 60 % 60
         second: rest % 60
         weekday: (calendar.weekday_index(days) + 1) % 7
-        yday: days - calendar.days_from_civil(c.year, 1, 1)
+        yday: days - calendar.days_from_civil(civil.year, 1, 1)
         epoch
         offset: offset_seconds
         zone: zone_name
@@ -58,41 +58,41 @@ fn epoch_of(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64
 }
 
 /// The zone `date` reports in: UTC under `-u`, else `TZ` from the shell's environment, else the system zone.
-fn date_zone(x: host.Io, utc: bool) -> zone.Zone {
+fn date_zone(context: host.Io, utc: bool) -> zone.Zone {
     if utc {
         return zone.utc()
     }
-    var tz = x.env["TZ"] ?? ""
-    if tz.len == 0 && x.env["TZ"] != none {
+    var timezone = context.env["TZ"] ?? ""
+    if timezone.len == 0 && context.env["TZ"] != none {
         return zone.utc()
     }
-    if tz.len == 0 {
+    if timezone.len == 0 {
         return zone.local() or zone.utc()
     }
-    tz = text.trim_prefix(tz, ":")
-    zone.named(tz) or zone.from_posix(tz, tz) or zone.utc()
+    timezone = text.trim_prefix(timezone, ":")
+    zone.named(timezone) or zone.from_posix(timezone, timezone) or zone.utc()
 }
 
-/// Formats `epoch` with the strftime `format` in the zone `TZ` names in `x`'s environment, as `date +format` does.
-pub fn format_time(x: host.Io, format: str, epoch: i64) -> str {
-    strftime(format, broken_in(date_zone(x, false), epoch))
+/// Formats `epoch` with the strftime `format` in the zone `TZ` names in `context`'s environment, as `date +format` does.
+pub fn format_time(context: host.Io, format: str, epoch: i64) -> str {
+    strftime(format, broken_in(date_zone(context, false), epoch))
 }
 
-fn broken_in(z: zone.Zone, epoch: i64) -> Broken {
-    let ts = timestamp.from_unix(epoch) or timestamp.epoch()
-    let info = zone.info_at(z, ts)
+fn broken_in(timezone: zone.Zone, epoch: i64) -> Broken {
+    let instant = timestamp.from_unix(epoch) or timestamp.epoch()
+    let info = zone.info_at(timezone, instant)
     broken_at(epoch, offset.seconds_of(info.offset), info.abbreviation)
 }
 
 /// Seconds since the epoch for the `-d` forms date and touch accept: `@N`, `now`, `today`, `yesterday`, `tomorrow`, `YYYY-MM-DD[ HH:MM[:SS]]`, an optional trailing `UTC` or `Z`, and `N days ago`.
-fn date_value(s: str) -> i64? {
-    let v = text.trim(s)
-    if text.starts_with(v, "@") {
-        return integer(v[1..])
+fn date_value(input: str) -> i64? {
+    let value = text.trim(input)
+    if text.starts_with(value, "@") {
+        return integer(value[1..])
     }
     let now = time.now()
     let today = floor_div(now, 86400) * 86400
-    match v {
+    match value {
         "" => return today
         "now" => return now
         "today" => return now
@@ -100,18 +100,18 @@ fn date_value(s: str) -> i64? {
         "tomorrow" => return now + 86400
         _ => {}
     }
-    let words = text.fields(v)
+    let words = text.fields(value)
     if words.len == 3 && words[2] == "ago" {
-        let n = integer(words[0]) ?? return none
+        let amount = integer(words[0]) ?? return none
         let unit = date_unit(words[1]) ?? return none
-        return now - n * unit
+        return now - amount * unit
     }
     if words.len == 2 && (words[0][0] == '+' || words[0][0] == '-' || text.is_digits(words[0])) {
-        let n = integer(words[0]) ?? return none
+        let amount = integer(words[0]) ?? return none
         let unit = date_unit(words[1]) ?? return none
-        return now + n * unit
+        return now + amount * unit
     }
-    let spaced = v[..10] + " " + v[11..] when v.len > 10 && v[10] == 'T' else v
+    let spaced = value[..10] + " " + value[11..] when value.len > 10 && value[10] == 'T' else value
     let body = text.trim(text.trim_suffix(text.trim_suffix(spaced, "UTC"), "Z"))
     let parts = text.fields(body)
     if parts.len == 0 || parts.len > 2 {
@@ -154,13 +154,13 @@ fn date_unit(word: str) -> i64? {
     }
 }
 
-fn date_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "date")
+fn date_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "date")
     let spec = Spec {
         shorts: "d:f:I?r:Ru"
         longs: ["date=/d", "file=/f", "iso-8601?/I", "reference=/r", "rfc-email/R", "rfc-2822/R", "rfc-3339=", "utc/u", "universal/u", "uct/u", "debug", "set="]
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var utc = false
     var when_given: str? = none
     var reference = ""
@@ -176,8 +176,8 @@ fn date_main(x: host.Io, args: str[]) -> i64 {
             "r" => {
                 reference = opt.value
             }
-            "f" => return unsupported(t, opt.key, 1)
-            "set" => return unsupported(t, opt.key, 1)
+            "f" => return unsupported(utility, opt.key, 1)
+            "set" => return unsupported(utility, opt.key, 1)
             "R" => {
                 format = "%a, %d %b %Y %H:%M:%S %z"
             }
@@ -200,57 +200,57 @@ fn date_main(x: host.Io, args: str[]) -> i64 {
             _ => {}
         }
     }
-    for op in parsed.operands {
-        if op.len > 0 && op[0] == '+' {
-            format = op[1..]
+    for operand in parsed.operands {
+        if operand.len > 0 && operand[0] == '+' {
+            format = operand[1..]
         } else {
-            t.warn("invalid date '{op}'")
-            return t.finish()
+            utility.warn("invalid date '{operand}'")
+            return utility.finish()
         }
     }
     var epoch = time.now()
     match when_given {
-        some(v) => {
-            epoch = date_value(v) ?? {
-                t.warn("invalid date '{v}'")
-                return t.finish()
+        some(given) => {
+            epoch = date_value(given) ?? {
+                utility.warn("invalid date '{given}'")
+                return utility.finish()
             }
         }
         none => {}
     }
     if reference.len > 0 {
-        let st = stat_of(t, reference) catch {
-            e => {
-                t.warn("{reference}: {host.reason(e)}")
-                return t.finish()
+        let stat = stat_of(utility, reference) catch {
+            failure => {
+                utility.warn("{reference}: {host.reason(failure)}")
+                return utility.finish()
             }
         }
-        epoch = st.modified
+        epoch = stat.modified
     }
-    let b = broken_in(date_zone(x, utc), epoch)
-    t.o.line(strftime(format, b))
-    t.finish()
+    let broken = broken_in(date_zone(context, utc), epoch)
+    utility.o.line(strftime(format, broken))
+    utility.finish()
 }
 
-fn pad_number(n: i64, width: i64, fill: u8) -> str {
-    let s = "{n}"
-    if fill == '-' || s.len >= width {
-        return s
+fn pad_number(number: i64, width: i64, fill: u8) -> str {
+    let digits = "{number}"
+    if fill == '-' || digits.len >= width {
+        return digits
     }
-    text.repeat(str([fill]), width - s.len) + s
+    text.repeat(str([fill]), width - digits.len) + digits
 }
 
-fn iso_week(b: Broken) -> i64[] {
-    let monday_based = (b.weekday + 6) % 7
-    var year = b.year
-    var week = (b.yday - monday_based + 10) / 7
+fn iso_week(broken: Broken) -> i64[] {
+    let monday_based = (broken.weekday + 6) % 7
+    var year = broken.year
+    var week = (broken.yday - monday_based + 10) / 7
     if week < 1 {
         year -= 1
         let days = 366 when calendar.leap_year(year) else 365
-        week = (b.yday + days - monday_based + 10) / 7
+        week = (broken.yday + days - monday_based + 10) / 7
     } else {
-        let days = 366 when calendar.leap_year(b.year) else 365
-        if week == 53 && b.yday - monday_based + 3 >= days {
+        let days = 366 when calendar.leap_year(broken.year) else 365
+        if week == 53 && broken.yday - monday_based + 3 >= days {
             year += 1
             week = 1
         }
@@ -260,31 +260,31 @@ fn iso_week(b: Broken) -> i64[] {
 
 fn zone_offset(seconds: i64, colon: bool) -> str {
     let sign = "-" when seconds < 0 else "+"
-    let a = -seconds when seconds < 0 else seconds
+    let magnitude = -seconds when seconds < 0 else seconds
     let sep = ":" when colon else ""
-    "{sign}{a / 3600:d2}{sep}{a / 60 % 60:d2}"
+    "{sign}{magnitude / 3600:d2}{sep}{magnitude / 60 % 60:d2}"
 }
 
 /// `format` expanded as strftime does in the C locale, with GNU's `-`, `_`, `0` and `^` flags and widths.
-fn strftime(format: str, b: Broken) -> str {
+fn strftime(format: str, broken: Broken) -> str {
     let months = calendar.month_names()
     let short_months = calendar.short_month_names()
     let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
     var out = ""
-    var i = 0
-    for i < format.len {
-        let c = format[i]
-        if c != '%' || i + 1 >= format.len {
-            out += str([c])
-            i += 1
+    var index = 0
+    for index < format.len {
+        let byte = format[index]
+        if byte != '%' || index + 1 >= format.len {
+            out += str([byte])
+            index += 1
             continue
         }
-        i += 1
+        index += 1
         var fill: u8 = 0
         var upper = false
         var swap = false
-        for i < format.len && text.contains("-_0^#", format[i..i + 1]) {
-            match format[i] {
+        for index < format.len && text.contains("-_0^#", format[index..index + 1]) {
+            match format[index] {
                 '^' => {
                     upper = true
                 }
@@ -292,75 +292,75 @@ fn strftime(format: str, b: Broken) -> str {
                     swap = true
                 }
                 _ => {
-                    fill = format[i]
+                    fill = format[index]
                 }
             }
-            i += 1
+            index += 1
         }
         var width = -1
-        let w = digits_at(format, i)
-        if w > i {
-            width = text.parse_int(format[i..w]) or -1
-            i = w
+        let digits_end = digits_at(format, index)
+        if digits_end > index {
+            width = text.parse_int(format[index..digits_end]) or -1
+            index = digits_end
         }
         var colon = false
-        if i < format.len && format[i] == ':' {
+        if index < format.len && format[index] == ':' {
             colon = true
-            i += 1
+            index += 1
         }
-        if i >= format.len {
+        if index >= format.len {
             break
         }
-        let spec = format[i]
-        i += 1
+        let spec = format[index]
+        index += 1
         let zero = fill when fill != 0 else '0'
         let space = fill when fill != 0 else ' '
-        let num = fn(n: i64, size: i64, pad: u8) -> str {
-            pad_number(n, width when width > 0 else size, ' ' when pad == '_' else pad)
+        let num = fn(number: i64, size: i64, pad: u8) -> str {
+            pad_number(number, width when width > 0 else size, ' ' when pad == '_' else pad)
         }
         var piece = match spec {
-            'a' => days[b.weekday][..3]
-            'A' => days[b.weekday]
-            'b' => short_months[b.month - 1]
-            'h' => short_months[b.month - 1]
-            'B' => months[b.month - 1]
-            'c' => strftime("%a %b %e %H:%M:%S %Y", b)
-            'C' => num(b.year / 100, 2, zero)
-            'd' => num(b.day, 2, zero)
-            'D' => strftime("%m/%d/%y", b)
-            'e' => num(b.day, 2, space)
-            'F' => strftime("%Y-%m-%d", b)
-            'g' => num(iso_week(b)[0] % 100, 2, zero)
-            'G' => num(iso_week(b)[0], 4, zero)
-            'H' => num(b.hour, 2, zero)
-            'I' => num((b.hour + 11) % 12 + 1, 2, zero)
-            'j' => num(b.yday + 1, 3, zero)
-            'k' => num(b.hour, 2, space)
-            'l' => num((b.hour + 11) % 12 + 1, 2, space)
-            'm' => num(b.month, 2, zero)
-            'M' => num(b.minute, 2, zero)
+            'a' => days[broken.weekday][..3]
+            'A' => days[broken.weekday]
+            'b' => short_months[broken.month - 1]
+            'h' => short_months[broken.month - 1]
+            'B' => months[broken.month - 1]
+            'c' => strftime("%a %b %e %H:%M:%S %Y", broken)
+            'C' => num(broken.year / 100, 2, zero)
+            'd' => num(broken.day, 2, zero)
+            'D' => strftime("%m/%d/%y", broken)
+            'e' => num(broken.day, 2, space)
+            'F' => strftime("%Y-%m-%d", broken)
+            'g' => num(iso_week(broken)[0] % 100, 2, zero)
+            'G' => num(iso_week(broken)[0], 4, zero)
+            'H' => num(broken.hour, 2, zero)
+            'I' => num((broken.hour + 11) % 12 + 1, 2, zero)
+            'j' => num(broken.yday + 1, 3, zero)
+            'k' => num(broken.hour, 2, space)
+            'l' => num((broken.hour + 11) % 12 + 1, 2, space)
+            'm' => num(broken.month, 2, zero)
+            'M' => num(broken.minute, 2, zero)
             'n' => "\n"
             'N' => "000000000"
-            'p' => "AM" when b.hour < 12 else "PM"
-            'q' => "{(b.month - 1) / 3 + 1}"
-            'P' => "am" when b.hour < 12 else "pm"
-            'r' => strftime("%I:%M:%S %p", b)
-            'R' => strftime("%H:%M", b)
-            's' => "{b.epoch}"
-            'S' => num(b.second, 2, zero)
+            'p' => "AM" when broken.hour < 12 else "PM"
+            'q' => "{(broken.month - 1) / 3 + 1}"
+            'P' => "am" when broken.hour < 12 else "pm"
+            'r' => strftime("%I:%M:%S %p", broken)
+            'R' => strftime("%H:%M", broken)
+            's' => "{broken.epoch}"
+            'S' => num(broken.second, 2, zero)
             't' => "\t"
-            'T' => strftime("%H:%M:%S", b)
-            'u' => "{(b.weekday + 6) % 7 + 1}"
-            'U' => num((b.yday + 7 - b.weekday) / 7, 2, zero)
-            'V' => num(iso_week(b)[1], 2, zero)
-            'w' => "{b.weekday}"
-            'W' => num((b.yday + 7 - (b.weekday + 6) % 7) / 7, 2, zero)
-            'x' => strftime("%m/%d/%y", b)
-            'X' => strftime("%H:%M:%S", b)
-            'y' => num(b.year % 100, 2, zero)
-            'Y' => num(b.year, 1, zero)
-            'z' => zone_offset(b.offset, colon)
-            'Z' => b.zone
+            'T' => strftime("%H:%M:%S", broken)
+            'u' => "{(broken.weekday + 6) % 7 + 1}"
+            'U' => num((broken.yday + 7 - broken.weekday) / 7, 2, zero)
+            'V' => num(iso_week(broken)[1], 2, zero)
+            'w' => "{broken.weekday}"
+            'W' => num((broken.yday + 7 - (broken.weekday + 6) % 7) / 7, 2, zero)
+            'x' => strftime("%m/%d/%y", broken)
+            'X' => strftime("%H:%M:%S", broken)
+            'y' => num(broken.year % 100, 2, zero)
+            'Y' => num(broken.year, 1, zero)
+            'z' => zone_offset(broken.offset, colon)
+            'Z' => broken.zone
             '%' => "%"
             _ => "%" + str([spec])
         }

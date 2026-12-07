@@ -8,43 +8,43 @@ struct SeqNumber {
     precision: i64
 }
 
-fn seq_number(s: str) -> SeqNumber? {
-    let body = s[1..] when s.len > 0 && s[0] == '+' else s
+fn seq_number(input: str) -> SeqNumber? {
+    let body = input[1..] when input.len > 0 && input[0] == '+' else input
     let negative = body.len > 0 && body[0] == '-'
     let digits = body[1..] when negative else body
     if text.starts_with(digits, "0x") || text.starts_with(digits, "0X") {
-        let n = text.parse_radix(digits[2..], 16) or return none
-        let v = -n when negative else n
-        return SeqNumber { value: f64(v), whole: v, integer: true, precision: 0 }
+        let magnitude = text.parse_radix(digits[2..], 16) or return none
+        let signed = -magnitude when negative else magnitude
+        return SeqNumber { value: f64(signed), whole: signed, integer: true, precision: 0 }
     }
     let value = text.parse_float(body) or return none
     let lower = text.lower(body)
     if text.contains(lower, "inf") || text.contains(lower, "nan") {
         return SeqNumber { value, whole: 0, integer: false, precision: 0 }
     }
-    let e = text.index_byte(lower, 'e')
-    let mantissa = body[..e] when e >= 0 else body
+    let exponent_index = text.index_byte(lower, 'e')
+    let mantissa = body[..exponent_index] when exponent_index >= 0 else body
     let point = text.index_byte(mantissa, '.')
     var precision = mantissa.len - point - 1 when point >= 0 else 0
-    if e >= 0 {
-        let shift = text.parse_int(text.trim_prefix(body[e + 1..], "+")) or 0
+    if exponent_index >= 0 {
+        let shift = text.parse_int(text.trim_prefix(body[exponent_index + 1..], "+")) or 0
         precision -= shift
         if precision < 0 {
             precision = 0
         }
     }
-    let integer = point < 0 && e < 0
+    let integer = point < 0 && exponent_index < 0
     SeqNumber { value, whole: i64(value) when integer else 0, integer, precision }
 }
 
-fn seq_main(x: host.Io, args: str[]) -> i64 {
-    let t = tool(x, "seq")
+fn seq_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "seq")
     let spec = Spec {
         shorts: "f:s:w"
         longs: ["format=/f", "separator=/s", "equal-width/w"]
         numeric: true
     }
-    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
     var format = ""
     var separator = "\n"
     var equal = false
@@ -64,93 +64,93 @@ fn seq_main(x: host.Io, args: str[]) -> i64 {
     }
     let ops = parsed.operands
     if ops.len == 0 || ops.len > 3 {
-        t.warn("missing operand" when ops.len == 0 else "extra operand '{ops[3]}'")
-        return bad_usage(t, 1)
+        utility.warn("missing operand" when ops.len == 0 else "extra operand '{ops[3]}'")
+        return bad_usage(utility, 1)
     }
     var numbers: SeqNumber[] = []
-    for op in ops {
-        let n = seq_number(op) ?? {
-            t.warn("invalid floating point argument: '{op}'")
-            return bad_usage(t, 1)
+    for operand in ops {
+        let number = seq_number(operand) ?? {
+            utility.warn("invalid floating point argument: '{operand}'")
+            return bad_usage(utility, 1)
         }
-        numbers.push(n)
+        numbers.push(number)
     }
     let one = SeqNumber { value: 1.0, whole: 1, integer: true, precision: 0 }
     let first = numbers[0] when numbers.len > 1 else one
     let step = numbers[1] when numbers.len == 3 else one
     let last = numbers[numbers.len - 1]
     if step.value == 0.0 {
-        t.warn("invalid Zero increment value: '{ops[1]}'")
-        return bad_usage(t, 1)
+        utility.warn("invalid Zero increment value: '{ops[1]}'")
+        return bad_usage(utility, 1)
     }
     if format.len > 0 {
-        let p = picture(format) ?? {
-            t.warn("format '{format}' has no % directive or an unknown one")
-            return t.finish()
+        let template = picture(format) ?? {
+            utility.warn("format '{format}' has no % directive or an unknown one")
+            return utility.finish()
         }
-        seq_floats(t, first.value, step.value, last.value, separator, fn(v: f64) -> str {
-            p.before + c_format(p.conversion, v) + p.after
+        seq_floats(utility, first.value, step.value, last.value, separator, fn(value: f64) -> str {
+            template.before + c_format(template.conversion, value) + template.after
         })
-        return t.finish()
+        return utility.finish()
     }
     let precision = first.precision when first.precision > step.precision else step.precision
     var width = 0
     if equal {
-        let a = text.fixed(first.value, precision)
-        let b = text.fixed(last.value, precision)
-        width = a.len when a.len > b.len else b.len
+        let first_text = text.fixed(first.value, precision)
+        let last_text = text.fixed(last.value, precision)
+        width = first_text.len when first_text.len > last_text.len else last_text.len
     }
     if first.integer && step.integer && last.integer {
-        seq_integers(t, first.whole, step.whole, last.whole, separator, width)
-        return t.finish()
+        seq_integers(utility, first.whole, step.whole, last.whole, separator, width)
+        return utility.finish()
     }
-    seq_floats(t, first.value, step.value, last.value, separator, fn(v: f64) -> str {
-        zero_pad(text.fixed(v, precision), width)
+    seq_floats(utility, first.value, step.value, last.value, separator, fn(value: f64) -> str {
+        zero_pad(text.fixed(value, precision), width)
     })
-    t.finish()
+    utility.finish()
 }
 
-fn zero_pad(s: str, width: i64) -> str {
-    if s.len >= width {
-        return s
+fn zero_pad(number: str, width: i64) -> str {
+    if number.len >= width {
+        return number
     }
-    let fill = text.repeat("0", width - s.len)
-    if s[0] == '-' {
-        return "-" + fill + s[1..]
+    let fill = text.repeat("0", width - number.len)
+    if number[0] == '-' {
+        return "-" + fill + number[1..]
     }
-    fill + s
+    fill + number
 }
 
-fn seq_integers(t: *Tool, first: i64, step: i64, last: i64, separator: str, width: i64) {
-    var v = first
+fn seq_integers(utility: *Tool, first: i64, step: i64, last: i64, separator: str, width: i64) {
+    var current = first
     var started = false
-    for (step > 0 && v <= last || step < 0 && v >= last) && !t.o.failed {
+    for (step > 0 && current <= last || step < 0 && current >= last) && !utility.o.failed {
         if started {
-            t.o.put(separator)
+            utility.o.put(separator)
         }
         started = true
-        t.o.put(zero_pad("{v}", width))
-        v += step
+        utility.o.put(zero_pad("{current}", width))
+        current += step
     }
     if started {
-        t.o.put("\n")
+        utility.o.put("\n")
     }
 }
 
-fn seq_floats(t: *Tool, first: f64, step: f64, last: f64, separator: str, show: fn(f64) -> str) {
-    var i = 0
-    for !t.o.failed {
-        let v = first + f64(i) * step
-        if step > 0.0 && v > last || step < 0.0 && v < last {
+fn seq_floats(utility: *Tool, first: f64, step: f64, last: f64, separator: str, show: fn(f64) -> str) {
+    var index = 0
+    for !utility.o.failed {
+        let current = first + f64(index) * step
+        if step > 0.0 && current > last || step < 0.0 && current < last {
             break
         }
-        if i > 0 {
-            t.o.put(separator)
+        if index > 0 {
+            utility.o.put(separator)
         }
-        t.o.put(show(v))
-        i += 1
+        utility.o.put(show(current))
+        index += 1
     }
-    if i > 0 {
-        t.o.put("\n")
+    if index > 0 {
+        utility.o.put("\n")
     }
 }
