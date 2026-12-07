@@ -1,8 +1,6 @@
-# loading git's completion script, which every Git Bash login does
-for f in /mingw64/share/git/completion/git-completion.bash /usr/share/git/completion/git-completion.bash; do
-  if [[ -f $f ]]; then
-    . "$f"
-    break
-  fi
-done
+# loading git's completion script, from the git that PATH finds
+core=$(git --exec-path)
+root=${core%/libexec/git-core}
+root=${root%/lib/git-core}
+. "$root/share/git/completion/git-completion.bash"
 complete -p git

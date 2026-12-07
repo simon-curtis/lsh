@@ -21,3 +21,13 @@ pub fn clear_proc() {}
 pub fn take_suspend_key() -> bool {
     false
 }
+
+/// The user's locale, which this system keeps in the environment, so it is `C`.
+pub fn user_locale() -> str {
+    "C"
+}
+
+/// The link count and creation time of a file, which this system does not give lsh beyond `sys.Stat`, so it is `none`.
+pub fn file_extra(path: str, follow: bool) -> FileExtra? {
+    none
+}

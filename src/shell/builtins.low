@@ -868,6 +868,7 @@ fn is_directory(sh: *Shell, path: str) -> bool {
 fn change_directory(sh: *Shell, target: str) {
     let _ = sh.set("OLDPWD", sh.cwd)
     sh.cwd = target
+    sh.drive = host.drive_of(target, sh.mounts) ?? sh.drive
     sh.set("PWD", target)
 }
 
@@ -1454,6 +1455,9 @@ fn eval(sh: *Shell, argv: str[]) -> i64 {
 /// Finds a file named `name` in a `PATH` directory, readable or not executable, as `source` does.
 fn source_path(sh: *Shell, name: str) -> str? {
     for dir in path_entries(sh.get_or("PATH", "")) {
+        if is_tool_dir(dir) {
+            continue
+        }
         let base = host.native(sh.io_quick(), dir when dir.len > 0 else ".") + "/" + name
         if is_file(base) {
             return base
@@ -2277,7 +2281,7 @@ fn function_listing(sh: *Shell, name: str) -> str {
     syntax.function_text(f) + "\n"
 }
 
-/// `p` as bash on Git for Windows shows a program: in mount form, without `.exe`.
+/// `p` as the shell shows a Windows program: in shell form, without `.exe`.
 fn shown_program(sh: *Shell, p: str) -> str {
     if !host.windows {
         return p
@@ -2385,7 +2389,7 @@ fn kinds_of(sh: *Shell, name: str, all: bool, functions: bool) -> Kind[] {
     out
 }
 
-/// The programs `name` runs from `PATH`, or the in-process tool lsh gives it when there is none.
+/// The programs `name` runs from `PATH`, or on Linux the in-process tool lsh gives it when there is none. On Windows `PATH` finds the tools in `/usr/bin` and `/bin`.
 fn files_of(sh: *Shell, name: str, all: bool) -> Kind[] {
     var out: Kind[] = []
     let paths = sh.search_paths(name, all) when text.index_byte(name, '/') < 0 else []
@@ -2398,7 +2402,7 @@ fn files_of(sh: *Shell, name: str, all: bool) -> Kind[] {
     for p in paths {
         out.push(Kind { kind: "file", path: sh.shown_program(p) })
     }
-    if out.len == 0 && utils.find(name) != none && sh.utils_enabled() {
+    if !host.windows && out.len == 0 && utils.find(name) != none && sh.utils_enabled() {
         out.push(Kind { kind: "file", path: "/usr/bin/{name}" })
     }
     out

@@ -15,7 +15,7 @@ pub struct Startup {
     pub rcfile: str
 }
 
-/// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, `/etc/bash.bashrc` and `~/.bashrc` for an interactive one, as the bash of Arch, Debian and MSYS2 is built to, and `BASH_ENV` for any other.
+/// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, `/etc/bash.bashrc` and `~/.bashrc` for an interactive one, as the bash of Arch and Debian is built to, and `BASH_ENV` for any other. Windows has no `/etc` that only administrators can write, so lsh reads only the user's files there.
 pub fn startup(sh: *Shell, s: *Startup) {
     if sh.opts.interactive {
         sh.runs_jobs = true
@@ -37,7 +37,9 @@ pub fn startup(sh: *Shell, s: *Startup) {
     let home = sh.get_or("HOME", "")
     sh.login = s.login
     if s.login && s.profile {
-        sh.source_existing("/etc/profile")
+        if !host.windows {
+            sh.source_existing("/etc/profile")
+        }
         for name in [".bash_profile", ".bash_login", ".profile"] {
             if sh.source_existing(home + "/" + name) {
                 break
@@ -49,7 +51,9 @@ pub fn startup(sh: *Shell, s: *Startup) {
         if s.rc && s.rcfile.len > 0 {
             sh.source_existing(s.rcfile)
         } else if s.rc {
-            sh.source_existing("/etc/bash.bashrc")
+            if !host.windows {
+                sh.source_existing("/etc/bash.bashrc")
+            }
             sh.source_existing(home + "/.bashrc")
         }
         return
@@ -74,13 +78,14 @@ fn source_existing(sh: *Shell, path: str) -> bool {
 
 /// Reads commands from the terminal and runs each complete one, until end of input or `exit`.
 pub fn interactive(sh: *Shell) {
-    let _ = sys.enable_ansi(2)
     sh.load_history()
     sh.watch_signal("INT")
     var buffer = ""
     var number = 1
     for {
         if buffer.len == 0 {
+            let _ = sys.enable_ansi(1)
+            let _ = sys.enable_ansi(2)
             sh.report_jobs()
             sh.prompt_command()
             if sh.flow == Flow.Exit {

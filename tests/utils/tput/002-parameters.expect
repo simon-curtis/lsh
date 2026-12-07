@@ -1,0 +1,21 @@
+status 0
+setaf 1: ^[[31m
+setaf 9: ^[[91m
+setaf 200: ^[[38;5;200m
+setab 3: ^[[43m
+setab 12: ^[[104m
+setab 100: ^[[48;5;100m
+cup 5 10: ^[[6;11H
+csr 1 5: ^[[2;6r
+cuu 3: ^[[3A
+cud 3: ^[[3B
+cuf 3: ^[[3C
+cub 3: ^[[3D
+hpa 4: ^[[5G
+vpa 4: ^[[5d
+il 2: ^[[2L
+dl 2: ^[[2M
+ech 2: ^[[2X
+ich 2: ^[[2@
+dch 2: ^[[2P
+bold setaf 2 sgr0: ^[[1m^[[32m^[(B^[[m

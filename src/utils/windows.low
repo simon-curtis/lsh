@@ -1,0 +1,416 @@
+import host
+import std/os
+import signals = std/os/signal
+import std/process
+import std/slices
+import std/term
+import std/text
+import std/time
+
+/// The tools Windows lacks, or has under the same name doing something else, that lsh runs in process there. A Linux system has them as programs.
+fn windows_table() -> [str: fn(host.Io, str[]) -> i64] {
+    [
+        "clear": clear_main
+        "hostname": hostname_main
+        "locale": locale_main
+        "od": od_main
+        "reset": reset_main
+        "stat": stat_main
+        "timeout": timeout_main
+        "tput": tput_main
+    ]
+}
+
+fn hostname_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "hostname")
+    t.o.line(os.hostname() or "localhost")
+    t.finish()
+}
+
+/// The locale a category takes: `LC_ALL`, then the category, then `LANG`, skipping empty ones, then `C.UTF-8`.
+fn locale_of(x: host.Io, category: str) -> str {
+    for name in ["LC_ALL", category, "LANG"] {
+        let value = x.env[name] ?? ""
+        if value.len > 0 {
+            return value
+        }
+    }
+    "C.UTF-8"
+}
+
+fn locale_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "locale")
+    let _ = options(t, args[1..], Spec { shorts: "aAmv", longs: ["all-locales/a"] }) ?? return bad_usage(t, 1)
+    let lang = x.env["LANG"] ?? ""
+    t.o.line("LANG={lang}")
+    for category in ["LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES"] {
+        t.o.line("{category}=\"{locale_of(x, category)}\"")
+    }
+    t.o.line("LC_ALL={x.env["LC_ALL"] ?? ""}")
+    t.finish()
+}
+
+/// The text that clears a VT terminal, and with `scrollback` its scrollback too.
+fn clear_text(scrollback: bool) -> str {
+    "\x1b[H\x1b[2J\x1b[3J" when scrollback else "\x1b[H\x1b[2J"
+}
+
+/// Clears the screen, and its scrollback unless `-x` is given, as `clear` does for `xterm-256color`.
+fn clear_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "clear")
+    let parsed = options(t, args[1..], Spec { shorts: "T:Vx" }) ?? return bad_usage(t, 1)
+    if parsed.operands.len > 0 {
+        t.warn("extra operand {shell_quote_always(parsed.operands[0])}")
+        return bad_usage(t, 1)
+    }
+    var scrollback = true
+    for opt in parsed.list {
+        match opt.key {
+            "V" => {
+                t.o.line("lsh clear")
+                return t.finish()
+            }
+            "x" => {
+                scrollback = false
+            }
+            _ => {}
+        }
+    }
+    t.o.put(clear_text(scrollback))
+    t.finish()
+}
+
+/// Resets the terminal to its initial state.
+fn reset_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "reset")
+    t.o.put("\x1bc")
+    t.finish()
+}
+
+/// Prints terminal capabilities as `tput` does for `xterm-256color`, the terminal Windows Terminal and the Windows console emulate. Each capability takes the numbers after it as its parameters, and `-S` reads one capability per line from standard input.
+fn tput_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "tput")
+    let parsed = options(t, args[1..], Spec { shorts: "T:SVx", in_order: true }) ?? return bad_usage(t, 2)
+    var from_input = false
+    var scrollback = true
+    for opt in parsed.list {
+        match opt.key {
+            "S" => {
+                from_input = true
+            }
+            "V" => {
+                t.o.line("lsh tput")
+                return t.finish()
+            }
+            "x" => {
+                scrollback = false
+            }
+            _ => {}
+        }
+    }
+    if !from_input {
+        if parsed.operands.len == 0 {
+            t.note("usage: tput [-V] [-S] [-T term] [-x] capname")
+            return 2
+        }
+        t.put_capabilities(parsed.operands, scrollback)
+        return t.finish()
+    }
+    let input = t.slurp("-") ?? return t.finish()
+    for line in records(input, '\n') {
+        t.put_capabilities(text.fields(line), scrollback)
+    }
+    t.finish()
+}
+
+fn put_capabilities(t: *Tool, words: str[], scrollback: bool) {
+    var i = 0
+    for i < words.len {
+        let name = words[i]
+        i += 1
+        var params: i64[] = []
+        for params.len < parameter_count(name) && i < words.len {
+            let n = text.parse_int(words[i]) or break
+            params.push(n)
+            i += 1
+        }
+        for params.len < 2 {
+            params.push(0)
+        }
+        t.put_capability(name, params, scrollback)
+    }
+}
+
+fn put_capability(t: *Tool, name: str, p: i64[], scrollback: bool) {
+    match fixed_strings()[name] {
+        some(s) => {
+            t.o.put(s)
+            return
+        }
+        none => {}
+    }
+    match name {
+        "setaf" => t.o.put(color(p[0], 3, 9, 38))
+        "setab" => t.o.put(color(p[0], 4, 10, 48))
+        "cup" => t.o.put("\x1b[{p[0] + 1};{p[1] + 1}H")
+        "csr" => t.o.put("\x1b[{p[0] + 1};{p[1] + 1}r")
+        "hpa" => t.o.put("\x1b[{p[0] + 1}G")
+        "vpa" => t.o.put("\x1b[{p[0] + 1}d")
+        "clear" => t.o.put(clear_text(scrollback))
+        "cols" => t.o.line("{t.screen_size().columns}")
+        "lines" => t.o.line("{t.screen_size().rows}")
+        "colors" => t.o.line("256")
+        "it" => t.o.line("8")
+        "pairs" => t.o.line("65536")
+        "longname" => t.o.put("xterm with 256 colors")
+        _ => {
+            match counted_moves()[name] {
+                some(letter) => {
+                    t.o.put("\x1b[{p[0]}{letter}")
+                    return
+                }
+                none => {}
+            }
+            if slices.contains(true_flags(), name) {
+                return
+            }
+            if slices.contains(false_flags(), name) {
+                t.status = 1
+                return
+            }
+            host.complain(t.x, "tput", "unknown terminfo capability '{name}'")
+            t.status = 4
+        }
+    }
+}
+
+fn parameter_count(name: str) -> i64 {
+    if name == "cup" || name == "csr" {
+        return 2
+    }
+    if name == "setaf" || name == "setab" || name == "hpa" || name == "vpa" || counted_moves()[name] != none {
+        return 1
+    }
+    0
+}
+
+/// The SGR sequence for colour `n`: the eight base colours after `base`, the bright eight after `bright`, and the rest of the 256 through `extended;5`.
+fn color(n: i64, base: i64, bright: i64, extended: i64) -> str {
+    match n {
+        < 8 => "\x1b[{base}{n}m"
+        < 16 => "\x1b[{bright}{n - 8}m"
+        _ => "\x1b[{extended};5;{n}m"
+    }
+}
+
+/// The columns and rows of the terminal: `COLUMNS` and `LINES` where set, then the console on standard output, error or input, then 80 by 24.
+fn screen_size(t: *Tool) -> term.Size {
+    var size = term.Size { columns: 80, rows: 24 }
+    for fd in [t.x.stdout, t.x.stderr, t.x.stdin] {
+        let s = term.size(fd) or continue
+        if s.columns > 0 {
+            size = s
+            break
+        }
+    }
+    size.columns = text.parse_int(t.x.env["COLUMNS"] ?? "") or size.columns
+    size.rows = text.parse_int(t.x.env["LINES"] ?? "") or size.rows
+    size
+}
+
+/// The capabilities without parameters, as terminfo gives them for `xterm-256color`.
+fn fixed_strings() -> [str: str] {
+    [
+        "bel": "\x07"
+        "blink": "\x1b[5m"
+        "bold": "\x1b[1m"
+        "civis": "\x1b[?25l"
+        "cnorm": "\x1b[?12l\x1b[?25h"
+        "cr": "\r"
+        "cub1": "\x08"
+        "cud1": "\n"
+        "cuf1": "\x1b[C"
+        "cuu1": "\x1b[A"
+        "cvvis": "\x1b[?12;25h"
+        "dch1": "\x1b[P"
+        "dim": "\x1b[2m"
+        "dl1": "\x1b[M"
+        "ed": "\x1b[J"
+        "el": "\x1b[K"
+        "el1": "\x1b[1K"
+        "home": "\x1b[H"
+        "ht": "\t"
+        "hts": "\x1bH"
+        "il1": "\x1b[L"
+        "ind": "\n"
+        "init": "\x1b[!p\x1b[?3;4l\x1b[4l\x1b>"
+        "invis": "\x1b[8m"
+        "op": "\x1b[39;49m"
+        "rc": "\x1b8"
+        "reset": "\x1bc"
+        "rev": "\x1b[7m"
+        "ri": "\x1bM"
+        "ritm": "\x1b[23m"
+        "rmam": "\x1b[?7l"
+        "rmcup": "\x1b[?1049l\x1b[23;0;0t"
+        "rmso": "\x1b[27m"
+        "rmul": "\x1b[24m"
+        "sc": "\x1b7"
+        "sgr0": "\x1b(B\x1b[m"
+        "sitm": "\x1b[3m"
+        "smam": "\x1b[?7h"
+        "smcup": "\x1b[?1049h\x1b[22;0;0t"
+        "smso": "\x1b[7m"
+        "smul": "\x1b[4m"
+        "tbc": "\x1b[3g"
+    ]
+}
+
+/// The capabilities that repeat an action `n` times, by the letter that ends their sequence.
+fn counted_moves() -> [str: str] {
+    [
+        "cub": "D"
+        "cud": "B"
+        "cuf": "C"
+        "cuu": "A"
+        "dch": "P"
+        "dl": "M"
+        "ech": "X"
+        "ich": "@"
+        "il": "L"
+    ]
+}
+
+fn true_flags() -> str[] {
+    ["am", "bce", "ccc", "km", "mc5i", "mir", "msgr", "npc", "xenl"]
+}
+
+fn false_flags() -> str[] {
+    ["bw", "da", "db", "eo", "eslok", "gn", "hc", "hs", "hz", "in", "os", "ul", "xon"]
+}
+
+/// Runs a command and ends it, with every process it started, once the duration passes, as GNU `timeout` does. Windows' own `timeout.exe` only waits. The command runs in a new lsh in a job object, so ending the job ends everything the command started, and a command that is an lsh tool runs without a program for it.
+fn timeout_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "timeout")
+    let spec = Spec { shorts: "s:k:v", longs: ["signal=/s", "kill-after=/k", "verbose/v", "preserve-status", "foreground"], in_order: true }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 125)
+    var signal = 15
+    var preserve = false
+    var verbose = false
+    for opt in parsed.list {
+        match opt.key {
+            "s" => {
+                signal = signal_number(opt.value) ?? {
+                    t.warn("{shell_quote_always(opt.value)}: invalid signal")
+                    return bad_usage(t, 125)
+                }
+            }
+            "k" => {
+                if duration_seconds(opt.value) == none {
+                    t.warn("invalid time interval {shell_quote_always(opt.value)}")
+                    return bad_usage(t, 125)
+                }
+            }
+            "v" => {
+                verbose = true
+            }
+            "preserve-status" => {
+                preserve = true
+            }
+            _ => {}
+        }
+    }
+    if parsed.operands.len < 2 {
+        return bad_usage(t, 125)
+    }
+    let seconds = duration_seconds(parsed.operands[0]) ?? {
+        t.warn("invalid time interval {shell_quote_always(parsed.operands[0])}")
+        return bad_usage(t, 125)
+    }
+    let child = t.start_command(parsed.operands[1..]) ?? return 125
+    let done = chan[i64](1)
+    spawn report_exit(child, done)
+    let deadline = time.now_nanos() + i64(seconds * 1e9)
+    for {
+        select {
+            status = <-done => return status ?? 1
+            after(20) => {}
+        }
+        if x.stopped() {
+            process.kill_on(child, signals.Signal.Terminate) or {}
+            return 130
+        }
+        if seconds > 0.0 && time.now_nanos() >= deadline {
+            break
+        }
+    }
+    if verbose {
+        t.note("sending signal {signal_name(signal)} to command {shell_quote_always(parsed.operands[1])}")
+    }
+    process.kill_on(child, signals.Signal.Terminate) or {}
+    let _ = <-done
+    if preserve || signal == 9 {
+        return 128 + signal
+    }
+    124
+}
+
+/// Starts `argv` in a new lsh with this command's streams, directory and environment, in a job object of its own.
+fn start_command(t: *Tool, argv: str[]) -> *process.ChildHandle? {
+    let self = os.executable() catch {
+        e => {
+            t.warn("cannot find lsh: {host.reason(e)}")
+            return none
+        }
+    }
+    var shell_args = ["-c", "\"$@\"", "timeout"]
+    for a in argv {
+        shell_args.push(a)
+    }
+    var cmd = process.command(self, shell_args)
+    cmd.env = some(t.x.env)
+    cmd.dir = host.native(t.x, t.x.cwd)
+    cmd.stdin = process.Stdio.Descriptor(t.x.stdin)
+    cmd.stdout = process.Stdio.Descriptor(t.x.stdout)
+    cmd.stderr = process.Stdio.Descriptor(t.x.stderr)
+    cmd.group = true
+    let child = process.start_handle(cmd) catch {
+        e => {
+            t.warn("failed to run command {shell_quote_always(argv[0])}: {host.reason(e)}")
+            return none
+        }
+    }
+    some(child)
+}
+
+fn report_exit(child: *process.ChildHandle, done: chan[i64]) {
+    let exit = process.wait_on(child) catch {
+        _ => {
+            done <- 1
+            return
+        }
+    }
+    done <- match exit {
+        Exited(code) => code
+        Signaled(sig) => 128 + signals.number(sig)
+    }
+}
+
+/// The number of a signal given by number or by name, with or without `SIG`.
+fn signal_number(name: str) -> i64? {
+    let n = text.parse_int(name) or -1
+    if n >= 0 {
+        return some(n)
+    }
+    let names = ["HUP": 1, "INT": 2, "QUIT": 3, "KILL": 9, "USR1": 10, "USR2": 12, "ALRM": 14, "TERM": 15]
+    names[text.trim_prefix(text.upper(name), "SIG")]
+}
+
+fn signal_name(n: i64) -> str {
+    for name, number in ["HUP": 1, "INT": 2, "QUIT": 3, "KILL": 9, "USR1": 10, "USR2": 12, "ALRM": 14, "TERM": 15] {
+        if number == n {
+            return name
+        }
+    }
+    "{n}"
+}

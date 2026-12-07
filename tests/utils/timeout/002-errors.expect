@@ -1,0 +1,9 @@
+status 0
+timeout: invalid time interval 'x'
+Try 'timeout --help' for more information.
+rc=125
+Try 'timeout --help' for more information.
+rc=125
+timeout: 'NOPE': invalid signal
+Try 'timeout --help' for more information.
+rc=125

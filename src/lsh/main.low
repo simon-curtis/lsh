@@ -23,23 +23,6 @@ fn main() {
     run()
 }
 
-/// The Git for Windows installation lsh.exe sits in, as `bin` or `usr/bin` below it.
-fn git_root(self: str) -> str? {
-    var dir = text.replace(self, "\\", "/")
-    for _ in 0..3 {
-        let slash = text.last_index_byte(dir, '/')
-        if slash <= 0 {
-            return none
-        }
-        dir = dir[..slash]
-        let st: sys.Stat? = sys.stat(dir + "/usr/bin/msys-2.0.dll", true) or none
-        if st != none {
-            return some(dir)
-        }
-    }
-    none
-}
-
 /// The name the shell was started as, without its directory or a Windows `.exe`, for `$0` under `-c`.
 fn program_name(arg: str) -> str {
     let slash = text.last_index_byte(text.replace(arg, "\\", "/"), '/')
@@ -52,14 +35,6 @@ fn run() {
     let self = os.executable() or args[0]
     let raw_cwd = os.getcwd() or "/"
     let env = os.environment()
-    if host.windows && env["LSH_ROOT"] == none {
-        match git_root(self) {
-            some(root) => {
-                env["LSH_ROOT"] = root
-            }
-            none => {}
-        }
-    }
     let sh = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env))
     var command: str? = none
     var read_stdin = false

@@ -145,6 +145,8 @@ pub struct Shell {
     pub subshell: i64
     /// The variables Windows paths map through, fixed at startup.
     pub mounts: [str: str] = [:]
+    /// The drive an absolute path naming no drive is on, as `host.Io.drive` holds it.
+    pub drive: str = ""
     /// `c` when the commands came from `-c`, `s` when they come from standard input, else 0.
     pub reading: u8 = 0
     /// The command substitutions this shell runs inside, which `PS4` shows by repeating its first character.
@@ -738,7 +740,7 @@ pub fn fd(sh: *Shell, n: i64) -> i64 {
 pub fn io(sh: *Shell) -> host.Io {
     let interrupts = sh.interrupts
     let seen = atomic.load_int(interrupts)
-    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: sh.environment(), mounts: sh.mounts, run: fn(x: host.Io, argv: str[]) -> i64 { run_argv(sh, x, argv) }, stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
+    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: sh.environment(), mounts: sh.mounts, drive: sh.drive, run: fn(x: host.Io, argv: str[]) -> i64 { run_argv(sh, x, argv) }, stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
 }
 
 /// Reports `message` on standard error as bash does: after the line number of the running command, except at the interactive prompt.
@@ -757,7 +759,7 @@ pub fn error_name(sh: *Shell) -> str {
 
 /// The streams and working directory without the exported environment, for opening a path.
 pub fn io_quick(sh: *Shell) -> host.Io {
-    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: [:], mounts: sh.mounts, run: fn(_x: host.Io, _argv: str[]) -> i64 { 127 } }
+    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: [:], mounts: sh.mounts, drive: sh.drive, run: fn(_x: host.Io, _argv: str[]) -> i64 { 127 } }
 }
 
 pub fn export_name(sh: *Shell, name: str) {

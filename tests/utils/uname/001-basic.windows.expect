@@ -1,8 +1,8 @@
 status 0
-MINGW64_NT
-MINGW64_NT
+Windows_NT
+Windows_NT
 x86_64
-Msys
-MINGW64_NT x86_64
+MS/Windows
+Windows_NT x86_64
 6
 rc=1

@@ -2,6 +2,7 @@ import host
 import std/crypto/hash
 import std/crypto/md5
 import std/io
+import std/slices
 import std/sys
 import std/text
 
@@ -166,25 +167,33 @@ fn sleep_main(x: host.Io, args: str[]) -> i64 {
     }
     var total = 0.0
     for op in parsed.operands {
-        var body = op
-        var scale = 1.0
-        if body.len > 0 && text.contains("smhd", body[body.len - 1..]) {
-            scale = match body[body.len - 1] {
-                'm' => 60.0
-                'h' => 3600.0
-                'd' => 86400.0
-                _ => 1.0
-            }
-            body = body[..body.len - 1]
-        }
-        let v = text.parse_float(body) or -1.0
-        if v < 0.0 || v != v {
+        let seconds = duration_seconds(op) ?? {
             t.warn("invalid time interval {shell_quote_always(op)}")
             return bad_usage(t, 1)
         }
-        total += v * scale
+        total += seconds
     }
     130 when !host.pause(x, total) else 0
+}
+
+/// The seconds in a time interval such as `1.5`, `30s`, `2m`, `1h` or `1d`, or `none` when it is not one.
+fn duration_seconds(op: str) -> f64? {
+    var body = op
+    var scale = 1.0
+    if body.len > 0 && text.contains("smhd", body[body.len - 1..]) {
+        scale = match body[body.len - 1] {
+            'm' => 60.0
+            'h' => 3600.0
+            'd' => 86400.0
+            _ => 1.0
+        }
+        body = body[..body.len - 1]
+    }
+    let v = text.parse_float(body) or -1.0
+    if v < 0.0 || v != v {
+        return none
+    }
+    some(v * scale)
 }
 
 fn path_dirs(x: host.Io) -> str[] {
@@ -202,7 +211,7 @@ fn runnable(x: host.Io, path: str) -> bool {
     host.windows || sys.access(native, sys.Access.Executable)
 }
 
-/// The executables `name` resolves to through `PATH`, in order, trying each `PATHEXT` suffix on Windows.
+/// The executables `name` resolves to through `PATH`, in order, trying each `PATHEXT` suffix on Windows, where lsh's tools are in `/usr/bin` and `/bin`.
 fn executables(x: host.Io, name: str, all: bool) -> str[] {
     var suffixes = [""]
     if host.windows && text.index_byte(base_name(name), '.') < 0 {
@@ -216,6 +225,16 @@ fn executables(x: host.Io, name: str, all: bool) -> str[] {
     }
     var found: str[] = []
     for dir in dirs {
+        let bare = text.trim_suffix(dir, "/")
+        if host.windows && (bare == "/usr/bin" || bare == "/bin") {
+            if text.index_byte(name, '/') < 0 && (find(name) != none || slices.contains(builtin_programs(), name) || slices.contains(posix_shells(), name)) {
+                found.push(bare + "/" + name)
+                if !all {
+                    return found
+                }
+            }
+            continue
+        }
         for suffix in suffixes {
             let candidate = name + suffix when dir.len == 0 && text.index_byte(name, '/') >= 0 else join_path(dir when dir.len > 0 else ".", name + suffix)
             if runnable(x, candidate) {

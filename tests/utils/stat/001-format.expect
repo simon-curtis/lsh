@@ -1,0 +1,15 @@
+status 0
+644|-rw-r--r--|8|512|regular file|f|f|4096|3|1000000000|1000000000|%
+644|-rw-r--r--|0|512|regular empty file|e|e|4096|0|1000000000|1000000000|%
+755 d
+regular file 2001-09-09 01:46:40.000000000 +0000
+3
+f	AA
+0644|0644|3    |    3|-rw|00003|?
+3
+stat: cannot statx 'nosuch': No such file or directory
+3
+rc=1
+stat: missing operand
+Try 'stat --help' for more information.
+rc=1

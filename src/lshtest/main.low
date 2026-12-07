@@ -105,7 +105,7 @@ fn sort(mut xs: str[]) {
 
 fn environment(home: str) -> [str: str] {
     let env: [str: str] = [:]
-    for name in ["PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "LSH_ROOT"] {
+    for name in ["PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "SystemDrive"] {
         match os.env(name) {
             some(v) => {
                 env[name] = v

@@ -17,6 +17,11 @@ extern "kernel32" {
     fn WideCharToMultiByte(page: u32, flags: u32, wide: ptr, chars: i32, text: ptr, n: i32, fallback: ptr, used: ptr) -> i32
 }
 
+extern "kernel32" {
+    fn CreateFileW(name: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: i64) -> i64
+    fn GetFileInformationByHandle(handle: i64, info: ptr) -> i32
+}
+
 extern "ntdll" {
     fn NtQuerySystemInformation(class: i32, info: ptr, size: u32, mut written: u32) -> i32
 }
@@ -276,7 +281,7 @@ fn uptime() -> str {
 
 fn version() -> str {
     let v = windows_version()
-    "MINGW64_NT-{v[0]}.{v[1]}-{v[2]} version {v[0]}.{v[1]}.{v[2]}.x86_64 (lsh)\n"
+    "Windows_NT version {v[0]}.{v[1]}.{v[2]} (lsh)\n"
 }
 
 /// Reads the Windows version from KUSER_SHARED_DATA, which every process maps at 0x7FFE0000.
@@ -478,7 +483,7 @@ fn reg_text(sub: str, name: str) -> str {
     }
 }
 
-/// The bytes Cygwin shows for a registry value: strings in UTF-8 with their terminating NUL, and every other type as stored.
+/// The bytes `/proc/registry` holds for a registry value: strings in UTF-8 with their terminating NUL, and every other type as stored.
 fn value_bytes(v: RegValue) -> str {
     match v.kind {
         1 => narrow(v.data, v.data.len / 2)
@@ -557,4 +562,35 @@ fn sync_key(full: str, top: i64, sub: str) {
             file.remove_all(full + "/" + e.name) or {}
         }
     }
+}
+
+const read_attributes: u32 = 0x80
+const share_all: u32 = 7
+const open_existing: u32 = 3
+const backup_semantics: u32 = 0x02000000
+const open_reparse_point: u32 = 0x00200000
+const filetime_unix_offset: i64 = 11644473600
+
+/// The link count and creation time of the file at the Windows path `path`, which `sys.Stat` does not carry, following a symbolic link when `follow` is set.
+pub fn file_extra(path: str, follow: bool) -> FileExtra? {
+    let name = wide(path)
+    let at = pin(name)
+    let flags = backup_semantics when follow else backup_semantics | open_reparse_point
+    let h = CreateFileW(at, read_attributes, share_all, null, open_existing, flags, 0)
+    unpin(at)
+    if h == -1 {
+        return none
+    }
+    defer {
+        let _ = CloseHandle(h)
+    }
+    let info = io.buffer(52)
+    let p = pin(info)
+    let ok = GetFileInformationByHandle(h, p)
+    unpin(p)
+    if ok == 0 {
+        return none
+    }
+    let created = io.le64(info, 4) / 10000000 - filetime_unix_offset
+    some(FileExtra { links: io.le32(info, 40), created })
 }

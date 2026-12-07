@@ -66,7 +66,17 @@ pub fn find(name: str) -> (fn(host.Io, str[]) -> i64)? {
     if !host.windows {
         return none
     }
-    msys_table()[name]
+    windows_table()[name]
+}
+
+/// The builtins a POSIX system also has as programs in `/usr/bin`, which the shell runs on Windows where a script asks for the program, as `exec echo` does.
+pub fn builtin_programs() -> str[] {
+    ["[", "echo", "false", "kill", "printf", "pwd", "test", "true"]
+}
+
+/// The shells a POSIX system has in `/usr/bin` and `/bin`, which lsh stands in for on Windows.
+pub fn posix_shells() -> str[] {
+    ["bash", "sh"]
 }
 
 /// Every utility name, sorted.
@@ -76,7 +86,7 @@ pub fn names() -> str[] {
         out.push(name)
     }
     if host.windows {
-        for name in msys_table() {
+        for name in windows_table() {
             out.push(name)
         }
     }

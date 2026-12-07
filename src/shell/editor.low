@@ -769,6 +769,9 @@ fn command_names(sh: *Shell, prefix: str) -> str[] {
         add(n)
     }
     for dir in path_entries(sh.get_or("PATH", "")) {
+        if is_tool_dir(dir) {
+            continue
+        }
         for entry in file.list(host.native_dir(sh.io_quick(), dir)) or [] {
             add(program_name(entry))
         }

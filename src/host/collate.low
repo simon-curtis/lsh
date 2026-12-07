@@ -9,7 +9,7 @@ struct Folded {
     upper: bool
 }
 
-/// Whether the locale `name` orders text by the rules of a language, as glibc does for locales such as `en_GB.UTF-8`, rather than by byte value as `C`, `POSIX` and `C.UTF-8` do. On Windows, Git Bash orders by the system's own rules, which lsh does not follow, so text keeps byte order there.
+/// Whether the locale `name` orders text by the rules of a language, as glibc does for locales such as `en_GB.UTF-8`, rather than by byte value as `C`, `POSIX` and `C.UTF-8` do. On Windows text keeps byte order.
 pub fn collating_locale(name: str) -> bool {
     !windows && name.len > 0 && name != "C" && name != "POSIX" && !text.starts_with(name, "C.")
 }

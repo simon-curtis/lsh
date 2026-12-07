@@ -1,20 +1,20 @@
 # lsh
 
-lsh is a bash-compatible shell written in [Low](https://github.com/simon-curtis/lowlang). It is built to replace Git Bash on Windows. It runs the same `.bashrc`, `/etc/profile`, git prompt and git completion. It starts programs without the MSYS fork emulation, and it runs the common tools in process.
+lsh is a bash-compatible shell written in [Low](https://github.com/simon-curtis/lowlang). It runs natively on Linux and Windows, with nothing else installed. It runs the common tools listed below in process. A script that calls any other program, such as `base64`, `du`, `gzip` or `file`, needs that program installed.
 
 ## How lsh is fast
 
-- **No fork.** Subshells, pipeline stages, command substitutions, process substitutions and coprocesses run on green threads in one process. Each has its own copy of the shell state and its own descriptor table. Git Bash emulates `fork` on Windows, which costs milliseconds each time.
+- **No fork.** Subshells, pipeline stages, command substitutions, process substitutions and coprocesses run on green threads in one process. Each has its own copy of the shell state and its own descriptor table. Windows has no `fork`, and emulating it costs milliseconds each time.
 - **Tools in process.** These run as functions inside lsh, with no process started. A pipeline of them costs microseconds.
   - Files and directories: `basename`, `cat`, `chmod`, `cp`, `dirname`, `find`, `ln`, `ls`, `mkdir`, `mktemp`, `mv`, `readlink`, `realpath`, `rm`, `rmdir`, `touch`
   - Text: `awk` (also as `gawk`), `cmp`, `comm`, `cut`, `diff`, `expr`, `grep`, `head`, `nl`, `paste`, `rev`, `sed`, `sort`, `tac`, `tail`, `tee`, `tr`, `uniq`, `wc`
   - Hashes: `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`, `sha512sum`
   - Environment and other: `date`, `env`, `printenv`, `seq`, `sleep`, `uname`, `which`, `xargs`, `yes`
-  - On Windows, also Git's MSYS tools `cygpath`, `hostname` and `locale`
-- **Programs found by their MSYS path.** A script that runs `/usr/bin/sed` or `/bin/ls` on Windows gets the in-process tool.
+  - On Windows, also `clear`, `hostname`, `locale`, `od`, `reset`, `stat`, `timeout` and `tput`, which Windows lacks or has as different programs. `tput` and `clear` write the sequences of `xterm-256color`, which Windows Terminal and the Windows console understand. `timeout` runs its command in a new lsh, in a job object it ends when time runs out.
+- **Tools at their POSIX paths.** A script that runs `/usr/bin/sed` or `/bin/ls` on Windows gets the in-process tool, and `/bin/sh` and `/bin/bash` run lsh. On Windows the tools live in `/usr/bin` and `/bin`, which hold nothing on disk, and lsh puts `/usr/bin` at the front of `PATH`. A command is looked up through `PATH` in order, as on a POSIX system, so `type`, `command -v`, `hash` and `which` agree with what runs. `/usr/bin` also holds `echo`, `printf`, `test`, `[`, `true`, `false`, `pwd` and `kill`, which run as the builtins, so `exec echo` works, and `sh` and `bash`, which run lsh.
 - **Parsed arithmetic is cached.** Each expression is parsed once and the tree is kept for later evaluations.
 
-Any other command runs as a normal program, found through `PATH` and `PATHEXT`. An in-process tool given an option it lacks, such as `--help`, or asked for colour on a terminal, hands the command to the real program of that name.
+Any other command runs as a normal program, found through `PATH` and `PATHEXT`. An in-process tool given an option it lacks, such as `--help`, or asked for colour on a terminal, hands the command to the real program of that name. On Windows it never hands it to a program in the Windows directory, such as `sort.exe` or `find.exe`, which do something else. Windows also has `expand`, `whoami`, `more`, `convert` and `tar` in its directory, so a script that runs those on Windows gets the Windows programs.
 
 ## Building
 
@@ -27,9 +27,9 @@ low build --target windows/amd64 src/lsh -o out/lsh.exe
 
 `low install` at the repository root installs `lsh`, `lshtest` and `utilcheck`.
 
-## Using lsh in place of Git Bash
+## Using lsh on Windows
 
-Start lsh as a login shell so it reads `/etc/profile` and `~/.bash_profile`, as Git Bash does:
+Start lsh as a login shell so it reads `~/.bash_profile`, or as an interactive shell so it reads `~/.bashrc`. Windows has no `/etc` that only administrators can write, so lsh does not read `/etc/profile` or `/etc/bash.bashrc` there:
 
 ```
 lsh --login -i
@@ -38,9 +38,17 @@ lsh --login -i
 - **Windows Terminal:** add a profile whose command line is `C:\path\to\lsh.exe --login -i`.
 - **VS Code:** add a `terminal.integrated.profiles.windows` entry with `"path": "C:\\path\\to\\lsh.exe"` and `"args": ["--login", "-i"]`.
 
-lsh takes the Git for Windows directory from `LSH_ROOT`. Without it, lsh looks up to three directories above `lsh.exe` for `usr\bin\msys-2.0.dll`, and otherwise uses `C:\Program Files\Git`. It maps `/` to that directory, `/c/...` to `C:\...`, and `/tmp` to `%TEMP%`. An unset `MSYSTEM` becomes `MINGW64`, and `PATH` starts with `/mingw64/bin:/usr/bin:~/bin`, as in Git Bash.
+lsh spells Windows paths in shell form:
 
-`/proc` on Windows holds `cpuinfo`, `meminfo`, `uptime`, `version`, `self/cmdline`, `self/environ` and `registry`, in Cygwin's formats. lsh writes each file under `%TEMP%\lsh-proc-<pid>` when it is opened, so redirects, file tests and the in-process tools read it. Programs lsh starts do not see it, as they do not under Git Bash.
+- `/c/...` is `C:\...`, for each drive letter.
+- `/tmp` is `%TEMP%`, and `/dev/null` is `NUL`.
+- Any other absolute path is at the root of the current drive: the drive of the last directory `cd` reached that named one. After `cd /g/work`, `/usr/local/bin` is `G:\usr\local\bin`, and `cd /` goes to `G:\` with `PWD` set to `/`.
+
+`HOME` comes from `USERPROFILE`, and `PATH` is `/usr/bin` followed by the Windows `PATH` in shell form. A Windows program gets `PATH` without `/usr/bin` and `/bin`. An unset `LANG` becomes the user's Windows locale with UTF-8, such as `en_GB.UTF-8`.
+
+A program that is not lsh gets its arguments in Windows form: `/c/x` becomes `C:/x`, a list such as `/c/a:/c/b` becomes `C:/a;C:/b`, and `//x` becomes `/x`, for switches such as `cmd //c`. `LSH_NO_PATHCONV` set to anything keeps every argument as it is. `LSH_ARG_CONV_EXCL` lists prefixes, separated by `;`, of arguments to keep, with `*` for all.
+
+`/proc` on Windows holds `cpuinfo`, `meminfo`, `uptime`, `version`, `self/cmdline`, `self/environ` and `registry`. lsh writes each file under `%TEMP%\lsh-proc-<pid>` when it is opened, so redirects, file tests and the in-process tools read it. Programs lsh starts do not see it.
 
 ## What lsh supports
 
@@ -61,10 +69,10 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 ## Differences from bash
 
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. Symbolic links need Windows developer mode.
-- On Windows, `uname` reports `MINGW64_NT-<version>-<build>` and `Msys`, the names bash scripts test for on Windows, with the Windows version and build in place of the MSYS runtime's.
-- On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale. Git Bash takes ids from the account's security identifier and sorts by Windows' own rules.
+- On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
+- On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.
 - On Linux, text in a language locale such as `en_GB.UTF-8` sorts by glibc's rules. lsh matches GNU `sort` on ordinary names, but some strings dense with punctuation and `$` sort differently.
-- On Windows, lsh watches the console for Ctrl+Z. A program that reads the console itself, as MSYS programs do, can take the key first, so it may not stop. `kill -STOP %n` stops it.
+- On Windows, lsh watches the console for Ctrl+Z. A program that reads console input itself can take the key first, so it may not stop. `kill -STOP %n` stops it.
 - On Windows, a job started in the background ignores Ctrl+C after `fg`, and `suspend` reports that it cannot suspend.
 - A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
 - `ulimit` and `times` report fixed values.
@@ -92,15 +100,14 @@ out/lshtest --shell /usr/bin/bash --record --filter NAME tests/cases
 
 `bench/run.sh SHELL...` runs each script in `bench/` under each shell and prints the best of `RUNS` runs. Every script prints the same output under each shell.
 
-On Windows 11 with Git for Windows, best of 5 runs:
+On Windows 11, best of 5 runs:
 
-| Benchmark | lsh | Git Bash | Speed-up |
-|---|---|---|---|
-| `arith-loop`: 200,000 arithmetic iterations | 227 ms | 842 ms | 3.7× |
-| `strings`: 20,000 expansions and array appends | 164 ms | 318 ms | 1.9× |
-| `subshells`: 1,000 command substitutions and subshells | 95 ms | 41,615 ms | 438× |
-| `pipelines`: 300 four-stage pipelines and a sort | 93 ms | 31,766 ms | 342× |
-| `files`: 200 files written, found, searched and copied | 1,299 ms | 7,371 ms | 5.7× |
-| `completion`: loading git's completion script | 74 ms | 97 ms | 1.3× |
-| `--login -i` to the first prompt, then `exit` (average of 20) | 236 ms | 543 ms | 2.3× |
-| `-c true` (average of 20) | 44 ms | 54 ms | 1.2× |
+| Benchmark | lsh |
+|---|---|
+| `arith-loop`: 200,000 arithmetic iterations | 200 ms |
+| `strings`: 20,000 expansions and array appends | 159 ms |
+| `subshells`: 1,000 command substitutions and subshells | 77 ms |
+| `pipelines`: 300 four-stage pipelines and a sort | 79 ms |
+| `files`: 200 files written, found, searched and copied | 925 ms |
+| `completion`: running `git --exec-path` and loading git's completion script | 145 ms |
+| `-c true` (average of 20) | 56 ms |

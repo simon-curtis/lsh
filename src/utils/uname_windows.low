@@ -4,11 +4,11 @@ import std/os
 fn system_identity() -> Identity {
     let v = host.windows_version()
     Identity {
-        kernel: "MINGW64_NT-{v[0]}.{v[1]}-{v[2]}"
+        kernel: "Windows_NT"
         node: os.hostname() or "localhost"
-        release: "{v[0]}.{v[1]}.{v[2]}.x86_64"
+        release: "{v[0]}.{v[1]}"
         version: "{v[2]}"
         machine: "x86_64"
-        system: "Msys"
+        system: "MS/Windows"
     }
 }

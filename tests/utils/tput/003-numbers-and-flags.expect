@@ -1,0 +1,16 @@
+status 0
+256
+8
+65536
+xterm with 256 colors
+100
+30
+80
+am=0
+hc=1
+tput: unknown terminfo capability 'bogus'
+bogus=4
+tput: unknown terminfo capability 'x'
+^[[30m
+none=2
+^[[1m^[[33m

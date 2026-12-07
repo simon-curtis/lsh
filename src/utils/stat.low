@@ -1,0 +1,273 @@
+import host
+import std/os
+import std/sys
+import std/text
+
+/// Shows file status as GNU `stat` does, in its default layout or through `-c`, `--format` and `--printf` directives. Windows gives no change time or fractions of a second, so `%z` is the modification time and fractions are zero. Where the system gives no link count, `%h` is 1 for a file and 2 for a directory.
+fn stat_main(x: host.Io, args: str[]) -> i64 {
+    let t = tool(x, "stat")
+    let spec = Spec { shorts: "Lc:", longs: ["dereference/L", "format=/c", "printf="] }
+    let parsed = options(t, args[1..], spec) ?? return bad_usage(t, 1)
+    if parsed.operands.len == 0 {
+        t.warn("missing operand")
+        return bad_usage(t, 1)
+    }
+    var follow = false
+    var format = "  File: %N\n  Size: %-10s\tBlocks: %-10b IO Block: %-6o %F\nDevice: %Hd,%Ld\tInode: %-11i Links: %h\nAccess: (%04a/%10.10A)  Uid: (%5u/%8U)   Gid: (%5g/%8G)\nAccess: %x\nModify: %y\nChange: %z\n Birth: %w\n"
+    for opt in parsed.list {
+        match opt.key {
+            "L" => {
+                follow = true
+            }
+            "c" => {
+                format = opt.value + "\n"
+            }
+            "printf" => {
+                format = stat_escapes(opt.value)
+            }
+            _ => {}
+        }
+    }
+    for name in parsed.operands {
+        let st = stat_with(t, name, follow) catch {
+            e => {
+                t.warn("cannot statx {shell_quote_always(name)}: {host.reason(e)}")
+                continue
+            }
+        }
+        t.o.put(t.stat_format(format, name, st, host.file_extra(host.native(x, name), follow)))
+    }
+    t.finish()
+}
+
+fn stat_format(t: *Tool, format: str, name: str, st: sys.Stat, extra: host.FileExtra?) -> str {
+    var out = ""
+    var i = 0
+    for i < format.len {
+        if format[i] != '%' || i + 1 >= format.len {
+            out += format[i..i + 1]
+            i += 1
+            continue
+        }
+        var j = i + 1
+        for j < format.len && text.contains("-0#+ '", format[j..j + 1]) {
+            j += 1
+        }
+        let flags = format[i + 1..j]
+        let width_at = j
+        for j < format.len && format[j] >= '0' && format[j] <= '9' {
+            j += 1
+        }
+        let width = text.parse_int(format[width_at..j]) or 0
+        var precision = -1
+        if j < format.len && format[j] == '.' {
+            let at = j + 1
+            j = at
+            for j < format.len && format[j] >= '0' && format[j] <= '9' {
+                j += 1
+            }
+            precision = text.parse_int(format[at..j]) or 0
+        }
+        var part = ""
+        if j < format.len && (format[j] == 'H' || format[j] == 'L') && j + 1 < format.len && format[j + 1] == 'd' {
+            part = "{stat_major(st.device)}" when format[j] == 'H' else "{stat_minor(st.device)}"
+            j += 1
+        } else if j < format.len {
+            part = t.stat_directive(format[j], name, st, extra, flags)
+        }
+        j += 1
+        if precision >= 0 && precision < part.len {
+            part = part[..precision]
+        }
+        out += stat_pad(part, width, flags)
+        i = j
+    }
+    out
+}
+
+fn stat_pad(part: str, width: i64, flags: str) -> str {
+    if part.len >= width {
+        return part
+    }
+    if text.contains(flags, "-") {
+        return part + text.repeat(" ", width - part.len)
+    }
+    let numeric = part.len > 0 && part[0] >= '0' && part[0] <= '9'
+    text.pad_left(part, width, '0' when text.contains(flags, "0") && numeric else ' ')
+}
+
+fn stat_directive(t: *Tool, c: u8, name: str, st: sys.Stat, extra: host.FileExtra?, flags: str) -> str {
+    match c {
+        'a' => ("0" when text.contains(flags, "#") else "") + stat_octal(st.mode)
+        'A' => ls_mode(st)
+        'b' => "{ls_blocks(st) * 2}"
+        'B' => "512"
+        'd' => "{st.device}"
+        'f' => stat_hex(stat_type_bits(st) | st.mode)
+        'F' => stat_kind(st)
+        'g' => "{st.gid}"
+        'G' => stat_group(st.gid)
+        'h' => stat_links(st, extra)
+        'i' => "{st.inode}"
+        'n' => name
+        'N' => t.stat_quoted(name, st)
+        'o' => "4096"
+        's' => "{st.size}"
+        'u' => "{st.uid}"
+        'U' => stat_user(st.uid)
+        'w' => stat_birth(t, extra)
+        'W' => "{stat_created(extra)}"
+        'x' => t.stat_time(st.accessed)
+        'X' => "{st.accessed}"
+        'y' => t.stat_time(st.modified)
+        'Y' => "{st.modified}"
+        'z' => t.stat_time(st.modified)
+        'Z' => "{st.modified}"
+        '%' => "%"
+        _ => "?"
+    }
+}
+
+fn stat_links(st: sys.Stat, extra: host.FileExtra?) -> str {
+    match extra {
+        some(e) => "{e.links}"
+        none => "2" when st.kind == sys.Kind.Dir else "1"
+    }
+}
+
+fn stat_created(extra: host.FileExtra?) -> i64 {
+    match extra {
+        some(e) => e.created
+        none => 0
+    }
+}
+
+fn stat_birth(t: *Tool, extra: host.FileExtra?) -> str {
+    match extra {
+        some(e) => t.stat_time(e.created)
+        none => "-"
+    }
+}
+
+fn stat_time(t: *Tool, epoch: i64) -> str {
+    format_time(t.x, "%Y-%m-%d %H:%M:%S.000000000 %z", epoch)
+}
+
+fn stat_quoted(t: *Tool, name: str, st: sys.Stat) -> str {
+    if st.kind != sys.Kind.Symlink {
+        return name
+    }
+    let target = sys.readlink(host.native(t.x, name)) or return name
+    "{name} -> {target}"
+}
+
+fn stat_kind(st: sys.Stat) -> str {
+    match st.kind {
+        Dir => "directory"
+        Symlink => "symbolic link"
+        Regular => "regular empty file" when st.size == 0 else "regular file"
+        Other => "fifo"
+    }
+}
+
+fn stat_type_bits(st: sys.Stat) -> i64 {
+    match st.kind {
+        Dir => 0o40000
+        Symlink => 0o120000
+        Regular => 0o100000
+        Other => 0o10000
+    }
+}
+
+fn stat_user(uid: i64) -> str {
+    let user = os.lookup_user(uid) ?? return "UNKNOWN"
+    user.name
+}
+
+fn stat_group(gid: i64) -> str {
+    let group = os.lookup_group(gid) ?? return "UNKNOWN"
+    group.name
+}
+
+fn stat_major(device: i64) -> i64 {
+    ((device >> 8) & 0xFFF) | ((device >> 32) & ~0xFFF)
+}
+
+fn stat_minor(device: i64) -> i64 {
+    (device & 0xFF) | ((device >> 12) & ~0xFF & 0xFFFFFFFF)
+}
+
+fn stat_octal(n: i64) -> str {
+    if n == 0 {
+        return "0"
+    }
+    var out = ""
+    var rest = n
+    for rest > 0 {
+        out = text.from_char(u32('0' + u8(rest % 8))) + out
+        rest /= 8
+    }
+    out
+}
+
+fn stat_hex(n: i64) -> str {
+    var out = ""
+    var rest = n
+    for {
+        out = "0123456789abcdef"[rest % 16..rest % 16 + 1] + out
+        rest /= 16
+        if rest == 0 {
+            break
+        }
+    }
+    out
+}
+
+/// The `--printf` format with its backslash escapes decoded: `\n`, `\t`, `\\`, `\"`, `\a`, `\b`, `\f`, `\r`, `\v`, octal `\NNN` and hexadecimal `\xHH`.
+fn stat_escapes(s: str) -> str {
+    var out: u8[] = []
+    var i = 0
+    for i < s.len {
+        if s[i] != '\\' || i + 1 >= s.len {
+            out.push(s[i])
+            i += 1
+            continue
+        }
+        let c = s[i + 1]
+        i += 2
+        match c {
+            'n' => out.push('\n')
+            't' => out.push('\t')
+            'a' => out.push(7)
+            'b' => out.push(8)
+            'f' => out.push(12)
+            'r' => out.push('\r')
+            'v' => out.push(11)
+            'x' => {
+                var v = 0
+                var n = 0
+                for n < 2 && i < s.len && text.digit(s[i], 16) >= 0 {
+                    v = v * 16 + text.digit(s[i], 16)
+                    i += 1
+                    n += 1
+                }
+                out.push(u8(v))
+            }
+            _ => {
+                if c >= '0' && c <= '7' {
+                    var v = i64(c - '0')
+                    var n = 1
+                    for n < 3 && i < s.len && s[i] >= '0' && s[i] <= '7' {
+                        v = v * 8 + i64(s[i] - '0')
+                        i += 1
+                        n += 1
+                    }
+                    out.push(u8(v))
+                } else {
+                    out.push(c)
+                }
+            }
+        }
+    }
+    str(out)
+}

@@ -1432,13 +1432,10 @@ fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assig
 /// Runs a program or in-process utility, skipping functions and builtins, as `command` does.
 pub fn run_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
-    if host.windows && sh.utils_enabled() {
-        match utils.find(system_tool(name)) {
-            some(u) => return sh.run_util(u, argv, extra)
-            none => {}
-        }
+    if host.windows {
+        return sh.run_windows_program(argv, extra)
     }
-    if text.index_byte(name, '/') < 0 && (!host.windows || text.index_byte(name, '\\') < 0) && sh.utils_enabled() {
+    if text.index_byte(name, '/') < 0 && sh.utils_enabled() {
         match utils.find(name) {
             some(u) => return sh.run_util(u, argv, extra)
             none => {}
@@ -1447,7 +1444,56 @@ pub fn run_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     sh.run_external(argv, extra)
 }
 
-/// The name of a Git for Windows tool given by its path in `/usr/bin` or `/bin`, which lsh runs in process, or empty for any other path.
+/// Runs a program on Windows, where lsh's tools live in a virtual `/usr/bin` and `/bin`. A bare name is looked up through `PATH` in order, as on a POSIX system, so a program in an earlier directory runs in a tool's place.
+fn run_windows_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+    let name = argv[0]
+    var path = name
+    if text.index_byte(name, '/') < 0 && text.index_byte(name, '\\') < 0 && !is_posix_shell(name) {
+        path = sh.find_program(name) ?? return sh.run_external(argv, extra)
+    }
+    let tool = system_tool(path)
+    if tool.len > 0 && sh.utils_enabled() {
+        match utils.find(tool) {
+            some(u) => return sh.run_util(u, argv, extra)
+            none => {}
+        }
+        match sh.program_builtin(tool) {
+            some(b) => return sh.run_builtin(b, argv)
+            none => {}
+        }
+    }
+    if path == name {
+        return sh.run_external(argv, extra)
+    }
+    sh.run_found(argv, extra, path)
+}
+
+/// The builtin that stands in on Windows for the program `name`, which a POSIX system has in `/usr/bin` beside the builtin, as `echo` and `printf` are.
+fn program_builtin(sh: *Shell, name: str) -> (fn(*Shell, str[]) -> i64)? {
+    if !slices.contains(utils.builtin_programs(), name) {
+        return none
+    }
+    builtin(name)
+}
+
+/// Whether the directory `dir` is one where lsh keeps its tools on Windows: `/usr/bin` or `/bin`, which hold nothing on disk.
+fn is_tool_dir(dir: str) -> bool {
+    let d = text.trim_suffix(dir, "/")
+    host.windows && (d == "/usr/bin" || d == "/bin")
+}
+
+/// Whether lsh has a tool, a builtin standing in for a program, or a shell it stands in for, called `name` in its tool directories on Windows.
+fn has_tool(sh: *Shell, name: str) -> bool {
+    sh.utils_enabled() && text.index_byte(name, '/') < 0 && (utils.find(name) != none || sh.program_builtin(name) != none || slices.contains(utils.posix_shells(), name))
+}
+
+/// Whether `path` names one of lsh's tools in its tool directories on Windows, such as `/usr/bin/ls`.
+fn is_tool_path(sh: *Shell, path: str) -> bool {
+    let slash = text.last_index_byte(path, '/')
+    slash > 0 && is_tool_dir(path[..slash]) && sh.has_tool(path[slash + 1..])
+}
+
+/// The name of a tool given by its path in `/usr/bin` or `/bin`, where scripts expect a POSIX system's tools, which lsh runs in process, or empty for any other path.
 fn system_tool(name: str) -> str {
     for dir in ["/usr/bin/", "/bin/"] {
         if text.starts_with(name, dir) && text.index_byte(name[dir.len..], '/') < 0 {
@@ -1461,7 +1507,7 @@ fn utils_enabled(sh: *Shell) -> bool {
     sh.get("LSH_UTILS") != some("0")
 }
 
-/// Runs the in-process tool `u`, or the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it.
+/// Runs the in-process tool `u`, or on Linux the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it. On Windows the tool is the program, so it reports the option itself.
 fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
     if !host.windows && sh.job != none && sh.find_program(argv[0]) != none {
         return sh.run_external(argv, extra)
@@ -1472,11 +1518,15 @@ fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: 
     if status != host.passed_on {
         return status
     }
-    if sh.find_program(argv[0]) != none {
+    if sh.can_hand_off(argv[0]) {
         return sh.run_external(argv, extra)
     }
     x.may_pass = false
     u(x, argv)
+}
+
+fn can_hand_off(sh: *Shell, name: str) -> bool {
+    !host.windows && sh.find_program(name) != none
 }
 
 pub fn call_function(sh: *Shell, f: *syntax.Function, argv: str[]) -> i64 {
@@ -1517,6 +1567,7 @@ pub fn run_argv(sh: *Shell, x: host.Io, argv: str[]) -> i64 {
     child.fds[1] = x.stdout
     child.fds[2] = x.stderr
     child.cwd = x.cwd
+    child.drive = x.drive
     for k, _ in child.environment() {
         if x.env[k] == none {
             let _ = child.unset(k)
@@ -1537,7 +1588,7 @@ pub fn run_argv(sh: *Shell, x: host.Io, argv: str[]) -> i64 {
 
 /// The search path `execvp` uses for a command run without `PATH`, as `env -i` does.
 fn default_path() -> str {
-    "/c/Windows/System32:/c/Windows:/usr/bin" when host.windows else "/bin:/usr/bin"
+    "/usr/bin:/c/Windows/System32:/c/Windows" when host.windows else "/bin:/usr/bin"
 }
 
 /// The path of the program `name` found through `PATH`, or `none`.
@@ -1554,9 +1605,14 @@ pub fn find_program(sh: *Shell, name: str) -> str? {
     }
     match sh.hash[name] {
         some(h) => {
-            if is_file(h.path) {
+            if sh.is_tool_path(h.path) {
                 h.hits += 1
                 return h.path
+            }
+            let path = host.native(sh.io_quick(), h.path) when host.windows else h.path
+            if is_file(path) {
+                h.hits += 1
+                return path
             }
             sh.hash.delete(name)
         }
@@ -1575,11 +1631,20 @@ fn search_path(sh: *Shell, name: str) -> str? {
     some(found[0])
 }
 
-/// The programs called `name` in the directories of `PATH`, in order: every one when `all` is set, and otherwise the first.
+/// The programs called `name` in the directories of `PATH`, in order: every one when `all` is set, and otherwise the first. On Windows a tool lsh has is in `/usr/bin` and `/bin`.
 pub fn search_paths(sh: *Shell, name: str, all: bool) -> str[] {
     var found: str[] = []
     let path = sh.get_or("PATH", "")
     for dir in path_entries(path) {
+        if is_tool_dir(dir) {
+            if sh.has_tool(name) {
+                found.push(text.trim_suffix(dir, "/") + "/" + name)
+                if !all {
+                    return found
+                }
+            }
+            continue
+        }
         let d = dir when dir.len > 0 else "."
         let base = host.native(sh.io_quick(), d) + "/" + name
         let hit = program_at(sh, base) ?? continue
@@ -1666,6 +1731,11 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
         sh.error("{name}: No such file or directory" when is_path else "{name}: command not found")
         return 127
     }
+    sh.run_found(argv, extra, path)
+}
+
+/// Runs the program file `path` that `argv[0]` was found as: a binary as it is, and a script through its interpreter, or inside lsh when that is a POSIX shell.
+fn run_found(sh: *Shell, argv: str[], extra: [str: str], path: str) -> i64 {
     match launch_of(path) {
         Unknown => {
             if host.windows {
@@ -1703,7 +1773,7 @@ fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
     sh.start_program(path, argv, extra)
 }
 
-/// Whether `name` runs `sh` or `bash`, which lsh stands in for on Windows, as Git Bash's own `sh.exe` and `bash.exe` would.
+/// Whether `name` runs `sh` or `bash`, which lsh stands in for on Windows.
 fn is_posix_shell(name: str) -> bool {
     let lower = text.lower(text.replace(name, "\\", "/"))
     for dir in ["", "/bin/", "/usr/bin/"] {
@@ -1861,16 +1931,16 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
         env[k] = v
     }
     var args: str[] = []
-    let converts = host.windows && !sh.is_msys_program(program)
+    let converts = host.windows && !sh.is_self(program)
     for a in argv[1..] {
         if converts {
-            args.push(converted_argument(a, env, sh.mounts))
+            args.push(converted_argument(a, env, sh.mounts, sh.drive))
         } else {
             args.push(drive_argument(a) when host.windows else a)
         }
     }
-    if host.windows {
-        env = windows_environment(env, sh.mounts)
+    if converts {
+        env = windows_environment(env, sh.mounts, sh.drive)
     }
     var cmd = process.command(program, args)
     cmd.arg0 = argv[0]
@@ -1905,19 +1975,17 @@ fn stdio(fd: i64) -> process.Stdio {
     process.Stdio.Descriptor(fd)
 }
 
-/// Whether `program` is an MSYS program under Git's `/usr/bin`, or lsh itself, which read shell paths as they are.
-fn is_msys_program(sh: *Shell, program: str) -> bool {
-    let lower = text.lower(text.replace(program, "\\", "/"))
-    let msys = text.lower(host.root(sh.mounts)) + "/usr/bin/"
-    text.starts_with(lower, msys) || lower == text.lower(text.replace(host.native(sh.io_quick(), sh.self_path), "\\", "/"))
+/// Whether `program` is lsh itself, which reads shell paths in its arguments and environment as they are.
+fn is_self(sh: *Shell, program: str) -> bool {
+    text.lower(text.replace(program, "\\", "/")) == text.lower(text.replace(host.native(sh.io_quick(), sh.self_path), "\\", "/"))
 }
 
-/// The argument `a` as Git Bash passes it to a program that is not an MSYS one: `//x` loses a slash unless it holds another, `/c:` is a drive, and a shell path or a list of them separated by `:` becomes its Windows spelling, as does the path in `-I/path` and `name=/path`. `MSYS_NO_PATHCONV` and the prefixes in `MSYS2_ARG_CONV_EXCL` keep an argument as it is.
-fn converted_argument(a: str, env: [str: str], mounts: [str: str]) -> str {
-    if (env["MSYS_NO_PATHCONV"] ?? "").len > 0 {
+/// The argument `a` as a Windows program reads it: `//x` loses a slash unless it holds another, `/c:` is a drive, and a shell path or a list of them separated by `:` becomes its Windows spelling, as does the path in `-I/path` and `name=/path`. `LSH_NO_PATHCONV` and the prefixes in `LSH_ARG_CONV_EXCL` keep an argument as it is.
+fn converted_argument(a: str, env: [str: str], mounts: [str: str], drive: str) -> str {
+    if (env["LSH_NO_PATHCONV"] ?? "").len > 0 {
         return a
     }
-    for prefix in text.split(env["MSYS2_ARG_CONV_EXCL"] ?? "", ';') {
+    for prefix in text.split(env["LSH_ARG_CONV_EXCL"] ?? "", ';') {
         if prefix == "*" || (prefix.len > 0 && text.starts_with(a, prefix)) {
             return a
         }
@@ -1929,28 +1997,28 @@ fn converted_argument(a: str, env: [str: str], mounts: [str: str]) -> str {
         return a[1..]
     }
     if a.len > 0 && a[0] == '/' {
-        return path_list(a, mounts)
+        return path_list(a, mounts, drive)
     }
     if a.len > 3 && a[0] == '-' && is_letter(a[1]) && a[2] == '/' && a[3] != '/' {
-        return a[..2] + path_list(a[2..], mounts)
+        return a[..2] + path_list(a[2..], mounts, drive)
     }
     let eq = text.index_byte(a, '=')
     if eq > 0 && eq + 1 < a.len && a[eq + 1] == '/' && text.index_byte(a[..eq], '/') < 0 && !text.starts_with(a[eq + 1..], "//") {
-        return a[..eq + 1] + path_list(a[eq + 1..], mounts)
+        return a[..eq + 1] + path_list(a[eq + 1..], mounts, drive)
     }
     a
 }
 
-fn path_list(p: str, mounts: [str: str]) -> str {
+fn path_list(p: str, mounts: [str: str], drive: str) -> str {
     let parts = text.split(p, ':')
     for part in parts {
         if part.len == 0 || part[0] != '/' {
-            return host.to_windows(p, mounts)
+            return host.to_windows(p, mounts, drive)
         }
     }
     var out: str[] = []
     for part in parts {
-        out.push(host.to_windows(part, mounts))
+        out.push(host.to_windows(part, mounts, drive))
     }
     text.join(out, ";")
 }
@@ -1961,7 +2029,7 @@ fn drive_argument(a: str) -> str {
         return a
     }
     if a.len >= 2 && is_letter(a[1]) && (a.len == 2 || a[2] == '/') {
-        return host.to_windows(a, [:])
+        return host.to_windows(a, [:], "")
     }
     a
 }
@@ -1970,17 +2038,20 @@ fn is_letter(c: u8) -> bool {
     (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
-fn windows_environment(env: [str: str], mounts: [str: str]) -> [str: str] {
+fn windows_environment(env: [str: str], mounts: [str: str], drive: str) -> [str: str] {
     let out: [str: str] = [:]
     for k, v in env {
         if k == "PATH" {
             var dirs: str[] = []
             for d in path_entries(v) {
-                dirs.push(host.to_windows(d, mounts) when d.len > 0 && d[0] == '/' else d)
+                if is_tool_dir(d) {
+                    continue
+                }
+                dirs.push(host.to_windows(d, mounts, drive) when d.len > 0 && d[0] == '/' else d)
             }
             out[k] = text.join(dirs, ";")
         } else if (k == "HOME" || k == "SHELL") && v.len > 0 && v[0] == '/' {
-            out[k] = host.to_windows(v, mounts)
+            out[k] = host.to_windows(v, mounts, drive)
         } else {
             out[k] = v
         }

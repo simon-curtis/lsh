@@ -14,8 +14,10 @@ pub struct Io {
     pub stderr: i64
     pub cwd: str
     pub env: [str: str]
-    /// The variables Windows paths map through, `TEMP`, `TMP` and `LSH_ROOT`, as the shell started with them, so a command that changes them still opens the same files.
+    /// The variables Windows paths map through, `TEMP`, `TMP` and `SystemDrive`, as the shell started with them, so a command that changes them still opens the same files.
     pub mounts: [str: str] = [:]
+    /// The drive, such as `G:`, that an absolute path naming no drive is on: the drive of the last working directory that named one. Empty means the drive of `cwd`.
+    pub drive: str = ""
     /// Runs a command line as the shell would, with these streams, and returns its status. `env` and `xargs` start their commands through it.
     pub run: fn(Io, str[]) -> i64
     /// Whether a command run in process may give up on an option it lacks by returning `passed_on`, so the shell runs the real program in its place.
@@ -24,6 +26,12 @@ pub struct Io {
     pub stopped: fn() -> bool = fn() -> bool { false }
 }
 
+
+/// What `stat` shows of a file beyond `sys.Stat`: its hard link count and its creation time in seconds since the Unix epoch.
+pub struct FileExtra {
+    pub links: i64
+    pub created: i64
+}
 
 /// The name of this machine, or the empty string when it cannot be read.
 pub fn hostname() -> str {
@@ -214,7 +222,7 @@ pub fn absolute(x: Io, path: str) -> str {
     clean("{x.cwd}/{path}")
 }
 
-/// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does. On Windows a path under `/proc` opens a file lsh writes as it is asked for, as Cygwin shows them.
+/// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does. On Windows a path under `/proc` opens a file lsh writes as it is asked for.
 pub fn native(x: Io, path: str) -> str {
     if !windows {
         if is_absolute(path) || x.cwd.len == 0 {
@@ -226,7 +234,15 @@ pub fn native(x: Io, path: str) -> str {
     if full == "/proc" || text.starts_with(full, "/proc/") {
         return proc_path(full, false)
     }
-    to_windows(full, x.mounts)
+    to_windows(full, x.mounts, current_drive(x))
+}
+
+/// The drive an absolute path naming no drive is on for `x`.
+pub fn current_drive(x: Io) -> str {
+    if x.drive.len > 0 {
+        return x.drive
+    }
+    drive_of(x.cwd, x.mounts) ?? x.mounts["SystemDrive"] ?? "C:"
 }
 
 /// The path the operating system lists for the directory `path`, as `native` gives it. On Windows a directory under `/proc` gets its entries first.
@@ -281,7 +297,7 @@ pub fn clean(path: str) -> str {
 /// The variables of `env` that Windows paths map through.
 pub fn mounts_of(env: [str: str]) -> [str: str] {
     let out: [str: str] = [:]
-    for k in ["TEMP", "TMP", "LSH_ROOT"] {
+    for k in ["TEMP", "TMP", "SystemDrive"] {
         match env[k] {
             some(v) => {
                 out[k] = v
@@ -292,8 +308,8 @@ pub fn mounts_of(env: [str: str]) -> [str: str] {
     out
 }
 
-/// The Windows spelling of a shell path: `/c/x` is `C:/x`, `/tmp/x` is under `TEMP`, and `/dev/null` is `NUL`.
-pub fn to_windows(path: str, env: [str: str]) -> str {
+/// The Windows spelling of a shell path: `/c/x` is `C:/x`, `/tmp/x` is under `TEMP`, `/dev/null` is `NUL`, and any other absolute path is at the root of `drive`, or of the system drive when `drive` is empty.
+pub fn to_windows(path: str, env: [str: str], drive: str) -> str {
     if path == "/dev/null" {
         return "NUL"
     }
@@ -306,33 +322,42 @@ pub fn to_windows(path: str, env: [str: str]) -> str {
         return temp_dir(env) + path[4..]
     }
     if path.len > 0 && path[0] == '/' {
-        return root(env) + path
+        return (drive when drive.len > 0 else env["SystemDrive"] ?? "C:") + path
     }
     path
 }
 
-/// The directory `/` names on Windows: `LSH_ROOT`, else the Git for Windows installation.
-pub fn root(env: [str: str]) -> str {
-    text.replace(env["LSH_ROOT"] ?? "C:/Program Files/Git", "\\", "/")
+/// The drive the shell path `path` is on, such as `G:`: the drive it names, or the drive of `TEMP` under `/tmp`. None for a path that names no drive.
+pub fn drive_of(path: str, env: [str: str]) -> str? {
+    if is_drive_form(path) {
+        return some(text.upper(path[1..2]) + ":")
+    }
+    if path == "/tmp" || text.starts_with(path, "/tmp/") {
+        let temp = temp_dir(env)
+        if temp.len >= 2 && temp[1] == ':' {
+            return some(text.upper(temp[..2]))
+        }
+    }
+    none
+}
+
+fn is_drive_form(path: str) -> bool {
+    path.len >= 2 && path[0] == '/' && is_letter(path[1]) && (path.len == 2 || path[2] == '/')
 }
 
 fn temp_dir(env: [str: str]) -> str {
     text.replace(env["TEMP"] ?? env["TMP"] ?? "C:/Windows/Temp", "\\", "/")
 }
 
-/// The shell spelling of a Windows path as Git Bash shows it: a path under `TEMP` is under `/tmp`, one under the root is under `/`, and `C:\x` is `/c/x`. Other systems keep the path.
+/// The shell spelling of a Windows path: a path under `TEMP` is under `/tmp`, and `C:\x` is `/c/x`. Other systems keep the path.
 pub fn shell_path(path: str, env: [str: str]) -> str {
     if !windows {
         return path
     }
     let slashed = text.replace(path, "\\", "/")
-    let lower = text.lower(slashed)
-    for mount in [[temp_dir(env), "/tmp"], [root(env), ""]] {
-        let base = text.trim_suffix(mount[0], "/")
-        if text.starts_with(lower, text.lower(base)) && (slashed.len == base.len || slashed[base.len] == '/') {
-            let shown = mount[1] + slashed[base.len..]
-            return shown when shown.len > 0 else "/"
-        }
+    let temp = text.trim_suffix(temp_dir(env), "/")
+    if text.starts_with(text.lower(slashed), text.lower(temp)) && (slashed.len == temp.len || slashed[temp.len] == '/') {
+        return "/tmp" + slashed[temp.len..]
     }
     from_windows(slashed)
 }

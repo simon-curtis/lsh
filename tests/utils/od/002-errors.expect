@@ -1,0 +1,7 @@
+status 0
+od: invalid character 'q' in type string 'q'
+rc=1
+od: invalid output address radix 'z'; it must be one character from [doxn]
+rc=1
+od: nosuch: No such file or directory
+rc=1
