@@ -135,6 +135,7 @@ fn remove_tree(t: *Tool, path: str, verbose: bool) -> bool {
         return true
     }
     let names = child_names(t, path) catch {
+        io.Error.Denied => return t.remove_dir_entry(path, verbose, some(io.Error.Denied))
         e => {
             t.warn("cannot remove '{path}': {host.reason(e)}")
             return false
@@ -149,9 +150,14 @@ fn remove_tree(t: *Tool, path: str, verbose: bool) -> bool {
     if !ok {
         return false
     }
+    t.remove_dir_entry(path, verbose, none)
+}
+
+/// Removes the empty directory `path`, reporting `reported` in place of the error when it fails, as rm reports the error that stopped it listing the directory.
+fn remove_dir_entry(t: *Tool, path: str, verbose: bool, reported: io.Error?) -> bool {
     sys.rmdir(host.native(t.x, path)) catch {
         e => {
-            t.warn("cannot remove '{path}': {host.reason(e)}")
+            t.warn("cannot remove '{path}': {host.reason(reported ?? e)}")
             return false
         }
     }
