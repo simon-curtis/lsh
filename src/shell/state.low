@@ -40,6 +40,22 @@ pub fn grow(v: *Var, i: i64) {
     }
 }
 
+/// `words` keyed by their position.
+pub fn indexed(words: str[]) -> [i64: str] {
+    let items: [i64: str] = [:]
+    for position, word in words {
+        items[position] = word
+    }
+    items
+}
+
+/// Makes `variable` the set indexed array `items`.
+pub fn set_array(variable: *Var, items: [i64: str]) {
+    variable.value = Value.Indexed(items)
+    variable.end = -1
+    variable.unset = false
+}
+
 pub enum Flow {
     Normal
     Break(n: i64)

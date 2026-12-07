@@ -1602,18 +1602,12 @@ fn read(sh: *Shell, argv: str[]) -> i64 {
     let escaped = line.escaped
     if o.array.len > 0 {
         let fields = split_read(sh, str(chars), escaped, -1)
-        let items: [i64: str] = [:]
-        for k, f in fields {
-            items[k] = f
-        }
-        let v = sh.var_for(o.array)
-        if v.readonly {
+        let variable = sh.var_for(o.array)
+        if variable.readonly {
             sh.error("{o.array}: readonly variable")
             return 1
         }
-        v.value = Value.Indexed(items)
-        v.end = -1
-        v.unset = false
+        variable.set_array(fields.indexed())
         return 0 when line.complete else 1
     }
     if names.len == 0 {
@@ -1796,22 +1790,13 @@ fn mapfile(sh: *Shell, argv: str[]) -> i64 {
         index += 1
         taken += 1
     }
-    v.value = Value.Indexed(items)
-    v.end = -1
-    v.unset = false
+    v.set_array(items)
     0
 }
 
 /// Makes `name` the indexed array of `words`.
 pub fn store_words(sh: *Shell, name: str, words: str[]) {
-    let items: [i64: str] = [:]
-    for i, w in words {
-        items[i] = w
-    }
-    let v = sh.var_for(name)
-    v.value = Value.Indexed(items)
-    v.end = -1
-    v.unset = false
+    sh.var_for(name).set_array(words.indexed())
 }
 
 fn getopts(sh: *Shell, argv: str[]) -> i64 {

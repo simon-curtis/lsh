@@ -367,13 +367,10 @@ fn run_untimed(sh: *Shell, p: syntax.Pipeline) -> i64 {
 
 fn set_pipestatus(sh: *Shell, statuses: i64[]) {
     let items: [i64: str] = [:]
-    for i, s in statuses {
-        items[i] = "{s}"
+    for position, status in statuses {
+        items[position] = "{status}"
     }
-    let v = sh.global_var("PIPESTATUS")
-    v.value = Value.Indexed(items)
-    v.end = -1
-    v.unset = false
+    sh.global_var("PIPESTATUS").set_array(items)
 }
 
 struct Stage {
@@ -724,13 +721,7 @@ fn start_coproc(sh: *Shell, name: str, body: *syntax.Command) -> i64 {
     sh.fds[read_end] = output.first
     let write_end = sh.free_fd(read_end - 1)
     sh.fds[write_end] = input.second
-    let items: [i64: str] = [:]
-    items[0] = "{read_end}"
-    items[1] = "{write_end}"
-    let v = sh.var_for(name)
-    v.value = Value.Indexed(items)
-    v.end = -1
-    v.unset = false
+    sh.var_for(name).set_array([0: "{read_end}", 1: "{write_end}"])
     let _ = sh.set("{name}_PID", "{id}")
     sh.status = 0
     0

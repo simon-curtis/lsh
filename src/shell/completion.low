@@ -400,14 +400,7 @@ fn split_outside_quotes(s: str, ifs: str) -> str[] {
 fn call_completion(sh: *Shell, name: str, word: str, context: CompLine?) -> str[] {
     let f = sh.functions[name] ?? return []
     let c = context ?? CompLine { words: [], cword: 0, line: "", point: 0 }
-    let items: [i64: str] = [:]
-    for i, w in c.words {
-        items[i] = w
-    }
-    let words = sh.global_var("COMP_WORDS")
-    words.value = Value.Indexed(items)
-    words.end = -1
-    words.unset = false
+    sh.global_var("COMP_WORDS").set_array(c.words.indexed())
     let _ = sh.set("COMP_CWORD", "{c.cword}")
     let _ = sh.set("COMP_LINE", c.line)
     let _ = sh.set("COMP_POINT", "{c.point}")

@@ -40,10 +40,7 @@ fn binary_cond(sh: *Shell, op: str, l: syntax.Word, r: syntax.Word) -> bool ! Fa
             }
             none => {}
         }
-        let v = sh.global_var("BASH_REMATCH")
-        v.value = Value.Indexed(items)
-        v.end = -1
-        v.unset = false
+        sh.global_var("BASH_REMATCH").set_array(items)
         return found != none
     }
     let right = sh.expand_one(r)?
