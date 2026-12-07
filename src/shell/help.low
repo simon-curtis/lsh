@@ -78,15 +78,15 @@ fn help_text(name: str) -> str? {
 
 /// The usage line of builtin `name`, as the first line of its help shows it.
 fn synopsis(name: str) -> str? {
-    let t = help_text(name) ?? return none
-    let first = t[..text.index_byte(t, '\n')]
+    let content = help_text(name) ?? return none
+    let first = content[..text.index_byte(content, '\n')]
     some(first[name.len + 2..])
 }
 
 /// The one-line description of builtin `name`.
 fn summary(name: str) -> str? {
-    let t = help_text(name) ?? return none
-    let rest = t[text.index_byte(t, '\n') + 1..]
+    let content = help_text(name) ?? return none
+    let rest = content[text.index_byte(content, '\n') + 1..]
     some(text.trim(rest[..text.index_byte(rest, '\n')]))
 }
 
@@ -132,69 +132,69 @@ fn option_letters(name: str) -> str? {
     }
 }
 
-/// Runs builtin `b` as bash does: `--help` and options it does not take end it with the help or a usage error, and the `--` that ends its options is dropped.
-pub fn run_builtin(sh: *Shell, b: fn(*Shell, str[]) -> i64, argv: str[]) -> i64 {
-    sh.check_options(argv) ?? b(sh, operands(argv))
+/// Runs builtin `command` as bash does: `--help` and options it does not take end it with the help or a usage error, and the `--` that ends its options is dropped.
+pub fn run_builtin(shell: *Shell, command: fn(*Shell, str[]) -> i64, argv: str[]) -> i64 {
+    shell.check_options(argv) ?? command(shell, operands(argv))
 }
 
-fn check_options(sh: *Shell, argv: str[]) -> i64? {
+fn check_options(shell: *Shell, argv: str[]) -> i64? {
     let name = argv[0]
     if argv.len > 1 && argv[1] == "--help" && !slices.contains([":", "true", "false", "echo", "test", "[", "bind"], name) {
         let full = help_text(name) ?? return none
-        let _ = sh.out(full)
+        let _ = shell.out(full)
         return some(2)
     }
     let letters = option_letters(name) ?? return none
     let plus = name == "declare" || name == "typeset" || name == "local"
-    var i = 1
-    for i < argv.len {
-        let a = argv[i]
-        if a == "--" || a.len < 2 || !(a[0] == '-' || (plus && a[0] == '+')) {
+    var index = 1
+    for index < argv.len {
+        let argument = argv[index]
+        if argument == "--" || argument.len < 2 || !(argument[0] == '-' || (plus && argument[0] == '+')) {
             return none
         }
-        if a[1] == '-' {
-            return some(sh.bad_option(name, "--: invalid option"))
+        if argument[1] == '-' {
+            return some(shell.bad_option(name, "--: invalid option"))
         }
-        let at = bad_letter(letters, a)
-        if at < a.len {
-            return some(sh.bad_option(name, "{a[0..1]}{a[at..at + 1]}: invalid option"))
+        let position = bad_letter(letters, argument)
+        if position < argument.len {
+            return some(shell.bad_option(name, "{argument[0..1]}{argument[position..position + 1]}: invalid option"))
         }
-        if takes_value(letters, a) {
-            if i + 1 >= argv.len {
-                return some(sh.bad_option(name, "-{a[a.len - 1..]}: option requires an argument"))
+        if takes_value(letters, argument) {
+            if index + 1 >= argv.len {
+                return some(shell.bad_option(name, "-{argument[argument.len - 1..]}: option requires an argument"))
             }
-            i += 1
+            index += 1
         }
-        i += 1
+        index += 1
     }
     none
 }
 
-/// The index of the first letter of option word `a` that `letters` lacks, or `a.len`; letters after one that takes a value are that value.
-fn bad_letter(letters: str, a: str) -> i64 {
-    var k = 1
-    for k < a.len {
-        let at = text.index_byte(letters, a[k])
-        if at < 0 || a[k] == ':' {
-            return k
+/// The index of the first letter of option word `argument` that `letters` lacks, or `argument.len`; letters after one that takes a value are that value.
+fn bad_letter(letters: str, argument: str) -> i64 {
+    var index = 1
+    for index < argument.len {
+        let position = text.index_byte(letters, argument[index])
+        if position < 0 || argument[index] == ':' {
+            return index
         }
-        if at + 1 < letters.len && letters[at + 1] == ':' {
-            return a.len
+        if position + 1 < letters.len && letters[position + 1] == ':' {
+            return argument.len
         }
-        k += 1
+        index += 1
     }
-    a.len
+    argument.len
 }
 
-/// Whether option word `a` ends in a letter that takes the next word as its value.
-fn takes_value(letters: str, a: str) -> bool {
-    var k = 1
-    for k < a.len {
-        let at = text.index_byte(letters, a[k])
-        if at >= 0 && at + 1 < letters.len && letters[at + 1] == ':' {
-            return k + 1 == a.len
+/// Whether option word `argument` ends in a letter that takes the next word as its value.
+fn takes_value(letters: str, argument: str) -> bool {
+    var index = 1
+    for index < argument.len {
+        let position = text.index_byte(letters, argument[index])
+        if position >= 0 && position + 1 < letters.len && letters[position + 1] == ':' {
+            return index + 1 == argument.len
         }
-        k += 1
+        index += 1
     }
     false
 }
@@ -205,55 +205,55 @@ fn operands(argv: str[]) -> str[] {
     if !slices.contains([".", "source", "eval", "let", "shift", "return", "break", "continue", "exit", "logout", "builtin", "hash", "alias", "unalias", "mapfile", "readarray", "getopts", "wait", "caller", "help", "disown", "history", "ulimit", "times", "jobs", "pwd", "enable", "fc", "suspend"], name) {
         return argv
     }
-    var i = 1
+    var index = 1
     let letters = option_letters(name) ?? ""
-    for letters.len > 0 && i < argv.len && argv[i] != "--" && argv[i].len > 1 && argv[i][0] == '-' {
-        i += 1 when !takes_value(letters, argv[i]) else 2
+    for letters.len > 0 && index < argv.len && argv[index] != "--" && argv[index].len > 1 && argv[index][0] == '-' {
+        index += 1 when !takes_value(letters, argv[index]) else 2
     }
-    if i >= argv.len || argv[i] != "--" {
+    if index >= argv.len || argv[index] != "--" {
         return argv
     }
     var out: str[] = []
-    for a in argv[..i] {
-        out.push(a)
+    for argument in argv[..index] {
+        out.push(argument)
     }
-    for a in argv[i + 1..] {
-        out.push(a)
+    for argument in argv[index + 1..] {
+        out.push(argument)
     }
     out
 }
 
-fn bad_option(sh: *Shell, name: str, message: str) -> i64 {
-    sh.error("{name}: {message}")
-    sys.write_all(sh.fd(2), bytes("{name}: usage: {synopsis(name) ?? name}\n")) or {}
+fn bad_option(shell: *Shell, name: str, message: str) -> i64 {
+    shell.error("{name}: {message}")
+    sys.write_all(shell.fd(2), bytes("{name}: usage: {synopsis(name) ?? name}\n")) or {}
     2
 }
 
 /// `help`: the synopsis of every builtin, or of those matching the patterns; `-s` gives synopses, `-d` one-line summaries.
-fn help(sh: *Shell, argv: str[]) -> i64 {
-    var i = 1
+fn help(shell: *Shell, argv: str[]) -> i64 {
+    var index = 1
     var mode: u8 = 0
-    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
-        mode = argv[i][1]
-        i += 1
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
+        mode = argv[index][1]
+        index += 1
     }
-    var names = builtin_names(sh)
+    var names = builtin_names(shell)
     sort_strs(mut names)
-    if i >= argv.len {
-        var s = "lsh, a bash-compatible shell. These shell commands are defined internally.\n\n"
+    if index >= argv.len {
+        var listing = "lsh, a bash-compatible shell. These shell commands are defined internally.\n\n"
         for name in names {
             match synopsis(name) {
                 some(line) => {
-                    s += "{name}: {line}\n"
+                    listing += "{name}: {line}\n"
                 }
                 none => {}
             }
         }
-        return sh.out(s)
+        return shell.out(listing)
     }
-    var s = ""
+    var output = ""
     var status = 0
-    for pattern in argv[i..] {
+    for pattern in argv[index..] {
         var found = false
         for name in names {
             if !matches(pattern, name, false, false) {
@@ -263,153 +263,153 @@ fn help(sh: *Shell, argv: str[]) -> i64 {
             found = true
             match mode {
                 'd' => {
-                    s += "{name} - {summary(name) ?? ""}\n"
+                    output += "{name} - {summary(name) ?? ""}\n"
                 }
                 's' => {
-                    s += "{name}: {synopsis(name) ?? ""}\n"
+                    output += "{name}: {synopsis(name) ?? ""}\n"
                 }
                 _ => {
-                    s += full
+                    output += full
                 }
             }
         }
         if !found {
-            sh.error("help: no help topics match `{pattern}'.  Try `help help' or `man -k {pattern}' or `info {pattern}'.")
+            shell.error("help: no help topics match `{pattern}'.  Try `help help' or `man -k {pattern}' or `info {pattern}'.")
             status = 1
         }
     }
-    let _ = sh.out(s)
+    let _ = shell.out(output)
     status
 }
 
 /// `enable`: lists the enabled builtins, or with `-n` disables the named ones so a program of that name runs instead, and enables them again without it.
-fn enable(sh: *Shell, argv: str[]) -> i64 {
-    var i = 1
+fn enable(shell: *Shell, argv: str[]) -> i64 {
+    var index = 1
     var disable = false
     var all = false
-    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' {
-        disable = disable || text.index_byte(argv[i], 'n') >= 0
-        all = all || text.index_byte(argv[i], 'a') >= 0
-        i += 1
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
+        disable = disable || text.index_byte(argv[index], 'n') >= 0
+        all = all || text.index_byte(argv[index], 'a') >= 0
+        index += 1
     }
-    if i >= argv.len {
-        var names = builtin_names(sh)
+    if index >= argv.len {
+        var names = builtin_names(shell)
         sort_strs(mut names)
-        var s = ""
+        var listing = ""
         for name in names {
-            let off = sh.disabled[name] != none
+            let off = shell.disabled[name] != none
             if all || off == disable {
-                s += "enable {"-n " when off else ""}{name}\n"
+                listing += "enable {"-n " when off else ""}{name}\n"
             }
         }
-        return sh.out(s)
+        return shell.out(listing)
     }
     var status = 0
-    for name in argv[i..] {
-        if sh.builtin_for(name) == none {
-            sh.error("enable: {name}: not a shell builtin")
+    for name in argv[index..] {
+        if shell.builtin_for(name) == none {
+            shell.error("enable: {name}: not a shell builtin")
             status = 1
         } else if disable {
-            sh.disabled[name] = true
+            shell.disabled[name] = true
         } else {
-            sh.disabled.delete(name)
+            shell.disabled.delete(name)
         }
     }
     status
 }
 
 /// `fc -l`: lists the history, the last 16 entries by default, with `-n` leaving out the numbers and `-r` reversing the order.
-fn fc(sh: *Shell, argv: str[]) -> i64 {
+fn fc(shell: *Shell, argv: str[]) -> i64 {
     var list = false
     var numbers = true
     var reverse = false
-    var i = 1
-    for i < argv.len && argv[i].len > 1 && argv[i][0] == '-' && argv[i][1] >= 'a' {
-        list = list || text.index_byte(argv[i], 'l') >= 0
-        numbers = numbers && text.index_byte(argv[i], 'n') < 0
-        reverse = reverse || text.index_byte(argv[i], 'r') >= 0
-        i += 1
+    var index = 1
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' && argv[index][1] >= 'a' {
+        list = list || text.index_byte(argv[index], 'l') >= 0
+        numbers = numbers && text.index_byte(argv[index], 'n') < 0
+        reverse = reverse || text.index_byte(argv[index], 'r') >= 0
+        index += 1
     }
     if !list {
-        sh.error("fc: only listing with -l is supported")
+        shell.error("fc: only listing with -l is supported")
         return 1
     }
-    if sh.history.len == 0 {
+    if shell.history.len == 0 {
         return 0
     }
-    let last = sh.history.len
+    let last = shell.history.len
     var from = last - 15 when last > 16 else 1
-    var to = last
-    if i < argv.len {
-        from = sh.history_index(argv[i], last)
-        to = sh.history_index(argv[i + 1], last) when i + 1 < argv.len else last
+    var through = last
+    if index < argv.len {
+        from = shell.history_index(argv[index], last)
+        through = shell.history_index(argv[index + 1], last) when index + 1 < argv.len else last
     }
     var order: i64[] = []
-    var k = from
-    for k <= to {
-        order.push(k)
-        k += 1
+    var cursor = from
+    for cursor <= through {
+        order.push(cursor)
+        cursor += 1
     }
     if reverse {
         slices.reverse(mut order)
     }
-    var s = ""
-    for n in order {
-        if n >= 1 && n <= last {
-            s += "{n}\t {sh.history[n - 1]}\n" when numbers else "\t {sh.history[n - 1]}\n"
+    var listing = ""
+    for number in order {
+        if number >= 1 && number <= last {
+            listing += "{number}\t {shell.history[number - 1]}\n" when numbers else "\t {shell.history[number - 1]}\n"
         }
     }
-    sh.out(s)
+    shell.out(listing)
 }
 
 /// The history number `spec` names: a number, a negative offset from the end, or the latest command starting with it.
-fn history_index(sh: *Shell, spec: str, last: i64) -> i64 {
-    let v = text.parse_int(spec) or return sh.history_prefix(spec, last)
-    last + v + 1 when v < 0 else v
+fn history_index(shell: *Shell, spec: str, last: i64) -> i64 {
+    let value = text.parse_int(spec) or return shell.history_prefix(spec, last)
+    last + value + 1 when value < 0 else value
 }
 
-fn history_prefix(sh: *Shell, spec: str, last: i64) -> i64 {
-    var k = last
-    for k >= 1 {
-        if text.starts_with(sh.history[k - 1], spec) {
-            return k
+fn history_prefix(shell: *Shell, spec: str, last: i64) -> i64 {
+    var number = last
+    for number >= 1 {
+        if text.starts_with(shell.history[number - 1], spec) {
+            return number
         }
-        k -= 1
+        number -= 1
     }
     last
 }
 
 /// `suspend`: stops the shell until a `SIGCONT`, which a login shell refuses without `-f`, as bash does.
-fn suspend(sh: *Shell, argv: str[]) -> i64 {
+fn suspend(shell: *Shell, argv: str[]) -> i64 {
     let forced = argv.len > 1 && argv[1] == "-f"
     if host.windows {
-        sh.error("suspend: cannot suspend: Windows has no parent shell to resume lsh")
+        shell.error("suspend: cannot suspend: Windows has no parent shell to resume lsh")
         return 1
     }
-    if sh.control == none && !forced {
-        sh.error("suspend: cannot suspend: no job control")
+    if shell.control == none && !forced {
+        shell.error("suspend: cannot suspend: no job control")
         return 1
     }
-    if sh.login && !forced {
-        sh.error("suspend: cannot suspend a login shell")
+    if shell.login && !forced {
+        shell.error("suspend: cannot suspend a login shell")
         return 1
     }
     sys.kill(sys.pid(), 19) or {}
     0
 }
 
-fn logout(sh: *Shell, argv: str[]) -> i64 {
-    if !sh.login {
-        sh.error("logout: not login shell: use `exit'")
+fn logout(shell: *Shell, argv: str[]) -> i64 {
+    if !shell.login {
+        shell.error("logout: not login shell: use `exit'")
         return 1
     }
-    exit_builtin(sh, argv)
+    exit_builtin(shell, argv)
 }
 
 /// `bind`: lsh's line editor takes no readline settings, so the bindings are accepted and ignored.
-fn bind(sh: *Shell, argv: str[]) -> i64 {
-    if !sh.opts.interactive {
-        sh.error("bind: warning: line editing not enabled")
+fn bind(shell: *Shell, argv: str[]) -> i64 {
+    if !shell.opts.interactive {
+        shell.error("bind: warning: line editing not enabled")
     }
     0
 }

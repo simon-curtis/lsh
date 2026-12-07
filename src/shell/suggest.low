@@ -29,19 +29,19 @@ fn suggestions(history: str[], typed: str, view: PathView) -> Hint[] {
     let wanted = cd_operand(typed)
     var out: Hint[] = []
     var seen: [str: bool] = [:]
-    var i = history.len - 1
-    for i >= 0 && out.len < most_hints {
-        let entry = history[i]
-        i -= 1
+    var index = history.len - 1
+    for index >= 0 && out.len < most_hints {
+        let entry = history[index]
+        index -= 1
         if text.starts_with(text.lower(entry), lower) && entry != typed && entry != "exit" && entry != "clear" {
             let target = cd_target(entry, view)
             if target != none || cd_operand(entry) == none {
                 out.add_hint(mut seen, Hint { line: entry, source: entry }, target)
             }
         }
-        let w = wanted ?? continue
+        let word = wanted ?? continue
         let stored = cd_operand(entry) ?? continue
-        if out.len >= most_hints || text.index(text.lower(stored), text.lower(w)) < 0 {
+        if out.len >= most_hints || text.index(text.lower(stored), text.lower(word)) < 0 {
             continue
         }
         let target = view.resolve(stored) ?? continue
@@ -56,13 +56,13 @@ fn suggestions(history: str[], typed: str, view: PathView) -> Hint[] {
     out
 }
 
-fn add_hint(mut out: Hint[], mut seen: [str: bool], h: Hint, target: str?) {
-    if out.len >= most_hints || seen[text.lower(h.line)] != none {
+fn add_hint(mut out: Hint[], mut seen: [str: bool], hint: Hint, target: str?) {
+    if out.len >= most_hints || seen[text.lower(hint.line)] != none {
         return
     }
     match target {
-        some(t) => {
-            let key = "\x00" + text.lower(t)
+        some(directory) => {
+            let key = "\x00" + text.lower(directory)
             if seen[key] != none {
                 return
             }
@@ -70,8 +70,8 @@ fn add_hint(mut out: Hint[], mut seen: [str: bool], h: Hint, target: str?) {
         }
         none => {}
     }
-    seen[text.lower(h.line)] = true
-    out.push(h)
+    seen[text.lower(hint.line)] = true
+    out.push(hint)
 }
 
 /// The directory a `cd` line in the history goes to, when it still exists; none for any other line.
@@ -90,19 +90,19 @@ fn cd_operand(line: str) -> str? {
     if words.len != 2 || text.lower(words[0]) != "cd" || words[1] == "-" {
         return none
     }
-    let w = words[1]
-    if w.len >= 2 && (w[0] == '"' || w[0] == '\'') && w[w.len - 1] == w[0] {
-        return some(w[1..w.len - 1])
+    let word = words[1]
+    if word.len >= 2 && (word[0] == '"' || word[0] == '\'') && word[word.len - 1] == word[0] {
+        return some(word[1..word.len - 1])
     }
-    some(dequote(w))
+    some(dequote(word))
 }
 
 /// `target` relative to the current directory, ending in `/`, or whole when it is on another drive.
 fn shown_path(view: PathView, target: str) -> str {
     let from = path_parts(view.cwd)
-    let to = path_parts(target)
+    let destination = path_parts(target)
     var common = 0
-    for common < from.len && common < to.len && from[common] == to[common] {
+    for common < from.len && common < destination.len && from[common] == destination[common] {
         common += 1
     }
     if view.drives && common == 0 {
@@ -112,8 +112,8 @@ fn shown_path(view: PathView, target: str) -> str {
     for _ in common..from.len {
         parts.push("..")
     }
-    for p in to[common..] {
-        parts.push(p)
+    for part in destination[common..] {
+        parts.push(part)
     }
     if parts.len == 0 {
         return "./"
@@ -123,9 +123,9 @@ fn shown_path(view: PathView, target: str) -> str {
 
 fn path_parts(path: str) -> str[] {
     var out: str[] = []
-    for p in text.split(path, '/') {
-        if p.len > 0 {
-            out.push(p)
+    for part in text.split(path, '/') {
+        if part.len > 0 {
+            out.push(part)
         }
     }
     out
@@ -135,25 +135,25 @@ fn path_parts(path: str) -> str[] {
 fn absolute_path(cwd: str, path: str) -> str {
     let full = path when path.len > 0 && path[0] == '/' else cwd + "/" + path
     var kept: str[] = []
-    for p in path_parts(full) {
-        if p == "." {
+    for part in path_parts(full) {
+        if part == "." {
             continue
         }
-        if p == ".." {
+        if part == ".." {
             if kept.len > 0 {
                 let _ = kept.pop()
             }
             continue
         }
-        kept.push(p)
+        kept.push(part)
     }
     "/" + text.join(kept, "/")
 }
 
 /// The file-system view of the running shell: `~` is `HOME`, `~name` is the label `name`, a bare name that is no directory here is the label `cd` would take, and other paths are taken against the current directory.
-fn path_view(sh: *Shell) -> PathView {
-    let home = sh.get_or("HOME", "")
-    let cwd = sh.cwd
+fn path_view(shell: *Shell) -> PathView {
+    let home = shell.get_or("HOME", "")
+    let cwd = shell.cwd
     let resolve = fn(operand: str) -> str? {
         if operand == "~" || text.starts_with(operand, "~/") {
             if home.len == 0 {
@@ -164,33 +164,33 @@ fn path_view(sh: *Shell) -> PathView {
         if text.starts_with(operand, "~") {
             let slash = text.index_byte(operand, '/')
             let name = operand[1..] when slash < 0 else operand[1..slash]
-            let dir = sh.label_dir(name) ?? return none
+            let dir = shell.label_dir(name) ?? return none
             return some(absolute_path(cwd, dir + ("" when slash < 0 else operand[slash..])))
         }
         let plain = absolute_path(cwd, operand)
-        if text.index_byte(operand, '/') < 0 && !file.is_dir(host.native(sh.io_quick(), plain)) {
-            match sh.directory_alias(operand) {
+        if text.index_byte(operand, '/') < 0 && !file.is_dir(host.native(shell.io_quick(), plain)) {
+            match shell.directory_alias(operand) {
                 some(dir) => return some(absolute_path(cwd, dir))
                 none => {}
             }
         }
         some(plain)
     }
-    let x = sh.io_quick()
-    let is_dir = fn(path: str) -> bool { file.is_dir(host.native(x, path)) }
+    let context = shell.io_quick()
+    let is_dir = fn(path: str) -> bool { file.is_dir(host.native(context, path)) }
     PathView { cwd, resolve, is_dir, drives: host.windows }
 }
 
 /// Removes every copy of `line` from the history and from the history file, which is written anew in one step so another session's lines survive.
-fn forget_history_line(sh: *Shell, line: str) {
+fn forget_history_line(shell: *Shell, line: str) {
     var kept: str[] = []
-    for entry in sh.history {
+    for entry in shell.history {
         if entry != line {
             kept.push(entry)
         }
     }
-    sh.history = kept
-    let path = host_path(sh, sh.history_file())
+    shell.history = kept
+    let path = host_path(shell, shell.history_file())
     let data = file.read_text(path) or return
     var out = ""
     for entry in text.split(data, '\n') {
@@ -199,22 +199,22 @@ fn forget_history_line(sh: *Shell, line: str) {
         }
     }
     let temp = path + ".lsh-new"
-    let h = sys.open(temp, sys.Open.Truncate, 0o600) or return
-    sys.write_all(h.fd, bytes(out)) or {}
-    sys.close_on(h)
+    let handle = sys.open(temp, sys.Open.Truncate, 0o600) or return
+    sys.write_all(handle.fd, bytes(out)) or {}
+    sys.close_on(handle)
     file.rename(temp, path) or {
         sys.unlink(temp) or {}
     }
 }
 
 /// The directory a typed `cd` goes to, for the hint after the line, shortened to its last folders when it is long.
-fn cd_hint(sh: *Shell, typed: str) -> str? {
+fn cd_hint(shell: *Shell, typed: str) -> str? {
     let words = text.fields(typed)
     if words.len == 0 || words.len > 2 || words[0] != "cd" {
         return none
     }
-    let home = sh.get_or("HOME", "")
-    let view = path_view(sh)
+    let home = shell.get_or("HOME", "")
+    let view = path_view(shell)
     let target = (view.resolve(cd_operand(typed) ?? "") ?? return none) when words.len == 2 else home
     if target.len == 0 || !view.is_dir(target) {
         return none
@@ -233,9 +233,9 @@ fn short_path(path: str) -> str {
         if parts.len <= keep {
             continue
         }
-        let s = root + "/.../" + text.join(parts[parts.len - keep..], "/")
-        if text.char_count(s) <= 48 || keep == 1 {
-            return s
+        let shortened = root + "/.../" + text.join(parts[parts.len - keep..], "/")
+        if text.char_count(shortened) <= 48 || keep == 1 {
+            return shortened
         }
     }
     path

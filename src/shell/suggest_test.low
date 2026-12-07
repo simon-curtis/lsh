@@ -16,67 +16,67 @@ fn fake_view(cwd: str, dirs: str[]) -> PathView {
 
 fn lines_of(hints: Hint[]) -> str[] {
     var out: str[] = []
-    for h in hints {
-        out.push(h.line)
+    for hint in hints {
+        out.push(hint.line)
     }
     out
 }
 
-fn test_cd_history_is_offered_relative_to_the_current_directory(t: *testing.T) {
+fn test_cd_history_is_offered_relative_to_the_current_directory(test: *testing.T) {
     let view = fake_view("/home/u/work/proj", ["/home/u/git/Jitzu", "/home/u/.jitzu"])
     let history = ["cd ~/git/Jitzu", "ls", "cd /gone/jitzu", "cd ~/.jitzu"]
-    t.equal_slice(lines_of(suggestions(history, "cd jit", view)), ["cd ../../.jitzu/", "cd ../../git/Jitzu/"])
+    test.equal_slice(lines_of(suggestions(history, "cd jit", view)), ["cd ../../.jitzu/", "cd ../../git/Jitzu/"])
 }
 
-fn test_a_prefix_match_comes_newest_first_and_ignores_case(t: *testing.T) {
+fn test_a_prefix_match_comes_newest_first_and_ignores_case(test: *testing.T) {
     let view = fake_view("/", [])
-    t.equal_slice(lines_of(suggestions(["echo Hello", "ls", "ECHO help"], "echo hel", view)), ["ECHO help", "echo Hello"])
+    test.equal_slice(lines_of(suggestions(["echo Hello", "ls", "ECHO help"], "echo hel", view)), ["ECHO help", "echo Hello"])
 }
 
-fn test_one_directory_reached_two_ways_is_offered_once(t: *testing.T) {
+fn test_one_directory_reached_two_ways_is_offered_once(test: *testing.T) {
     let view = fake_view("/home/u", ["/home/u/src"])
-    t.equal_slice(lines_of(suggestions(["cd src", "cd ~/src", "cd /home/u/src/"], "cd sr", view)), ["cd src/"])
+    test.equal_slice(lines_of(suggestions(["cd src", "cd ~/src", "cd /home/u/src/"], "cd sr", view)), ["cd src/"])
 }
 
-fn test_a_relative_cd_that_does_not_exist_here_is_not_offered(t: *testing.T) {
+fn test_a_relative_cd_that_does_not_exist_here_is_not_offered(test: *testing.T) {
     let view = fake_view("/home/u", [])
-    t.equal(suggestions(["cd notes"], "cd", view).len, 0)
+    test.equal(suggestions(["cd notes"], "cd", view).len, 0)
 }
 
-fn test_a_hint_keeps_the_history_line_it_came_from(t: *testing.T) {
+fn test_a_hint_keeps_the_history_line_it_came_from(test: *testing.T) {
     let view = fake_view("/a/b", ["/a/c"])
     let hints = suggestions(["cd /a/c"], "cd c", view)
-    t.equal(hints[0].line, "cd ../c/")
-    t.equal(hints[0].source, "cd /a/c")
+    test.equal(hints[0].line, "cd ../c/")
+    test.equal(hints[0].source, "cd /a/c")
 }
 
-fn test_at_most_five_hints_are_offered(t: *testing.T) {
+fn test_at_most_five_hints_are_offered(test: *testing.T) {
     let view = fake_view("/", [])
-    t.equal(suggestions(["x1", "x2", "x3", "x4", "x5", "x6", "x7"], "x", view).len, 5)
+    test.equal(suggestions(["x1", "x2", "x3", "x4", "x5", "x6", "x7"], "x", view).len, 5)
 }
 
-fn test_a_path_on_another_drive_is_shown_whole(t: *testing.T) {
+fn test_a_path_on_another_drive_is_shown_whole(test: *testing.T) {
     var view = fake_view("/c/work", [])
     view.drives = true
-    t.equal(shown_path(view, "/d/users/me"), "/d/users/me/")
-    t.equal(shown_path(view, "/c/tools"), "../tools/")
+    test.equal(shown_path(view, "/d/users/me"), "/d/users/me/")
+    test.equal(shown_path(view, "/c/tools"), "../tools/")
 }
 
-fn test_absolute_path_takes_dot_and_dot_dot_steps(t: *testing.T) {
-    t.equal(absolute_path("/a/b", "../c/./d"), "/a/c/d")
-    t.equal(absolute_path("/a", "/x/../y/"), "/y")
-    t.equal(absolute_path("/", ".."), "/")
+fn test_absolute_path_takes_dot_and_dot_dot_steps(test: *testing.T) {
+    test.equal(absolute_path("/a/b", "../c/./d"), "/a/c/d")
+    test.equal(absolute_path("/a", "/x/../y/"), "/y")
+    test.equal(absolute_path("/", ".."), "/")
 }
 
-fn test_cd_operand_takes_one_word_and_unquotes_it(t: *testing.T) {
-    t.equal(cd_operand("cd 'my dir'"), none)
-    t.equal(cd_operand("cd \"x\""), some("x"))
-    t.equal(cd_operand("CD src"), some("src"))
-    t.equal(cd_operand("cd -"), none)
-    t.equal(cd_operand("cd a b"), none)
+fn test_cd_operand_takes_one_word_and_unquotes_it(test: *testing.T) {
+    test.equal(cd_operand("cd 'my dir'"), none)
+    test.equal(cd_operand("cd \"x\""), some("x"))
+    test.equal(cd_operand("CD src"), some("src"))
+    test.equal(cd_operand("cd -"), none)
+    test.equal(cd_operand("cd a b"), none)
 }
 
-fn test_a_long_path_keeps_its_last_folders(t: *testing.T) {
-    t.equal(short_path("~/a/b"), "~/a/b")
-    t.equal(short_path("/very/long/path/with/many/folders/inside/of/it/deeper/and/deeper"), "/.../deeper/and/deeper")
+fn test_a_long_path_keeps_its_last_folders(test: *testing.T) {
+    test.equal(short_path("~/a/b"), "~/a/b")
+    test.equal(short_path("/very/long/path/with/many/folders/inside/of/it/deeper/and/deeper"), "/.../deeper/and/deeper")
 }

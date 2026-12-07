@@ -24,19 +24,19 @@ pub struct Var {
     pub end: i64 = -1
 }
 
-/// One past the highest index of `items`, the indexed value of `v`, counted once and then kept as elements are added.
-pub fn array_end(v: *Var, items: [i64: str]) -> i64 {
-    if v.end < 0 {
-        let ks = indices(items)
-        v.end = ks[ks.len - 1] + 1 when ks.len > 0 else 0
+/// One past the highest index of `items`, the indexed value of `variable`, counted once and then kept as elements are added.
+pub fn array_end(variable: *Var, items: [i64: str]) -> i64 {
+    if variable.end < 0 {
+        let indexes = indices(items)
+        variable.end = indexes[indexes.len - 1] + 1 when indexes.len > 0 else 0
     }
-    v.end
+    variable.end
 }
 
-/// Notes that index `i` of `v` holds a value now.
-pub fn grow(v: *Var, i: i64) {
-    if v.end >= 0 && i >= v.end {
-        v.end = i + 1
+/// Notes that index `index` of `variable` holds a value now.
+pub fn grow(variable: *Var, index: i64) {
+    if variable.end >= 0 && index >= variable.end {
+        variable.end = index + 1
     }
 }
 
@@ -248,8 +248,8 @@ pub struct Shell {
     pub stop_warned_at: i64 = -1
 }
 
-pub fn scalar(s: str) -> *Var {
-    new(Var { value: Value.Scalar(s) })
+pub fn scalar(value: str) -> *Var {
+    new(Var { value: Value.Scalar(value) })
 }
 
 /// A program the shell remembers by name, and how often it has run from there.
@@ -258,230 +258,230 @@ pub struct Hashed {
     pub hits: i64
 }
 
-/// Copies `sh` for a subshell. Variables, functions and descriptors are copied so changes stay inside it.
-pub fn fork_state(sh: *Shell) -> *Shell {
+/// Copies `shell` for a subshell. Variables, functions and descriptors are copied so changes stay inside it.
+pub fn fork_state(shell: *Shell) -> *Shell {
     let globals: [str: *Var] = [:]
-    for k, v in sh.globals {
-        globals[k] = copy_var(v)
+    for key, variable in shell.globals {
+        globals[key] = copy_var(variable)
     }
     var frames: Frame[] = []
-    for f in sh.frames {
+    for frame in shell.frames {
         let vars: [str: *Var] = [:]
-        for k, v in f.vars {
-            vars[k] = copy_var(v)
+        for key, variable in frame.vars {
+            vars[key] = copy_var(variable)
         }
-        frames.push(Frame { vars, positional: f.positional, name: f.name, line: f.line, file: f.file, options: f.options })
+        frames.push(Frame { vars, positional: frame.positional, name: frame.name, line: frame.line, file: frame.file, options: frame.options })
     }
     let functions: [str: *syntax.Function] = [:]
-    for k, v in sh.functions {
-        functions[k] = v
+    for key, value in shell.functions {
+        functions[key] = value
     }
     let aliases: [str: str] = [:]
-    for k, v in sh.aliases {
-        aliases[k] = v
+    for key, value in shell.aliases {
+        aliases[key] = value
     }
     let fds: [i64: i64] = [:]
-    for k, v in sh.fds {
-        fds[k] = v
+    for key, value in shell.fds {
+        fds[key] = value
     }
     let traps: [str: str] = [:]
-    for k, v in sh.traps {
-        if k != "EXIT" && v.len == 0 {
-            traps[k] = v
+    for key, value in shell.traps {
+        if key != "EXIT" && value.len == 0 {
+            traps[key] = value
         }
     }
     let hash: [str: *Hashed] = [:]
-    for k, v in sh.hash {
-        hash[k] = new(*v)
+    for key, value in shell.hash {
+        hash[key] = new(*value)
     }
-    let child = new(*sh)
+    let child = new(*shell)
     child.globals = globals
     child.frames = frames
     child.functions = functions
     let exported_functions: [str: bool] = [:]
-    for k, v in sh.exported_functions {
-        exported_functions[k] = v
+    for key, value in shell.exported_functions {
+        exported_functions[key] = value
     }
     child.exported_functions = exported_functions
     child.aliases = aliases
     child.fds = fds
     child.traps = traps
-    child.parent_traps = sh.traps when sh.own_traps else sh.parent_traps
+    child.parent_traps = shell.traps when shell.own_traps else shell.parent_traps
     child.own_traps = false
     child.own_completions = false
-    child.disabled = copy_flags(sh.disabled)
-    child.labels = copy_pairs(sh.labels)
-    child.handoffs = copy_handoffs(sh.handoffs)
+    child.disabled = copy_flags(shell.disabled)
+    child.labels = copy_pairs(shell.labels)
+    child.handoffs = copy_handoffs(shell.handoffs)
     child.hash = hash
-    child.subshell = sh.subshell + 1
+    child.subshell = shell.subshell + 1
     child.runs_jobs = false
     child.flow = Flow.Normal
-    child.jobs = inherited_jobs(sh.jobs)
-    child.dirstack = copy_strs(sh.dirstack)
+    child.jobs = inherited_jobs(shell.jobs)
+    child.dirstack = copy_strs(shell.dirstack)
     child.owned = []
     child.held = []
     child.last_in_job = false
     child.release_at_start = false
-    child.root = some(sh.root ?? sh)
+    child.root = some(shell.root ?? shell)
     child.substituted = []
     child.deferred = []
     child.exiting = false
-    if !sh.opts.inherit_errexit && sh.quiet_errexit > 0 {
-        child.quiet_errexit = sh.quiet_errexit
+    if !shell.opts.inherit_errexit && shell.quiet_errexit > 0 {
+        child.quiet_errexit = shell.quiet_errexit
     }
     child
 }
 
-fn copy_flags(m: [str: bool]) -> [str: bool] {
+fn copy_flags(flags: [str: bool]) -> [str: bool] {
     let out: [str: bool] = [:]
-    for k, v in m {
-        out[k] = v
+    for key, value in flags {
+        out[key] = value
     }
     out
 }
 
-fn copy_pairs(m: [str: str]) -> [str: str] {
+fn copy_pairs(pairs: [str: str]) -> [str: str] {
     let out: [str: str] = [:]
-    for k, v in m {
-        out[k] = v
+    for key, value in pairs {
+        out[key] = value
     }
     out
 }
 
-fn copy_handoffs(xs: Handoff[]) -> Handoff[] {
+fn copy_handoffs(handoffs: Handoff[]) -> Handoff[] {
     var out: Handoff[] = []
-    for x in xs {
-        out.push(x)
+    for handoff in handoffs {
+        out.push(handoff)
     }
     out
 }
 
-fn copy_strs(xs: str[]) -> str[] {
+fn copy_strs(items: str[]) -> str[] {
     var out: str[] = []
-    for x in xs {
-        out.push(x)
+    for item in items {
+        out.push(item)
     }
     out
 }
 
-fn copy_var(v: *Var) -> *Var {
-    let c = new(*v)
-    match v.value {
+fn copy_var(variable: *Var) -> *Var {
+    let duplicate = new(*variable)
+    match variable.value {
         Indexed(items) => {
-            let m: [i64: str] = [:]
-            for k, x in items {
-                m[k] = x
+            let copied: [i64: str] = [:]
+            for index, item in items {
+                copied[index] = item
             }
-            c.value = Value.Indexed(m)
-            c.end = -1
+            duplicate.value = Value.Indexed(copied)
+            duplicate.end = -1
         }
         Assoc(items) => {
-            let m: [str: str] = [:]
-            for k, x in items {
-                m[k] = x
+            let copied: [str: str] = [:]
+            for key, item in items {
+                copied[key] = item
             }
-            c.value = Value.Assoc(m)
+            duplicate.value = Value.Assoc(copied)
         }
         Scalar(_) => {}
     }
-    c
+    duplicate
 }
 
 /// Finds the variable `name` in the innermost scope that has it.
-pub fn lookup(sh: *Shell, name: str) -> *Var? {
-    sh.find_var(sh.resolve(name))
+pub fn lookup(shell: *Shell, name: str) -> *Var? {
+    shell.find_var(shell.resolve(name))
 }
 
 /// Follows `name` through name references to the variable it stands for.
-pub fn resolve(sh: *Shell, name: str) -> str {
-    var n = name
+pub fn resolve(shell: *Shell, name: str) -> str {
+    var current = name
     for _ in 0..8 {
-        let v = sh.find_var(n) ?? return n
-        if !v.nameref || v.unset {
-            return n
+        let variable = shell.find_var(current) ?? return current
+        if !variable.nameref || variable.unset {
+            return current
         }
-        match v.value {
-            Scalar(s) => {
-                if s.len == 0 {
-                    return n
+        match variable.value {
+            Scalar(target) => {
+                if target.len == 0 {
+                    return current
                 }
-                n = s
+                current = target
             }
-            _ => return n
+            _ => return current
         }
     }
-    n
+    current
 }
 
 /// Finds `name` itself, without following a name reference.
-pub fn find_var(sh: *Shell, name: str) -> *Var? {
-    var i = sh.frames.len - 1
-    for i >= 0 {
-        match sh.frames[i].vars[name] {
-            some(v) => return v
+pub fn find_var(shell: *Shell, name: str) -> *Var? {
+    var index = shell.frames.len - 1
+    for index >= 0 {
+        match shell.frames[index].vars[name] {
+            some(variable) => return variable
             none => {}
         }
-        i -= 1
+        index -= 1
     }
-    sh.globals[name] ?? sh.dynamic(name)
+    shell.globals[name] ?? shell.dynamic(name)
 }
 
 /// The value of `name` as a string: a scalar, or element 0 of an array. `none` when unset.
-pub fn get(sh: *Shell, name: str) -> str? {
-    let v = sh.lookup(name) ?? return none
-    if v.unset {
+pub fn get(shell: *Shell, name: str) -> str? {
+    let variable = shell.lookup(name) ?? return none
+    if variable.unset {
         return none
     }
-    match v.value {
-        Scalar(s) => s
+    match variable.value {
+        Scalar(value) => value
         Indexed(items) => items[0]
         Assoc(items) => items["0"]
     }
 }
 
-pub fn get_or(sh: *Shell, name: str, fallback: str) -> str {
-    sh.get(name) ?? fallback
+pub fn get_or(shell: *Shell, name: str, fallback: str) -> str {
+    shell.get(name) ?? fallback
 }
 
 /// Sets `name` to `value` in the scope that holds it, or globally. Fails when it is read-only.
-pub fn set(sh: *Shell, name: str, value: str) -> bool {
-    let target = sh.resolve(name)
-    sh.forget_paths_on(target)
-    match sh.find_var(target) {
-        some(v) => {
-            if v.readonly {
+pub fn set(shell: *Shell, name: str, value: str) -> bool {
+    let target = shell.resolve(name)
+    shell.forget_paths_on(target)
+    match shell.find_var(target) {
+        some(variable) => {
+            if variable.readonly {
                 return false
             }
-            let shaped = shape(v, value)
-            match v.value {
+            let shaped = shape(variable, value)
+            match variable.value {
                 Indexed(items) => {
                     items[0] = shaped
-                    v.grow(0)
+                    variable.grow(0)
                 }
                 Assoc(items) => {
                     items["0"] = shaped
                 }
                 Scalar(_) => {
-                    v.value = Value.Scalar(shaped)
+                    variable.value = Value.Scalar(shaped)
                 }
             }
-            v.unset = false
-            if sh.opts.allexport {
-                v.exported = true
+            variable.unset = false
+            if shell.opts.allexport {
+                variable.exported = true
             }
         }
         none => {
-            let v = scalar(value)
-            v.exported = sh.opts.allexport
-            sh.globals[target] = v
+            let variable = scalar(value)
+            variable.exported = shell.opts.allexport
+            shell.globals[target] = variable
         }
     }
     true
 }
 
-/// Applies the case attribute of `v` to `value`. The integer attribute is applied by the caller, which can evaluate arithmetic.
-pub fn shape(v: *Var, value: str) -> str {
-    match v.case {
+/// Applies the case attribute of `variable` to `value`. The integer attribute is applied by the caller, which can evaluate arithmetic.
+pub fn shape(variable: *Var, value: str) -> str {
+    match variable.case {
         1 => text.lower(value)
         2 => text.upper(value)
         _ => value
@@ -489,125 +489,125 @@ pub fn shape(v: *Var, value: str) -> str {
 }
 
 /// Makes or finds `name` in the innermost function scope.
-pub fn local(sh: *Shell, name: str) -> *Var {
-    if sh.frames.len == 0 {
-        return sh.global_var(name)
+pub fn local(shell: *Shell, name: str) -> *Var {
+    if shell.frames.len == 0 {
+        return shell.global_var(name)
     }
-    let frame = sh.frames[sh.frames.len - 1]
+    let frame = shell.frames[shell.frames.len - 1]
     match frame.vars[name] {
-        some(v) => return v
+        some(existing) => return existing
         none => {}
     }
-    let outer = sh.lookup(name)
-    let v = new(Var { value: Value.Scalar(""), unset: true })
+    let outer = shell.lookup(name)
+    let variable = new(Var { value: Value.Scalar(""), unset: true })
     match outer {
-        some(o) => {
-            v.exported = o.exported
-            v.integer = o.integer
-            v.case = o.case
+        some(enclosing) => {
+            variable.exported = enclosing.exported
+            variable.integer = enclosing.integer
+            variable.case = enclosing.case
         }
         none => {}
     }
-    frame.vars[name] = v
-    v
+    frame.vars[name] = variable
+    variable
 }
 
-pub fn global_var(sh: *Shell, name: str) -> *Var {
-    match sh.globals[name] {
-        some(v) => return v
+pub fn global_var(shell: *Shell, name: str) -> *Var {
+    match shell.globals[name] {
+        some(existing) => return existing
         none => {}
     }
-    let v = new(Var { value: Value.Scalar(""), unset: true })
-    sh.globals[name] = v
-    v
+    let variable = new(Var { value: Value.Scalar(""), unset: true })
+    shell.globals[name] = variable
+    variable
 }
 
 /// Finds `name` where it lives, or makes it global.
-pub fn var_for(sh: *Shell, name: str) -> *Var {
-    let target = sh.resolve(name)
-    sh.find_var(target) ?? sh.global_var(target)
+pub fn var_for(shell: *Shell, name: str) -> *Var {
+    let target = shell.resolve(name)
+    shell.find_var(target) ?? shell.global_var(target)
 }
 
 /// Forgets the remembered program paths when `name` is `PATH`, as bash does whenever it is assigned or unset.
-pub fn forget_paths_on(sh: *Shell, name: str) {
+pub fn forget_paths_on(shell: *Shell, name: str) {
     if name == "PATH" {
-        sh.hash = [:]
+        shell.hash = [:]
     }
 }
 
 /// Unsets `name`. A local of the running function stays local, with no value.
-pub fn unset(sh: *Shell, name: str) -> bool {
-    sh.forget_paths_on(name)
-    var i = sh.frames.len - 1
-    for i >= 0 {
-        match sh.frames[i].vars[name] {
-            some(v) => {
-                if v.readonly {
+pub fn unset(shell: *Shell, name: str) -> bool {
+    shell.forget_paths_on(name)
+    var index = shell.frames.len - 1
+    for index >= 0 {
+        match shell.frames[index].vars[name] {
+            some(variable) => {
+                if variable.readonly {
                     return false
                 }
-                if i == sh.frames.len - 1 {
-                    v.value = Value.Scalar("")
-                    v.unset = true
-                    v.nameref = false
+                if index == shell.frames.len - 1 {
+                    variable.value = Value.Scalar("")
+                    variable.unset = true
+                    variable.nameref = false
                 } else {
-                    sh.frames[i].vars.delete(name)
+                    shell.frames[index].vars.delete(name)
                 }
                 return true
             }
             none => {}
         }
-        i -= 1
+        index -= 1
     }
-    match sh.globals[name] {
-        some(v) => {
-            if v.readonly {
+    match shell.globals[name] {
+        some(variable) => {
+            if variable.readonly {
                 return false
             }
-            sh.globals.delete(name)
+            shell.globals.delete(name)
         }
         none => {}
     }
     true
 }
 
-pub fn positional(sh: *Shell) -> str[] {
-    if sh.frames.len == 0 {
-        return sh.top_positional
+pub fn positional(shell: *Shell) -> str[] {
+    if shell.frames.len == 0 {
+        return shell.top_positional
     }
-    sh.frames[sh.frames.len - 1].positional
+    shell.frames[shell.frames.len - 1].positional
 }
 
-pub fn set_positional(sh: *Shell, args: str[]) {
-    if sh.frames.len == 0 {
-        sh.top_positional = args
+pub fn set_positional(shell: *Shell, args: str[]) {
+    if shell.frames.len == 0 {
+        shell.top_positional = args
         return
     }
-    sh.frames[sh.frames.len - 1].positional = args
+    shell.frames[shell.frames.len - 1].positional = args
 }
 
 /// The sorted indices of an indexed array.
 /// Counts a negative subscript back from one past the highest index, as `a[-1]` names the last element.
-pub fn from_end(items: [i64: str], i: i64) -> i64 {
-    if i >= 0 {
-        return i
+pub fn from_end(items: [i64: str], index: i64) -> i64 {
+    if index >= 0 {
+        return index
     }
     var top: i64 = -1
-    for k in items {
-        if k > top {
-            top = k
+    for key in items {
+        if key > top {
+            top = key
         }
     }
-    top + 1 + i
+    top + 1 + index
 }
 
 pub fn indices(items: [i64: str]) -> i64[] {
     var keys: i64[] = []
     var sorted = true
-    for k in items {
-        if keys.len > 0 && keys[keys.len - 1] > k {
+    for key in items {
+        if keys.len > 0 && keys[keys.len - 1] > key {
             sorted = false
         }
-        keys.push(k)
+        keys.push(key)
     }
     if !sorted {
         sort_ints(mut keys)
@@ -615,47 +615,47 @@ pub fn indices(items: [i64: str]) -> i64[] {
     keys
 }
 
-pub fn sort_ints(mut xs: i64[]) {
-    if xs.len < 2 {
+pub fn sort_ints(mut numbers: i64[]) {
+    if numbers.len < 2 {
         return
     }
     var tmp: i64[] = []
-    for x in xs {
-        tmp.push(x)
+    for number in numbers {
+        tmp.push(number)
     }
-    merge_ints(mut xs, mut tmp, 0, xs.len)
+    merge_ints(mut numbers, mut tmp, 0, numbers.len)
 }
 
-fn merge_ints(mut xs: i64[], mut tmp: i64[], lo: i64, hi: i64) {
-    if hi - lo < 2 {
+fn merge_ints(mut numbers: i64[], mut tmp: i64[], low: i64, high: i64) {
+    if high - low < 2 {
         return
     }
-    let mid = (lo + hi) / 2
-    merge_ints(mut xs, mut tmp, lo, mid)
-    merge_ints(mut xs, mut tmp, mid, hi)
-    var i = lo
-    var j = mid
-    var k = lo
-    for k < hi {
-        if j >= hi || (i < mid && xs[i] <= xs[j]) {
-            tmp[k] = xs[i]
-            i += 1
+    let mid = (low + high) / 2
+    merge_ints(mut numbers, mut tmp, low, mid)
+    merge_ints(mut numbers, mut tmp, mid, high)
+    var left = low
+    var right = mid
+    var target = low
+    for target < high {
+        if right >= high || (left < mid && numbers[left] <= numbers[right]) {
+            tmp[target] = numbers[left]
+            left += 1
         } else {
-            tmp[k] = xs[j]
-            j += 1
+            tmp[target] = numbers[right]
+            right += 1
         }
-        k += 1
+        target += 1
     }
-    for m in lo..hi {
-        xs[m] = tmp[m]
+    for position in low..high {
+        numbers[position] = tmp[position]
     }
 }
 
 /// Sorts strings by bytes, stably.
 /// Whether this shell's locale orders text by language rules, as bash's globs and `[[ < ]]` then do.
-pub fn collating(sh: *Shell) -> bool {
+pub fn collating(shell: *Shell) -> bool {
     for name in ["LC_ALL", "LC_COLLATE", "LANG"] {
-        let value = sh.get_or(name, "")
+        let value = shell.get_or(name, "")
         if value.len > 0 {
             return host.collating_locale(value)
         }
@@ -663,91 +663,91 @@ pub fn collating(sh: *Shell) -> bool {
     false
 }
 
-/// Whether `a` sorts before `b` in this shell's locale.
-pub fn sorts_before(sh: *Shell, a: str, b: str) -> bool {
-    if sh.collating() {
-        return host.collation_key(a) < host.collation_key(b)
+/// Whether `first` sorts before `second` in this shell's locale.
+pub fn sorts_before(shell: *Shell, first: str, second: str) -> bool {
+    if shell.collating() {
+        return host.collation_key(first) < host.collation_key(second)
     }
-    a < b
+    first < second
 }
 
-pub fn sort_strs(mut xs: str[]) {
-    if xs.len < 2 {
+pub fn sort_strs(mut strings: str[]) {
+    if strings.len < 2 {
         return
     }
     var tmp: str[] = []
-    for x in xs {
-        tmp.push(x)
+    for item in strings {
+        tmp.push(item)
     }
-    merge_strs(mut xs, mut tmp, 0, xs.len)
+    merge_strs(mut strings, mut tmp, 0, strings.len)
 }
 
-fn merge_strs(mut xs: str[], mut tmp: str[], lo: i64, hi: i64) {
-    if hi - lo < 2 {
+fn merge_strs(mut strings: str[], mut tmp: str[], low: i64, high: i64) {
+    if high - low < 2 {
         return
     }
-    let mid = (lo + hi) / 2
-    merge_strs(mut xs, mut tmp, lo, mid)
-    merge_strs(mut xs, mut tmp, mid, hi)
-    var i = lo
-    var j = mid
-    var k = lo
-    for k < hi {
-        if j >= hi || (i < mid && xs[i] <= xs[j]) {
-            tmp[k] = xs[i]
-            i += 1
+    let mid = (low + high) / 2
+    merge_strs(mut strings, mut tmp, low, mid)
+    merge_strs(mut strings, mut tmp, mid, high)
+    var left = low
+    var right = mid
+    var target = low
+    for target < high {
+        if right >= high || (left < mid && strings[left] <= strings[right]) {
+            tmp[target] = strings[left]
+            left += 1
         } else {
-            tmp[k] = xs[j]
-            j += 1
+            tmp[target] = strings[right]
+            right += 1
         }
-        k += 1
+        target += 1
     }
-    for m in lo..hi {
-        xs[m] = tmp[m]
+    for position in low..high {
+        strings[position] = tmp[position]
     }
 }
 
 /// The values of a variable as a list: one item for a scalar, the elements in index order for an array.
-pub fn values(v: *Var) -> str[] {
-    if v.unset {
+pub fn values(variable: *Var) -> str[] {
+    if variable.unset {
         return []
     }
-    match v.value {
-        Scalar(s) => [s]
+    match variable.value {
+        Scalar(value) => [value]
         Indexed(items) => {
             var out: str[] = []
-            for k in indices(items) {
-                out.push(items[k] ?? "")
+            for index in indices(items) {
+                out.push(items[index] ?? "")
             }
             out
         }
         Assoc(items) => {
             var out: str[] = []
-            for _, x in items {
-                out.push(x)
+            for _, item in items {
+                out.push(item)
             }
             out
         }
     }
 }
 
-pub fn keys(v: *Var) -> str[] {
-    if v.unset {
+pub fn keys(variable: *Var) -> str[] {
+    if variable.unset {
         return []
     }
-    match v.value {
+    match variable.value {
         Scalar(_) => ["0"]
         Indexed(items) => {
             var out: str[] = []
-            for k in indices(items) {
-                out.push("{k}")
+            for index in indices(items) {
+                out.push("{index}")
             }
             out
         }
         Assoc(items) => {
             var out: str[] = []
-            for k in items {
-                out.push(k)
+            for key in items {
+                out.push(key)
             }
             out
         }
@@ -755,28 +755,28 @@ pub fn keys(v: *Var) -> str[] {
 }
 
 /// The environment exported to a child: every exported variable with a value.
-pub fn environment(sh: *Shell) -> [str: str] {
+pub fn environment(shell: *Shell) -> [str: str] {
     let env: [str: str] = [:]
-    for k, v in sh.inherited {
-        env[k] = v
+    for key, value in shell.inherited {
+        env[key] = value
     }
-    for name in sh.exported_functions {
-        match sh.functions[name] {
-            some(f) => {
-                env["BASH_FUNC_{name}%%"] = exported_definition(f)
+    for name in shell.exported_functions {
+        match shell.functions[name] {
+            some(function) => {
+                env["BASH_FUNC_{name}%%"] = exported_definition(function)
             }
             none => {}
         }
     }
-    for k, v in sh.globals {
-        if v.exported && !v.unset {
-            env[k] = values(v)[0] when values(v).len > 0 else ""
+    for key, variable in shell.globals {
+        if variable.exported && !variable.unset {
+            env[key] = values(variable)[0] when values(variable).len > 0 else ""
         }
     }
-    for f in sh.frames {
-        for k, v in f.vars {
-            if v.exported && !v.unset {
-                env[k] = values(v)[0] when values(v).len > 0 else ""
+    for frame in shell.frames {
+        for key, variable in frame.vars {
+            if variable.exported && !variable.unset {
+                env[key] = values(variable)[0] when values(variable).len > 0 else ""
             }
         }
     }
@@ -784,45 +784,45 @@ pub fn environment(sh: *Shell) -> [str: str] {
 }
 
 /// The value bash exports a function as: its definition without the name.
-fn exported_definition(f: *syntax.Function) -> str {
-    let printed = syntax.function_text(f)
+fn exported_definition(function: *syntax.Function) -> str {
+    let printed = syntax.function_text(function)
     "() " + printed[text.index_byte(printed, '{')..]
 }
 
-/// The operating system descriptor behind shell descriptor `n`, or -1 when it is closed.
-pub fn fd(sh: *Shell, n: i64) -> i64 {
-    sh.fds[n] ?? -1
+/// The operating system descriptor behind shell descriptor `number`, or -1 when it is closed.
+pub fn fd(shell: *Shell, number: i64) -> i64 {
+    shell.fds[number] ?? -1
 }
 
-pub fn io(sh: *Shell) -> host.Io {
-    let interrupts = sh.interrupts
+pub fn io(shell: *Shell) -> host.Io {
+    let interrupts = shell.interrupts
     let seen = atomic.load_int(interrupts)
-    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: sh.environment(), mounts: sh.mounts, drive: sh.drive, fds: sh.fds, run: fn(x: host.Io, argv: str[]) -> i64 { run_argv(sh, x, argv) }, stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
+    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: shell.environment(), mounts: shell.mounts, drive: shell.drive, fds: shell.fds, run: fn(context: host.Io, argv: str[]) -> i64 { run_argv(shell, context, argv) }, stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
 }
 
 /// Reports `message` on standard error as bash does: after the line number of the running command, except at the interactive prompt.
-pub fn error(sh: *Shell, message: str) {
-    if sh.opts.interactive || sh.lineno == 0 {
-        host.complain(sh.io_quick(), sh.arg0, message)
+pub fn error(shell: *Shell, message: str) {
+    if shell.opts.interactive || shell.lineno == 0 {
+        host.complain(shell.io_quick(), shell.arg0, message)
         return
     }
-    host.complain(sh.io_quick(), sh.error_name(), "line {sh.lineno}: {message}")
+    host.complain(shell.io_quick(), shell.error_name(), "line {shell.lineno}: {message}")
 }
 
 /// The name errors start with: the file being sourced, or `$0`.
-pub fn error_name(sh: *Shell) -> str {
-    sh.files[sh.files.len - 1] when sh.files.len > 0 else sh.arg0
+pub fn error_name(shell: *Shell) -> str {
+    shell.files[shell.files.len - 1] when shell.files.len > 0 else shell.arg0
 }
 
 /// The streams and working directory without the exported environment, for opening a path.
-pub fn io_quick(sh: *Shell) -> host.Io {
-    host.Io { stdin: sh.fd(0), stdout: sh.fd(1), stderr: sh.fd(2), cwd: sh.cwd, env: [:], mounts: sh.mounts, drive: sh.drive, fds: sh.fds, run: fn(_x: host.Io, _argv: str[]) -> i64 { 127 } }
+pub fn io_quick(shell: *Shell) -> host.Io {
+    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: [:], mounts: shell.mounts, drive: shell.drive, fds: shell.fds, run: fn(_context: host.Io, _argv: str[]) -> i64 { 127 } }
 }
 
-pub fn export_name(sh: *Shell, name: str) {
-    match sh.lookup(name) {
-        some(v) => {
-            v.exported = true
+pub fn export_name(shell: *Shell, name: str) {
+    match shell.lookup(name) {
+        some(variable) => {
+            variable.exported = true
         }
         none => {}
     }

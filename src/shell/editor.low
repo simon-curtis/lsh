@@ -58,218 +58,218 @@ pub enum Read {
 }
 
 /// Reads one line from the terminal with editing, history, suggestions from the history and completion. A descriptor that is not a terminal is read plainly. While `refresh` runs, its answer redraws the prompt.
-pub fn edit_line(sh: *Shell, prompt: str, refresh: Refresh?) -> Read {
+pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
     using _raw = term.enter_raw(0) or {
         match refresh {
-            some(r) => stop_git_status(r)
+            some(active) => stop_git_status(active)
             none => {}
         }
-        return sh.read_plain(prompt)
+        return shell.read_plain(prompt)
     }
     let split = last_index(prompt, '\n') + 1
     let size = term.size(2) or term.Size { columns: 80, rows: 24 }
     let tail = prompt[split..]
-    let e = new(Editor { sh, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: sh.history.len, draft: "", refresh })
-    defer e.end_refresh()
-    e.show(rows_text(e.lead))
-    e.redraw()
+    let editor = new(Editor { sh: shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: shell.history.len, draft: "", refresh })
+    defer editor.end_refresh()
+    editor.show(rows_text(editor.lead))
+    editor.redraw()
     var queued: term.Key? = none
     for {
         var key = term.Key.Unknown
         match queued {
-            some(k) => {
-                key = k
+            some(queued_key) => {
+                key = queued_key
                 queued = none
             }
             none => {
-                key = e.next_key() ?? {
-                    e.close_hints()
-                    e.newline()
+                key = editor.next_key() ?? {
+                    editor.close_hints()
+                    editor.newline()
                     return Read.End
                 }
             }
         }
-        let before = Snapshot { line: str(e.line), cursor: e.cursor }
-        let arg_run = e.last_arg
-        e.last_arg = -1
+        let before = Snapshot { line: str(editor.line), cursor: editor.cursor }
+        let arg_run = editor.last_arg
+        editor.last_arg = -1
         var record = true
-        e.after_cut = e.cutting
-        e.cutting = false
-        let typing = e.typing
-        e.typing = false
+        editor.after_cut = editor.cutting
+        editor.cutting = false
+        let typing = editor.typing
+        editor.typing = false
         match key {
             Enter => {
-                if e.picked >= 0 {
-                    e.set_line(e.hints[e.picked].line)
-                    e.cursor = e.line.len
+                if editor.picked >= 0 {
+                    editor.set_line(editor.hints[editor.picked].line)
+                    editor.cursor = editor.line.len
                 }
-                e.close_hints()
-                e.newline()
-                return Read.Line(str(e.line))
+                editor.close_hints()
+                editor.newline()
+                return Read.Line(str(editor.line))
             }
-            Ctrl(c) => {
-                match c {
+            Ctrl(char) => {
+                match char {
                     'd' => {
-                        if e.line.len == 0 {
-                            e.close_hints()
-                            e.newline()
+                        if editor.line.len == 0 {
+                            editor.close_hints()
+                            editor.newline()
                             return Read.End
                         }
-                        e.delete_forward()
+                        editor.delete_forward()
                     }
                     'c' => {
-                        e.close_hints()
-                        e.to_end()
-                        e.show("^C\r\n")
+                        editor.close_hints()
+                        editor.to_end()
+                        editor.show("^C\r\n")
                         return Read.Cancelled
                     }
                     'r' => {
-                        e.close_hints()
-                        queued = e.search()
+                        editor.close_hints()
+                        queued = editor.search()
                     }
                     '_' => {
                         record = false
-                        e.undo_change()
+                        editor.undo_change()
                     }
-                    _ => e.control(c)
+                    _ => editor.control(char)
                 }
             }
-            Char(c) => {
+            Char(char) => {
                 if !typing {
-                    e.undo.push(before)
+                    editor.undo.push(before)
                 }
-                e.typing = true
-                let listed = e.hints.len > 0 || e.arrow.len > 0
-                let at_end = e.cursor == e.line.len
-                let typed = text.from_char(c)
-                e.insert(typed)
-                e.update_hints()
-                if !at_end || listed || e.hints.len > 0 || e.arrow.len > 0 {
-                    e.redraw()
+                editor.typing = true
+                let listed = editor.hints.len > 0 || editor.arrow.len > 0
+                let at_end = editor.cursor == editor.line.len
+                let typed = text.from_char(char)
+                editor.insert(typed)
+                editor.update_hints()
+                if !at_end || listed || editor.hints.len > 0 || editor.arrow.len > 0 {
+                    editor.redraw()
                     continue
                 }
-                let end = e.end_column()
-                e.show(typed + "\r\n" when end % e.columns == 0 else typed)
-                e.row = end / e.columns
+                let end = editor.end_column()
+                editor.show(typed + "\r\n" when end % editor.columns == 0 else typed)
+                editor.row = end / editor.columns
                 continue
             }
-            Alt(c) => {
-                if c == '.' || c == '_' {
-                    e.last_arg = arg_run
+            Alt(char) => {
+                if char == '.' || char == '_' {
+                    editor.last_arg = arg_run
                 }
-                e.alt(c)
+                editor.alt(char)
             }
-            _ => e.key(key)
+            _ => editor.key(key)
         }
-        if record && str(e.line) != before.line {
-            e.undo.push(before)
+        if record && str(editor.line) != before.line {
+            editor.undo.push(before)
         }
-        if str(e.line) != before.line {
-            if e.browsed {
-                e.close_hints()
+        if str(editor.line) != before.line {
+            if editor.browsed {
+                editor.close_hints()
             } else {
-                e.update_hints()
+                editor.update_hints()
             }
         }
-        e.browsed = false
-        e.redraw()
+        editor.browsed = false
+        editor.redraw()
     }
 }
 
-fn key(e: *Editor, k: term.Key) {
-    match k {
+fn key(editor: *Editor, key: term.Key) {
+    match key {
         Tab => {
-            if e.picked >= 0 {
-                e.set_line(e.hints[e.picked].line)
-                e.cursor = e.line.len
+            if editor.picked >= 0 {
+                editor.set_line(editor.hints[editor.picked].line)
+                editor.cursor = editor.line.len
                 return
             }
-            e.close_hints()
-            e.redraw()
-            e.complete_word()
+            editor.close_hints()
+            editor.redraw()
+            editor.complete_word()
         }
-        Backspace => e.delete_back()
+        Backspace => editor.delete_back()
         Delete => {
-            if e.picked >= 0 {
-                e.forget_hint()
+            if editor.picked >= 0 {
+                editor.forget_hint()
                 return
             }
-            e.delete_forward()
+            editor.delete_forward()
         }
-        Escape => e.close_hints()
+        Escape => editor.close_hints()
         Left => {
-            e.cursor = e.previous_char(e.cursor)
+            editor.cursor = editor.previous_char(editor.cursor)
         }
         Right => {
-            e.cursor = e.next_char(e.cursor)
+            editor.cursor = editor.next_char(editor.cursor)
         }
         Home => {
-            e.cursor = 0
+            editor.cursor = 0
         }
         End => {
-            e.cursor = e.line.len
+            editor.cursor = editor.line.len
         }
         Up => {
-            if e.picked >= 0 {
-                e.picked -= 1
+            if editor.picked >= 0 {
+                editor.picked -= 1
                 return
             }
-            e.close_hints()
-            e.browse(-1)
+            editor.close_hints()
+            editor.browse(-1)
         }
         Down => {
-            if e.hints.len > 0 {
-                e.picked = e.picked + 1 when e.picked + 1 < e.hints.len else -1
+            if editor.hints.len > 0 {
+                editor.picked = editor.picked + 1 when editor.picked + 1 < editor.hints.len else -1
                 return
             }
-            e.browse(1)
+            editor.browse(1)
         }
         _ => {}
     }
 }
 
 /// The next key, redrawing the prompt meanwhile if `git status` answers before a key comes.
-fn next_key(e: *Editor) -> term.Key? {
+fn next_key(editor: *Editor) -> term.Key? {
     for {
-        let r = e.refresh ?? break
+        let active = editor.refresh ?? break
         if host.key_waiting() {
             break
         }
         select {
-            s = <-r.status => {
-                e.refresh = none
-                match s {
-                    some(status) => e.repaint_lead(r.facts, status)
+            answer = <-active.status => {
+                editor.refresh = none
+                match answer {
+                    some(status) => editor.repaint_lead(active.facts, status)
                     none => {}
                 }
             }
             after(15) => {}
         }
     }
-    let k = term.read_key(0) or return none
-    some(k)
+    let key = term.read_key(0) or return none
+    some(key)
 }
 
-fn end_refresh(e: *Editor) {
-    match e.refresh {
-        some(r) => stop_git_status(r)
+fn end_refresh(editor: *Editor) {
+    match editor.refresh {
+        some(active) => stop_git_status(active)
         none => {}
     }
-    e.refresh = none
+    editor.refresh = none
 }
 
 /// Draws the prompt's lines before its last again, with what `git status` said.
-fn repaint_lead(e: *Editor, facts: PromptFacts, status: GitStatus) {
-    var f = facts
-    f.status = some(status)
-    let full = render_prompt(f)
+fn repaint_lead(editor: *Editor, facts: PromptFacts, status: GitStatus) {
+    var updated = facts
+    updated.status = some(status)
+    let full = render_prompt(updated)
     let split = last_index(full, '\n') + 1
-    let up = e.row + screen_rows(e.lead, e.columns)
-    let s = "\x1b[{up}A" when up > 0 else ""
-    e.lead = visible(full[..split])
-    e.row = 0
-    e.show(s + "\r" + rows_text(e.lead))
-    e.redraw()
+    let rows_up = editor.row + screen_rows(editor.lead, editor.columns)
+    let rewind = "\x1b[{rows_up}A" when rows_up > 0 else ""
+    editor.lead = visible(full[..split])
+    editor.row = 0
+    editor.show(rewind + "\r" + rows_text(editor.lead))
+    editor.redraw()
 }
 
 /// The screen rows the lines of `lead` take.
@@ -288,377 +288,377 @@ fn rows_text(lead: str) -> str {
     text.replace(lead, "\n", "\x1b[K\r\n")
 }
 
-fn update_hints(e: *Editor) {
-    let typed = str(e.line)
-    e.picked = -1
-    e.hints = suggestions(e.sh.history, typed, path_view(e.sh))
-    e.arrow = ""
-    match cd_hint(e.sh, typed) {
-        some(dir) => {
-            e.arrow = " -> " + dir
+fn update_hints(editor: *Editor) {
+    let typed = str(editor.line)
+    editor.picked = -1
+    editor.hints = suggestions(editor.sh.history, typed, path_view(editor.sh))
+    editor.arrow = ""
+    match cd_hint(editor.sh, typed) {
+        some(directory) => {
+            editor.arrow = " -> " + directory
         }
         none => {}
     }
 }
 
-fn close_hints(e: *Editor) {
-    let shown = e.hints.len > 0 || e.arrow.len > 0
-    e.hints = []
-    e.picked = -1
-    e.arrow = ""
+fn close_hints(editor: *Editor) {
+    let shown = editor.hints.len > 0 || editor.arrow.len > 0
+    editor.hints = []
+    editor.picked = -1
+    editor.arrow = ""
     if shown {
-        e.redraw()
+        editor.redraw()
     }
 }
 
 /// Delete on a hint: removes the history line it came from, here and in the history file.
-fn forget_hint(e: *Editor) {
-    let h = e.hints[e.picked]
-    e.sh.forget_history_line(h.source)
+fn forget_hint(editor: *Editor) {
+    let hint = editor.hints[editor.picked]
+    editor.sh.forget_history_line(hint.source)
     var kept: Hint[] = []
-    for other in e.hints {
-        if other.source != h.source {
+    for other in editor.hints {
+        if other.source != hint.source {
             kept.push(other)
         }
     }
-    e.hints = kept
-    if e.picked >= e.hints.len {
-        e.picked = e.hints.len - 1
+    editor.hints = kept
+    if editor.picked >= editor.hints.len {
+        editor.picked = editor.hints.len - 1
     }
 }
 
 /// The rows below the line: one per hint, the chosen one highlighted, then how many there are.
-fn hint_rows(e: *Editor) -> str[] {
+fn hint_rows(editor: *Editor) -> str[] {
     var out: str[] = []
-    let width = e.columns - 1
-    for i, h in e.hints {
-        let row = fit("░ " + printable(h.line), width)
-        if i == e.picked {
+    let width = editor.columns - 1
+    for index, hint in editor.hints {
+        let row = fit("░ " + printable(hint.line), width)
+        if index == editor.picked {
             out.push("\x1b[48;2;48;48;80m\x1b[38;2;255;255;255m" + row + text.repeat(" ", width - text.char_count(row)) + "\x1b[0m")
         } else {
             out.push("\x1b[38;2;128;128;128m" + row + "\x1b[0m")
         }
     }
-    out.push("\x1b[38;2;95;135;175m" + fit("  ({e.picked + 1}/{e.hints.len}) history", width) + "\x1b[0m")
+    out.push("\x1b[38;2;95;135;175m" + fit("  ({editor.picked + 1}/{editor.hints.len}) history", width) + "\x1b[0m")
     out
 }
 
-fn printable(s: str) -> str {
+fn printable(content: str) -> str {
     var out: u8[] = []
-    for b in bytes(s) {
-        out.push(' ' when b < 0x20 || b == 0x7F else b)
+    for byte in bytes(content) {
+        out.push(' ' when byte < 0x20 || byte == 0x7F else byte)
     }
     str(out)
 }
 
-/// The first `width` characters of `s`.
-fn fit(s: str, width: i64) -> str {
-    if text.char_count(s) <= width {
-        return s
+/// The first `width` characters of `content`.
+fn fit(content: str, width: i64) -> str {
+    if text.char_count(content) <= width {
+        return content
     }
-    var n = 0
-    var i = 0
-    for i < s.len && n < width {
-        i += 1
-        for i < s.len && (s[i] & 0xC0) == 0x80 {
-            i += 1
+    var chars = 0
+    var index = 0
+    for index < content.len && chars < width {
+        index += 1
+        for index < content.len && (content[index] & 0xC0) == 0x80 {
+            index += 1
         }
-        n += 1
+        chars += 1
     }
-    s[..i]
+    content[..index]
 }
 
-fn control(e: *Editor, c: u32) {
-    match c {
+fn control(editor: *Editor, char: u32) {
+    match char {
         'a' => {
-            e.cursor = 0
+            editor.cursor = 0
         }
         'e' => {
-            e.cursor = e.line.len
+            editor.cursor = editor.line.len
         }
         'b' => {
-            e.cursor = e.previous_char(e.cursor)
+            editor.cursor = editor.previous_char(editor.cursor)
         }
         'f' => {
-            e.cursor = e.next_char(e.cursor)
+            editor.cursor = editor.next_char(editor.cursor)
         }
-        'h' => e.delete_back()
-        'k' => e.cut(e.cursor, e.line.len)
-        'u' => e.cut(0, e.cursor)
-        'w' => e.cut(e.word_start(), e.cursor)
-        'y' => e.insert(e.sh.kill_buffer)
-        't' => e.transpose()
+        'h' => editor.delete_back()
+        'k' => editor.cut(editor.cursor, editor.line.len)
+        'u' => editor.cut(0, editor.cursor)
+        'w' => editor.cut(editor.word_start(), editor.cursor)
+        'y' => editor.insert(editor.sh.kill_buffer)
+        't' => editor.transpose()
         'l' => {
-            e.show("\x1b[H\x1b[2J" + rows_text(e.lead))
-            e.row = 0
+            editor.show("\x1b[H\x1b[2J" + rows_text(editor.lead))
+            editor.row = 0
         }
-        'p' => e.browse(-1)
-        'n' => e.browse(1)
+        'p' => editor.browse(-1)
+        'n' => editor.browse(1)
         _ => {}
     }
 }
 
 /// Alt with a key: moving, killing and changing the case of words as readline does, and Alt+. for the last word of an earlier command.
-fn alt(e: *Editor, c: u32) {
-    match c {
+fn alt(editor: *Editor, char: u32) {
+    match char {
         'b' => {
-            e.cursor = e.alnum_start()
+            editor.cursor = editor.alnum_start()
         }
         'f' => {
-            e.cursor = e.alnum_end()
+            editor.cursor = editor.alnum_end()
         }
-        'd' => e.cut(e.cursor, e.alnum_end())
-        127 => e.cut(e.alnum_start(), e.cursor)
-        8 => e.cut(e.alnum_start(), e.cursor)
-        'u' => e.recase_word(0)
-        'l' => e.recase_word(1)
-        'c' => e.recase_word(2)
-        '.' => e.insert_last_arg()
-        '_' => e.insert_last_arg()
+        'd' => editor.cut(editor.cursor, editor.alnum_end())
+        127 => editor.cut(editor.alnum_start(), editor.cursor)
+        8 => editor.cut(editor.alnum_start(), editor.cursor)
+        'u' => editor.recase_word(0)
+        'l' => editor.recase_word(1)
+        'c' => editor.recase_word(2)
+        '.' => editor.insert_last_arg()
+        '_' => editor.insert_last_arg()
         _ => {}
     }
 }
 
-/// Cuts the text from `from` to `to` into the kill buffer, which Ctrl+Y yanks back.
-fn cut(e: *Editor, from: i64, to: i64) {
-    if from >= to {
+/// Cuts the text from `from` to `until` into the kill buffer, which Ctrl+Y yanks back.
+fn cut(editor: *Editor, from: i64, until: i64) {
+    if from >= until {
         return
     }
-    let piece = str(e.line[from..to])
-    if !e.after_cut {
-        e.sh.kill_buffer = piece
-    } else if from < e.cursor {
-        e.sh.kill_buffer = piece + e.sh.kill_buffer
+    let piece = str(editor.line[from..until])
+    if !editor.after_cut {
+        editor.sh.kill_buffer = piece
+    } else if from < editor.cursor {
+        editor.sh.kill_buffer = piece + editor.sh.kill_buffer
     } else {
-        e.sh.kill_buffer += piece
+        editor.sh.kill_buffer += piece
     }
-    e.cutting = true
-    e.set_line(str(e.line[..from]) + str(e.line[to..]))
-    e.cursor = from
+    editor.cutting = true
+    editor.set_line(str(editor.line[..from]) + str(editor.line[until..]))
+    editor.cursor = from
 }
 
-fn transpose(e: *Editor) {
-    if e.line.len < 2 || e.cursor == 0 {
+fn transpose(editor: *Editor) {
+    if editor.line.len < 2 || editor.cursor == 0 {
         return
     }
-    let at = e.line.len - 1 when e.cursor >= e.line.len else e.cursor
-    let c = e.line[at - 1]
-    e.line[at - 1] = e.line[at]
-    e.line[at] = c
-    e.cursor = at + 1
+    let position = editor.line.len - 1 when editor.cursor >= editor.line.len else editor.cursor
+    let byte = editor.line[position - 1]
+    editor.line[position - 1] = editor.line[position]
+    editor.line[position] = byte
+    editor.cursor = position + 1
 }
 
-fn undo_change(e: *Editor) {
-    if e.undo.len == 0 {
+fn undo_change(editor: *Editor) {
+    if editor.undo.len == 0 {
         return
     }
-    let s = e.undo[e.undo.len - 1]
-    e.undo.truncate(e.undo.len - 1)
-    e.set_line(s.line)
-    e.cursor = s.cursor
+    let snapshot = editor.undo[editor.undo.len - 1]
+    editor.undo.truncate(editor.undo.len - 1)
+    editor.set_line(snapshot.line)
+    editor.cursor = snapshot.cursor
 }
 
-fn is_alnum(c: u8) -> bool {
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 0x80
+fn is_alnum(byte: u8) -> bool {
+    (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte >= 0x80
 }
 
 /// Where the word of letters and digits before the cursor starts, as readline's Alt+B moves.
-fn alnum_start(e: *Editor) -> i64 {
-    var i = e.cursor
-    for i > 0 && !is_alnum(e.line[i - 1]) {
-        i -= 1
+fn alnum_start(editor: *Editor) -> i64 {
+    var index = editor.cursor
+    for index > 0 && !is_alnum(editor.line[index - 1]) {
+        index -= 1
     }
-    for i > 0 && is_alnum(e.line[i - 1]) {
-        i -= 1
+    for index > 0 && is_alnum(editor.line[index - 1]) {
+        index -= 1
     }
-    i
+    index
 }
 
-fn alnum_end(e: *Editor) -> i64 {
-    var i = e.cursor
-    for i < e.line.len && !is_alnum(e.line[i]) {
-        i += 1
+fn alnum_end(editor: *Editor) -> i64 {
+    var index = editor.cursor
+    for index < editor.line.len && !is_alnum(editor.line[index]) {
+        index += 1
     }
-    for i < e.line.len && is_alnum(e.line[i]) {
-        i += 1
+    for index < editor.line.len && is_alnum(editor.line[index]) {
+        index += 1
     }
-    i
+    index
 }
 
 /// Changes the next word to upper case with `mode` 0, lower case with 1, or capitalised with 2, and moves past it.
-fn recase_word(e: *Editor, mode: i64) {
-    let end = e.alnum_end()
+fn recase_word(editor: *Editor, mode: i64) {
+    let end = editor.alnum_end()
     var first = true
-    for i in e.cursor..end {
-        let c = e.line[i]
-        if !is_alnum(c) {
+    for index in editor.cursor..end {
+        let byte = editor.line[index]
+        if !is_alnum(byte) {
             continue
         }
         let upper = mode == 0 || (mode == 2 && first)
-        if upper && c >= 'a' && c <= 'z' {
-            e.line[i] = c - 32
-        } else if !upper && c >= 'A' && c <= 'Z' {
-            e.line[i] = c + 32
+        if upper && byte >= 'a' && byte <= 'z' {
+            editor.line[index] = byte - 32
+        } else if !upper && byte >= 'A' && byte <= 'Z' {
+            editor.line[index] = byte + 32
         }
         first = false
     }
-    e.cursor = end
+    editor.cursor = end
 }
 
 /// Inserts the last word of the previous command; pressed again, it swaps in the last word of the one before.
-fn insert_last_arg(e: *Editor) {
-    let back = e.last_arg + 1 when e.last_arg >= 0 else 0
-    let index = e.sh.history.len - 1 - back
+fn insert_last_arg(editor: *Editor) {
+    let back = editor.last_arg + 1 when editor.last_arg >= 0 else 0
+    let index = editor.sh.history.len - 1 - back
     if index < 0 {
         return
     }
-    let words = history_words(e.sh.history[index])
+    let words = history_words(editor.sh.history[index])
     let word = words[words.len - 1] when words.len > 0 else ""
-    if e.last_arg >= 0 {
-        e.set_line(str(e.line[..e.cursor - e.last_arg_len]) + str(e.line[e.cursor..]))
-        e.cursor -= e.last_arg_len
+    if editor.last_arg >= 0 {
+        editor.set_line(str(editor.line[..editor.cursor - editor.last_arg_len]) + str(editor.line[editor.cursor..]))
+        editor.cursor -= editor.last_arg_len
     }
-    e.insert(word)
-    e.last_arg = back
-    e.last_arg_len = word.len
+    editor.insert(word)
+    editor.last_arg = back
+    editor.last_arg_len = word.len
 }
 
 /// Ctrl+R: searches the history backwards for the typed text, showing the latest match. Returns the key that ended the search for the caller to act on, or `none` when Ctrl+G or Escape gave it up.
-fn search(e: *Editor) -> term.Key? {
-    let prompt = e.prompt
-    let width = e.prompt_width
-    let original = str(e.line)
-    let original_cursor = e.cursor
+fn search(editor: *Editor) -> term.Key? {
+    let prompt = editor.prompt
+    let width = editor.prompt_width
+    let original = str(editor.line)
+    let original_cursor = editor.cursor
     var query = ""
     var found = -1
     var failed = false
     for {
         let label = "(failed reverse-i-search)" when failed else "(reverse-i-search)"
-        e.prompt = "{label}`{query}': "
-        e.prompt_width = term.visible_width(e.prompt)
-        e.redraw()
+        editor.prompt = "{label}`{query}': "
+        editor.prompt_width = term.visible_width(editor.prompt)
+        editor.redraw()
         let key = term.read_key(0) or return some(term.Key.Enter)
         var from = -1
         match key {
-            Char(c) => {
-                query += text.from_char(c)
-                from = found when found >= 0 else e.sh.history.len - 1
+            Char(char) => {
+                query += text.from_char(char)
+                from = found when found >= 0 else editor.sh.history.len - 1
             }
             Backspace => {
                 if query.len > 0 {
                     query = query[..query.len - 1]
                 }
-                from = e.sh.history.len - 1
+                from = editor.sh.history.len - 1
             }
-            Ctrl(c) => {
-                match c {
+            Ctrl(char) => {
+                match char {
                     'r' => {
-                        from = found - 1 when found >= 0 else e.sh.history.len - 1
+                        from = found - 1 when found >= 0 else editor.sh.history.len - 1
                     }
                     'g' => {
-                        e.prompt = prompt
-                        e.prompt_width = width
-                        e.set_line(original)
-                        e.cursor = original_cursor
+                        editor.prompt = prompt
+                        editor.prompt_width = width
+                        editor.set_line(original)
+                        editor.cursor = original_cursor
                         return none
                     }
                     _ => {
-                        e.prompt = prompt
-                        e.prompt_width = width
+                        editor.prompt = prompt
+                        editor.prompt_width = width
                         return some(key)
                     }
                 }
             }
             Escape => {
-                e.prompt = prompt
-                e.prompt_width = width
+                editor.prompt = prompt
+                editor.prompt_width = width
                 return none
             }
             _ => {
-                e.prompt = prompt
-                e.prompt_width = width
+                editor.prompt = prompt
+                editor.prompt_width = width
                 return some(key)
             }
         }
         if query.len == 0 {
             continue
         }
-        var k = from
-        for k >= 0 && text.index(e.sh.history[k], query) < 0 {
-            k -= 1
+        var candidate = from
+        for candidate >= 0 && text.index(editor.sh.history[candidate], query) < 0 {
+            candidate -= 1
         }
-        failed = k < 0
-        if k >= 0 {
-            found = k
-            e.set_line(e.sh.history[k])
-            e.cursor = text.index(e.sh.history[k], query)
-            e.shown = k
+        failed = candidate < 0
+        if candidate >= 0 {
+            found = candidate
+            editor.set_line(editor.sh.history[candidate])
+            editor.cursor = text.index(editor.sh.history[candidate], query)
+            editor.shown = candidate
         }
     }
 }
 
-fn show(e: *Editor, s: str) {
-    sys.write_all(e.sh.fd(2), bytes(s)) or {}
+fn show(editor: *Editor, content: str) {
+    sys.write_all(editor.sh.fd(2), bytes(content)) or {}
 }
 
 /// Moves the cursor past the end of the line and onto a new row.
-fn newline(e: *Editor) {
-    e.to_end()
-    e.show("\r\n")
+fn newline(editor: *Editor) {
+    editor.to_end()
+    editor.show("\r\n")
 }
 
-fn to_end(e: *Editor) {
-    let down = e.end_column() / e.columns - e.row
+fn to_end(editor: *Editor) {
+    let down = editor.end_column() / editor.columns - editor.row
     if down > 0 {
-        e.show("\x1b[{down}B")
+        editor.show("\x1b[{down}B")
     }
-    e.row += down
+    editor.row += down
 }
 
 /// The screen column, counted across wrapped rows, just past the end of the line.
-fn end_column(e: *Editor) -> i64 {
-    e.prompt_width + text.char_count(str(e.line))
+fn end_column(editor: *Editor) -> i64 {
+    editor.prompt_width + text.char_count(str(editor.line))
 }
 
 /// Draws the prompt's last line and the line, which may wrap over several rows, then the hints below it, and puts the cursor in place.
-fn redraw(e: *Editor) {
-    var s = "\x1b[{e.row}A" when e.row > 0 else ""
-    s += "\r" + e.prompt + str(e.line)
-    let end = e.end_column()
-    let wrapped = end > 0 && end % e.columns == 0
-    if e.arrow.len > 0 && !wrapped && end % e.columns + text.char_count(e.arrow) < e.columns {
-        s += "\x1b[38;2;128;128;128m" + e.arrow + "\x1b[0m"
+fn redraw(editor: *Editor) {
+    var output = "\x1b[{editor.row}A" when editor.row > 0 else ""
+    output += "\r" + editor.prompt + str(editor.line)
+    let end = editor.end_column()
+    let wrapped = end > 0 && end % editor.columns == 0
+    if editor.arrow.len > 0 && !wrapped && end % editor.columns + text.char_count(editor.arrow) < editor.columns {
+        output += "\x1b[38;2;128;128;128m" + editor.arrow + "\x1b[0m"
     }
-    s += "\x1b[J"
+    output += "\x1b[J"
     if wrapped {
-        s += "\r\n"
+        output += "\r\n"
     }
     var below = 0
-    if e.hints.len > 0 {
-        for row in e.hint_rows() {
-            s += "\r\n" + row
+    if editor.hints.len > 0 {
+        for row in editor.hint_rows() {
+            output += "\r\n" + row
             below += 1
         }
     }
-    let at = e.prompt_width + text.char_count(str(e.line[..e.cursor]))
-    let up = end / e.columns + below - at / e.columns
-    if up > 0 {
-        s += "\x1b[{up}A"
+    let cursor_column = editor.prompt_width + text.char_count(str(editor.line[..editor.cursor]))
+    let rows_up = end / editor.columns + below - cursor_column / editor.columns
+    if rows_up > 0 {
+        output += "\x1b[{rows_up}A"
     }
-    s += "\r"
-    if at % e.columns > 0 {
-        s += "\x1b[{at % e.columns}C"
+    output += "\r"
+    if cursor_column % editor.columns > 0 {
+        output += "\x1b[{cursor_column % editor.columns}C"
     }
-    e.row = at / e.columns
-    e.show(s)
+    editor.row = cursor_column / editor.columns
+    editor.show(output)
 }
 
 /// The prompt as written to the terminal, without the `\x01` and `\x02` markers of non-printing text.
 fn visible(prompt: str) -> str {
     var out: u8[] = []
-    for b in bytes(prompt) {
-        if b != 1 && b != 2 {
-            out.push(b)
+    for byte in bytes(prompt) {
+        if byte != 1 && byte != 2 {
+            out.push(byte)
         }
     }
     str(out)
@@ -668,102 +668,102 @@ fn visible(prompt: str) -> str {
 fn prompt_width(prompt: str) -> i64 {
     var out: u8[] = []
     var hidden = false
-    for b in bytes(prompt) {
-        if b == 1 {
+    for byte in bytes(prompt) {
+        if byte == 1 {
             hidden = true
-        } else if b == 2 {
+        } else if byte == 2 {
             hidden = false
         } else if !hidden {
-            out.push(b)
+            out.push(byte)
         }
     }
     term.visible_width(str(out))
 }
 
-fn set_line(e: *Editor, s: str) {
-    e.line = []
-    for b in bytes(s) {
-        e.line.push(b)
+fn set_line(editor: *Editor, content: str) {
+    editor.line = []
+    for byte in bytes(content) {
+        editor.line.push(byte)
     }
 }
 
-fn insert(e: *Editor, s: str) {
-    e.set_line(str(e.line[..e.cursor]) + s + str(e.line[e.cursor..]))
-    e.cursor += s.len
+fn insert(editor: *Editor, content: str) {
+    editor.set_line(str(editor.line[..editor.cursor]) + content + str(editor.line[editor.cursor..]))
+    editor.cursor += content.len
 }
 
-fn delete_back(e: *Editor) {
-    if e.cursor == 0 {
+fn delete_back(editor: *Editor) {
+    if editor.cursor == 0 {
         return
     }
-    let start = e.previous_char(e.cursor)
-    e.set_line(str(e.line[..start]) + str(e.line[e.cursor..]))
-    e.cursor = start
+    let start = editor.previous_char(editor.cursor)
+    editor.set_line(str(editor.line[..start]) + str(editor.line[editor.cursor..]))
+    editor.cursor = start
 }
 
-fn delete_forward(e: *Editor) {
-    if e.cursor >= e.line.len {
+fn delete_forward(editor: *Editor) {
+    if editor.cursor >= editor.line.len {
         return
     }
-    let end = e.next_char(e.cursor)
-    e.set_line(str(e.line[..e.cursor]) + str(e.line[end..]))
+    let end = editor.next_char(editor.cursor)
+    editor.set_line(str(editor.line[..editor.cursor]) + str(editor.line[end..]))
 }
 
-/// The byte offset of the character before `at`, stepping over UTF-8 continuation bytes.
-fn previous_char(e: *Editor, at: i64) -> i64 {
-    var i = at - 1
-    for i > 0 && (e.line[i] & 0xC0) == 0x80 {
-        i -= 1
+/// The byte offset of the character before `offset`, stepping over UTF-8 continuation bytes.
+fn previous_char(editor: *Editor, offset: i64) -> i64 {
+    var index = offset - 1
+    for index > 0 && (editor.line[index] & 0xC0) == 0x80 {
+        index -= 1
     }
-    0 when i < 0 else i
+    0 when index < 0 else index
 }
 
-fn next_char(e: *Editor, at: i64) -> i64 {
-    if at >= e.line.len {
-        return at
+fn next_char(editor: *Editor, offset: i64) -> i64 {
+    if offset >= editor.line.len {
+        return offset
     }
-    var i = at + 1
-    for i < e.line.len && (e.line[i] & 0xC0) == 0x80 {
-        i += 1
+    var index = offset + 1
+    for index < editor.line.len && (editor.line[index] & 0xC0) == 0x80 {
+        index += 1
     }
-    i
+    index
 }
 
-fn word_start(e: *Editor) -> i64 {
-    var i = e.cursor
-    for i > 0 && e.line[i - 1] == ' ' {
-        i -= 1
+fn word_start(editor: *Editor) -> i64 {
+    var index = editor.cursor
+    for index > 0 && editor.line[index - 1] == ' ' {
+        index -= 1
     }
-    for i > 0 && e.line[i - 1] != ' ' {
-        i -= 1
+    for index > 0 && editor.line[index - 1] != ' ' {
+        index -= 1
     }
-    i
+    index
 }
 
 /// Moves through the history by `step`, keeping the typed line to come back to.
-fn browse(e: *Editor, step: i64) {
-    let target = e.shown + step
-    if target < 0 || target > e.sh.history.len {
+fn browse(editor: *Editor, step: i64) {
+    let target = editor.shown + step
+    if target < 0 || target > editor.sh.history.len {
         return
     }
-    if e.shown == e.sh.history.len {
-        e.draft = str(e.line)
+    if editor.shown == editor.sh.history.len {
+        editor.draft = str(editor.line)
     }
-    e.shown = target
-    e.set_line(e.sh.history[target] when target < e.sh.history.len else e.draft)
-    e.cursor = e.line.len
-    e.browsed = true
+    editor.shown = target
+    editor.set_line(editor.sh.history[target] when target < editor.sh.history.len else editor.draft)
+    editor.cursor = editor.line.len
+    editor.browsed = true
 }
 
 /// Completes the word before the cursor: a command name in command position, else through the `complete` specification of the command, else a path.
-fn complete_word(e: *Editor) {
-    let sh = e.sh
-    let line = str(e.line)
-    let tokens = comp_tokens(line[..e.cursor], sh.get("COMP_WORDBREAKS") ?? "\"'><=;|&(:")
+fn complete_word(editor: *Editor) {
+    let shell = editor.sh
+    let line = str(editor.line)
+    let tokens = comp_tokens(line[..editor.cursor], shell.get("COMP_WORDBREAKS") ?? "\"'><=;|&(:")
     var start = 0
-    for i, t in tokens {
-        if i < tokens.len - 1 && t.len > 0 && text.index_byte(";|&(", t[0]) >= 0 {
-            start = i + 1
+    for index, token in tokens {
+        if index < tokens.len - 1 && token.len > 0 && text.index_byte(";|&(", token[0]) >= 0 {
+            start = index + 1
         }
     }
     let words = tokens[start..]
@@ -772,121 +772,121 @@ fn complete_word(e: *Editor) {
     let plain = dequote(word)
     if cword == 0 {
         let path = text.index_byte(plain, '/') >= 0
-        e.offer(word, sh.file_names(plain, false) when path else sh.command_names(plain), false, path)
+        editor.offer(word, shell.file_names(plain, false) when path else shell.command_names(plain), false, path)
         return
     }
     var running = new(CompSpec {})
     var found: str[] = []
     for attempt in 0..3 {
-        let spec = sh.completions[words[0]] ?? sh.completions[words[0][last_index(words[0], '/') + 1..]] ?? sh.completions["-D"] ?? {
-            e.offer(word, sh.file_names(plain, false), false, true)
+        let spec = shell.completions[words[0]] ?? shell.completions[words[0][last_index(words[0], '/') + 1..]] ?? shell.completions["-D"] ?? {
+            editor.offer(word, shell.file_names(plain, false), false, true)
             return
         }
         running = new(*spec)
         running.options = copy_strs(spec.options)
-        sh.completing = some(running)
-        sh.restart_completion = false
-        found = sh.generate(running, word, some(CompLine { words, cword, line, point: e.cursor }))
-        sh.completing = none
-        if !sh.restart_completion {
+        shell.completing = some(running)
+        shell.restart_completion = false
+        found = shell.generate(running, word, some(CompLine { words, cword, line, point: editor.cursor }))
+        shell.completing = none
+        if !shell.restart_completion {
             break
         }
     }
     var filenames = running.options.contains("filenames")
     if found.len == 0 && (running.options.contains("default") || running.options.contains("bashdefault")) {
-        found = sh.file_names(plain, false)
+        found = shell.file_names(plain, false)
         filenames = true
     }
-    e.offer(word, found, running.options.contains("nospace"), filenames)
+    editor.offer(word, found, running.options.contains("nospace"), filenames)
 }
 
 /// Replaces `word` before the cursor with the one completion, or the longest prefix all completions share, or else lists them.
-fn offer(e: *Editor, word: str, found: str[], nospace: bool, filenames: bool) {
+fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: bool) {
     var unique: str[] = []
     let seen: [str: bool] = [:]
-    for f in found {
-        if seen[f] == none {
-            seen[f] = true
-            unique.push(f)
+    for candidate in found {
+        if seen[candidate] == none {
+            seen[candidate] = true
+            unique.push(candidate)
         }
     }
     if unique.len == 0 {
         return
     }
     if unique.len == 1 {
-        var w = unique[0]
-        let dir = filenames && e.sh.is_directory(e.sh.tilde_argument(w))
-        if dir && !text.ends_with(w, "/") {
-            w += "/"
+        var completion = unique[0]
+        let directory = filenames && editor.sh.is_directory(editor.sh.tilde_argument(completion))
+        if directory && !text.ends_with(completion, "/") {
+            completion += "/"
         }
-        e.replace_word(word, quote_name(w) when filenames else w)
-        if !nospace && !dir {
-            e.insert(" ")
+        editor.replace_word(word, quote_name(completion) when filenames else completion)
+        if !nospace && !directory {
+            editor.insert(" ")
         }
         return
     }
     sort_strs(mut unique)
     let common = common_prefix(unique)
     if common.len > dequote(word).len {
-        e.replace_word(word, quote_name(common) when filenames else common)
+        editor.replace_word(word, quote_name(common) when filenames else common)
         return
     }
-    e.newline()
+    editor.newline()
     var shown: str[] = []
-    for f in unique {
+    for candidate in unique {
         if !filenames {
-            shown.push(f)
+            shown.push(candidate)
             continue
         }
-        let name = f[last_index(f[..f.len - 1], '/') + 1..]
-        shown.push(name + "/" when e.sh.is_directory(e.sh.tilde_argument(f)) && !text.ends_with(name, "/") else name)
+        let name = candidate[last_index(candidate[..candidate.len - 1], '/') + 1..]
+        shown.push(name + "/" when editor.sh.is_directory(editor.sh.tilde_argument(candidate)) && !text.ends_with(name, "/") else name)
     }
-    e.show(text.join(shown, "  ") + "\r\n" + rows_text(e.lead))
-    e.row = 0
+    editor.show(text.join(shown, "  ") + "\r\n" + rows_text(editor.lead))
+    editor.row = 0
 }
 
-fn replace_word(e: *Editor, word: str, with: str) {
-    let start = e.cursor - word.len
-    e.set_line(str(e.line[..start]) + with + str(e.line[e.cursor..]))
-    e.cursor = start + with.len
+fn replace_word(editor: *Editor, word: str, with: str) {
+    let start = editor.cursor - word.len
+    editor.set_line(str(editor.line[..start]) + with + str(editor.line[editor.cursor..]))
+    editor.cursor = start + with.len
 }
 
 /// Splits the line before the cursor into the words a completion function sees: blanks separate words, and each run of `COMP_WORDBREAKS` characters is a word of its own. The last word is the one being completed, empty after a separator.
-fn comp_tokens(s: str, breaks: str) -> str[] {
+fn comp_tokens(input: str, breaks: str) -> str[] {
     var out: str[] = []
     var word: u8[] = []
     var quote: u8 = 0
-    var i = 0
-    for i < s.len {
-        let c = s[i]
+    var index = 0
+    for index < input.len {
+        let byte = input[index]
         if quote != 0 {
-            word.push(c)
-            if c == quote {
+            word.push(byte)
+            if byte == quote {
                 quote = 0
             }
-            i += 1
-        } else if c == '\\' && i + 1 < s.len {
-            word.push(c)
-            word.push(s[i + 1])
-            i += 2
-        } else if c == '"' || c == '\'' {
-            quote = c
-            word.push(c)
-            i += 1
-        } else if c == ' ' || c == '\t' || c == '\n' {
+            index += 1
+        } else if byte == '\\' && index + 1 < input.len {
+            word.push(byte)
+            word.push(input[index + 1])
+            index += 2
+        } else if byte == '"' || byte == '\'' {
+            quote = byte
+            word.push(byte)
+            index += 1
+        } else if byte == ' ' || byte == '\t' || byte == '\n' {
             flush_word(mut out, mut word)
-            i += 1
-        } else if text.index_byte(breaks, c) >= 0 {
+            index += 1
+        } else if text.index_byte(breaks, byte) >= 0 {
             flush_word(mut out, mut word)
-            var j = i
-            for j < s.len && text.index_byte(breaks, s[j]) >= 0 && s[j] != '"' && s[j] != '\'' {
-                j += 1
+            var run_end = index
+            for run_end < input.len && text.index_byte(breaks, input[run_end]) >= 0 && input[run_end] != '"' && input[run_end] != '\'' {
+                run_end += 1
             }
-            out.push(s[i..j])
-            i = j
+            out.push(input[index..run_end])
+            index = run_end
         } else {
-            word.push(c)
-            i += 1
+            word.push(byte)
+            index += 1
         }
     }
     out.push(str(word))
@@ -904,20 +904,20 @@ fn flush_word(mut out: str[], mut word: u8[]) {
 fn dequote(word: str) -> str {
     var out: u8[] = []
     var quote: u8 = 0
-    var i = 0
-    for i < word.len {
-        let c = word[i]
-        if quote != 0 && c == quote {
+    var index = 0
+    for index < word.len {
+        let byte = word[index]
+        if quote != 0 && byte == quote {
             quote = 0
-        } else if quote == 0 && (c == '"' || c == '\'') {
-            quote = c
-        } else if quote != '\'' && c == '\\' && i + 1 < word.len {
-            i += 1
-            out.push(word[i])
+        } else if quote == 0 && (byte == '"' || byte == '\'') {
+            quote = byte
+        } else if quote != '\'' && byte == '\\' && index + 1 < word.len {
+            index += 1
+            out.push(word[index])
         } else {
-            out.push(c)
+            out.push(byte)
         }
-        i += 1
+        index += 1
     }
     str(out)
 }
@@ -925,66 +925,66 @@ fn dequote(word: str) -> str {
 /// Backslash-escapes the characters the shell would split or expand in a file name.
 fn quote_name(name: str) -> str {
     var out: u8[] = []
-    for i, b in bytes(name) {
-        if i == 0 && b == '~' {
-            out.push(b)
+    for index, byte in bytes(name) {
+        if index == 0 && byte == '~' {
+            out.push(byte)
             continue
         }
-        if text.index_byte(" \t\n\"'\\()&;|<>$`!*?[]{{}}#", b) >= 0 {
+        if text.index_byte(" \t\n\"'\\()&;|<>$`!*?[]{{}}#", byte) >= 0 {
             out.push('\\')
         }
-        out.push(b)
+        out.push(byte)
     }
     str(out)
 }
 
-fn last_index(s: str, c: u8) -> i64 {
-    var i = s.len - 1
-    for i >= 0 && s[i] != c {
-        i -= 1
+fn last_index(content: str, byte: u8) -> i64 {
+    var index = content.len - 1
+    for index >= 0 && content[index] != byte {
+        index -= 1
     }
-    i
+    index
 }
 
-fn common_prefix(xs: str[]) -> str {
-    var p = xs[0]
-    for x in xs[1..] {
-        var n = 0
-        for n < p.len && n < x.len && p[n] == x[n] {
-            n += 1
+fn common_prefix(strings: str[]) -> str {
+    var prefix = strings[0]
+    for item in strings[1..] {
+        var length = 0
+        for length < prefix.len && length < item.len && prefix[length] == item[length] {
+            length += 1
         }
-        p = p[..n]
+        prefix = prefix[..length]
     }
-    p
+    prefix
 }
 
 /// The builtins, functions, aliases and programs on `PATH` whose names start with `prefix`, sorted.
-fn command_names(sh: *Shell, prefix: str) -> str[] {
+fn command_names(shell: *Shell, prefix: str) -> str[] {
     var names: str[] = []
     let seen: [str: bool] = [:]
-    let add = fn(n: str) {
-        if text.starts_with(n, prefix) && seen[n] == none {
-            seen[n] = true
-            names.push(n)
+    let add = fn(name: str) {
+        if text.starts_with(name, prefix) && seen[name] == none {
+            seen[name] = true
+            names.push(name)
         }
     }
-    for n in builtin_names(sh) {
-        add(n)
+    for name in builtin_names(shell) {
+        add(name)
     }
-    for n in sh.functions {
-        add(n)
+    for name in shell.functions {
+        add(name)
     }
-    for n in sh.aliases {
-        add(n)
+    for name in shell.aliases {
+        add(name)
     }
-    for n in utils.names() {
-        add(n)
+    for name in utils.names() {
+        add(name)
     }
-    for dir in path_entries(sh.get_or("PATH", "")) {
+    for dir in path_entries(shell.get_or("PATH", "")) {
         if is_tool_dir(dir) {
             continue
         }
-        for entry in file.list(host.native_dir(sh.io_quick(), dir)) or [] {
+        for entry in file.list(host.native_dir(shell.io_quick(), dir)) or [] {
             add(program_name(entry))
         }
     }
@@ -1003,18 +1003,18 @@ fn program_name(entry: str) -> str {
     entry
 }
 
-fn host_path(sh: *Shell, path: str) -> str {
-    host.native(sh.io_quick(), path)
+fn host_path(shell: *Shell, path: str) -> str {
+    host.native(shell.io_quick(), path)
 }
 
 /// Reads a line without editing, for input that is not a terminal.
-fn read_plain(sh: *Shell, prompt: str) -> Read {
-    sys.write_all(sh.fd(2), bytes(visible(prompt))) or {}
+fn read_plain(shell: *Shell, prompt: str) -> Read {
+    sys.write_all(shell.fd(2), bytes(visible(prompt))) or {}
     let one: u8[] = [0]
     var line: u8[] = []
     for {
-        let n = sys.read(0, one) or 0
-        if n == 0 {
+        let count = sys.read(0, one) or 0
+        if count == 0 {
             return Read.End when line.len == 0 else Read.Line(str(line))
         }
         if one[0] == '\n' {
@@ -1025,53 +1025,53 @@ fn read_plain(sh: *Shell, prompt: str) -> Read {
 }
 
 /// Loads the history file named by `HISTFILE`, or `~/.bash_history`, keeping the last `HISTSIZE` lines.
-pub fn load_history(sh: *Shell) {
-    let data = file.read_file(host_path(sh, sh.history_file())) or return
+pub fn load_history(shell: *Shell) {
+    let data = file.read_file(host_path(shell, shell.history_file())) or return
     for line in text.split(str(data), '\n') {
         if line.len > 0 {
-            sh.history.push(line)
+            shell.history.push(line)
         }
     }
-    sh.trim_history()
+    shell.trim_history()
 }
 
 /// Adds `line` to the history and appends it to the history file, skipping blank lines and repeats.
 /// Records `line` in the history and the history file, as `HISTCONTROL` allows.
-pub fn add_history(sh: *Shell, line: str) {
-    let control = sh.get_or("HISTCONTROL", "")
+pub fn add_history(shell: *Shell, line: str) {
+    let control = shell.get_or("HISTCONTROL", "")
     let both = text.index(control, "ignoreboth") >= 0
-    if !sh.opts.history || text.trim(line).len == 0 {
+    if !shell.opts.history || text.trim(line).len == 0 {
         return
     }
     if (both || text.index(control, "ignorespace") >= 0) && (line[0] == ' ' || line[0] == '\t') {
         return
     }
-    if (both || text.index(control, "ignoredups") >= 0) && sh.history.len > 0 && sh.history[sh.history.len - 1] == line {
+    if (both || text.index(control, "ignoredups") >= 0) && shell.history.len > 0 && shell.history[shell.history.len - 1] == line {
         return
     }
     if text.index(control, "erasedups") >= 0 {
         var kept: str[] = []
-        for entry in sh.history {
+        for entry in shell.history {
             if entry != line {
                 kept.push(entry)
             }
         }
-        sh.history = kept
+        shell.history = kept
     }
-    sh.history.push(line)
-    sh.trim_history()
-    let h = sys.open(host_path(sh, sh.history_file()), sys.Open.Append, 0o600) or return
-    sys.write_all(h.fd, bytes(line + "\n")) or {}
-    sys.close_on(h)
+    shell.history.push(line)
+    shell.trim_history()
+    let handle = sys.open(host_path(shell, shell.history_file()), sys.Open.Append, 0o600) or return
+    sys.write_all(handle.fd, bytes(line + "\n")) or {}
+    sys.close_on(handle)
 }
 
-fn history_file(sh: *Shell) -> str {
-    sh.get("HISTFILE") ?? sh.get_or("HOME", ".") + "/.bash_history"
+fn history_file(shell: *Shell) -> str {
+    shell.get("HISTFILE") ?? shell.get_or("HOME", ".") + "/.bash_history"
 }
 
-fn trim_history(sh: *Shell) {
-    let size: i64 = text.parse_int(sh.get_or("HISTSIZE", "500")) or 500
-    if sh.history.len > size {
-        sh.history = sh.history[sh.history.len - size..]
+fn trim_history(shell: *Shell) {
+    let size: i64 = text.parse_int(shell.get_or("HISTSIZE", "500")) or 500
+    if shell.history.len > size {
+        shell.history = shell.history[shell.history.len - size..]
     }
 }

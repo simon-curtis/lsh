@@ -11,8 +11,8 @@ pub fn fault(message: str) -> Fault {
 }
 
 /// The fault as reported by the command `name`, which bash puts before the message.
-pub fn within(f: Fault, name: str) -> Fault {
-    match f {
+pub fn within(fault: Fault, name: str) -> Fault {
+    match fault {
         Error(message, status, fatal) => Fault.Error("{name}: {message}", status, fatal)
     }
 }
@@ -54,146 +54,146 @@ enum Node {
 }
 
 /// Evaluates the arithmetic expression `expr`, assigning variables as it goes.
-pub fn arith(sh: *Shell, expr: str) -> i64 ! Fault {
-    arith_depth(sh, expr, 0)
+pub fn arith(shell: *Shell, expr: str) -> i64 ! Fault {
+    arith_depth(shell, expr, 0)
 }
 
-fn arith_depth(sh: *Shell, expr: str, depth: i64) -> i64 ! Fault {
+fn arith_depth(shell: *Shell, expr: str, depth: i64) -> i64 ! Fault {
     if depth > 64 {
         fail Fault.Error("{expr}: expression recursion level exceeded", 1, false)
     }
-    let a = new(Arith { sh, s: expr, pos: 0, depth, last: 0 })
-    let c = sh.arith_cache[expr] ?? a.compile()?
-    let v = a.evaluate(c.node)?
-    if c.trailing >= 0 {
-        a.pos = c.trailing
-        fail a.syntax_fault()
+    let arith = new(Arith { sh: shell, s: expr, pos: 0, depth, last: 0 })
+    let compiled = shell.arith_cache[expr] ?? arith.compile()?
+    let value = arith.evaluate(compiled.node)?
+    if compiled.trailing >= 0 {
+        arith.pos = compiled.trailing
+        fail arith.syntax_fault()
     }
-    v
+    value
 }
 
 /// Parses the whole expression, keeping it in the shell's cache.
-fn compile(a: *Arith) -> *Compiled ! Fault {
-    a.skip()
+fn compile(arith: *Arith) -> *Compiled ! Fault {
+    arith.skip()
     var node = new(Node.Number(0))
     var trailing: i64 = -1
-    if a.pos < a.s.len {
-        node = a.comma()?
-        a.skip()
-        if a.pos < a.s.len {
-            trailing = a.pos
+    if arith.pos < arith.s.len {
+        node = arith.comma()?
+        arith.skip()
+        if arith.pos < arith.s.len {
+            trailing = arith.pos
         }
     }
-    let c = new(Compiled { node, trailing })
-    if a.sh.arith_cache.len >= 4096 {
-        a.sh.arith_cache = [:]
+    let compiled = new(Compiled { node, trailing })
+    if arith.sh.arith_cache.len >= 4096 {
+        arith.sh.arith_cache = [:]
     }
-    a.sh.arith_cache[a.s] = c
-    c
+    arith.sh.arith_cache[arith.s] = compiled
+    compiled
 }
 
-fn evaluate(a: *Arith, n: *Node) -> i64 ! Fault {
-    match *n {
-        Number(v) => v
-        Read(p) => a.read_place(p)?
-        Store(p, op, rhs, from) => {
-            var v = a.evaluate(rhs)?
-            if op.len > 0 {
-                v = a.apply(op, a.read_place(p)?, v, from)?
+fn evaluate(arith: *Arith, node: *Node) -> i64 ! Fault {
+    match *node {
+        Number(value) => value
+        Read(place) => arith.read_place(place)?
+        Store(place, operator, rhs, from) => {
+            var value = arith.evaluate(rhs)?
+            if operator.len > 0 {
+                value = arith.apply(operator, arith.read_place(place)?, value, from)?
             }
-            a.write_place(p, v)?
-            v
+            arith.write_place(place, value)?
+            value
         }
-        Step(p, delta, post) => {
-            let old = a.read_place(p)?
-            a.write_place(p, old + delta)?
+        Step(place, delta, post) => {
+            let old = arith.read_place(place)?
+            arith.write_place(place, old + delta)?
             old when post else old + delta
         }
-        Negate(x) => -a.evaluate(x)?
-        Not(x) => 1 when a.evaluate(x)? == 0 else 0
-        Complement(x) => ~a.evaluate(x)?
-        Binary(op, l, r, from) => {
-            let x = a.evaluate(l)?
-            a.combine(op, x, a.evaluate(r)?, from)?
+        Negate(operand) => -arith.evaluate(operand)?
+        Not(operand) => 1 when arith.evaluate(operand)? == 0 else 0
+        Complement(operand) => ~arith.evaluate(operand)?
+        Binary(operator, left, right, from) => {
+            let first = arith.evaluate(left)?
+            arith.combine(operator, first, arith.evaluate(right)?, from)?
         }
-        Both(l, r) => 1 when a.evaluate(l)? != 0 && a.evaluate(r)? != 0 else 0
-        Either(l, r) => 1 when a.evaluate(l)? != 0 || a.evaluate(r)? != 0 else 0
-        Choose(c, yes, no) => {
-            if a.evaluate(c)? != 0 {
-                return a.evaluate(yes)
+        Both(left, right) => 1 when arith.evaluate(left)? != 0 && arith.evaluate(right)? != 0 else 0
+        Either(left, right) => 1 when arith.evaluate(left)? != 0 || arith.evaluate(right)? != 0 else 0
+        Choose(condition, yes, otherwise) => {
+            if arith.evaluate(condition)? != 0 {
+                return arith.evaluate(yes)
             }
-            a.evaluate(no)?
+            arith.evaluate(otherwise)?
         }
-        Sequence(l, r) => {
-            let _ = a.evaluate(l)?
-            a.evaluate(r)?
+        Sequence(left, right) => {
+            let _ = arith.evaluate(left)?
+            arith.evaluate(right)?
         }
-        Power(base, exponent, at) => {
-            let b = a.evaluate(base)?
-            let e = a.evaluate(exponent)?
-            if e < 0 {
-                fail a.fault_at("exponent less than 0", at)
+        Power(base, exponent, position) => {
+            let factor = arith.evaluate(base)?
+            let count = arith.evaluate(exponent)?
+            if count < 0 {
+                fail arith.fault_at("exponent less than 0", position)
             }
-            var r: i64 = 1
-            for _ in 0..e {
-                r = r * b
+            var result: i64 = 1
+            for _ in 0..count {
+                result = result * factor
             }
-            r
+            result
         }
     }
 }
 
-fn syntax_fault(a: *Arith) -> Fault {
-    a.fault_at("arithmetic syntax error in expression", a.token_start())
+fn syntax_fault(arith: *Arith) -> Fault {
+    arith.fault_at("arithmetic syntax error in expression", arith.token_start())
 }
 
 /// An error as bash words it: the expression, `message`, and the text from `from` on.
-fn fault_at(a: *Arith, message: str, from: i64) -> Fault {
+fn fault_at(arith: *Arith, message: str, from: i64) -> Fault {
     var lead = 0
-    for lead < a.s.len && (a.s[lead] == ' ' || a.s[lead] == '\t' || a.s[lead] == '\n') {
+    for lead < arith.s.len && (arith.s[lead] == ' ' || arith.s[lead] == '\t' || arith.s[lead] == '\n') {
         lead += 1
     }
-    Fault.Error("{a.s[lead..]}: {message} (error token is \"{a.s[from..]}\")", 1, false)
+    Fault.Error("{arith.s[lead..]}: {message} (error token is \"{arith.s[from..]}\")", 1, false)
 }
 
 /// Where the next token starts, or the last one read at the end of the expression.
-fn token_start(a: *Arith) -> i64 {
-    a.skip()
-    a.pos when a.pos < a.s.len else a.last
+fn token_start(arith: *Arith) -> i64 {
+    arith.skip()
+    arith.pos when arith.pos < arith.s.len else arith.last
 }
 
-fn skip(a: *Arith) {
-    for a.pos < a.s.len && (a.s[a.pos] == ' ' || a.s[a.pos] == '\t' || a.s[a.pos] == '\n' || a.s[a.pos] == '\r') {
-        a.pos += 1
+fn skip(arith: *Arith) {
+    for arith.pos < arith.s.len && (arith.s[arith.pos] == ' ' || arith.s[arith.pos] == '\t' || arith.s[arith.pos] == '\n' || arith.s[arith.pos] == '\r') {
+        arith.pos += 1
     }
 }
 
-fn at(a: *Arith, op: str) -> bool {
-    a.skip()
-    a.pos + op.len <= a.s.len && a.s[a.pos..a.pos + op.len] == op
+fn at(arith: *Arith, operator: str) -> bool {
+    arith.skip()
+    arith.pos + operator.len <= arith.s.len && arith.s[arith.pos..arith.pos + operator.len] == operator
 }
 
-/// Takes `op` when it is next and is not the start of a longer operator in `longer`.
-fn take(a: *Arith, op: str, longer: str[]) -> bool {
-    if !a.at(op) {
+/// Takes `operator` when it is next and is not the start of a longer operator in `longer`.
+fn take(arith: *Arith, operator: str, longer: str[]) -> bool {
+    if !arith.at(operator) {
         return false
     }
-    for l in longer {
-        if a.at(l) {
+    for candidate in longer {
+        if arith.at(candidate) {
             return false
         }
     }
-    a.last = a.pos
-    a.pos += op.len
+    arith.last = arith.pos
+    arith.pos += operator.len
     true
 }
 
-fn comma(a: *Arith) -> *Node ! Fault {
-    var n = a.assign_level()?
-    for a.take(",", []) {
-        n = new(Node.Sequence(n, a.assign_level()?))
+fn comma(arith: *Arith) -> *Node ! Fault {
+    var node = arith.assign_level()?
+    for arith.take(",", []) {
+        node = new(Node.Sequence(node, arith.assign_level()?))
     }
-    n
+    node
 }
 
 struct Place {
@@ -201,70 +201,70 @@ struct Place {
     index: str?
 }
 
-fn lvalue(a: *Arith) -> Place? ! Fault {
-    a.skip()
-    let start = a.pos
-    if a.pos >= a.s.len || !syntax.is_name_start(a.s[a.pos]) {
+fn lvalue(arith: *Arith) -> Place? ! Fault {
+    arith.skip()
+    let start = arith.pos
+    if arith.pos >= arith.s.len || !syntax.is_name_start(arith.s[arith.pos]) {
         return none
     }
-    for a.pos < a.s.len && syntax.is_name_char(a.s[a.pos]) {
-        a.pos += 1
+    for arith.pos < arith.s.len && syntax.is_name_char(arith.s[arith.pos]) {
+        arith.pos += 1
     }
-    let name = a.s[start..a.pos]
-    if a.pos < a.s.len && a.s[a.pos] == '[' {
-        let close = matching_bracket(a.s, a.pos)
+    let name = arith.s[start..arith.pos]
+    if arith.pos < arith.s.len && arith.s[arith.pos] == '[' {
+        let close = matching_bracket(arith.s, arith.pos)
         if close < 0 {
-            fail a.fault_at("bad array subscript", start)
+            fail arith.fault_at("bad array subscript", start)
         }
-        let index = a.s[a.pos + 1..close]
-        a.pos = close + 1
+        let index = arith.s[arith.pos + 1..close]
+        arith.pos = close + 1
         return Place { name, index: some(index) }
     }
     Place { name, index: none }
 }
 
-fn matching_bracket(s: str, open: i64) -> i64 {
+fn matching_bracket(source: str, open: i64) -> i64 {
     var depth = 0
-    for i in open..s.len {
-        if s[i] == '[' {
+    for index in open..source.len {
+        if source[index] == '[' {
             depth += 1
-        } else if s[i] == ']' {
+        } else if source[index] == ']' {
             depth -= 1
             if depth == 0 {
-                return i
+                return index
             }
         }
     }
     -1
 }
 
-fn read_place(a: *Arith, p: Place) -> i64 ! Fault {
-    let raw = a.place_text(p)?
-    a.number_of(raw, p.name)
+fn read_place(arith: *Arith, place: Place) -> i64 ! Fault {
+    let raw = arith.place_text(place)?
+    arith.number_of(raw, place.name)
 }
 
-fn place_text(a: *Arith, p: Place) -> str ! Fault {
-    match p.index {
-        some(ix) => {
-            let v = a.sh.lookup(p.name) ?? return ""
-            match v.value {
-                Assoc(items) => items[ix] ?? ""
+fn place_text(arith: *Arith, place: Place) -> str ! Fault {
+    match place.index {
+        some(subscript) => {
+            let variable = arith.sh.lookup(place.name) ?? return ""
+            match variable.value {
+                Assoc(items) => items[subscript] ?? ""
                 Indexed(items) => {
-                    let i = from_end(items, arith_depth(a.sh, ix, a.depth + 1)?)
-                    items[i] ?? ""
+                    let index = from_end(items, arith_depth(arith.sh, subscript, arith.depth + 1)?)
+                    items[index] ?? ""
                 }
-                Scalar(s) => {
-                    let i = arith_depth(a.sh, ix, a.depth + 1)?
-                    s when i == 0 else ""
+                Scalar(scalar) => {
+                    let index = arith_depth(arith.sh, subscript, arith.depth + 1)?
+                    scalar when index == 0 else ""
                 }
             }
         }
         none => {
-            match a.sh.get(p.name) {
-                some(v) => v
+            match arith.sh.get(place.name) {
+                some(value) => value
                 none => {
-                    if a.sh.opts.nounset {
-                        fail Fault.Error("{p.name}: unbound variable", 1, true)
+                    if arith.sh.opts.nounset {
+                        fail Fault.Error("{place.name}: unbound variable", 1, true)
                     }
                     ""
                 }
@@ -273,40 +273,40 @@ fn place_text(a: *Arith, p: Place) -> str ! Fault {
     }
 }
 
-fn number_of(a: *Arith, raw: str, name: str) -> i64 ! Fault {
-    let t = text.trim(raw)
-    if t.len == 0 {
+fn number_of(arith: *Arith, raw: str, name: str) -> i64 ! Fault {
+    let trimmed = text.trim(raw)
+    if trimmed.len == 0 {
         return 0
     }
-    match parse_number(t) {
-        some(n) => n
-        none => arith_depth(a.sh, t, a.depth + 1)?
+    match parse_number(trimmed) {
+        some(number) => number
+        none => arith_depth(arith.sh, trimmed, arith.depth + 1)?
     }
 }
 
-fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
-    let value = "{v}"
-    match p.index {
-        some(ix) => {
-            let target = a.sh.var_for(p.name)
+fn write_place(arith: *Arith, place: Place, number: i64) ! Fault {
+    let value = "{number}"
+    match place.index {
+        some(subscript) => {
+            let target = arith.sh.var_for(place.name)
             if target.readonly {
-                fail Fault.Error("{p.name}: readonly variable", 1, false)
+                fail Fault.Error("{place.name}: readonly variable", 1, false)
             }
             match target.value {
                 Assoc(items) => {
-                    items[ix] = value
+                    items[subscript] = value
                 }
                 Indexed(items) => {
-                    let i = from_end(items, arith_depth(a.sh, ix, a.depth + 1)?)
-                    items[i] = value
-                    target.grow(i)
+                    let index = from_end(items, arith_depth(arith.sh, subscript, arith.depth + 1)?)
+                    items[index] = value
+                    target.grow(index)
                 }
-                Scalar(s) => {
+                Scalar(scalar) => {
                     let items: [i64: str] = [:]
                     if !target.unset {
-                        items[0] = s
+                        items[0] = scalar
                     }
-                    items[arith_depth(a.sh, ix, a.depth + 1)?] = value
+                    items[arith_depth(arith.sh, subscript, arith.depth + 1)?] = value
                     target.value = Value.Indexed(items)
                     target.end = -1
                 }
@@ -314,103 +314,103 @@ fn write_place(a: *Arith, p: Place, v: i64) ! Fault {
             target.unset = false
         }
         none => {
-            if !a.sh.set(p.name, value) {
-                fail Fault.Error("{p.name}: readonly variable", 1, false)
+            if !arith.sh.set(place.name, value) {
+                fail Fault.Error("{place.name}: readonly variable", 1, false)
             }
         }
     }
 }
 
-fn assign_level(a: *Arith) -> *Node ! Fault {
-    let start = a.pos
-    let place = a.lvalue()?
+fn assign_level(arith: *Arith) -> *Node ! Fault {
+    let start = arith.pos
+    let place = arith.lvalue()?
     match place {
-        some(p) => {
-            a.skip()
-            for op in ["=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="] {
-                if a.at(op) && !(op == "=" && a.at("==")) {
-                    a.last = a.pos
-                    a.pos += op.len
-                    a.skip()
-                    let from = a.pos
-                    let rhs = a.assign_level()?
-                    return new(Node.Store(p, op[..op.len - 1], rhs, from))
+        some(found) => {
+            arith.skip()
+            for operator in ["=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="] {
+                if arith.at(operator) && !(operator == "=" && arith.at("==")) {
+                    arith.last = arith.pos
+                    arith.pos += operator.len
+                    arith.skip()
+                    let from = arith.pos
+                    let rhs = arith.assign_level()?
+                    return new(Node.Store(found, operator[..operator.len - 1], rhs, from))
                 }
             }
-            a.pos = start
+            arith.pos = start
         }
         none => {}
     }
-    a.ternary()
+    arith.ternary()
 }
 
-fn ternary(a: *Arith) -> *Node ! Fault {
-    let cond = a.binary_level(1)?
-    if !a.take("?", []) {
+fn ternary(arith: *Arith) -> *Node ! Fault {
+    let cond = arith.binary_level(1)?
+    if !arith.take("?", []) {
         return cond
     }
-    if a.at(":") {
-        fail a.fault_at("expression expected", a.pos)
+    if arith.at(":") {
+        fail arith.fault_at("expression expected", arith.pos)
     }
-    let yes = a.assign_level()?
-    if !a.take(":", []) {
-        fail a.fault_at("`:' expected for conditional expression", a.token_start())
+    let yes = arith.assign_level()?
+    if !arith.take(":", []) {
+        fail arith.fault_at("`:' expected for conditional expression", arith.token_start())
     }
-    let no = a.assign_level()?
-    new(Node.Choose(cond, yes, no))
+    let otherwise = arith.assign_level()?
+    new(Node.Choose(cond, yes, otherwise))
 }
 
 /// Reads binary operators of precedence `min` and above by precedence climbing.
-fn binary_level(a: *Arith, min: i64) -> *Node ! Fault {
-    var n = a.power()?
+fn binary_level(arith: *Arith, min: i64) -> *Node ! Fault {
+    var node = arith.power()?
     for {
-        let op = a.binary_op()
-        let p = precedence(op)
-        if p < min {
-            return n
+        let operator = arith.binary_op()
+        let level = precedence(operator)
+        if level < min {
+            return node
         }
-        a.last = a.pos
-        a.pos += op.len
-        a.skip()
-        let from = a.pos
-        let r = a.binary_level(p + 1)?
-        n = match op {
-            "||" => new(Node.Either(n, r))
-            "&&" => new(Node.Both(n, r))
-            _ => new(Node.Binary(op, n, r, from))
+        arith.last = arith.pos
+        arith.pos += operator.len
+        arith.skip()
+        let from = arith.pos
+        let right = arith.binary_level(level + 1)?
+        node = match operator {
+            "||" => new(Node.Either(node, right))
+            "&&" => new(Node.Both(node, right))
+            _ => new(Node.Binary(operator, node, right, from))
         }
     }
 }
 
 /// The binary operator that comes next, or the empty string when the next token is not one.
-fn binary_op(a: *Arith) -> str {
-    a.skip()
-    let i = a.pos
-    if i >= a.s.len {
+fn binary_op(arith: *Arith) -> str {
+    arith.skip()
+    let index = arith.pos
+    if index >= arith.s.len {
         return ""
     }
-    let c = a.s[i]
-    let d = a.s[i + 1] when i + 1 < a.s.len else 0
-    let e = a.s[i + 2] when i + 2 < a.s.len else 0
-    match c {
-        '|' => "||" when d == '|' else ("" when d == '=' else "|")
-        '&' => "&&" when d == '&' else ("" when d == '=' else "&")
-        '^' => "" when d == '=' else "^"
-        '=' => "==" when d == '=' else ""
-        '!' => "!=" when d == '=' else ""
-        '<' => "<=" when d == '=' else ("<" when d != '<' else ("" when e == '=' else "<<"))
-        '>' => ">=" when d == '=' else (">" when d != '>' else ("" when e == '=' else ">>"))
-        '+' => "" when d == '+' || d == '=' else "+"
-        '-' => "" when d == '-' || d == '=' else "-"
-        '*' => "" when d == '*' || d == '=' else "*"
-        '/' => "" when d == '=' else "/"
-        '%' => "" when d == '=' else "%"
+    let first = arith.s[index]
+    let second = arith.s[index + 1] when index + 1 < arith.s.len else 0
+    let third = arith.s[index + 2] when index + 2 < arith.s.len else 0
+    match first {
+        '|' => "||" when second == '|' else ("" when second == '=' else "|")
+        '&' => "&&" when second == '&' else ("" when second == '=' else "&")
+        '^' => "" when second == '=' else "^"
+        '=' => "==" when second == '=' else ""
+        '!' => "!=" when second == '=' else ""
+        '<' => "<=" when second == '=' else ("<" when second != '<' else ("" when third == '=' else "<<"))
+        '>' => ">=" when second == '=' else (">" when second != '>' else ("" when third == '=' else ">>"))
+        '+' => "" when second == '+' || second == '=' else "+"
+        '-' => "" when second == '-' || second == '=' else "-"
+        '*' => "" when second == '*' || second == '=' else "*"
+        '/' => "" when second == '=' else "/"
+        '%' => "" when second == '=' else "%"
         _ => ""
     }
 }
 
-fn precedence(op: str) -> i64 {
-    match op {
+fn precedence(operator: str) -> i64 {
+    match operator {
         "||" => 1
         "&&" => 2
         "|" => 3
@@ -433,133 +433,133 @@ fn precedence(op: str) -> i64 {
     }
 }
 
-fn combine(a: *Arith, op: str, x: i64, y: i64, from: i64) -> i64 ! Fault {
-    match op {
-        "==" => 1 when x == y else 0
-        "!=" => 1 when x != y else 0
-        "<" => 1 when x < y else 0
-        "<=" => 1 when x <= y else 0
-        ">" => 1 when x > y else 0
-        ">=" => 1 when x >= y else 0
-        _ => a.apply(op, x, y, from)?
+fn combine(arith: *Arith, operator: str, left: i64, right: i64, from: i64) -> i64 ! Fault {
+    match operator {
+        "==" => 1 when left == right else 0
+        "!=" => 1 when left != right else 0
+        "<" => 1 when left < right else 0
+        "<=" => 1 when left <= right else 0
+        ">" => 1 when left > right else 0
+        ">=" => 1 when left >= right else 0
+        _ => arith.apply(operator, left, right, from)?
     }
 }
 
-fn divide(a: *Arith, v: i64, d: i64, from: i64) -> i64 ! Fault {
-    if d == 0 {
-        fail a.fault_at("division by 0", from)
+fn divide(arith: *Arith, dividend: i64, divisor: i64, from: i64) -> i64 ! Fault {
+    if divisor == 0 {
+        fail arith.fault_at("division by 0", from)
     }
-    if d == -1 {
-        return -v
+    if divisor == -1 {
+        return -dividend
     }
-    v / d
+    dividend / divisor
 }
 
-fn modulo(a: *Arith, v: i64, d: i64, from: i64) -> i64 ! Fault {
-    if d == 0 {
-        fail a.fault_at("division by 0", from)
+fn modulo(arith: *Arith, dividend: i64, divisor: i64, from: i64) -> i64 ! Fault {
+    if divisor == 0 {
+        fail arith.fault_at("division by 0", from)
     }
-    if d == -1 {
+    if divisor == -1 {
         return 0
     }
-    v % d
+    dividend % divisor
 }
 
-fn power(a: *Arith) -> *Node ! Fault {
-    let base = a.unary()?
-    if a.take("**", ["**="]) {
-        let exponent = a.power()?
-        return new(Node.Power(base, exponent, a.last))
+fn power(arith: *Arith) -> *Node ! Fault {
+    let base = arith.unary()?
+    if arith.take("**", ["**="]) {
+        let exponent = arith.power()?
+        return new(Node.Power(base, exponent, arith.last))
     }
     base
 }
 
-fn unary(a: *Arith) -> *Node ! Fault {
-    if a.at("++") || a.at("--") {
-        let up = a.at("++")
-        a.last = a.pos + 1
-        a.pos += 2
-        let p = a.lvalue()? ?? fail a.fault_at("arithmetic syntax error: operand expected", a.token_start())
-        return new(Node.Step(p, 1 when up else -1, false))
+fn unary(arith: *Arith) -> *Node ! Fault {
+    if arith.at("++") || arith.at("--") {
+        let increment = arith.at("++")
+        arith.last = arith.pos + 1
+        arith.pos += 2
+        let place = arith.lvalue()? ?? fail arith.fault_at("arithmetic syntax error: operand expected", arith.token_start())
+        return new(Node.Step(place, 1 when increment else -1, false))
     }
-    if a.take("-", []) {
-        return new(Node.Negate(a.unary()?))
+    if arith.take("-", []) {
+        return new(Node.Negate(arith.unary()?))
     }
-    if a.take("+", []) {
-        return a.unary()
+    if arith.take("+", []) {
+        return arith.unary()
     }
-    if a.take("!", ["!="]) {
-        return new(Node.Not(a.unary()?))
+    if arith.take("!", ["!="]) {
+        return new(Node.Not(arith.unary()?))
     }
-    if a.take("~", []) {
-        return new(Node.Complement(a.unary()?))
+    if arith.take("~", []) {
+        return new(Node.Complement(arith.unary()?))
     }
-    a.postfix()
+    arith.postfix()
 }
 
-fn postfix(a: *Arith) -> *Node ! Fault {
-    a.skip()
-    let start = a.pos
-    let place = a.lvalue()?
+fn postfix(arith: *Arith) -> *Node ! Fault {
+    arith.skip()
+    let start = arith.pos
+    let place = arith.lvalue()?
     match place {
-        some(p) => {
-            if a.take("++", []) || a.take("--", []) {
-                let up = a.s[a.pos - 1] == '+'
-                return new(Node.Step(p, 1 when up else -1, true))
+        some(found) => {
+            if arith.take("++", []) || arith.take("--", []) {
+                let increment = arith.s[arith.pos - 1] == '+'
+                return new(Node.Step(found, 1 when increment else -1, true))
             }
-            return new(Node.Read(p))
+            return new(Node.Read(found))
         }
         none => {}
     }
-    a.pos = start
-    if a.take("(", []) {
-        let n = a.comma()?
-        if !a.take(")", []) {
-            fail Fault.Error("{a.s}: missing `)'", 1, false)
+    arith.pos = start
+    if arith.take("(", []) {
+        let node = arith.comma()?
+        if !arith.take(")", []) {
+            fail Fault.Error("{arith.s}: missing `)'", 1, false)
         }
-        return n
+        return node
     }
-    a.skip()
-    var end = a.pos
-    for end < a.s.len && (syntax.is_name_char(a.s[end]) || a.s[end] == '#' || a.s[end] == '@') {
+    arith.skip()
+    var end = arith.pos
+    for end < arith.s.len && (syntax.is_name_char(arith.s[end]) || arith.s[end] == '#' || arith.s[end] == '@') {
         end += 1
     }
-    if end == a.pos {
-        fail a.fault_at("arithmetic syntax error: operand expected", a.token_start())
+    if end == arith.pos {
+        fail arith.fault_at("arithmetic syntax error: operand expected", arith.token_start())
     }
-    let token = a.s[a.pos..end]
-    a.last = a.pos
-    let n = parse_number(token) ?? fail Fault.Error("{token}: value too great for base (error token is \"{token}\")", 1, false)
-    a.pos = end
-    new(Node.Number(n))
+    let token = arith.s[arith.pos..end]
+    arith.last = arith.pos
+    let number = parse_number(token) ?? fail Fault.Error("{token}: value too great for base (error token is \"{token}\")", 1, false)
+    arith.pos = end
+    new(Node.Number(number))
 }
 
-fn apply(a: *Arith, op: str, x: i64, y: i64, from: i64) -> i64 ! Fault {
-    match op {
-        "+" => x + y
-        "-" => x - y
-        "*" => x * y
-        "/" => a.divide(x, y, from)?
-        "%" => a.modulo(x, y, from)?
-        "<<" => x << (y & 63)
-        ">>" => x >> (y & 63)
-        "&" => x & y
-        "^" => x ^ y
-        _ => x | y
+fn apply(arith: *Arith, operator: str, left: i64, right: i64, from: i64) -> i64 ! Fault {
+    match operator {
+        "+" => left + right
+        "-" => left - right
+        "*" => left * right
+        "/" => arith.divide(left, right, from)?
+        "%" => arith.modulo(left, right, from)?
+        "<<" => left << (right & 63)
+        ">>" => left >> (right & 63)
+        "&" => left & right
+        "^" => left ^ right
+        _ => left | right
     }
 }
 
-fn digit_value(c: u8) -> i64 {
-    if c >= '0' && c <= '9' {
-        return i64(c - '0')
+fn digit_value(byte: u8) -> i64 {
+    if byte >= '0' && byte <= '9' {
+        return i64(byte - '0')
     }
-    if c >= 'a' && c <= 'z' {
-        return i64(c - 'a') + 10
+    if byte >= 'a' && byte <= 'z' {
+        return i64(byte - 'a') + 10
     }
-    if c >= 'A' && c <= 'Z' {
-        return i64(c - 'A') + 36
+    if byte >= 'A' && byte <= 'Z' {
+        return i64(byte - 'A') + 36
     }
-    match c {
+    match byte {
         '@' => 62
         '_' => 63
         _ => 99
@@ -567,39 +567,39 @@ fn digit_value(c: u8) -> i64 {
 }
 
 /// Reads an integer constant in bash notation: decimal, `0x` hexadecimal, `0` octal or `base#digits`.
-pub fn parse_number(t: str) -> i64? {
-    if t.len == 0 {
+pub fn parse_number(input: str) -> i64? {
+    if input.len == 0 {
         return none
     }
     var base: i64 = 10
-    var digits = t
-    let hash = text.index_byte(t, '#')
+    var digits = input
+    let hash = text.index_byte(input, '#')
     if hash > 0 {
-        base = text.parse_int(t[..hash]) or return none
+        base = text.parse_int(input[..hash]) or return none
         if base < 2 || base > 64 {
             return none
         }
-        digits = t[hash + 1..]
-    } else if t.len > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X') {
+        digits = input[hash + 1..]
+    } else if input.len > 2 && input[0] == '0' && (input[1] == 'x' || input[1] == 'X') {
         base = 16
-        digits = t[2..]
-    } else if t.len > 1 && t[0] == '0' {
+        digits = input[2..]
+    } else if input.len > 1 && input[0] == '0' {
         base = 8
-        digits = t[1..]
+        digits = input[1..]
     }
     if digits.len == 0 {
         return none
     }
-    var v: i64 = 0
-    for i in 0..digits.len {
-        var d = digit_value(digits[i])
-        if base <= 36 && d >= 36 && d < 62 {
-            d -= 26
+    var value: i64 = 0
+    for index in 0..digits.len {
+        var digit = digit_value(digits[index])
+        if base <= 36 && digit >= 36 && digit < 62 {
+            digit -= 26
         }
-        if d >= base {
+        if digit >= base {
             return none
         }
-        v = v * base + d
+        value = value * base + digit
     }
-    v
+    value
 }

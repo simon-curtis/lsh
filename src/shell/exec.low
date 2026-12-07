@@ -12,47 +12,47 @@ import std/time
 import syntax
 import utils
 
-/// Runs every item of `l` in order and returns the status of the last.
-pub fn run_list(sh: *Shell, l: *syntax.List) -> i64 {
-    for item in l.items {
+/// Runs every item of `list` in order and returns the status of the last.
+pub fn run_list(shell: *Shell, list: *syntax.List) -> i64 {
+    for item in list.items {
         if item.background {
-            sh.background(item.body)
+            shell.background(item.body)
         } else {
-            sh.run_and_or(item.body)
+            shell.run_and_or(item.body)
         }
-        if sh.subshell == 0 {
-            sh.poll_signals()
+        if shell.subshell == 0 {
+            shell.poll_signals()
         }
-        if sh.flow != Flow.Normal {
+        if shell.flow != Flow.Normal {
             break
         }
     }
-    sh.status
+    shell.status
 }
 
-fn background(sh: *Shell, body: syntax.AndOr) {
-    let child = sh.fork_state()
+fn background(shell: *Shell, body: syntax.AndOr) {
+    let child = shell.fork_state()
     child.opts.interactive = false
     child.interrupts = atomic.int(0)
     child.pending = chan[str](16)
     var group: *Group? = none
-    if sh.runs_jobs && sh.opts.monitor && sh.control != none {
+    if shell.runs_jobs && shell.opts.monitor && shell.control != none {
         group = some(new_group(false))
         child.job = group
     }
-    if group == none && sh.fds[0] == some(0) {
+    if group == none && shell.fds[0] == some(0) {
         child.quiet_stdin()
     }
-    let job = sh.add_job(and_or_text(body), group)
+    let job = shell.add_job(and_or_text(body), group)
     job.state = some(child)
     child.held = child.hold_fds()
     child.last_in_job = lone_command(body)
     spawn run_background(child, body, job.done)
-    sh.await_start(job)
-    if sh.runs_jobs {
-        sys.write_all(sh.fd(2), bytes("[{job.number}] {job.id}\n")) or {}
+    shell.await_start(job)
+    if shell.runs_jobs {
+        sys.write_all(shell.fd(2), bytes("[{job.number}] {job.id}\n")) or {}
     }
-    sh.status = 0
+    shell.status = 0
 }
 
 /// Whether `body` is one simple command, which runs last in its job.
@@ -66,73 +66,73 @@ fn lone_command(body: syntax.AndOr) -> bool {
     }
 }
 
-fn run_background(sh: *Shell, body: syntax.AndOr, done: chan[i64]) {
-    let _ = sh.run_and_or(body)
-    if sh.flow == Flow.Exit {
-        sh.flow = Flow.Normal
+fn run_background(shell: *Shell, body: syntax.AndOr, done: chan[i64]) {
+    let _ = shell.run_and_or(body)
+    if shell.flow == Flow.Exit {
+        shell.flow = Flow.Normal
     }
-    sh.run_exit_trap()
-    sh.release_fds(sh.held)
-    sh.held = []
-    sh.close_owned()
-    done <- sh.status
+    shell.run_exit_trap()
+    shell.release_fds(shell.held)
+    shell.held = []
+    shell.close_owned()
+    done <- shell.status
 }
 
 /// Runs an and-or list. `set -e` applies only to the last pipeline, and only when it runs.
-pub fn run_and_or(sh: *Shell, a: syntax.AndOr) -> i64 {
-    if a.rest.len == 0 {
-        let status = sh.run_pipeline(a.first)
-        if sh.flow == Flow.Normal {
-            sh.check_errexit(a.first, status)
+pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
+    if and_or.rest.len == 0 {
+        let status = shell.run_pipeline(and_or.first)
+        if shell.flow == Flow.Normal {
+            shell.check_errexit(and_or.first, status)
         }
         return status
     }
-    sh.quiet_errexit += 1
+    shell.quiet_errexit += 1
     var quiet = true
-    var status = sh.run_pipeline(a.first)
-    for i, p in a.rest {
-        if sh.flow != Flow.Normal {
+    var status = shell.run_pipeline(and_or.first)
+    for index, pipeline in and_or.rest {
+        if shell.flow != Flow.Normal {
             break
         }
-        let and = a.ops[i]
+        let and = and_or.ops[index]
         if (and && status != 0) || (!and && status == 0) {
             continue
         }
-        let last = i == a.rest.len - 1
+        let last = index == and_or.rest.len - 1
         if last {
-            sh.quiet_errexit -= 1
+            shell.quiet_errexit -= 1
             quiet = false
         }
-        status = sh.run_pipeline(p)
-        if last && sh.flow == Flow.Normal {
-            sh.check_errexit(p, status)
+        status = shell.run_pipeline(pipeline)
+        if last && shell.flow == Flow.Normal {
+            shell.check_errexit(pipeline, status)
         }
     }
     if quiet {
-        sh.quiet_errexit -= 1
+        shell.quiet_errexit -= 1
     }
-    sh.status = status
+    shell.status = status
     status
 }
 
-fn check_errexit(sh: *Shell, p: syntax.Pipeline, status: i64) {
-    if status == 0 || p.negate {
+fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64) {
+    if status == 0 || pipeline.negate {
         return
     }
-    if sh.quiet_errexit > 0 {
+    if shell.quiet_errexit > 0 {
         return
     }
-    if p.commands.len == 1 && !is_leaf(p.commands[0]) {
+    if pipeline.commands.len == 1 && !is_leaf(pipeline.commands[0]) {
         return
     }
-    sh.run_err_trap()
-    if sh.opts.errexit {
-        sh.flow = Flow.Exit
+    shell.run_err_trap()
+    if shell.opts.errexit {
+        shell.flow = Flow.Exit
     }
 }
 
-fn is_leaf(c: syntax.Command) -> bool {
-    match c {
+fn is_leaf(command: syntax.Command) -> bool {
+    match command {
         Simple(_) => true
         Compound(body, _) => {
             match *body {
@@ -146,125 +146,125 @@ fn is_leaf(c: syntax.Command) -> bool {
     }
 }
 
-fn run_err_trap(sh: *Shell) {
-    let action = sh.traps["ERR"] ?? return
-    if action.len == 0 || sh.in_trap || (sh.frames.len > 0 && !sh.opts.errtrace) {
+fn run_err_trap(shell: *Shell) {
+    let action = shell.traps["ERR"] ?? return
+    if action.len == 0 || shell.in_trap || (shell.frames.len > 0 && !shell.opts.errtrace) {
         return
     }
-    sh.run_trap(action, "error trap")
+    shell.run_trap(action, "error trap")
 }
 
 /// Runs a trap's `action`; `origin` is what bash calls the trap in a syntax error.
-pub fn run_trap(sh: *Shell, action: str, origin: str) {
-    let saved = sh.status
-    sh.in_trap = true
-    let _ = sh.eval_text(action, origin)
-    sh.in_trap = false
-    if sh.flow != Flow.Exit {
-        sh.status = saved
+pub fn run_trap(shell: *Shell, action: str, origin: str) {
+    let saved = shell.status
+    shell.in_trap = true
+    let _ = shell.eval_text(action, origin)
+    shell.in_trap = false
+    if shell.flow != Flow.Exit {
+        shell.status = saved
     }
 }
 
-pub fn run_exit_trap(sh: *Shell) {
-    let action = sh.traps["EXIT"] ?? return
-    sh.traps.delete("EXIT")
+pub fn run_exit_trap(shell: *Shell) {
+    let action = shell.traps["EXIT"] ?? return
+    shell.traps.delete("EXIT")
     if action.len == 0 {
         return
     }
-    let saved = sh.status
-    let flow = sh.flow
-    sh.flow = Flow.Normal
-    sh.in_trap = true
-    let _ = sh.eval_text(action, "exit trap")
-    sh.in_trap = false
-    if sh.flow != Flow.Exit {
-        sh.status = saved
+    let saved = shell.status
+    let flow = shell.flow
+    shell.flow = Flow.Normal
+    shell.in_trap = true
+    let _ = shell.eval_text(action, "exit trap")
+    shell.in_trap = false
+    if shell.flow != Flow.Exit {
+        shell.status = saved
     }
-    sh.flow = flow
+    shell.flow = flow
 }
 
 /// Ends an abandoned command line at its top-level command, `eval` or sourced file, with status 1.
-fn end_abandon(sh: *Shell) {
-    if sh.flow == Flow.Abandon {
-        sh.flow = Flow.Normal
-        sh.status = 1
+fn end_abandon(shell: *Shell) {
+    if shell.flow == Flow.Abandon {
+        shell.flow = Flow.Normal
+        shell.status = 1
     }
 }
 
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
-pub fn eval_text(sh: *Shell, src: str, origin: str) -> i64 {
-    let p = syntax.parser(src)
-    p.base_line = sh.lineno when origin == "eval" && sh.lineno > 0 else 1
-    p.aliases = sh.aliases
-    p.expand_aliases = sh.opts.expand_aliases
+pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
+    let parser = syntax.parser(src)
+    parser.base_line = shell.lineno when origin == "eval" && shell.lineno > 0 else 1
+    parser.aliases = shell.aliases
+    parser.expand_aliases = shell.opts.expand_aliases
     for {
-        let l = p.next() catch {
-            e => {
-                sh.syntax_error(e, origin)
-                sh.status = 2
+        let parsed = parser.next() catch {
+            failure => {
+                shell.syntax_error(failure, origin)
+                shell.status = 2
                 return 2
             }
         }
-        match l {
+        match parsed {
             some(list) => {
-                let _ = sh.run_list(list)
-                sh.end_abandon()
-                if sh.flow != Flow.Normal {
+                let _ = shell.run_list(list)
+                shell.end_abandon()
+                if shell.flow != Flow.Normal {
                     break
                 }
             }
             none => break
         }
     }
-    sh.status
+    shell.status
 }
 
 /// Reports a syntax error as bash does: by file and line with the offending line quoted, or by message alone at the prompt. `origin` names the builtin that parsed the text, as `eval`.
-pub fn syntax_error(sh: *Shell, e: syntax.Problem, origin: str) {
-    let prompt = origin.len == 0 && sh.opts.interactive && sh.sources == 0
-    match e {
+pub fn syntax_error(shell: *Shell, problem: syntax.Problem, origin: str) {
+    let prompt = origin.len == 0 && shell.opts.interactive && shell.sources == 0
+    match problem {
         Syntax(message, line, source) => {
-            sh.parse_error(origin, line, message)
+            shell.parse_error(origin, line, message)
             if !prompt {
-                sh.parse_error(origin, line, "`{source}'")
+                shell.parse_error(origin, line, "`{source}'")
             }
         }
-        Incomplete(message, line) => sh.parse_error(origin, line, message)
+        Incomplete(message, line) => shell.parse_error(origin, line, message)
     }
 }
 
-fn parse_error(sh: *Shell, origin: str, line: i64, message: str) {
-    if origin.len == 0 && sh.opts.interactive && sh.sources == 0 {
-        host.complain(sh.io_quick(), sh.arg0, message)
+fn parse_error(shell: *Shell, origin: str, line: i64, message: str) {
+    if origin.len == 0 && shell.opts.interactive && shell.sources == 0 {
+        host.complain(shell.io_quick(), shell.arg0, message)
         return
     }
-    let tag = "{origin}: " when origin.len > 0 else ("-c: " when sh.reading == 'c' && sh.files.len == 0 else "")
-    host.complain(sh.io_quick(), sh.error_name(), "{tag}line {line}: {message}")
+    let tag = "{origin}: " when origin.len > 0 else ("-c: " when shell.reading == 'c' && shell.files.len == 0 else "")
+    host.complain(shell.io_quick(), shell.error_name(), "{tag}line {line}: {message}")
 }
 
-fn run_pipeline(sh: *Shell, p: syntax.Pipeline) -> i64 {
-    if sh.runs_jobs && sh.opts.monitor {
-        match sh.control {
-            some(c) => return sh.run_job(c, p)
+fn run_pipeline(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
+    if shell.runs_jobs && shell.opts.monitor {
+        match shell.control {
+            some(control) => return shell.run_job(control, pipeline)
             none => {}
         }
     }
-    sh.run_timed(p)
+    shell.run_timed(pipeline)
 }
 
-fn run_timed(sh: *Shell, p: syntax.Pipeline) -> i64 {
-    if !p.timed {
-        return sh.run_untimed(p)
+fn run_timed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
+    if !pipeline.timed {
+        return shell.run_untimed(pipeline)
     }
     let start = time.monotonic()
     let cpu = host.cpu_seconds()
-    let status = sh.run_untimed(p)
+    let status = shell.run_untimed(pipeline)
     let after = host.cpu_seconds()
     let real = f64(time.monotonic() - start) / 1000000000.0
-    let format = "real %2R\nuser %2U\nsys %2S" when p.posix_time else sh.get("TIMEFORMAT") ?? "\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS"
+    let format = "real %2R\nuser %2U\nsys %2S" when pipeline.posix_time else shell.get("TIMEFORMAT") ?? "\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS"
     let report = time_report(format, real, after[0] - cpu[0], after[1] - cpu[1])
-    if report.len > 0 || sh.get("TIMEFORMAT") == none {
-        sys.write_all(sh.fd(2), bytes(report + "\n")) or {}
+    if report.len > 0 || shell.get("TIMEFORMAT") == none {
+        sys.write_all(shell.fd(2), bytes(report + "\n")) or {}
     }
     status
 }
@@ -272,33 +272,33 @@ fn run_timed(sh: *Shell, p: syntax.Pipeline) -> i64 {
 /// Formats `TIMEFORMAT`: `%R`, `%U` and `%S` with an optional precision digit and `l` for minutes, `%P` for the CPU share and `%%`.
 fn time_report(format: str, real: f64, user: f64, system: f64) -> str {
     var out = ""
-    var i = 0
-    for i < format.len {
-        if format[i] != '%' || i + 1 >= format.len {
-            out += format[i..i + 1]
-            i += 1
+    var index = 0
+    for index < format.len {
+        if format[index] != '%' || index + 1 >= format.len {
+            out += format[index..index + 1]
+            index += 1
             continue
         }
-        i += 1
+        index += 1
         var digits: i64 = 3
-        if format[i] >= '0' && format[i] <= '9' {
-            digits = i64(format[i] - '0')
+        if format[index] >= '0' && format[index] <= '9' {
+            digits = i64(format[index] - '0')
             if digits > 3 {
                 digits = 3
             }
-            i += 1
+            index += 1
         }
         var long = false
-        if i < format.len && format[i] == 'l' {
+        if index < format.len && format[index] == 'l' {
             long = true
-            i += 1
+            index += 1
         }
-        if i >= format.len {
+        if index >= format.len {
             break
         }
-        let c = format[i]
-        i += 1
-        match c {
+        let conversion = format[index]
+        index += 1
+        match conversion {
             '%' => {
                 out += "%"
             }
@@ -316,61 +316,61 @@ fn time_report(format: str, real: f64, user: f64, system: f64) -> str {
                 out += fixed(share, 2)
             }
             _ => {
-                out += "%" + format[i - 1..i]
+                out += "%" + format[index - 1..index]
             }
         }
     }
     out
 }
 
-fn seconds_text(v: f64, digits: i64, long: bool) -> str {
+fn seconds_text(value: f64, digits: i64, long: bool) -> str {
     if !long {
-        return fixed(v, digits)
+        return fixed(value, digits)
     }
-    let minutes = i64(v / 60.0)
-    "{minutes}m" + fixed(v - f64(minutes) * 60.0, digits) + "s"
+    let minutes = i64(value / 60.0)
+    "{minutes}m" + fixed(value - f64(minutes) * 60.0, digits) + "s"
 }
 
-fn fixed(v: f64, digits: i64) -> str {
+fn fixed(value: f64, digits: i64) -> str {
     var scale: i64 = 1
     for _ in 0..digits {
         scale *= 10
     }
-    let n = i64(v * f64(scale) + 0.5)
+    let scaled = i64(value * f64(scale) + 0.5)
     if digits == 0 {
-        return "{n}"
+        return "{scaled}"
     }
-    let frac = "{n % scale}"
-    "{n / scale}." + text.repeat("0", digits - frac.len) + frac
+    let frac = "{scaled % scale}"
+    "{scaled / scale}." + text.repeat("0", digits - frac.len) + frac
 }
 
-fn run_untimed(sh: *Shell, p: syntax.Pipeline) -> i64 {
+fn run_untimed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
     var status = 0
-    if p.commands.len == 1 {
-        if p.negate {
-            sh.quiet_errexit += 1
+    if pipeline.commands.len == 1 {
+        if pipeline.negate {
+            shell.quiet_errexit += 1
         }
-        status = sh.run_command(p.commands[0])
-        if p.negate {
-            sh.quiet_errexit -= 1
+        status = shell.run_command(pipeline.commands[0])
+        if pipeline.negate {
+            shell.quiet_errexit -= 1
         }
-        sh.set_pipestatus([status])
+        shell.set_pipestatus([status])
     } else {
-        status = sh.run_stages(p)
+        status = shell.run_stages(pipeline)
     }
-    if p.negate {
+    if pipeline.negate {
         status = 1 when status == 0 else 0
     }
-    sh.status = status
+    shell.status = status
     status
 }
 
-fn set_pipestatus(sh: *Shell, statuses: i64[]) {
+fn set_pipestatus(shell: *Shell, statuses: i64[]) {
     let items: [i64: str] = [:]
     for position, status in statuses {
         items[position] = "{status}"
     }
-    sh.global_var("PIPESTATUS").set_array(items)
+    shell.global_var("PIPESTATUS").set_array(items)
 }
 
 struct Stage {
@@ -380,14 +380,14 @@ struct Stage {
     ends: i64[]
 }
 
-fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
-    let n = p.commands.len
+fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
+    let count = pipeline.commands.len
     var reads: i64[] = []
     var writes: i64[] = []
-    for _ in 0..n - 1 {
+    for _ in 0..count - 1 {
         let pair = sys.pipe(false) catch {
-            e => {
-                sh.error("pipe: {host.reason(e)}")
+            failure => {
+                shell.error("pipe: {host.reason(failure)}")
                 return 1
             }
         }
@@ -395,206 +395,206 @@ fn run_stages(sh: *Shell, p: syntax.Pipeline) -> i64 {
         writes.push(pair.second)
     }
     var dones: chan[i64][] = []
-    let last_here = sh.opts.lastpipe && !sh.opts.interactive
-    for i, c in p.commands {
-        if last_here && i == n - 1 {
+    let last_here = shell.opts.lastpipe && !shell.opts.interactive
+    for index, command in pipeline.commands {
+        if last_here && index == count - 1 {
             break
         }
-        let child = sh.fork_state()
+        let child = shell.fork_state()
         var ends: i64[] = []
-        if i > 0 {
-            child.fds[0] = reads[i - 1]
-            ends.push(reads[i - 1])
+        if index > 0 {
+            child.fds[0] = reads[index - 1]
+            ends.push(reads[index - 1])
         }
-        if i < n - 1 {
-            child.fds[1] = writes[i]
-            if p.both[i] {
-                child.fds[2] = writes[i]
+        if index < count - 1 {
+            child.fds[1] = writes[index]
+            if pipeline.both[index] {
+                child.fds[2] = writes[index]
             }
-            ends.push(writes[i])
+            ends.push(writes[index])
         }
         let done = chan[i64](1)
         dones.push(done)
-        spawn run_stage(Stage { sh: child, command: c, ends }, done)
+        spawn run_stage(Stage { sh: child, command: command, ends }, done)
     }
     var last = 0
     if last_here {
-        let saved = sh.fds[0]
-        sh.fds[0] = reads[n - 2]
-        last = sh.run_command(p.commands[n - 1])
+        let saved = shell.fds[0]
+        shell.fds[0] = reads[count - 2]
+        last = shell.run_command(pipeline.commands[count - 1])
         match saved {
-            some(fd) => {
-                sh.fds[0] = fd
+            some(descriptor) => {
+                shell.fds[0] = descriptor
             }
-            none => sh.fds.delete(0)
+            none => shell.fds.delete(0)
         }
-        sh.close_fd(reads[n - 2])
+        shell.close_fd(reads[count - 2])
     }
     var statuses: i64[] = []
-    for d in dones {
-        statuses.push(sh.stage_status(d))
+    for channel in dones {
+        statuses.push(shell.stage_status(channel))
     }
     if last_here {
         statuses.push(last)
     }
-    sh.set_pipestatus(statuses)
-    var status = statuses[n - 1]
-    if sh.opts.pipefail {
-        for s in statuses {
-            if s != 0 {
-                status = s
+    shell.set_pipestatus(statuses)
+    var status = statuses[count - 1]
+    if shell.opts.pipefail {
+        for result in statuses {
+            if result != 0 {
+                status = result
             }
         }
     }
     status
 }
 
-fn run_stage(st: Stage, done: chan[i64]) {
-    let _ = st.sh.run_command(st.command)
-    if st.sh.flow == Flow.Exit {
-        st.sh.flow = Flow.Normal
+fn run_stage(stage: Stage, done: chan[i64]) {
+    let _ = stage.sh.run_command(stage.command)
+    if stage.sh.flow == Flow.Exit {
+        stage.sh.flow = Flow.Normal
     }
-    st.sh.run_exit_trap()
-    for fd in st.ends {
-        st.sh.close_fd(fd)
+    stage.sh.run_exit_trap()
+    for descriptor in stage.ends {
+        stage.sh.close_fd(descriptor)
     }
-    done <- st.sh.status
+    done <- stage.sh.status
 }
 
 /// Runs one command in the current shell, then ends the process substitutions it made.
-pub fn run_command(sh: *Shell, c: syntax.Command) -> i64 {
-    let mark = sh.substituted.len
-    let files = sh.deferred.len
-    let status = sh.run_command_body(c)
-    if sh.substituted.len > mark {
-        sh.close_substituted(mark)
+pub fn run_command(shell: *Shell, command: syntax.Command) -> i64 {
+    let mark = shell.substituted.len
+    let files = shell.deferred.len
+    let status = shell.run_command_body(command)
+    if shell.substituted.len > mark {
+        shell.close_substituted(mark)
     }
-    if sh.deferred.len > files {
-        sh.finish_deferred(files)
+    if shell.deferred.len > files {
+        shell.finish_deferred(files)
     }
     status
 }
 
-fn run_command_body(sh: *Shell, c: syntax.Command) -> i64 {
-    match c {
-        Simple(s) => sh.run_simple(s)
-        Compound(body, redirs) => sh.run_compound(body, redirs)
-        Define(f) => {
-            f.file = sh.files[sh.files.len - 1] when sh.files.len > 0 else ""
-            sh.functions[f.name] = f
-            sh.status = 0
+fn run_command_body(shell: *Shell, command: syntax.Command) -> i64 {
+    match command {
+        Simple(simple) => shell.run_simple(simple)
+        Compound(body, redirs) => shell.run_compound(body, redirs)
+        Define(definition) => {
+            definition.file = shell.files[shell.files.len - 1] when shell.files.len > 0 else ""
+            shell.functions[definition.name] = definition
+            shell.status = 0
             0
         }
     }
 }
 
-fn fault_status(sh: *Shell, f: Fault) -> i64 {
-    match f {
+fn fault_status(shell: *Shell, failure: Fault) -> i64 {
+    match failure {
         Error(message, status, fatal) => {
-            sh.error(message)
-            sh.status = status
-            if fatal && !sh.opts.interactive {
-                sh.flow = Flow.Exit
+            shell.error(message)
+            shell.status = status
+            if fatal && !shell.opts.interactive {
+                shell.flow = Flow.Exit
             }
             status
         }
     }
 }
 
-fn run_compound(sh: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -> i64 {
-    let saved = sh.apply_redirs(redirs) catch {
-        f => return sh.fault_status(f)
+fn run_compound(shell: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -> i64 {
+    let saved = shell.apply_redirs(redirs) catch {
+        failure => return shell.fault_status(failure)
     }
-    let status = sh.run_compound_body(body)
-    sh.restore(saved)
-    sh.status = status
+    let status = shell.run_compound_body(body)
+    shell.restore(saved)
+    shell.status = status
     status
 }
 
-fn run_compound_body(sh: *Shell, body: *syntax.Compound) -> i64 {
+fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
     match *body {
-        Brace(l) => sh.run_list(l)
-        Subshell(l) => sh.subshell(l)
+        Brace(list) => shell.run_list(list)
+        Subshell(list) => shell.subshell(list)
         If(clauses, otherwise) => {
-            for cl in clauses {
-                sh.quiet_errexit += 1
-                let s = sh.run_list(cl.cond)
-                sh.quiet_errexit -= 1
-                if sh.flow != Flow.Normal {
-                    return s
+            for clause in clauses {
+                shell.quiet_errexit += 1
+                let status = shell.run_list(clause.cond)
+                shell.quiet_errexit -= 1
+                if shell.flow != Flow.Normal {
+                    return status
                 }
-                if s == 0 {
-                    return sh.run_list(cl.body)
+                if status == 0 {
+                    return shell.run_list(clause.body)
                 }
             }
             match otherwise {
-                some(l) => sh.run_list(l)
+                some(list) => shell.run_list(list)
                 none => {
-                    sh.status = 0
+                    shell.status = 0
                     0
                 }
             }
         }
-        While(cond, l, until) => sh.run_while(cond, l, until)
-        For(name, words, l) => sh.run_for(name, words, l)
-        Select(name, words, l) => sh.run_select(name, words, l)
-        Coproc(name, body) => sh.start_coproc(name, body)
-        ArithFor(init, test, step, l, line) => {
-            sh.lineno = line
-            sh.run_arith_for(init, test, step, l)
+        While(cond, list, until) => shell.run_while(cond, list, until)
+        For(name, words, list) => shell.run_for(name, words, list)
+        Select(name, words, list) => shell.run_select(name, words, list)
+        Coproc(name, body) => shell.start_coproc(name, body)
+        ArithFor(init, test, step, list, line) => {
+            shell.lineno = line
+            shell.run_arith_for(init, test, step, list)
         }
-        Case(subject, arms) => sh.run_case(subject, arms)
-        Arith(w, line) => {
-            sh.lineno = line
-            let expr = sh.expand_one(w) catch {
-                f => return sh.fault_status(f)
+        Case(subject, arms) => shell.run_case(subject, arms)
+        Arith(word, line) => {
+            shell.lineno = line
+            let expr = shell.expand_one(word) catch {
+                failure => return shell.fault_status(failure)
             }
-            let v = sh.arith(expr) catch {
-                f => return sh.fault_status(f.within("(("))
+            let value = shell.arith(expr) catch {
+                failure => return shell.fault_status(failure.within("(("))
             }
-            sh.status = 0 when v != 0 else 1
-            sh.status
+            shell.status = 0 when value != 0 else 1
+            shell.status
         }
-        Test(c, line) => {
-            sh.lineno = line
-            let ok = sh.cond(c) catch {
-                f => {
-                    let _ = sh.fault_status(f when sh.flow == Flow.Abandon else f.within("[["))
-                    sh.status = 2
+        Test(condition, line) => {
+            shell.lineno = line
+            let succeeded = shell.cond(condition) catch {
+                failure => {
+                    let _ = shell.fault_status(failure when shell.flow == Flow.Abandon else failure.within("[["))
+                    shell.status = 2
                     return 2
                 }
             }
-            sh.status = 0 when ok else 1
-            sh.status
+            shell.status = 0 when succeeded else 1
+            shell.status
         }
     }
 }
 
-/// Runs `l` in a copy of the shell, so that its changes stay inside.
-pub fn subshell(sh: *Shell, l: *syntax.List) -> i64 {
-    let child = sh.fork_state()
-    let _ = child.run_list(l)
+/// Runs `list` in a copy of the shell, so that its changes stay inside.
+pub fn subshell(shell: *Shell, list: *syntax.List) -> i64 {
+    let child = shell.fork_state()
+    let _ = child.run_list(list)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
     }
     child.run_exit_trap()
     child.close_owned()
-    sh.status = child.status
+    shell.status = child.status
     child.status
 }
 
-fn loop_flow(sh: *Shell) -> bool {
-    match sh.flow {
-        Break(n) => {
-            sh.flow = Flow.Break(n - 1) when n > 1 else Flow.Normal
+fn loop_flow(shell: *Shell) -> bool {
+    match shell.flow {
+        Break(levels) => {
+            shell.flow = Flow.Break(levels - 1) when levels > 1 else Flow.Normal
             true
         }
-        Continue(n) => {
-            if n > 1 {
-                sh.flow = Flow.Continue(n - 1)
+        Continue(levels) => {
+            if levels > 1 {
+                shell.flow = Flow.Continue(levels - 1)
                 return true
             }
-            sh.flow = Flow.Normal
+            shell.flow = Flow.Normal
             false
         }
         Normal => false
@@ -602,88 +602,88 @@ fn loop_flow(sh: *Shell) -> bool {
     }
 }
 
-fn run_while(sh: *Shell, cond: *syntax.List, body: *syntax.List, until: bool) -> i64 {
+fn run_while(shell: *Shell, cond: *syntax.List, body: *syntax.List, until: bool) -> i64 {
     var status = 0
-    sh.loops += 1
+    shell.loops += 1
     for {
-        sh.quiet_errexit += 1
-        let c = sh.run_list(cond)
-        sh.quiet_errexit -= 1
-        if sh.flow != Flow.Normal {
-            if sh.loop_flow() {
+        shell.quiet_errexit += 1
+        let condition_status = shell.run_list(cond)
+        shell.quiet_errexit -= 1
+        if shell.flow != Flow.Normal {
+            if shell.loop_flow() {
                 break
             }
             continue
         }
-        if (c == 0) == until {
+        if (condition_status == 0) == until {
             break
         }
-        status = sh.run_list(body)
-        if sh.flow != Flow.Normal && sh.loop_flow() {
+        status = shell.run_list(body)
+        if shell.flow != Flow.Normal && shell.loop_flow() {
             break
         }
     }
-    sh.loops -= 1
-    sh.status = status
+    shell.loops -= 1
+    shell.status = status
     status
 }
 
 /// Runs a `select` loop: shows the numbered menu and `PS3` on standard error, reads a line into `REPLY` and sets `name` to the chosen item, or to empty for a bad choice. An empty line shows the menu again, and end of input ends the loop after a newline on standard output, as bash writes it.
-fn run_select(sh: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+fn run_select(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
     let items = match words {
-        some(ws) => sh.expand_words(ws) catch {
-            f => return sh.fault_status(f)
+        some(given) => shell.expand_words(given) catch {
+            failure => return shell.fault_status(failure)
         }
-        none => sh.positional()
+        none => shell.positional()
     }
     if items.len == 0 {
         return 0
     }
     var status = 0
     var menu = true
-    sh.loops += 1
+    shell.loops += 1
     for {
         if menu {
-            var s = ""
-            for i, item in items {
-                s += "{i + 1}) {item}\n"
+            var listing = ""
+            for index, item in items {
+                listing += "{index + 1}) {item}\n"
             }
-            sys.write_all(sh.fd(2), bytes(s)) or {}
+            sys.write_all(shell.fd(2), bytes(listing)) or {}
         }
-        sys.write_all(sh.fd(2), bytes(sh.get("PS3") ?? "#? ")) or {}
-        let line = sh.read_menu_line() ?? {
-            sys.write_all(sh.fd(1), bytes("\n")) or {}
+        sys.write_all(shell.fd(2), bytes(shell.get("PS3") ?? "#? ")) or {}
+        let line = shell.read_menu_line() ?? {
+            sys.write_all(shell.fd(1), bytes("\n")) or {}
             status = 1
             break
         }
-        let _ = sh.set("REPLY", line)
+        let _ = shell.set("REPLY", line)
         menu = line.len == 0
         if menu {
             continue
         }
-        let n: i64 = text.parse_int(text.trim(line)) or 0
-        if !sh.set(name, items[n - 1] when n >= 1 && n <= items.len else "") {
-            sh.error("{name}: readonly variable")
+        let choice: i64 = text.parse_int(text.trim(line)) or 0
+        if !shell.set(name, items[choice - 1] when choice >= 1 && choice <= items.len else "") {
+            shell.error("{name}: readonly variable")
             status = 1
             break
         }
-        status = sh.run_list(body)
-        if sh.flow != Flow.Normal && sh.loop_flow() {
+        status = shell.run_list(body)
+        if shell.flow != Flow.Normal && shell.loop_flow() {
             break
         }
     }
-    sh.loops -= 1
-    sh.status = status
+    shell.loops -= 1
+    shell.status = status
     status
 }
 
-fn read_menu_line(sh: *Shell) -> str? {
-    defer sh.return_terminal()
+fn read_menu_line(shell: *Shell) -> str? {
+    defer shell.return_terminal()
     let one: u8[] = [0]
     var line: u8[] = []
     for {
-        let n = sh.read_input(sh.fd(0), one)
-        if n == 0 {
+        let count = shell.read_input(shell.fd(0), one)
+        if count == 0 {
             if line.len == 0 {
                 return none
             }
@@ -697,171 +697,171 @@ fn read_menu_line(sh: *Shell) -> str? {
 }
 
 /// Starts `body` as a coprocess: `name[0]` reads its output, `name[1]` writes its input, and `name_PID` is the job `wait` takes.
-fn start_coproc(sh: *Shell, name: str, body: *syntax.Command) -> i64 {
+fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     let input = sys.pipe(false) catch {
-        e => {
-            sh.error("coproc: {host.reason(e)}")
+        failure => {
+            shell.error("coproc: {host.reason(failure)}")
             return 1
         }
     }
     let output = sys.pipe(false) catch {
-        e => {
-            sh.error("coproc: {host.reason(e)}")
+        failure => {
+            shell.error("coproc: {host.reason(failure)}")
             return 1
         }
     }
-    let child = sh.fork_state()
+    let child = shell.fork_state()
     child.opts.interactive = false
     child.fds[0] = input.first
     child.fds[1] = output.second
-    let job = sh.add_job("coproc {name}", none)
-    let id = job.id
+    let job = shell.add_job("coproc {name}", none)
+    let identifier = job.id
     spawn run_coproc(child, *body, job.done)
-    let read_end = sh.free_fd(60)
-    sh.fds[read_end] = output.first
-    let write_end = sh.free_fd(read_end - 1)
-    sh.fds[write_end] = input.second
-    sh.var_for(name).set_array([0: "{read_end}", 1: "{write_end}"])
-    let _ = sh.set("{name}_PID", "{id}")
-    sh.status = 0
+    let read_end = shell.free_fd(60)
+    shell.fds[read_end] = output.first
+    let write_end = shell.free_fd(read_end - 1)
+    shell.fds[write_end] = input.second
+    shell.var_for(name).set_array([0: "{read_end}", 1: "{write_end}"])
+    let _ = shell.set("{name}_PID", "{identifier}")
+    shell.status = 0
     0
 }
 
-fn run_coproc(sh: *Shell, body: syntax.Command, done: chan[i64]) {
-    let _ = sh.run_command(body)
-    sh.close_fd(sh.fds[0] ?? -1)
-    sh.close_fd(sh.fds[1] ?? -1)
-    if sh.flow == Flow.Exit {
-        sh.flow = Flow.Normal
+fn run_coproc(shell: *Shell, body: syntax.Command, done: chan[i64]) {
+    let _ = shell.run_command(body)
+    shell.close_fd(shell.fds[0] ?? -1)
+    shell.close_fd(shell.fds[1] ?? -1)
+    if shell.flow == Flow.Exit {
+        shell.flow = Flow.Normal
     }
-    done <- sh.status
+    done <- shell.status
 }
 
 /// The highest unused shell descriptor at or below `from`, as bash picks the descriptors of a coprocess.
-fn free_fd(sh: *Shell, from: i64) -> i64 {
-    var n = from
-    for n > 10 && sh.fds[n] != none {
-        n -= 1
+fn free_fd(shell: *Shell, from: i64) -> i64 {
+    var descriptor = from
+    for descriptor > 10 && shell.fds[descriptor] != none {
+        descriptor -= 1
     }
-    n
+    descriptor
 }
 
-fn run_for(sh: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
     let items = match words {
-        some(ws) => sh.expand_words(ws) catch {
-            f => return sh.fault_status(f)
+        some(given) => shell.expand_words(given) catch {
+            failure => return shell.fault_status(failure)
         }
-        none => sh.positional()
+        none => shell.positional()
     }
     var status = 0
-    sh.loops += 1
+    shell.loops += 1
     for item in items {
-        if !sh.set(name, item) {
-            sh.error("{name}: readonly variable")
+        if !shell.set(name, item) {
+            shell.error("{name}: readonly variable")
             status = 1
             break
         }
-        status = sh.run_list(body)
-        if sh.flow != Flow.Normal && sh.loop_flow() {
+        status = shell.run_list(body)
+        if shell.flow != Flow.Normal && shell.loop_flow() {
             break
         }
     }
-    sh.loops -= 1
-    sh.status = status
+    shell.loops -= 1
+    shell.status = status
     status
 }
 
-fn run_arith_for(sh: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.Word, body: *syntax.List) -> i64 {
-    let first = sh.expand_one(init) catch {
-        f => return sh.fault_status(f)
+fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.Word, body: *syntax.List) -> i64 {
+    let first = shell.expand_one(init) catch {
+        failure => return shell.fault_status(failure)
     }
-    sh.arith(first) catch {
-        f => return sh.fault_status(f.within("(("))
+    shell.arith(first) catch {
+        failure => return shell.fault_status(failure.within("(("))
     }
     var status = 0
-    sh.loops += 1
+    shell.loops += 1
     for {
-        let t = sh.expand_one(test) catch {
-            f => {
-                status = sh.fault_status(f)
+        let condition = shell.expand_one(test) catch {
+            failure => {
+                status = shell.fault_status(failure)
                 break
             }
         }
-        if text.trim(t).len > 0 {
-            let v = sh.arith(t) catch {
-                f => {
-                    status = sh.fault_status(f.within("(("))
+        if text.trim(condition).len > 0 {
+            let value = shell.arith(condition) catch {
+                failure => {
+                    status = shell.fault_status(failure.within("(("))
                     break
                 }
             }
-            if v == 0 {
+            if value == 0 {
                 break
             }
         }
-        status = sh.run_list(body)
-        if sh.flow != Flow.Normal && sh.loop_flow() {
+        status = shell.run_list(body)
+        if shell.flow != Flow.Normal && shell.loop_flow() {
             break
         }
-        let s = sh.expand_one(step) catch {
-            f => {
-                status = sh.fault_status(f)
+        let advance = shell.expand_one(step) catch {
+            failure => {
+                status = shell.fault_status(failure)
                 break
             }
         }
-        sh.arith(s) catch {
-            f => {
-                status = sh.fault_status(f.within("(("))
+        shell.arith(advance) catch {
+            failure => {
+                status = shell.fault_status(failure.within("(("))
                 break
             }
         }
     }
-    sh.loops -= 1
-    sh.status = status
+    shell.loops -= 1
+    shell.status = status
     status
 }
 
-fn run_case(sh: *Shell, subject: syntax.Word, arms: syntax.Arm[]) -> i64 {
-    let value = sh.expand_one(subject) catch {
-        f => return sh.fault_status(f)
+fn run_case(shell: *Shell, subject: syntax.Word, arms: syntax.Arm[]) -> i64 {
+    let value = shell.expand_one(subject) catch {
+        failure => return shell.fault_status(failure)
     }
-    var i = 0
+    var index = 0
     var status = 0
     var fall = false
-    for i < arms.len {
-        let arm = arms[i]
+    for index < arms.len {
+        let arm = arms[index]
         var hit = fall
         if !hit {
-            for pw in arm.patterns {
-                let pat = sh.expand_pattern(pw) catch {
-                    f => return sh.fault_status(f)
+            for pattern_word in arm.patterns {
+                let pat = shell.expand_pattern(pattern_word) catch {
+                    failure => return shell.fault_status(failure)
                 }
-                if matches(pat, value, sh.opts.extglob, sh.opts.nocasematch) {
+                if matches(pat, value, shell.opts.extglob, shell.opts.nocasematch) {
                     hit = true
                     break
                 }
             }
         }
         if !hit {
-            i += 1
+            index += 1
             continue
         }
-        status = 0 when arm.body.items.len == 0 else sh.run_list(arm.body)
-        if sh.flow != Flow.Normal {
+        status = 0 when arm.body.items.len == 0 else shell.run_list(arm.body)
+        if shell.flow != Flow.Normal {
             break
         }
         if arm.next == 1 {
             fall = true
-            i += 1
+            index += 1
             continue
         }
         if arm.next == 2 {
             fall = false
-            i += 1
+            index += 1
             continue
         }
         break
     }
-    sh.status = status
+    shell.status = status
     status
 }
 
@@ -872,145 +872,145 @@ pub struct Saved {
     absent: i64[]
 }
 
-fn remember(mut s: Saved, sh: *Shell, n: i64) {
-    if s.previous[n] != none || s.absent.contains(n) {
+fn remember(mut saved: Saved, shell: *Shell, slot: i64) {
+    if saved.previous[slot] != none || saved.absent.contains(slot) {
         return
     }
-    match sh.fds[n] {
-        some(fd) => {
-            s.previous[n] = fd
+    match shell.fds[slot] {
+        some(descriptor) => {
+            saved.previous[slot] = descriptor
         }
-        none => s.absent.push(n)
+        none => saved.absent.push(slot)
     }
 }
 
 /// Applies `redirs` to the descriptor table and returns what they replaced.
-pub fn apply_redirs(sh: *Shell, redirs: syntax.Redir[]) -> Saved ! Fault {
-    var s = Saved { previous: [:], opened: [], absent: [] }
-    for r in redirs {
-        sh.apply_redir(r, mut s) catch {
-            f => {
-                sh.restore(s)
-                fail f
+pub fn apply_redirs(shell: *Shell, redirs: syntax.Redir[]) -> Saved ! Fault {
+    var saved = Saved { previous: [:], opened: [], absent: [] }
+    for redir in redirs {
+        shell.apply_redir(redir, mut saved) catch {
+            failure => {
+                shell.restore(saved)
+                fail failure
             }
         }
     }
-    s
+    saved
 }
 
 /// Applies `redirs` for good, as `exec` with no command does.
-pub fn apply_permanent(sh: *Shell, redirs: syntax.Redir[]) ! Fault {
-    var s = Saved { previous: [:], opened: [], absent: [] }
-    for r in redirs {
-        sh.apply_redir(r, mut s)?
+pub fn apply_permanent(shell: *Shell, redirs: syntax.Redir[]) ! Fault {
+    var saved = Saved { previous: [:], opened: [], absent: [] }
+    for redir in redirs {
+        shell.apply_redir(redir, mut saved)?
     }
-    for fd in s.opened {
-        sh.owned.push(fd)
-    }
-}
-
-pub fn restore(sh: *Shell, s: Saved) {
-    for n, fd in s.previous {
-        sh.fds[n] = fd
-    }
-    for n in s.absent {
-        sh.fds.delete(n)
-    }
-    for fd in s.opened {
-        sh.close_fd(fd)
+    for descriptor in saved.opened {
+        shell.owned.push(descriptor)
     }
 }
 
-pub fn close_owned(sh: *Shell) {
-    for fd in sh.owned {
-        sh.close_fd(fd)
+pub fn restore(shell: *Shell, saved: Saved) {
+    for slot, descriptor in saved.previous {
+        shell.fds[slot] = descriptor
     }
-    sh.owned = []
-    sh.close_substituted(0)
+    for slot in saved.absent {
+        shell.fds.delete(slot)
+    }
+    for descriptor in saved.opened {
+        shell.close_fd(descriptor)
+    }
+}
+
+pub fn close_owned(shell: *Shell) {
+    for descriptor in shell.owned {
+        shell.close_fd(descriptor)
+    }
+    shell.owned = []
+    shell.close_substituted(0)
 }
 
 /// Closes the process substitution descriptors opened after the first `mark`.
-fn close_substituted(sh: *Shell, mark: i64) {
-    for fd in sh.substituted[mark..] {
-        sh.close_fd(fd)
+fn close_substituted(shell: *Shell, mark: i64) {
+    for descriptor in shell.substituted[mark..] {
+        shell.close_fd(descriptor)
     }
-    sh.substituted.truncate(mark)
+    shell.substituted.truncate(mark)
 }
 
 /// The descriptor a redirection to `path` takes: the shell's own for a standard stream on Windows, or a file it opens and the redirection closes.
-fn open_redirect(sh: *Shell, path: str, how: sys.Open, mut s: Saved) -> i64 ! Fault {
-    match host.shared_stream(sh.io_quick(), path) {
-        some(fd) => {
-            if fd < 0 {
+fn open_redirect(shell: *Shell, path: str, how: sys.Open, mut saved: Saved) -> i64 ! Fault {
+    match host.shared_stream(shell.io_quick(), path) {
+        some(descriptor) => {
+            if descriptor < 0 {
                 fail fault("{path}: No such file or directory")
             }
-            return fd
+            return descriptor
         }
         none => {}
     }
-    let fd = sh.open_path(path, how)?
-    s.opened.push(fd)
-    fd
+    let descriptor = shell.open_path(path, how)?
+    saved.opened.push(descriptor)
+    descriptor
 }
 
-fn open_path(sh: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
+fn open_path(shell: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
     if path.len == 0 {
         fail fault("{path}: No such file or directory")
     }
     if how == sys.Open.Read {
         match host.open_device(path) {
-            some(fd) => return fd
+            some(descriptor) => return descriptor
             none => {}
         }
     }
-    let native = host.native(sh.io_quick(), path)
-    let h = sys.open(native, how, 0o666) catch {
-        e => fail fault("{path}: {host.reason(e)}")
+    let native = host.native(shell.io_quick(), path)
+    let handle = sys.open(native, how, 0o666) catch {
+        failure => fail fault("{path}: {host.reason(failure)}")
     }
-    h.fd
+    handle.fd
 }
 
-fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
-    var n = r.fd
-    if n < 0 {
-        n = 0 when r.op == syntax.RedirOp.In || r.op == syntax.RedirOp.ReadWrite || r.op == syntax.RedirOp.DupIn || r.op == syntax.RedirOp.Here || r.op == syntax.RedirOp.String else 1
+fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
+    var slot = redir.fd
+    if slot < 0 {
+        slot = 0 when redir.op == syntax.RedirOp.In || redir.op == syntax.RedirOp.ReadWrite || redir.op == syntax.RedirOp.DupIn || redir.op == syntax.RedirOp.Here || redir.op == syntax.RedirOp.String else 1
     }
-    if r.name.len > 0 {
-        if (r.op == syntax.RedirOp.DupIn || r.op == syntax.RedirOp.DupOut) && syntax.plain_text(r.target) == "-" {
-            let held = sh.expand_one(syntax.expandable("${{" + r.name + "}}") or fail fault("{r.name}: bad variable name"))?
-            let fd: i64 = text.parse_int(held) or fail fault("{r.name}: ambiguous redirect")
-            sh.close_named(fd)
+    if redir.name.len > 0 {
+        if (redir.op == syntax.RedirOp.DupIn || redir.op == syntax.RedirOp.DupOut) && syntax.plain_text(redir.target) == "-" {
+            let held = shell.expand_one(syntax.expandable("${{" + redir.name + "}}") or fail fault("{redir.name}: bad variable name"))?
+            let descriptor: i64 = text.parse_int(held) or fail fault("{redir.name}: ambiguous redirect")
+            shell.close_named(descriptor)
             return
         }
         var free: i64 = 10
-        for sh.fds[free] != none {
+        for shell.fds[free] != none {
             free += 1
         }
-        n = free
+        slot = free
     }
-    match r.op {
+    match redir.op {
         Here => {
-            let h = r.here ?? fail fault("missing here-document")
-            let body = sh.expand_heredoc(h)?
-            let fd = sh.feed(body)?
-            s.opened.push(fd)
-            remember(mut s, sh, n)
-            sh.fds[n] = fd
+            let heredoc = redir.here ?? fail fault("missing here-document")
+            let body = shell.expand_heredoc(heredoc)?
+            let descriptor = shell.feed(body)?
+            saved.opened.push(descriptor)
+            remember(mut saved, shell, slot)
+            shell.fds[slot] = descriptor
         }
         String => {
-            let body = sh.expand_one(r.target)? + "\n"
-            let fd = sh.feed(body)?
-            s.opened.push(fd)
-            remember(mut s, sh, n)
-            sh.fds[n] = fd
+            let body = shell.expand_one(redir.target)? + "\n"
+            let descriptor = shell.feed(body)?
+            saved.opened.push(descriptor)
+            remember(mut saved, shell, slot)
+            shell.fds[slot] = descriptor
         }
-        DupIn => sh.duplicate(r, n, mut s)?
-        DupOut => sh.duplicate(r, n, mut s)?
+        DupIn => shell.duplicate(redir, slot, mut saved)?
+        DupOut => shell.duplicate(redir, slot, mut saved)?
         _ => {
-            let target = sh.redirect_target(r.target)?
-            if (r.op == syntax.RedirOp.Out || r.op == syntax.RedirOp.Both) && sh.opts.noclobber {
-                let st: sys.Stat? = host.stat(sh.io_quick(), target, true) or none
-                match st {
+            let target = shell.redirect_target(redir.target)?
+            if (redir.op == syntax.RedirOp.Out || redir.op == syntax.RedirOp.Both) && shell.opts.noclobber {
+                let stat: sys.Stat? = host.stat(shell.io_quick(), target, true) or none
+                match stat {
                     some(info) => {
                         if info.kind == sys.Kind.Regular {
                             fail fault("{target}: cannot overwrite existing file")
@@ -1019,58 +1019,58 @@ fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
                     none => {}
                 }
             }
-            let how = match r.op {
+            let how = match redir.op {
                 In => sys.Open.Read
                 Append => sys.Open.Append
                 BothAppend => sys.Open.Append
                 ReadWrite => sys.Open.Update
                 _ => sys.Open.Truncate
             }
-            let fd = sh.open_redirect(target, how, mut s)?
-            if r.op == syntax.RedirOp.Both || r.op == syntax.RedirOp.BothAppend {
-                remember(mut s, sh, 1)
-                remember(mut s, sh, 2)
-                sh.fds[1] = fd
-                sh.fds[2] = fd
+            let descriptor = shell.open_redirect(target, how, mut saved)?
+            if redir.op == syntax.RedirOp.Both || redir.op == syntax.RedirOp.BothAppend {
+                remember(mut saved, shell, 1)
+                remember(mut saved, shell, 2)
+                shell.fds[1] = descriptor
+                shell.fds[2] = descriptor
             } else {
-                remember(mut s, sh, n)
-                sh.fds[n] = fd
+                remember(mut saved, shell, slot)
+                shell.fds[slot] = descriptor
             }
         }
     }
-    if r.name.len > 0 {
-        if text.index_byte(r.name, '[') < 0 {
-            let _ = sh.set(r.name, "{n}")
+    if redir.name.len > 0 {
+        if text.index_byte(redir.name, '[') < 0 {
+            let _ = shell.set(redir.name, "{slot}")
         } else {
-            let _ = sh.run_text("{r.name}={n}")
+            let _ = shell.run_text("{redir.name}={slot}")
         }
     }
 }
 
-/// Closes shell descriptor `n` for `{name}>&-`, which closes for good the descriptor that `{name}>` opened.
-fn close_named(sh: *Shell, n: i64) {
-    match sh.fds[n] {
-        some(fd) => {
-            sh.close_fd(fd)
-            sh.fds.delete(n)
+/// Closes shell descriptor `slot` for `{name}>&-`, which closes for good the descriptor that `{name}>` opened.
+fn close_named(shell: *Shell, slot: i64) {
+    match shell.fds[slot] {
+        some(descriptor) => {
+            shell.close_fd(descriptor)
+            shell.fds.delete(slot)
         }
         none => {}
     }
 }
 
-fn redirect_target(sh: *Shell, w: syntax.Word) -> str ! Fault {
-    let fields = sh.expand_words([w])?
+fn redirect_target(shell: *Shell, word: syntax.Word) -> str ! Fault {
+    let fields = shell.expand_words([word])?
     if fields.len != 1 {
-        fail fault("{sh.expand_one(w)?}: ambiguous redirect")
+        fail fault("{shell.expand_one(word)?}: ambiguous redirect")
     }
     fields[0]
 }
 
-fn duplicate(sh: *Shell, r: syntax.Redir, n: i64, mut s: Saved) ! Fault {
-    let target = sh.expand_one(r.target)?
+fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! Fault {
+    let target = shell.expand_one(redir.target)?
     if target == "-" {
-        remember(mut s, sh, n)
-        sh.fds.delete(n)
+        remember(mut saved, shell, slot)
+        shell.fds.delete(slot)
         return
     }
     var spec = target
@@ -1082,46 +1082,46 @@ fn duplicate(sh: *Shell, r: syntax.Redir, n: i64, mut s: Saved) ! Fault {
     let number: i64? = text.parse_int(spec) or none
     match number {
         some(from) => {
-            let fd = sh.fds[from] ?? fail fault("{from}: Bad file descriptor")
-            remember(mut s, sh, n)
-            sh.fds[n] = fd
+            let descriptor = shell.fds[from] ?? fail fault("{from}: Bad file descriptor")
+            remember(mut saved, shell, slot)
+            shell.fds[slot] = descriptor
             if move {
-                remember(mut s, sh, from)
-                sh.fds.delete(from)
+                remember(mut saved, shell, from)
+                shell.fds.delete(from)
             }
         }
         none => {
-            if r.op == syntax.RedirOp.DupIn {
+            if redir.op == syntax.RedirOp.DupIn {
                 fail fault("{target}: ambiguous redirect")
             }
-            let fd = sh.open_redirect(target, sys.Open.Truncate, mut s)?
-            remember(mut s, sh, 1)
-            remember(mut s, sh, 2)
-            sh.fds[1] = fd
-            sh.fds[2] = fd
+            let descriptor = shell.open_redirect(target, sys.Open.Truncate, mut saved)?
+            remember(mut saved, shell, 1)
+            remember(mut saved, shell, 2)
+            shell.fds[1] = descriptor
+            shell.fds[2] = descriptor
         }
     }
 }
 
-fn expand_heredoc(sh: *Shell, h: *syntax.Heredoc) -> str ! Fault {
-    if !h.expand {
-        return syntax.plain_text(h.body)
+fn expand_heredoc(shell: *Shell, heredoc: *syntax.Heredoc) -> str ! Fault {
+    if !heredoc.expand {
+        return syntax.plain_text(heredoc.body)
     }
-    sh.expand_one(h.body)
+    shell.expand_one(heredoc.body)
 }
 
 /// Returns a descriptor that reads `body`. A green thread writes it into a pipe.
-fn feed(sh: *Shell, body: str) -> i64 ! Fault {
+fn feed(shell: *Shell, body: str) -> i64 ! Fault {
     let pair = sys.pipe(false) catch {
-        e => fail fault("pipe: {host.reason(e)}")
+        failure => fail fault("pipe: {host.reason(failure)}")
     }
     spawn feed_pipe(pair.second, body)
     pair.first
 }
 
-fn feed_pipe(fd: i64, body: str) {
-    sys.write_all(fd, bytes(body)) or {}
-    sys.close_on(sys.wrap(fd))
+fn feed_pipe(descriptor: i64, body: str) {
+    sys.write_all(descriptor, bytes(body)) or {}
+    sys.close_on(sys.wrap(descriptor))
 }
 
 /// The file of `$(< file)`, a command of one input redirection and nothing else.
@@ -1129,14 +1129,14 @@ fn read_only_redirect(body: *syntax.List) -> syntax.Word? {
     if body.items.len != 1 || body.items[0].background || body.items[0].body.rest.len != 0 {
         return none
     }
-    let p = body.items[0].body.first
-    if p.negate || p.commands.len != 1 {
+    let pipeline = body.items[0].body.first
+    if pipeline.negate || pipeline.commands.len != 1 {
         return none
     }
-    match p.commands[0] {
-        Simple(s) => {
-            if s.words.len == 0 && s.assigns.len == 0 && s.redirs.len == 1 && s.redirs[0].op == syntax.RedirOp.In && s.redirs[0].fd <= 0 {
-                return some(s.redirs[0].target)
+    match pipeline.commands[0] {
+        Simple(simple) => {
+            if simple.words.len == 0 && simple.assigns.len == 0 && simple.redirs.len == 1 && simple.redirs[0].op == syntax.RedirOp.In && simple.redirs[0].fd <= 0 {
+                return some(simple.redirs[0].target)
             }
             none
         }
@@ -1144,85 +1144,85 @@ fn read_only_redirect(body: *syntax.List) -> syntax.Word? {
     }
 }
 
-fn read_redirect(sh: *Shell, target: syntax.Word) -> str ! Fault {
-    let name = sh.expand_one(target)?
-    sh.substitutions += 1
-    let data = file_text(host.native(sh.io_quick(), name)) ?? {
-        sh.error("{name}: No such file or directory")
-        sh.status = 1
+fn read_redirect(shell: *Shell, target: syntax.Word) -> str ! Fault {
+    let name = shell.expand_one(target)?
+    shell.substitutions += 1
+    let data = file_text(host.native(shell.io_quick(), name)) ?? {
+        shell.error("{name}: No such file or directory")
+        shell.status = 1
         return ""
     }
-    sh.status = 0
+    shell.status = 0
     data
 }
 
 /// Runs `body` in a subshell and returns everything it writes to standard output.
-pub fn capture(sh: *Shell, body: *syntax.List) -> str ! Fault {
+pub fn capture(shell: *Shell, body: *syntax.List) -> str ! Fault {
     match read_only_redirect(body) {
-        some(target) => return sh.read_redirect(target)
+        some(target) => return shell.read_redirect(target)
         none => {}
     }
     let pair = sys.pipe(false) catch {
-        e => fail fault("pipe: {host.reason(e)}")
+        failure => fail fault("pipe: {host.reason(failure)}")
     }
-    let child = sh.fork_state()
-    child.captures = sh.captures + 1
-    child.opts.errexit = sh.opts.errexit && sh.opts.inherit_errexit
+    let child = shell.fork_state()
+    child.captures = shell.captures + 1
+    child.opts.errexit = shell.opts.errexit && shell.opts.inherit_errexit
     child.fds[1] = pair.second
     let done = chan[i64](1)
     spawn run_capture(child, body, pair.second, done)
     let data = host.read_all(pair.first) or []
     sys.close_on(sys.wrap(pair.first))
-    sh.status = (<-done) ?? 1
-    sh.substitutions += 1
+    shell.status = (<-done) ?? 1
+    shell.substitutions += 1
     str(data)
 }
 
-fn run_capture(sh: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
-    let _ = sh.run_list(body)
-    if sh.flow == Flow.Exit {
-        sh.flow = Flow.Normal
+fn run_capture(shell: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
+    let _ = shell.run_list(body)
+    if shell.flow == Flow.Exit {
+        shell.flow = Flow.Normal
     }
-    sh.run_exit_trap()
-    sh.close_owned()
-    sh.close_fd(out)
-    done <- sh.status
+    shell.run_exit_trap()
+    shell.close_owned()
+    shell.close_fd(out)
+    done <- shell.status
 }
 
 /// Starts `body` with a pipe on its standard output or input and returns a path that opens the other end.
-pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
+pub fn process_substitution(shell: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
     if host.windows {
-        return sh.file_substitution(body, output)
+        return shell.file_substitution(body, output)
     }
     let pair = sys.pipe(false) catch {
-        e => fail fault("pipe: {host.reason(e)}")
+        failure => fail fault("pipe: {host.reason(failure)}")
     }
-    let child = sh.fork_state()
+    let child = shell.fork_state()
     let mine = pair.first when !output else pair.second
     let theirs = pair.second when !output else pair.first
     child.fds[1 when !output else 0] = theirs
     let done = chan[i64](1)
     spawn run_capture(child, body, theirs, done)
-    sh.substituted.push(mine)
+    shell.substituted.push(mine)
     "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
 }
 
 
 /// Process substitution through a temporary file, for Windows, where a pipe end has no path: `<(...)` runs to the end into the file first, and `>(...)` reads the file once the command ends.
-fn file_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
+fn file_substitution(shell: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
     let dir = host.own_temp() catch {
-        e => fail fault("process substitution: {host.reason(e)}")
+        failure => fail fault("process substitution: {host.reason(failure)}")
     }
-    let temp = sh.fresh_temp_file(dir)?
-    let h = temp.handle
-    let path = host.shell_path(temp.path, sh.mounts)
+    let temp = shell.fresh_temp_file(dir)?
+    let handle = temp.handle
+    let path = host.shell_path(temp.path, shell.mounts)
     if output {
-        sys.close_on(h)
-        sh.deferred.push(Deferred { path, body: some(body) })
+        sys.close_on(handle)
+        shell.deferred.push(Deferred { path, body: some(body) })
         return path
     }
-    sh.run_substitution(body, 1, h.fd)
-    sh.deferred.push(Deferred { path, body: none })
+    shell.run_substitution(body, 1, handle.fd)
+    shell.deferred.push(Deferred { path, body: none })
     path
 }
 
@@ -1232,185 +1232,185 @@ struct TempFile {
 }
 
 /// A new empty file in `dir`, open for writing. A name another subshell of this shell has taken is passed over, since subshells count their files apart.
-fn fresh_temp_file(sh: *Shell, dir: str) -> TempFile ! Fault {
+fn fresh_temp_file(shell: *Shell, dir: str) -> TempFile ! Fault {
     for {
-        sh.next_temp += 1
-        let path = file.child_path(dir, "{sh.next_temp}")
+        shell.next_temp += 1
+        let path = file.child_path(dir, "{shell.next_temp}")
         let handle = sys.open(path, sys.Open.Fresh, 0o600) catch {
             io.Error.Exists => continue
-            e => fail fault("{path}: {host.reason(e)}")
+            failure => fail fault("{path}: {host.reason(failure)}")
         }
         return TempFile { path, handle }
     }
 }
 
-/// Runs `body` in a subshell whose descriptor `n` is `fd`, which it closes at the end.
-fn run_substitution(sh: *Shell, body: *syntax.List, n: i64, fd: i64) {
-    let child = sh.fork_state()
-    child.fds[n] = fd
+/// Runs `body` in a subshell whose descriptor `slot` is `descriptor`, which it closes at the end.
+fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i64) {
+    let child = shell.fork_state()
+    child.fds[slot] = descriptor
     let done = chan[i64](1)
-    run_capture(child, body, fd, done)
+    run_capture(child, body, descriptor, done)
     let _ = <-done
 }
 
-fn finish_deferred(sh: *Shell, mark: i64) {
-    for d in sh.deferred[mark..] {
-        let native = host.native(sh.io_quick(), d.path)
-        match d.body {
+fn finish_deferred(shell: *Shell, mark: i64) {
+    for deferred in shell.deferred[mark..] {
+        let native = host.native(shell.io_quick(), deferred.path)
+        match deferred.body {
             some(body) => {
-                let h = sys.open(native, sys.Open.Read, 0) or {
+                let handle = sys.open(native, sys.Open.Read, 0) or {
                     sys.unlink(native) or {}
                     continue
                 }
-                sh.run_substitution(body, 0, h.fd)
+                shell.run_substitution(body, 0, handle.fd)
             }
             none => {}
         }
         sys.unlink(native) or {}
     }
-    sh.deferred.truncate(mark)
+    shell.deferred.truncate(mark)
 }
 
-fn run_simple(sh: *Shell, s: *syntax.Simple) -> i64 {
-    sh.lineno = s.line
-    let substitutions = sh.substitutions
-    let argv = if s.words.len > 0 {
-        sh.expand_words(s.words) catch {
-            f => return sh.fault_status(f)
+fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
+    shell.lineno = simple.line
+    let substitutions = shell.substitutions
+    let argv = if simple.words.len > 0 {
+        shell.expand_words(simple.words) catch {
+            failure => return shell.fault_status(failure)
         }
     } else {
         []
     }
     if argv.len == 0 {
-        for a in s.assigns {
-            let before = sh.get(a.name) ?? ""
-            sh.assign(a, false) catch {
-                f => return sh.fault_status(f)
+        for assignment in simple.assigns {
+            let before = shell.get(assignment.name) ?? ""
+            shell.assign(assignment, false) catch {
+                failure => return shell.fault_status(failure)
             }
-            if sh.opts.xtrace {
-                sh.trace_assignment(a, before)
+            if shell.opts.xtrace {
+                shell.trace_assignment(assignment, before)
             }
         }
-        let saved = sh.apply_redirs(s.redirs) catch {
-            f => return sh.fault_status(f)
+        let saved = shell.apply_redirs(simple.redirs) catch {
+            failure => return shell.fault_status(failure)
         }
-        sh.restore(saved)
-        let status = sh.status when sh.substitutions != substitutions else 0
-        sh.status = status
+        shell.restore(saved)
+        let status = shell.status when shell.substitutions != substitutions else 0
+        shell.status = status
         return status
     }
     let name = argv[0]
-    if name == "exec" && s.assigns.len == 0 && argv.len == 1 {
-        sh.apply_permanent(s.redirs) catch {
-            f => return sh.fault_status(f)
+    if name == "exec" && simple.assigns.len == 0 && argv.len == 1 {
+        shell.apply_permanent(simple.redirs) catch {
+            failure => return shell.fault_status(failure)
         }
-        sh.status = 0
+        shell.status = 0
         return 0
     }
     var temps: Temp[] = []
     let extra: [str: str] = [:]
-    for a in s.assigns {
-        let value = sh.expand_value(a.value) catch {
-            f => return sh.fault_status(f)
+    for assignment in simple.assigns {
+        let value = shell.expand_value(assignment.value) catch {
+            failure => return shell.fault_status(failure)
         }
-        extra[a.name] = value
-        temps.push(sh.set_temporary(a.name, value))
-        if sh.opts.xtrace {
-            sh.trace_line("{a.name}={trace_word(value)}")
-        }
-    }
-    if sh.opts.xtrace {
-        sh.trace(argv)
-    }
-    let saved = sh.apply_redirs(s.redirs) catch {
-        f => {
-            sh.drop_temporaries(temps)
-            return sh.fault_status(f)
+        extra[assignment.name] = value
+        temps.push(shell.set_temporary(assignment.name, value))
+        if shell.opts.xtrace {
+            shell.trace_line("{assignment.name}={trace_word(value)}")
         }
     }
-    let status = sh.dispatch_with(argv, extra, s.decls)
-    sh.restore(saved)
-    sh.drop_temporaries(temps)
-    sh.last_arg = argv[argv.len - 1]
-    sh.status = status
+    if shell.opts.xtrace {
+        shell.trace(argv)
+    }
+    let saved = shell.apply_redirs(simple.redirs) catch {
+        failure => {
+            shell.drop_temporaries(temps)
+            return shell.fault_status(failure)
+        }
+    }
+    let status = shell.dispatch_with(argv, extra, simple.decls)
+    shell.restore(saved)
+    shell.drop_temporaries(temps)
+    shell.last_arg = argv[argv.len - 1]
+    shell.status = status
     status
 }
 
-fn trace(sh: *Shell, argv: str[]) {
+fn trace(shell: *Shell, argv: str[]) {
     var shown: str[] = []
-    for a in argv {
-        shown.push(trace_word(a))
+    for argument in argv {
+        shown.push(trace_word(argument))
     }
-    sh.trace_line(text.join(shown, " "))
+    shell.trace_line(text.join(shown, " "))
 }
 
-fn trace_line(sh: *Shell, line: str) {
-    sys.write_all(sh.fd(2), bytes(sh.trace_prefix() + line + "\n")) or {}
+fn trace_line(shell: *Shell, line: str) {
+    sys.write_all(shell.fd(2), bytes(shell.trace_prefix() + line + "\n")) or {}
 }
 
 /// Traces an assignment as bash shows it: the value added for `+=`, and the elements of an array.
-fn trace_assignment(sh: *Shell, a: syntax.Assign, before: str) {
-    var name = a.name
-    match a.index {
-        some(ix) => {
-            name += "[" + syntax.plain_text(ix) + "]"
+fn trace_assignment(shell: *Shell, assignment: syntax.Assign, before: str) {
+    var name = assignment.name
+    match assignment.index {
+        some(subscript) => {
+            name += "[" + syntax.plain_text(subscript) + "]"
         }
         none => {}
     }
-    match a.array {
+    match assignment.array {
         some(_) => {
             var shown: str[] = []
-            match sh.lookup(a.name) {
-                some(v) => {
-                    for x in values(v) {
-                        shown.push(trace_word(x))
+            match shell.lookup(assignment.name) {
+                some(variable) => {
+                    for element in values(variable) {
+                        shown.push(trace_word(element))
                     }
                 }
                 none => {}
             }
-            sh.trace_line("{name}{"+=" when a.append else "="}(" + text.join(shown, " ") + ")")
+            shell.trace_line("{name}{"+=" when assignment.append else "="}(" + text.join(shown, " ") + ")")
             return
         }
         none => {}
     }
-    let after = sh.get(a.name) ?? ""
-    if a.index != none {
-        sh.trace_line("{name}=" + trace_word(sh.expand_value(a.value) or ""))
+    let after = shell.get(assignment.name) ?? ""
+    if assignment.index != none {
+        shell.trace_line("{name}=" + trace_word(shell.expand_value(assignment.value) or ""))
         return
     }
-    if a.append && text.starts_with(after, before) {
-        sh.trace_line("{name}+=" + trace_word(after[before.len..]))
+    if assignment.append && text.starts_with(after, before) {
+        shell.trace_line("{name}+=" + trace_word(after[before.len..]))
         return
     }
-    sh.trace_line("{name}=" + trace_word(after))
+    shell.trace_line("{name}=" + trace_word(after))
 }
 
 /// `PS4` expanded as bash expands it for each traced command, with tracing off meanwhile and `$?` kept.
-fn trace_prefix(sh: *Shell) -> str {
-    let ps4 = sh.get("PS4") ?? "+ "
+fn trace_prefix(shell: *Shell) -> str {
+    let ps4 = shell.get("PS4") ?? "+ "
     var shown = ps4
     if text.index_byte(ps4, '$') >= 0 || text.index_byte(ps4, '`') >= 0 {
         let word = syntax.expandable(ps4) or return ps4
-        let status = sh.status
-        sh.opts.xtrace = false
-        shown = sh.expand_one(word) or ps4
-        sh.opts.xtrace = true
-        sh.status = status
+        let status = shell.status
+        shell.opts.xtrace = false
+        shown = shell.expand_one(word) or ps4
+        shell.opts.xtrace = true
+        shell.status = status
     }
-    if shown.len == 0 || sh.captures == 0 {
+    if shown.len == 0 || shell.captures == 0 {
         return shown
     }
-    text.repeat(shown[..1], sh.captures) + shown
+    text.repeat(shown[..1], shell.captures) + shown
 }
 
-fn trace_word(a: str) -> str {
-    for i in 0..a.len {
-        let c = a[i]
-        if !(syntax.is_name_char(c) || text.index_byte("-./_:=+,@%^/", c) >= 0) {
-            return shell_quote(a)
+fn trace_word(word: str) -> str {
+    for index in 0..word.len {
+        let byte = word[index]
+        if !(syntax.is_name_char(byte) || text.index_byte("-./_:=+,@%^/", byte) >= 0) {
+            return shell_quote(word)
         }
     }
-    a when a.len > 0 else "''"
+    word when word.len > 0 else "''"
 }
 
 struct Temp {
@@ -1418,113 +1418,113 @@ struct Temp {
     old: *Var?
 }
 
-fn set_temporary(sh: *Shell, name: str, value: str) -> Temp {
-    sh.forget_paths_on(name)
-    let old = sh.lookup(name)
+fn set_temporary(shell: *Shell, name: str, value: str) -> Temp {
+    shell.forget_paths_on(name)
+    let old = shell.lookup(name)
     let saved: *Var? = match old {
-        some(v) => new(*v)
+        some(variable) => new(*variable)
         none => none
     }
-    let v = sh.var_for(name)
-    v.value = Value.Scalar(value)
-    v.unset = false
-    v.exported = true
+    let variable = shell.var_for(name)
+    variable.value = Value.Scalar(value)
+    variable.unset = false
+    variable.exported = true
     Temp { name, old: saved }
 }
 
-fn drop_temporaries(sh: *Shell, temps: Temp[]) {
-    var i = temps.len - 1
-    for i >= 0 {
-        let t = temps[i]
-        sh.forget_paths_on(t.name)
-        match t.old {
-            some(o) => {
-                let v = sh.var_for(t.name)
-                *v = *o
+fn drop_temporaries(shell: *Shell, temps: Temp[]) {
+    var index = temps.len - 1
+    for index >= 0 {
+        let temp = temps[index]
+        shell.forget_paths_on(temp.name)
+        match temp.old {
+            some(original) => {
+                let variable = shell.var_for(temp.name)
+                *variable = *original
             }
             none => {
-                sh.unset(t.name)
+                shell.unset(temp.name)
             }
         }
-        i -= 1
+        index -= 1
     }
 }
 
 /// Runs a command from its words: a function, a builtin, an in-process utility or a program.
-pub fn dispatch(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
-    sh.dispatch_with(argv, extra, [])
+pub fn dispatch(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
+    shell.dispatch_with(argv, extra, [])
 }
 
-fn dispatch_with(sh: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[]) -> i64 {
+fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[]) -> i64 {
     let name = argv[0]
-    let last = sh.last_in_job
-    sh.last_in_job = false
+    let last = shell.last_in_job
+    shell.last_in_job = false
     if last {
-        sh.release_unmapped()
+        shell.release_unmapped()
     }
-    if syntax.is_declaration(name) && sh.functions[name] == none {
-        return sh.declare(argv, decls)
+    if syntax.is_declaration(name) && shell.functions[name] == none {
+        return shell.declare(argv, decls)
     }
-    match sh.functions[name] {
-        some(f) => return sh.call_function(f, argv)
+    match shell.functions[name] {
+        some(definition) => return shell.call_function(definition, argv)
         none => {}
     }
-    if sh.disabled[name] == none {
-        match sh.builtin_for(name) {
-            some(b) => return sh.run_builtin(b, argv)
+    if shell.disabled[name] == none {
+        match shell.builtin_for(name) {
+            some(handler) => return shell.run_builtin(handler, argv)
             none => {}
         }
     }
-    if sh.hands_off() {
-        return sh.run_handing_off(argv, extra)
+    if shell.hands_off() {
+        return shell.run_handing_off(argv, extra)
     }
-    sh.release_at_start = last
-    let status = sh.run_program(argv, extra)
-    sh.release_at_start = false
+    shell.release_at_start = last
+    let status = shell.run_program(argv, extra)
+    shell.release_at_start = false
     status
 }
 
 /// Runs a program or in-process utility, skipping functions and builtins, as `command` does.
-pub fn run_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+pub fn run_program(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
     if host.windows {
-        return sh.run_windows_program(argv, extra)
+        return shell.run_windows_program(argv, extra)
     }
-    if text.index_byte(name, '/') < 0 && sh.utils_enabled() {
+    if text.index_byte(name, '/') < 0 && shell.utils_enabled() {
         match utils.find(name) {
-            some(u) => return sh.run_util(u, argv, extra)
+            some(utility) => return shell.run_util(utility, argv, extra)
             none => {}
         }
     }
-    sh.run_external(argv, extra)
+    shell.run_external(argv, extra)
 }
 
 /// Runs a program on Windows, where lsh's tools live in a virtual `/usr/bin` and `/bin`. A bare name is looked up through `PATH` in order, as on a POSIX system, so a program in an earlier directory runs in a tool's place.
-fn run_windows_program(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+fn run_windows_program(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
     var path = name
     if text.index_byte(name, '/') < 0 && text.index_byte(name, '\\') < 0 && !is_posix_shell(name) {
-        path = sh.find_program(name) ?? return sh.run_external(argv, extra)
+        path = shell.find_program(name) ?? return shell.run_external(argv, extra)
     }
     let tool = system_tool(path)
-    if tool.len > 0 && sh.utils_enabled() {
+    if tool.len > 0 && shell.utils_enabled() {
         match utils.find(tool) {
-            some(u) => return sh.run_util(u, argv, extra)
+            some(utility) => return shell.run_util(utility, argv, extra)
             none => {}
         }
-        match sh.program_builtin(tool) {
-            some(b) => return sh.run_builtin(b, argv)
+        match shell.program_builtin(tool) {
+            some(handler) => return shell.run_builtin(handler, argv)
             none => {}
         }
     }
     if path == name {
-        return sh.run_external(argv, extra)
+        return shell.run_external(argv, extra)
     }
-    sh.run_found(argv, extra, path)
+    shell.run_found(argv, extra, path)
 }
 
 /// The builtin that stands in on Windows for the program `name`, which a POSIX system has in `/usr/bin` beside the builtin, as `echo` and `printf` are.
-fn program_builtin(sh: *Shell, name: str) -> (fn(*Shell, str[]) -> i64)? {
+fn program_builtin(shell: *Shell, name: str) -> (fn(*Shell, str[]) -> i64)? {
     if !slices.contains(utils.builtin_programs(), name) {
         return none
     }
@@ -1533,19 +1533,19 @@ fn program_builtin(sh: *Shell, name: str) -> (fn(*Shell, str[]) -> i64)? {
 
 /// Whether the directory `dir` is one where lsh keeps its tools on Windows: `/usr/bin` or `/bin`, which hold nothing on disk.
 fn is_tool_dir(dir: str) -> bool {
-    let d = text.trim_suffix(dir, "/")
-    host.windows && (d == "/usr/bin" || d == "/bin")
+    let trimmed = text.trim_suffix(dir, "/")
+    host.windows && (trimmed == "/usr/bin" || trimmed == "/bin")
 }
 
 /// Whether lsh has a tool, a builtin standing in for a program, or a shell it stands in for, called `name` in its tool directories on Windows.
-fn has_tool(sh: *Shell, name: str) -> bool {
-    sh.utils_enabled() && text.index_byte(name, '/') < 0 && (utils.find(name) != none || sh.program_builtin(name) != none || slices.contains(utils.posix_shells(), name))
+fn has_tool(shell: *Shell, name: str) -> bool {
+    shell.utils_enabled() && text.index_byte(name, '/') < 0 && (utils.find(name) != none || shell.program_builtin(name) != none || slices.contains(utils.posix_shells(), name))
 }
 
 /// Whether `path` names one of lsh's tools in its tool directories on Windows, such as `/usr/bin/ls`.
-fn is_tool_path(sh: *Shell, path: str) -> bool {
+fn is_tool_path(shell: *Shell, path: str) -> bool {
     let slash = text.last_index_byte(path, '/')
-    slash > 0 && is_tool_dir(path[..slash]) && sh.has_tool(path[slash + 1..])
+    slash > 0 && is_tool_dir(path[..slash]) && shell.has_tool(path[slash + 1..])
 }
 
 /// The name of a tool given by its path in `/usr/bin` or `/bin`, where scripts expect a POSIX system's tools, which lsh runs in process, or empty for any other path.
@@ -1558,84 +1558,84 @@ fn system_tool(name: str) -> str {
     ""
 }
 
-fn utils_enabled(sh: *Shell) -> bool {
-    sh.get("LSH_UTILS") != some("0")
+fn utils_enabled(shell: *Shell) -> bool {
+    shell.get("LSH_UTILS") != some("0")
 }
 
-/// Runs the in-process tool `u`, or on Linux the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it. On Windows the tool is the program, so it reports the option itself.
-fn run_util(sh: *Shell, u: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
-    if !host.windows && sh.job != none && sh.find_program(argv[0]) != none {
-        return sh.run_external(argv, extra)
+/// Runs the in-process tool `utility`, or on Linux the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it. On Windows the tool is the program, so it reports the option itself.
+fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
+    if !host.windows && shell.job != none && shell.find_program(argv[0]) != none {
+        return shell.run_external(argv, extra)
     }
-    var x = sh.io()
-    x.may_pass = true
-    let status = u(x, argv)
+    var context = shell.io()
+    context.may_pass = true
+    let status = utility(context, argv)
     if status != host.passed_on {
         return status
     }
-    if sh.can_hand_off(argv[0]) {
-        return sh.run_external(argv, extra)
+    if shell.can_hand_off(argv[0]) {
+        return shell.run_external(argv, extra)
     }
-    x.may_pass = false
-    u(x, argv)
+    context.may_pass = false
+    utility(context, argv)
 }
 
-fn can_hand_off(sh: *Shell, name: str) -> bool {
-    !host.windows && sh.find_program(name) != none
+fn can_hand_off(shell: *Shell, name: str) -> bool {
+    !host.windows && shell.find_program(name) != none
 }
 
-pub fn call_function(sh: *Shell, f: *syntax.Function, argv: str[]) -> i64 {
-    if sh.frames.len > 1000 {
-        sh.error("{f.name}: maximum function nesting level exceeded (1000)")
-        sh.flow = Flow.Exit
+pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -> i64 {
+    if shell.frames.len > 1000 {
+        shell.error("{definition.name}: maximum function nesting level exceeded (1000)")
+        shell.flow = Flow.Exit
         return 1
     }
-    sh.frames.push(Frame { vars: [:], positional: argv[1..], name: f.name, line: sh.lineno, file: f.file })
-    let loops = sh.loops
-    sh.loops = 0
-    let _ = sh.run_command(*f.body)
-    sh.loops = loops
-    match sh.frames[sh.frames.len - 1].options {
-        some(o) => {
-            sh.opts = o
+    shell.frames.push(Frame { vars: [:], positional: argv[1..], name: definition.name, line: shell.lineno, file: definition.file })
+    let loops = shell.loops
+    shell.loops = 0
+    let _ = shell.run_command(*definition.body)
+    shell.loops = loops
+    match shell.frames[shell.frames.len - 1].options {
+        some(options) => {
+            shell.opts = options
         }
         none => {}
     }
-    sh.frames.truncate(sh.frames.len - 1)
-    if sh.flow == Flow.Return {
-        sh.flow = Flow.Normal
+    shell.frames.truncate(shell.frames.len - 1)
+    if shell.flow == Flow.Return {
+        shell.flow = Flow.Normal
     }
-    let returning = sh.traps["RETURN"] ?? ""
-    if returning.len > 0 && !sh.in_trap {
-        sh.run_trap(returning, "return trap")
+    let returning = shell.traps["RETURN"] ?? ""
+    if returning.len > 0 && !shell.in_trap {
+        shell.run_trap(returning, "return trap")
     }
-    sh.status
+    shell.status
 }
 
 /// Runs a command line given as words, for utilities such as `xargs` that start commands.
-pub fn run_argv(sh: *Shell, x: host.Io, argv: str[]) -> i64 {
+pub fn run_argv(shell: *Shell, context: host.Io, argv: str[]) -> i64 {
     if argv.len == 0 {
         return 0
     }
-    let child = sh.fork_state()
-    child.fds[0] = x.stdin
-    child.fds[1] = x.stdout
-    child.fds[2] = x.stderr
-    child.cwd = x.cwd
-    child.drive = x.drive
-    for k, _ in child.environment() {
-        if x.env[k] == none {
-            let _ = child.unset(k)
+    let child = shell.fork_state()
+    child.fds[0] = context.stdin
+    child.fds[1] = context.stdout
+    child.fds[2] = context.stderr
+    child.cwd = context.cwd
+    child.drive = context.drive
+    for key, _ in child.environment() {
+        if context.env[key] == none {
+            let _ = child.unset(key)
         }
     }
-    if x.env["PATH"] == none {
+    if context.env["PATH"] == none {
         let _ = child.set("PATH", default_path())
     }
     let extra: [str: str] = [:]
-    for k, v in x.env {
-        if child.get(k) != some(v) {
-            extra[k] = v
-            child.set_temporary(k, v)
+    for key, value in context.env {
+        if child.get(key) != some(value) {
+            extra[key] = value
+            child.set_temporary(key, value)
         }
     }
     child.dispatch(argv, extra)
@@ -1647,39 +1647,39 @@ fn default_path() -> str {
 }
 
 /// The path of the program `name` found through `PATH`, or `none`.
-pub fn find_program(sh: *Shell, name: str) -> str? {
+pub fn find_program(shell: *Shell, name: str) -> str? {
     if text.index_byte(name, '/') >= 0 || (host.windows && text.index_byte(name, '\\') >= 0) {
-        let path = host.native(sh.io_quick(), name)
+        let path = host.native(shell.io_quick(), name)
         if host.windows {
             if is_file(path) {
                 return path
             }
-            return windows_with_extension(path, sh.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD"))
+            return windows_with_extension(path, shell.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD"))
         }
         return path when is_file(path)
     }
-    match sh.hash[name] {
-        some(h) => {
-            if sh.is_tool_path(h.path) {
-                h.hits += 1
-                return h.path
+    match shell.hash[name] {
+        some(hashed) => {
+            if shell.is_tool_path(hashed.path) {
+                hashed.hits += 1
+                return hashed.path
             }
-            let path = host.native(sh.io_quick(), h.path) when host.windows else h.path
+            let path = host.native(shell.io_quick(), hashed.path) when host.windows else hashed.path
             if is_file(path) {
-                h.hits += 1
+                hashed.hits += 1
                 return path
             }
-            sh.hash.delete(name)
+            shell.hash.delete(name)
         }
         none => {}
     }
-    let found = search_path(sh, name) ?? return none
-    sh.hash[name] = new(Hashed { path: found, hits: 1 })
+    let found = search_path(shell, name) ?? return none
+    shell.hash[name] = new(Hashed { path: found, hits: 1 })
     found
 }
 
-fn search_path(sh: *Shell, name: str) -> str? {
-    let found = sh.search_paths(name, false)
+fn search_path(shell: *Shell, name: str) -> str? {
+    let found = shell.search_paths(name, false)
     if found.len == 0 {
         return none
     }
@@ -1687,12 +1687,12 @@ fn search_path(sh: *Shell, name: str) -> str? {
 }
 
 /// The programs called `name` in the directories of `PATH`, in order: every one when `all` is set, and otherwise the first. On Windows a tool lsh has is in `/usr/bin` and `/bin`.
-pub fn search_paths(sh: *Shell, name: str, all: bool) -> str[] {
+pub fn search_paths(shell: *Shell, name: str, all: bool) -> str[] {
     var found: str[] = []
-    let path = sh.get_or("PATH", "")
+    let path = shell.get_or("PATH", "")
     for dir in path_entries(path) {
         if is_tool_dir(dir) {
-            if sh.has_tool(name) {
+            if shell.has_tool(name) {
                 found.push(text.trim_suffix(dir, "/") + "/" + name)
                 if !all {
                     return found
@@ -1700,9 +1700,9 @@ pub fn search_paths(sh: *Shell, name: str, all: bool) -> str[] {
             }
             continue
         }
-        let d = dir when dir.len > 0 else "."
-        let base = host.native(sh.io_quick(), d) + "/" + name
-        let hit = program_at(sh, base) ?? continue
+        let directory = dir when dir.len > 0 else "."
+        let base = host.native(shell.io_quick(), directory) + "/" + name
+        let hit = program_at(shell, base) ?? continue
         found.push(hit)
         if !all {
             return found
@@ -1711,10 +1711,10 @@ pub fn search_paths(sh: *Shell, name: str, all: bool) -> str[] {
     found
 }
 
-fn program_at(sh: *Shell, base: str) -> str? {
+fn program_at(shell: *Shell, base: str) -> str? {
     if host.windows {
-        match windows_with_extension(base, sh.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD")) {
-            some(p) => return some(p)
+        match windows_with_extension(base, shell.get_or("PATHEXT", ".COM;.EXE;.BAT;.CMD")) {
+            some(path) => return some(path)
             none => {}
         }
         if is_file(base) {
@@ -1750,82 +1750,82 @@ fn windows_with_extension(base: str, pathext: str) -> str? {
 }
 
 fn is_file(path: str) -> bool {
-    let st = sys.stat(path, true) or return false
-    st.kind != sys.Kind.Dir
+    let info = sys.stat(path, true) or return false
+    info.kind != sys.Kind.Dir
 }
 
-fn run_external(sh: *Shell, argv: str[], extra: [str: str]) -> i64 {
+fn run_external(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
     if host.windows && is_posix_shell(name) {
-        return sh.start_program(host.native(sh.io_quick(), sh.self_path), argv, extra)
+        return shell.start_program(host.native(shell.io_quick(), shell.self_path), argv, extra)
     }
     let is_path = text.index_byte(name, '/') >= 0 || (host.windows && text.index_byte(name, '\\') >= 0)
     if is_path {
-        let native = host.native(sh.io_quick(), name)
-        let st: sys.Stat? = sys.stat(native, true) or none
-        match st {
+        let native = host.native(shell.io_quick(), name)
+        let stat: sys.Stat? = sys.stat(native, true) or none
+        match stat {
             some(info) => {
                 if info.kind == sys.Kind.Dir {
-                    sh.error("{name}: Is a directory")
+                    shell.error("{name}: Is a directory")
                     return 126
                 }
                 if !host.windows && !sys.access(native, sys.Access.Executable) {
-                    sh.error("{name}: Permission denied")
+                    shell.error("{name}: Permission denied")
                     return 126
                 }
             }
             none => {
                 if !host.windows {
-                    sh.error("{name}: No such file or directory")
+                    shell.error("{name}: No such file or directory")
                     return 127
                 }
             }
         }
     }
-    let path = sh.find_program(name) ?? {
-        sh.error("{name}: No such file or directory" when is_path else "{name}: command not found")
+    let path = shell.find_program(name) ?? {
+        shell.error("{name}: No such file or directory" when is_path else "{name}: command not found")
         return 127
     }
-    sh.run_found(argv, extra, path)
+    shell.run_found(argv, extra, path)
 }
 
 /// Runs the program file `path` that `argv[0]` was found as: a binary as it is, and a script through its interpreter, or inside lsh when that is a POSIX shell.
-fn run_found(sh: *Shell, argv: str[], extra: [str: str], path: str) -> i64 {
+fn run_found(shell: *Shell, argv: str[], extra: [str: str], path: str) -> i64 {
     match launch_of(path) {
         Unknown => {
             if host.windows {
-                sh.error("{argv[0]}: {host.exec_format_error}")
+                shell.error("{argv[0]}: {host.exec_format_error}")
                 return 126
             }
         }
-        Script(interp) => {
-            if interp.inline && !host.windows && sh.job != none {
+        Script(interpreter) => {
+            if interpreter.inline && !host.windows && shell.job != none {
                 var whole: str[] = [argv[0], path]
-                for a in argv[1..] {
-                    whole.push(a)
+                for argument in argv[1..] {
+                    whole.push(argument)
                 }
-                return sh.start_program(sh.self_path, whole, extra)
+                return shell.start_program(shell.self_path, whole, extra)
             }
-            if interp.inline {
-                return sh.run_script_inline(path, argv)
+            if interpreter.inline {
+                return shell.run_script_inline(path, argv)
             }
-            var full: str[] = [interp.program]
-            for a in interp.args {
-                full.push(a)
+            var full: str[] = [interpreter.program]
+            for argument in interpreter.args {
+                full.push(argument)
             }
             full.push(path)
-            for a in argv[1..] {
-                full.push(a)
+            for argument in argv[1..] {
+                full.push(argument)
             }
-            let program = sh.find_program(interp.program) ?? {
-                sh.error("{path}: {interp.program}: bad interpreter: No such file or directory")
+            let program = shell.find_program(interpreter.program) ?? {
+                shell.error("{path}: {interpreter.program}: bad interpreter: No such file or directory")
                 return 126
             }
-            return sh.start_program(program, full, extra)
+            return shell.start_program(program, full, extra)
         }
         Binary => {}
     }
-    sh.start_program(path, argv, extra)
+    shell.start_program(path, argv, extra)
 }
 
 /// Whether `name` runs `sh` or `bash`, which lsh stands in for on Windows.
@@ -1863,27 +1863,27 @@ fn launch_of(path: str) -> Launch {
     if text.ends_with(lower, ".exe") || text.ends_with(lower, ".com") || text.ends_with(lower, ".bat") || text.ends_with(lower, ".cmd") {
         return Launch.Binary
     }
-    let h = sys.open(path, sys.Open.Read, 0) or return Launch.Binary
-    defer sys.close_on(h)
+    let handle = sys.open(path, sys.Open.Read, 0) or return Launch.Binary
+    defer sys.close_on(handle)
     let buf = io.buffer(256)
-    let n = sys.read(h.fd, buf) or 0
-    if n < 2 {
+    let count = sys.read(handle.fd, buf) or 0
+    if count < 2 {
         return Launch.Script(Interpreter { program: "", args: [], inline: true })
     }
-    if buf[0] == 0x7F && n >= 4 && buf[1] == 'E' {
+    if buf[0] == 0x7F && count >= 4 && buf[1] == 'E' {
         return Launch.Binary
     }
     if buf[0] == 'M' && buf[1] == 'Z' {
         return Launch.Binary
     }
     if buf[0] != '#' || buf[1] != '!' {
-        if text.index_byte(str(buf[..n]), 0) >= 0 {
+        if text.index_byte(str(buf[..count]), 0) >= 0 {
             return Launch.Unknown
         }
         return Launch.Script(Interpreter { program: "", args: [], inline: true })
     }
     var end = 2
-    for end < n && buf[end] != '\n' {
+    for end < count && buf[end] != '\n' {
         end += 1
     }
     let line = text.trim(str(buf[2..end]))
@@ -1907,26 +1907,26 @@ fn launch_of(path: str) -> Launch {
     Launch.Script(Interpreter { program: short, args, inline: false })
 }
 
-fn base_name(p: str) -> str {
-    let slash = text.last_index_byte(p, '/')
-    p[slash + 1..] when slash >= 0 else p
+fn base_name(path: str) -> str {
+    let slash = text.last_index_byte(path, '/')
+    path[slash + 1..] when slash >= 0 else path
 }
 
 /// Runs the shell script at `path` inside this process, as a child shell that sees only exported variables.
-pub fn run_script_inline(sh: *Shell, path: str, argv: str[]) -> i64 {
+pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     let src = file_text(path) ?? {
-        sh.error("{argv[0]}: cannot read")
+        shell.error("{argv[0]}: cannot read")
         return 126
     }
-    let child = new_shell(sh.self_path, sh.environment(), sh.cwd)
+    let child = new_shell(shell.self_path, shell.environment(), shell.cwd)
     child.fds = [:]
-    for k, v in sh.fds {
-        child.fds[k] = v
+    for slot, descriptor in shell.fds {
+        child.fds[slot] = descriptor
     }
     child.arg0 = argv[0]
     child.files = [argv[0]]
     child.top_positional = argv[1..]
-    child.pid = sh.pid
+    child.pid = shell.pid
     child.inline = true
     let _ = child.run_source(src)
     if child.flow == Flow.Exit {
@@ -1938,40 +1938,40 @@ pub fn run_script_inline(sh: *Shell, path: str, argv: str[]) -> i64 {
 }
 
 fn file_text(path: str) -> str? {
-    let h = sys.open(path, sys.Open.Read, 0) or return none
-    defer sys.close_on(h)
-    let data = host.read_all(h.fd) or return none
+    let handle = sys.open(path, sys.Open.Read, 0) or return none
+    defer sys.close_on(handle)
+    let data = host.read_all(handle.fd) or return none
     str(data)
 }
 
 /// Parses `src` one command line at a time and runs each, so aliases and options set by one line apply to the next.
-pub fn run_source(sh: *Shell, src: str) -> i64 {
-    if !sh.run_text(src) {
-        sh.flow = Flow.Exit
+pub fn run_source(shell: *Shell, src: str) -> i64 {
+    if !shell.run_text(src) {
+        shell.flow = Flow.Exit
     }
-    sh.status
+    shell.status
 }
 
 /// Runs `src` as `run_source` does, returning false at a syntax error, which leaves the status 2.
-pub fn run_text(sh: *Shell, src: str) -> bool {
-    let p = syntax.parser(src)
+pub fn run_text(shell: *Shell, src: str) -> bool {
+    let parser = syntax.parser(src)
     for {
-        p.aliases = sh.aliases
-        p.expand_aliases = sh.opts.expand_aliases
-        let l = p.next() catch {
-            e => {
-                sh.syntax_error(e, "")
-                sh.status = 2
+        parser.aliases = shell.aliases
+        parser.expand_aliases = shell.opts.expand_aliases
+        let parsed = parser.next() catch {
+            failure => {
+                shell.syntax_error(failure, "")
+                shell.status = 2
                 return false
             }
         }
-        match l {
+        match parsed {
             some(list) => {
-                if !sh.opts.noexec {
-                    sh.run_list(list)
+                if !shell.opts.noexec {
+                    shell.run_list(list)
                 }
-                sh.end_abandon()
-                if sh.flow != Flow.Normal {
+                shell.end_abandon()
+                if shell.flow != Flow.Normal {
                     break
                 }
             }
@@ -1981,43 +1981,43 @@ pub fn run_text(sh: *Shell, src: str) -> bool {
     true
 }
 
-fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i64 {
-    var env = sh.environment()
-    for k, v in extra {
-        env[k] = v
+fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) -> i64 {
+    var env = shell.environment()
+    for key, value in extra {
+        env[key] = value
     }
     var args: str[] = []
-    let converts = host.windows && !sh.is_self(program)
-    for a in argv[1..] {
+    let converts = host.windows && !shell.is_self(program)
+    for argument in argv[1..] {
         if converts {
-            args.push(converted_argument(a, env, sh.mounts, sh.drive))
+            args.push(converted_argument(argument, env, shell.mounts, shell.drive))
         } else {
-            args.push(drive_argument(a) when host.windows else a)
+            args.push(drive_argument(argument) when host.windows else argument)
         }
     }
     if converts {
-        env = windows_environment(env, sh.mounts, sh.drive)
+        env = windows_environment(env, shell.mounts, shell.drive)
     } else if host.windows {
-        env = native_temp_dirs(env, sh.mounts, sh.drive)
+        env = native_temp_dirs(env, shell.mounts, shell.drive)
     }
     var cmd = process.command(program, args)
     cmd.arg0 = argv[0]
     cmd.env = some(env)
-    cmd.dir = host.native(sh.io_quick(), sh.cwd) when host.windows else sh.cwd
-    cmd.stdin = stdio(sh.fd(0))
-    cmd.stdout = stdio(sh.fd(1))
-    cmd.stderr = stdio(sh.fd(2))
-    match sh.job {
-        some(g) => return sh.run_in_job(g, cmd, argv[0])
+    cmd.dir = host.native(shell.io_quick(), shell.cwd) when host.windows else shell.cwd
+    cmd.stdin = stdio(shell.fd(0))
+    cmd.stdout = stdio(shell.fd(1))
+    cmd.stderr = stdio(shell.fd(2))
+    match shell.job {
+        some(group) => return shell.run_in_job(group, cmd, argv[0])
         none => {}
     }
     using child = process.start(cmd) catch {
-        e => {
-            sh.error("{argv[0]}: {host.reason(e)}")
-            return start_failure(e)
+        failure => {
+            shell.error("{argv[0]}: {host.reason(failure)}")
+            return start_failure(failure)
         }
     }
-    sh.hand_over_held()
+    shell.hand_over_held()
     let exit = process.wait(child) catch {
         _ => return 1
     }
@@ -2027,52 +2027,52 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
     }
 }
 
-fn stdio(fd: i64) -> process.Stdio {
-    if fd < 0 {
+fn stdio(descriptor: i64) -> process.Stdio {
+    if descriptor < 0 {
         return process.Stdio.Null
     }
-    process.Stdio.Descriptor(fd)
+    process.Stdio.Descriptor(descriptor)
 }
 
 /// Whether `program` is lsh itself, which reads shell paths in its arguments and environment as they are.
-fn is_self(sh: *Shell, program: str) -> bool {
-    text.lower(text.replace(program, "\\", "/")) == text.lower(text.replace(host.native(sh.io_quick(), sh.self_path), "\\", "/"))
+fn is_self(shell: *Shell, program: str) -> bool {
+    text.lower(text.replace(program, "\\", "/")) == text.lower(text.replace(host.native(shell.io_quick(), shell.self_path), "\\", "/"))
 }
 
-/// The argument `a` as a Windows program reads it: `//x` loses a slash unless it holds another, `/c:` is a drive, and a shell path or a list of them separated by `:` becomes its Windows spelling, as does the path in `-I/path` and `name=/path`. `LSH_NO_PATHCONV` and the prefixes in `LSH_ARG_CONV_EXCL` keep an argument as it is.
-fn converted_argument(a: str, env: [str: str], mounts: [str: str], drive: str) -> str {
+/// The argument `argument` as a Windows program reads it: `//x` loses a slash unless it holds another, `/c:` is a drive, and a shell path or a list of them separated by `:` becomes its Windows spelling, as does the path in `-I/path` and `name=/path`. `LSH_NO_PATHCONV` and the prefixes in `LSH_ARG_CONV_EXCL` keep an argument as it is.
+fn converted_argument(argument: str, env: [str: str], mounts: [str: str], drive: str) -> str {
     if (env["LSH_NO_PATHCONV"] ?? "").len > 0 {
-        return a
+        return argument
     }
     for prefix in text.split(env["LSH_ARG_CONV_EXCL"] ?? "", ';') {
-        if prefix == "*" || (prefix.len > 0 && text.starts_with(a, prefix)) {
-            return a
+        if prefix == "*" || (prefix.len > 0 && text.starts_with(argument, prefix)) {
+            return argument
         }
     }
-    if text.starts_with(a, "//") {
-        return a[1..] when text.index_byte(a[2..], '/') < 0 else a
+    if text.starts_with(argument, "//") {
+        return argument[1..] when text.index_byte(argument[2..], '/') < 0 else argument
     }
-    if a.len >= 3 && a[0] == '/' && is_letter(a[1]) && a[2] == ':' {
-        return a[1..]
+    if argument.len >= 3 && argument[0] == '/' && is_letter(argument[1]) && argument[2] == ':' {
+        return argument[1..]
     }
-    if a.len > 0 && a[0] == '/' {
-        return path_list(a, mounts, drive)
+    if argument.len > 0 && argument[0] == '/' {
+        return path_list(argument, mounts, drive)
     }
-    if a.len > 3 && a[0] == '-' && is_letter(a[1]) && a[2] == '/' && a[3] != '/' {
-        return a[..2] + path_list(a[2..], mounts, drive)
+    if argument.len > 3 && argument[0] == '-' && is_letter(argument[1]) && argument[2] == '/' && argument[3] != '/' {
+        return argument[..2] + path_list(argument[2..], mounts, drive)
     }
-    let eq = text.index_byte(a, '=')
-    if eq > 0 && eq + 1 < a.len && a[eq + 1] == '/' && text.index_byte(a[..eq], '/') < 0 && !text.starts_with(a[eq + 1..], "//") {
-        return a[..eq + 1] + path_list(a[eq + 1..], mounts, drive)
+    let equals = text.index_byte(argument, '=')
+    if equals > 0 && equals + 1 < argument.len && argument[equals + 1] == '/' && text.index_byte(argument[..equals], '/') < 0 && !text.starts_with(argument[equals + 1..], "//") {
+        return argument[..equals + 1] + path_list(argument[equals + 1..], mounts, drive)
     }
-    a
+    argument
 }
 
-fn path_list(p: str, mounts: [str: str], drive: str) -> str {
-    let parts = text.split(p, ':')
+fn path_list(path: str, mounts: [str: str], drive: str) -> str {
+    let parts = text.split(path, ':')
     for part in parts {
         if part.len == 0 || part[0] != '/' {
-            return host.to_windows(p, mounts, drive)
+            return host.to_windows(path, mounts, drive)
         }
     }
     var out: str[] = []
@@ -2083,36 +2083,36 @@ fn path_list(p: str, mounts: [str: str], drive: str) -> str {
 }
 
 /// The Windows spelling of an argument that is a drive path such as `/c/x`, and the argument itself otherwise.
-fn drive_argument(a: str) -> str {
-    if a.len < 2 || a[0] != '/' {
-        return a
+fn drive_argument(argument: str) -> str {
+    if argument.len < 2 || argument[0] != '/' {
+        return argument
     }
-    if a.len >= 2 && is_letter(a[1]) && (a.len == 2 || a[2] == '/') {
-        return host.to_windows(a, [:], "")
+    if argument.len >= 2 && is_letter(argument[1]) && (argument.len == 2 || argument[2] == '/') {
+        return host.to_windows(argument, [:], "")
     }
-    a
+    argument
 }
 
-fn is_letter(c: u8) -> bool {
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+fn is_letter(byte: u8) -> bool {
+    (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
 }
 
 fn windows_environment(env: [str: str], mounts: [str: str], drive: str) -> [str: str] {
     let out: [str: str] = [:]
-    for k, v in env {
-        if k == "PATH" {
+    for key, value in env {
+        if key == "PATH" {
             var dirs: str[] = []
-            for d in path_entries(v) {
-                if is_tool_dir(d) {
+            for directory in path_entries(value) {
+                if is_tool_dir(directory) {
                     continue
                 }
-                dirs.push(host.to_windows(d, mounts, drive) when d.len > 0 && d[0] == '/' else d)
+                dirs.push(host.to_windows(directory, mounts, drive) when directory.len > 0 && directory[0] == '/' else directory)
             }
-            out[k] = text.join(dirs, ";")
-        } else if (k == "HOME" || k == "SHELL") && v.len > 0 && v[0] == '/' {
-            out[k] = host.to_windows(v, mounts, drive)
+            out[key] = text.join(dirs, ";")
+        } else if (key == "HOME" || key == "SHELL") && value.len > 0 && value[0] == '/' {
+            out[key] = host.to_windows(value, mounts, drive)
         } else {
-            out[k] = v
+            out[key] = value
         }
     }
     native_temp_dirs(out, mounts, drive)
@@ -2121,16 +2121,16 @@ fn windows_environment(env: [str: str], mounts: [str: str], drive: str) -> [str:
 /// `env` with `TEMP` and `TMP` in Windows form, as Windows reads them for every program, lsh included, to find its temporary directory.
 fn native_temp_dirs(env: [str: str], mounts: [str: str], drive: str) -> [str: str] {
     let out: [str: str] = [:]
-    for k, v in env {
-        let temp = (k == "TEMP" || k == "TMP") && v.len > 0 && v[0] == '/'
-        out[k] = host.to_windows(v, mounts, drive) when temp else v
+    for key, value in env {
+        let temp = (key == "TEMP" || key == "TMP") && value.len > 0 && value[0] == '/'
+        out[key] = host.to_windows(value, mounts, drive) when temp else value
     }
     out
 }
 
 /// The status of a program that could not start: 126 when it exists but cannot run, as bash gives, and 127 otherwise.
-fn start_failure(e: io.Error) -> i64 {
-    match e {
+fn start_failure(failure: io.Error) -> i64 {
+    match failure {
         Denied => 126
         Os(code) => 126 when host.bad_format(code) else 127
         _ => 127

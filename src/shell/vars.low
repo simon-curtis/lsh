@@ -9,45 +9,45 @@ import std/time
 import syntax
 
 /// Performs an assignment word. `local` puts it in the innermost function scope.
-pub fn assign(sh: *Shell, a: syntax.Assign, local: bool) ! Fault {
-    let target = sh.local(a.name) when local else sh.var_for(a.name)
-    sh.assign_into(target, a)?
-    sh.forget_paths_on(sh.resolve(a.name))
-    if local && sh.frames.len == 0 {
-        sh.globals[a.name] = target
+pub fn assign(shell: *Shell, assignment: syntax.Assign, local: bool) ! Fault {
+    let target = shell.local(assignment.name) when local else shell.var_for(assignment.name)
+    shell.assign_into(target, assignment)?
+    shell.forget_paths_on(shell.resolve(assignment.name))
+    if local && shell.frames.len == 0 {
+        shell.globals[assignment.name] = target
     }
 }
 
-fn assign_into(sh: *Shell, target: *Var, a: syntax.Assign) ! Fault {
+fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
     if target.readonly {
-        fail Fault.Error("{a.name}: readonly variable", 1, false)
+        fail Fault.Error("{assignment.name}: readonly variable", 1, false)
     }
-    match a.array {
+    match assignment.array {
         some(elements) => {
-            sh.assign_array(target, elements, a.append)?
+            shell.assign_array(target, elements, assignment.append)?
             return
         }
         none => {}
     }
-    match a.index {
-        some(ix) => {
-            let value = sh.expand_value(a.value)?
-            sh.store_element(a.name, target, ix, value, a.append)?
+    match assignment.index {
+        some(subscript) => {
+            let value = shell.expand_value(assignment.value)?
+            shell.store_element(assignment.name, target, subscript, value, assignment.append)?
             return
         }
         none => {}
     }
-    let raw = sh.expand_value(a.value)?
+    let raw = shell.expand_value(assignment.value)?
     var value = raw
     if target.integer {
-        let n = sh.arith(raw)?
-        if a.append {
-            let old = sh.arith(scalar_of(target))?
-            value = "{old + n}"
+        let evaluated = shell.arith(raw)?
+        if assignment.append {
+            let old = shell.arith(scalar_of(target))?
+            value = "{old + evaluated}"
         } else {
-            value = "{n}"
+            value = "{evaluated}"
         }
-    } else if a.append {
+    } else if assignment.append {
         value = scalar_of(target) + raw
     }
     value = shape(target, value)
@@ -64,23 +64,23 @@ fn assign_into(sh: *Shell, target: *Var, a: syntax.Assign) ! Fault {
         }
     }
     target.unset = false
-    if sh.opts.allexport {
+    if shell.opts.allexport {
         target.exported = true
     }
 }
 
-fn scalar_of(v: *Var) -> str {
-    if v.unset {
+fn scalar_of(variable: *Var) -> str {
+    if variable.unset {
         return ""
     }
-    match v.value {
-        Scalar(s) => s
+    match variable.value {
+        Scalar(value) => value
         Indexed(items) => items[0] ?? ""
         Assoc(items) => items["0"] ?? ""
     }
 }
 
-fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bool) ! Fault {
+fn assign_array(shell: *Shell, target: *Var, elements: syntax.Element[], append: bool) ! Fault {
     var assoc = false
     match target.value {
         Assoc(_) => {
@@ -99,14 +99,14 @@ fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bo
             }
         }
         var pending: str? = none
-        for e in elements {
-            match e.key {
-                some(k) => {
-                    let key = sh.expand_one(k)?
-                    items[key] = shape(target, sh.expand_value(e.value)?)
+        for element in elements {
+            match element.key {
+                some(key_word) => {
+                    let key = shell.expand_one(key_word)?
+                    items[key] = shape(target, shell.expand_value(element.value)?)
                 }
                 none => {
-                    let word = sh.expand_value(e.value)?
+                    let word = shell.expand_value(element.value)?
                     match pending {
                         some(key) => {
                             items[key] = shape(target, word)
@@ -137,24 +137,24 @@ fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bo
                 items = old
                 next = target.array_end(old)
             }
-            Scalar(s) => {
-                items[0] = s
+            Scalar(scalar) => {
+                items[0] = scalar
                 next = 1
             }
             _ => {}
         }
     }
     var top = next
-    for e in elements {
-        match e.key {
-            some(k) => {
-                let index = sh.arith(sh.expand_one(k)?)?
-                items[index] = sh.element_value(target, sh.expand_value(e.value)?)?
+    for element in elements {
+        match element.key {
+            some(key_word) => {
+                let index = shell.arith(shell.expand_one(key_word)?)?
+                items[index] = shell.element_value(target, shell.expand_value(element.value)?)?
                 next = index + 1
             }
             none => {
-                for w in sh.expand_words([e.value])? {
-                    items[next] = sh.element_value(target, w)?
+                for word in shell.expand_words([element.value])? {
+                    items[next] = shell.element_value(target, word)?
                     next += 1
                 }
             }
@@ -166,49 +166,49 @@ fn assign_array(sh: *Shell, target: *Var, elements: syntax.Element[], append: bo
     target.unset = false
 }
 
-fn element_value(sh: *Shell, target: *Var, raw: str) -> str ! Fault {
+fn element_value(shell: *Shell, target: *Var, raw: str) -> str ! Fault {
     if target.integer {
-        return "{sh.arith(raw)?}"
+        return "{shell.arith(raw)?}"
     }
     shape(target, raw)
 }
 
-/// Assigns `value` to element `ix` of the array `name`, making it an array when needed.
-pub fn assign_element(sh: *Shell, name: str, ix: syntax.Word, value: str) ! Fault {
-    let target = sh.var_for(name)
+/// Assigns `value` to element `subscript` of the array `name`, making it an array when needed.
+pub fn assign_element(shell: *Shell, name: str, subscript: syntax.Word, value: str) ! Fault {
+    let target = shell.var_for(name)
     if target.readonly {
         fail Fault.Error("{name}: readonly variable", 1, false)
     }
-    sh.store_element(name, target, ix, value, false)
+    shell.store_element(name, target, subscript, value, false)
 }
 
-fn store_element(sh: *Shell, name: str, target: *Var, ix: syntax.Word, value: str, append: bool) ! Fault {
+fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word, value: str, append: bool) ! Fault {
     match target.value {
         Assoc(items) => {
-            let key = sh.expand_one(ix)?
+            let key = shell.expand_one(subscript)?
             let old = items[key] ?? ""
             items[key] = shape(target, old + value when append else value)
         }
         Indexed(items) => {
-            var i = sh.arith(sh.expand_one(ix)?)?
-            if i < 0 {
-                i = target.array_end(items) + i
-                if i < 0 {
-                    fail Fault.Error("{name}[{i}]: bad array subscript", 1, false)
+            var index = shell.arith(shell.expand_one(subscript)?)?
+            if index < 0 {
+                index = target.array_end(items) + index
+                if index < 0 {
+                    fail Fault.Error("{name}[{index}]: bad array subscript", 1, false)
                 }
             }
-            let old = items[i] ?? ""
-            items[i] = sh.element_value(target, old + value when append else value)?
-            target.grow(i)
+            let old = items[index] ?? ""
+            items[index] = shell.element_value(target, old + value when append else value)?
+            target.grow(index)
         }
-        Scalar(s) => {
-            let i = sh.arith(sh.expand_one(ix)?)?
+        Scalar(scalar) => {
+            let index = shell.arith(shell.expand_one(subscript)?)?
             let items: [i64: str] = [:]
             if !target.unset {
-                items[0] = s
+                items[0] = scalar
             }
-            let old = items[i] ?? ""
-            items[i] = sh.element_value(target, old + value when append else value)?
+            let old = items[index] ?? ""
+            items[index] = shell.element_value(target, old + value when append else value)?
             target.value = Value.Indexed(items)
             target.end = -1
         }
@@ -217,44 +217,44 @@ fn store_element(sh: *Shell, name: str, target: *Var, ix: syntax.Word, value: st
 }
 
 /// `declare`, `typeset`, `local`, `export` and `readonly`.
-pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
-    match sh.check_options(argv) {
+pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
+    match shell.check_options(argv) {
         some(status) => return status
         none => {}
     }
     let command = argv[0]
-    var on = ""
-    var off = ""
-    var i = 1
-    for i < argv.len && argv[i].len > 1 && (argv[i][0] == '-' || argv[i][0] == '+') {
-        if argv[i] == "--" {
-            i += 1
+    var enabled = ""
+    var disabled = ""
+    var index = 1
+    for index < argv.len && argv[index].len > 1 && (argv[index][0] == '-' || argv[index][0] == '+') {
+        if argv[index] == "--" {
+            index += 1
             break
         }
-        if argv[i][0] == '-' {
-            on += argv[i][1..]
+        if argv[index][0] == '-' {
+            enabled += argv[index][1..]
         } else {
-            off += argv[i][1..]
+            disabled += argv[index][1..]
         }
-        i += 1
+        index += 1
     }
-    var names = argv[i..]
+    var names = argv[index..]
     if command == "export" {
-        on += "x"
+        enabled += "x"
     }
     if command == "readonly" {
-        on += "r"
+        enabled += "r"
     }
-    let has = fn(f: u8) -> bool { text.index_byte(on, f) >= 0 }
-    if command == "local" && sh.frames.len == 0 {
-        sh.error("local: can only be used in a function")
+    let has = fn(flag: u8) -> bool { text.index_byte(enabled, flag) >= 0 }
+    if command == "local" && shell.frames.len == 0 {
+        shell.error("local: can only be used in a function")
         return 1
     }
     if command == "local" {
         var rest: str[] = []
         for name in names {
             if name == "-" {
-                sh.frames[sh.frames.len - 1].options = some(sh.opts)
+                shell.frames[shell.frames.len - 1].options = some(shell.opts)
             } else {
                 rest.push(name)
             }
@@ -265,17 +265,17 @@ pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         names = rest
     }
     if has('f') || has('F') {
-        return sh.declare_functions(command, names, has('F'), on, off)
+        return shell.declare_functions(command, names, has('F'), enabled, disabled)
     }
     if has('p') || (names.len == 0 && decls.len == 0) {
-        return sh.print_declarations(names, on, command)
+        return shell.print_declarations(names, enabled, command)
     }
-    let in_function = sh.frames.len > 0 && !has('g') && (command == "declare" || command == "typeset" || command == "local")
-    if command == "export" && text.index_byte(off, 'n') < 0 && has('n') {
+    let in_function = shell.frames.len > 0 && !has('g') && (command == "declare" || command == "typeset" || command == "local")
+    if command == "export" && text.index_byte(disabled, 'n') < 0 && has('n') {
         for name in names {
-            match sh.lookup(name) {
-                some(v) => {
-                    v.exported = false
+            match shell.lookup(name) {
+                some(variable) => {
+                    variable.exported = false
                 }
                 none => {}
             }
@@ -284,418 +284,418 @@ pub fn declare(sh: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
     }
     var status = 0
     var assigns: syntax.Assign[] = []
-    for a in decls {
-        assigns.push(a)
+    for assignment in decls {
+        assigns.push(assignment)
     }
     for name in names {
-        let eq = text.index_byte(name, '=')
-        if eq > 0 {
-            let append = name[eq - 1] == '+'
-            let n = name[..eq - 1] when append else name[..eq]
-            if syntax.is_name(n) {
-                assigns.push(syntax.Assign { name: n, index: none, append, value: syntax.Word { parts: [syntax.Part.Quoted(name[eq + 1..])] }, array: none })
+        let equals = text.index_byte(name, '=')
+        if equals > 0 {
+            let append = name[equals - 1] == '+'
+            let bare = name[..equals - 1] when append else name[..equals]
+            if syntax.is_name(bare) {
+                assigns.push(syntax.Assign { name: bare, index: none, append, value: syntax.Word { parts: [syntax.Part.Quoted(name[equals + 1..])] }, array: none })
                 continue
             }
         }
         if !syntax.is_name(name) {
-            sh.error("{command}: `{name}': not a valid identifier")
+            shell.error("{command}: `{name}': not a valid identifier")
             status = 1
             continue
         }
-        let v = sh.declared_var(name, in_function, has('g'), has('n'))
-        sh.apply_attributes(v, on, off)
+        let variable = shell.declared_var(name, in_function, has('g'), has('n'))
+        shell.apply_attributes(variable, enabled, disabled)
     }
-    for a in assigns {
-        let v = sh.declared_var(a.name, in_function, has('g'), has('n'))
-        let readonly = v.readonly
-        v.readonly = false
-        sh.apply_attributes(v, text.replace(on, "r", ""), off)
+    for assignment in assigns {
+        let variable = shell.declared_var(assignment.name, in_function, has('g'), has('n'))
+        let readonly = variable.readonly
+        variable.readonly = false
+        shell.apply_attributes(variable, text.replace(enabled, "r", ""), disabled)
         if readonly {
-            sh.error("{a.name}: readonly variable")
-            v.readonly = true
+            shell.error("{assignment.name}: readonly variable")
+            variable.readonly = true
             status = 1
             continue
         }
-        sh.assign_into(v, a) catch {
-            f => {
-                status = sh.fault_status(f)
+        shell.assign_into(variable, assignment) catch {
+            failure => {
+                status = shell.fault_status(failure)
                 continue
             }
         }
         if has('r') {
-            v.readonly = true
+            variable.readonly = true
         }
     }
     status
 }
 
-fn declared_var(sh: *Shell, name: str, in_function: bool, global: bool, reference: bool) -> *Var {
+fn declared_var(shell: *Shell, name: str, in_function: bool, global: bool, reference: bool) -> *Var {
     if in_function {
-        return sh.local(name)
+        return shell.local(name)
     }
     if global {
-        return sh.global_var(sh.resolve(name))
+        return shell.global_var(shell.resolve(name))
     }
     if reference {
-        return sh.find_var(name) ?? sh.global_var(name)
+        return shell.find_var(name) ?? shell.global_var(name)
     }
-    sh.var_for(name)
+    shell.var_for(name)
 }
 
-fn apply_attributes(sh: *Shell, v: *Var, on: str, off: str) {
-    for f in bytes(on) {
-        match f {
+fn apply_attributes(shell: *Shell, variable: *Var, enabled: str, disabled: str) {
+    for flag in bytes(enabled) {
+        match flag {
             'a' => {
-                match v.value {
-                    Scalar(s) => {
+                match variable.value {
+                    Scalar(scalar) => {
                         let items: [i64: str] = [:]
-                        if !v.unset {
-                            items[0] = s
+                        if !variable.unset {
+                            items[0] = scalar
                         }
-                        v.value = Value.Indexed(items)
-                        v.end = -1
+                        variable.value = Value.Indexed(items)
+                        variable.end = -1
                     }
                     _ => {}
                 }
             }
             'A' => {
-                match v.value {
+                match variable.value {
                     Assoc(_) => {}
                     _ => {
-                        v.value = Value.Assoc([:])
+                        variable.value = Value.Assoc([:])
                     }
                 }
             }
             'i' => {
-                v.integer = true
+                variable.integer = true
             }
             'l' => {
-                v.case = 1
+                variable.case = 1
             }
             'u' => {
-                v.case = 2
+                variable.case = 2
             }
             'x' => {
-                v.exported = true
+                variable.exported = true
             }
             'r' => {
-                v.readonly = true
+                variable.readonly = true
             }
             'n' => {
-                v.nameref = true
+                variable.nameref = true
             }
             _ => {}
         }
     }
-    for f in bytes(off) {
-        match f {
+    for flag in bytes(disabled) {
+        match flag {
             'i' => {
-                v.integer = false
+                variable.integer = false
             }
             'l' => {
-                v.case = 0
+                variable.case = 0
             }
             'u' => {
-                v.case = 0
+                variable.case = 0
             }
             'x' => {
-                v.exported = false
+                variable.exported = false
             }
             'n' => {
-                v.nameref = false
+                variable.nameref = false
             }
             _ => {}
         }
     }
 }
 
-/// `declare -f` and `-F`, and `export -f`: marks the named functions exported with `x` in `on` and not with it in `off`, or prints them, or every function, as bash does.
-fn declare_functions(sh: *Shell, command: str, names: str[], only_names: bool, on: str, off: str) -> i64 {
-    let export = command == "export" || text.index_byte(on, 'x') >= 0
-    let unexport = text.index_byte(off, 'x') >= 0 || (command == "export" && text.index_byte(on, 'n') >= 0)
+/// `declare -f` and `-F`, and `export -f`: marks the named functions exported with `x` in `enabled` and not with it in `disabled`, or prints them, or every function, as bash does.
+fn declare_functions(shell: *Shell, command: str, names: str[], only_names: bool, enabled: str, disabled: str) -> i64 {
+    let export = command == "export" || text.index_byte(enabled, 'x') >= 0
+    let unexport = text.index_byte(disabled, 'x') >= 0 || (command == "export" && text.index_byte(enabled, 'n') >= 0)
     if names.len == 0 {
         var all: str[] = []
-        for k in sh.functions {
-            if !export || sh.exported_functions[k] != none {
-                all.push(k)
+        for name in shell.functions {
+            if !export || shell.exported_functions[name] != none {
+                all.push(name)
             }
         }
         sort_strs(mut all)
-        var s = ""
-        for k in all {
-            let flags = "fx" when sh.exported_functions[k] != none else "f"
+        var output = ""
+        for name in all {
+            let flags = "fx" when shell.exported_functions[name] != none else "f"
             if !only_names {
-                s += syntax.function_text(sh.functions[k] ?? continue) + "\n"
+                output += syntax.function_text(shell.functions[name] ?? continue) + "\n"
                 if flags == "f" {
                     continue
                 }
             }
-            s += "declare -{flags} {k}\n"
+            output += "declare -{flags} {name}\n"
         }
-        return sh.out(s)
+        return shell.out(output)
     }
     var status = 0
-    var s = ""
-    for n in names {
-        let f = sh.functions[n] ?? {
+    var output = ""
+    for name in names {
+        let function = shell.functions[name] ?? {
             if export || unexport {
-                sh.error("{command}: {n}: not a function")
+                shell.error("{command}: {name}: not a function")
             }
             status = 1
             continue
         }
         if unexport {
-            sh.exported_functions.delete(n)
+            shell.exported_functions.delete(name)
         } else if export {
-            sh.exported_functions[n] = true
+            shell.exported_functions[name] = true
         } else if only_names {
-            s += "{n}\n"
+            output += "{name}\n"
         } else {
-            s += syntax.function_text(f) + "\n"
+            output += syntax.function_text(function) + "\n"
         }
     }
-    let _ = sh.out(s)
+    let _ = shell.out(output)
     status
 }
 
 /// Defines the functions a parent shell exported as `BASH_FUNC_name%%=() {...}`, and keeps the other entries of `inherited` to pass on.
-fn import_functions(sh: *Shell, inherited: [str: str]) {
-    for k, v in inherited {
-        if !(text.starts_with(k, "BASH_FUNC_") && text.ends_with(k, "%%") && text.starts_with(v, "() {{")) {
-            sh.inherited[k] = v
+fn import_functions(shell: *Shell, inherited: [str: str]) {
+    for key, value in inherited {
+        if !(text.starts_with(key, "BASH_FUNC_") && text.ends_with(key, "%%") && text.starts_with(value, "() {{")) {
+            shell.inherited[key] = value
             continue
         }
-        let name = k[10..k.len - 2]
-        let tree = syntax.parse("{name} {v}") or continue
+        let name = key[10..key.len - 2]
+        let tree = syntax.parse("{name} {value}") or continue
         if tree.items.len != 1 || tree.items[0].body.first.commands.len != 1 {
             continue
         }
         match tree.items[0].body.first.commands[0] {
-            Define(f) => {
-                sh.functions[name] = f
-                sh.exported_functions[name] = true
+            Define(function) => {
+                shell.functions[name] = function
+                shell.exported_functions[name] = true
             }
             _ => {}
         }
     }
 }
 
-fn flag_text(v: *Var) -> str {
-    var s = ""
-    match v.value {
+fn flag_text(variable: *Var) -> str {
+    var flags = ""
+    match variable.value {
         Indexed(_) => {
-            s += "a"
+            flags += "a"
         }
         Assoc(_) => {
-            s += "A"
+            flags += "A"
         }
         Scalar(_) => {}
     }
-    if v.integer {
-        s += "i"
+    if variable.integer {
+        flags += "i"
     }
-    if v.case == 1 {
-        s += "l"
+    if variable.case == 1 {
+        flags += "l"
     }
-    if v.readonly {
-        s += "r"
+    if variable.readonly {
+        flags += "r"
     }
-    if v.case == 2 {
-        s += "u"
+    if variable.case == 2 {
+        flags += "u"
     }
-    if v.exported {
-        s += "x"
+    if variable.exported {
+        flags += "x"
     }
-    "-" + s when s.len > 0 else "--"
+    "-" + flags when flags.len > 0 else "--"
 }
 
-/// `s` in double quotes, with the characters special inside them escaped.
-/// `s` quoted as `declare -p` shows it: in `$'...'` with escapes when it holds a control character, and in double quotes otherwise.
-fn declare_quote(s: str) -> str {
-    for c in bytes(s) {
-        if c < 0x20 || c == 0x7f {
-            return ansi_quote(s)
+/// `content` in double quotes, with the characters special inside them escaped.
+/// `content` quoted as `declare -p` shows it: in `$'...'` with escapes when it holds a control character, and in double quotes otherwise.
+fn declare_quote(content: str) -> str {
+    for byte in bytes(content) {
+        if byte < 0x20 || byte == 0x7f {
+            return ansi_quote(content)
         }
     }
     var out: u8[] = ['"']
-    for c in bytes(s) {
-        if c == '"' || c == '\\' || c == '$' || c == '`' {
+    for byte in bytes(content) {
+        if byte == '"' || byte == '\\' || byte == '$' || byte == '`' {
             out.push('\\')
         }
-        out.push(c)
+        out.push(byte)
     }
     out.push('"')
     str(out)
 }
 
 /// The `(...)` form of an array for `declare -p` and `set`.
-pub fn array_text(v: *Var) -> str {
-    match v.value {
+pub fn array_text(variable: *Var) -> str {
+    match variable.value {
         Indexed(items) => {
             var parts: str[] = []
-            for k in indices(items) {
-                let item = items[k] ?? ""
-                parts.push("[{k}]={declare_quote(item)}")
+            for index in indices(items) {
+                let item = items[index] ?? ""
+                parts.push("[{index}]={declare_quote(item)}")
             }
             "(" + text.join(parts, " ") + ")"
         }
         Assoc(items) => {
-            var s = "("
-            for k, x in items {
-                s += "[{assoc_key(k)}]={declare_quote(x)} "
+            var output = "("
+            for key, item in items {
+                output += "[{assoc_key(key)}]={declare_quote(item)} "
             }
-            s + ")"
+            output + ")"
         }
-        Scalar(x) => declare_quote(x)
+        Scalar(value) => declare_quote(value)
     }
 }
 
-fn assoc_key(k: str) -> str {
-    for c in bytes(k) {
-        if !(syntax.is_name_char(c) || c == '.' || c == '-') {
-            return declare_quote(k)
+fn assoc_key(key: str) -> str {
+    for byte in bytes(key) {
+        if !(syntax.is_name_char(byte) || byte == '.' || byte == '-') {
+            return declare_quote(key)
         }
     }
-    k
+    key
 }
 
-fn declaration(name: str, v: *Var) -> str {
-    if v.unset {
-        return "declare {flag_text(v)} {name}"
+fn declaration(name: str, variable: *Var) -> str {
+    if variable.unset {
+        return "declare {flag_text(variable)} {name}"
     }
-    "declare {flag_text(v)} {name}={array_text(v)}"
+    "declare {flag_text(variable)} {name}={array_text(variable)}"
 }
 
-fn print_declarations(sh: *Shell, names: str[], on: str, command: str) -> i64 {
+fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -> i64 {
     if names.len > 0 {
         var status = 0
-        var s = ""
-        for n in names {
-            match sh.lookup(n) {
-                some(v) => {
-                    s += declaration(n, v) + "\n"
+        var output = ""
+        for name in names {
+            match shell.lookup(name) {
+                some(variable) => {
+                    output += declaration(name, variable) + "\n"
                 }
                 none => {
-                    sh.error("declare: {n}: not found")
+                    shell.error("declare: {name}: not found")
                     status = 1
                 }
             }
         }
-        let _ = sh.out(s)
+        let _ = shell.out(output)
         return status
     }
     var all: str[] = []
-    for k in sh.globals {
-        all.push(k)
+    for name in shell.globals {
+        all.push(name)
     }
     sort_strs(mut all)
-    var s = ""
-    let exported_only = command == "export" || text.index_byte(on, 'x') >= 0
-    let readonly_only = command == "readonly" || text.index_byte(on, 'r') >= 0
-    for k in all {
-        let v = sh.globals[k] ?? continue
-        if exported_only && !v.exported {
+    var output = ""
+    let exported_only = command == "export" || text.index_byte(enabled, 'x') >= 0
+    let readonly_only = command == "readonly" || text.index_byte(enabled, 'r') >= 0
+    for name in all {
+        let variable = shell.globals[name] ?? continue
+        if exported_only && !variable.exported {
             continue
         }
-        if readonly_only && !v.readonly {
+        if readonly_only && !variable.readonly {
             continue
         }
-        s += declaration(k, v) + "\n"
+        output += declaration(name, variable) + "\n"
     }
-    sh.out(s)
+    shell.out(output)
 }
 
-fn number(s: str) -> *Var {
-    new(Var { value: Value.Scalar(s), integer: true })
+fn number(value: str) -> *Var {
+    new(Var { value: Value.Scalar(value), integer: true })
 }
 
 /// A variable whose value the shell computes when it is read, or `none`.
-pub fn dynamic(sh: *Shell, name: str) -> *Var? {
+pub fn dynamic(shell: *Shell, name: str) -> *Var? {
     match name {
         "RANDOM" => {
-            sh.seed = sh.seed * 1103515245 + 12345
-            number("{(sh.seed >> 16) & 32767}")
+            shell.seed = shell.seed * 1103515245 + 12345
+            number("{(shell.seed >> 16) & 32767}")
         }
-        "SECONDS" => number("{time.now() - sh.started}")
+        "SECONDS" => number("{time.now() - shell.started}")
         "EPOCHSECONDS" => scalar("{time.now()}")
         "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
-        "BASHPID" => number("{sh.pid + sh.subshell}")
+        "BASHPID" => number("{shell.pid + shell.subshell}")
         "SRANDOM" => {
-            sh.seed = sh.seed * 6364136223846793005 + 1442695040888963407
-            number("{(sh.seed >> 32) & 0xFFFFFFFF}")
+            shell.seed = shell.seed * 6364136223846793005 + 1442695040888963407
+            number("{(shell.seed >> 32) & 0xFFFFFFFF}")
         }
-        "BASH_ARGV0" => scalar(sh.arg0)
+        "BASH_ARGV0" => scalar(shell.arg0)
         "DIRSTACK" => {
-            let items: [i64: str] = [0: sh.cwd]
-            var i = sh.dirstack.len - 1
-            for i >= 0 {
-                items[sh.dirstack.len - i] = sh.dirstack[i]
-                i -= 1
+            let items: [i64: str] = [0: shell.cwd]
+            var index = shell.dirstack.len - 1
+            for index >= 0 {
+                items[shell.dirstack.len - index] = shell.dirstack[index]
+                index -= 1
             }
             new(Var { value: Value.Indexed(items) })
         }
         "GROUPS" => {
             let items: [i64: str] = [:]
-            for i, g in host.groups() {
-                items[i] = g
+            for index, group in host.groups() {
+                items[index] = group
             }
             new(Var { value: Value.Indexed(items) })
         }
-        "BASH_SUBSHELL" => scalar("{sh.subshell}")
-        "LINENO" => scalar("{sh.lineno}")
-        "_" => scalar(sh.last_arg)
+        "BASH_SUBSHELL" => scalar("{shell.subshell}")
+        "LINENO" => scalar("{shell.lineno}")
+        "_" => scalar(shell.last_arg)
         "BASH_SOURCE" => {
-            if sh.files.len == 0 {
+            if shell.files.len == 0 {
                 return none
             }
             let items: [i64: str] = [:]
-            if sh.frames.len == 0 {
-                for i, f in sh.files {
-                    items[sh.files.len - 1 - i] = f
+            if shell.frames.len == 0 {
+                for index, file in shell.files {
+                    items[shell.files.len - 1 - index] = file
                 }
                 return new(Var { value: Value.Indexed(items) })
             }
-            var k: i64 = 0
-            var i = sh.frames.len - 1
-            for i >= 0 {
-                items[k] = sh.frames[i].file
-                k += 1
-                i -= 1
+            var position: i64 = 0
+            var index = shell.frames.len - 1
+            for index >= 0 {
+                items[position] = shell.frames[index].file
+                position += 1
+                index -= 1
             }
-            items[k] = sh.files[0]
+            items[position] = shell.files[0]
             new(Var { value: Value.Indexed(items) })
         }
         "BASH_LINENO" => {
-            if sh.frames.len == 0 {
+            if shell.frames.len == 0 {
                 return none
             }
             let items: [i64: str] = [:]
-            var k: i64 = 0
-            var i = sh.frames.len - 1
-            for i >= 0 {
-                items[k] = "{sh.frames[i].line}"
-                k += 1
-                i -= 1
+            var position: i64 = 0
+            var index = shell.frames.len - 1
+            for index >= 0 {
+                items[position] = "{shell.frames[index].line}"
+                position += 1
+                index -= 1
             }
-            if sh.files.len > 0 {
-                items[k] = "0"
+            if shell.files.len > 0 {
+                items[position] = "0"
             }
             new(Var { value: Value.Indexed(items) })
         }
         "FUNCNAME" => {
-            if sh.frames.len == 0 {
+            if shell.frames.len == 0 {
                 return none
             }
             let items: [i64: str] = [:]
-            var k: i64 = 0
-            var i = sh.frames.len - 1
-            for i >= 0 {
-                items[k] = sh.frames[i].name
-                k += 1
-                i -= 1
+            var position: i64 = 0
+            var index = shell.frames.len - 1
+            for index >= 0 {
+                items[position] = shell.frames[index].name
+                position += 1
+                index -= 1
             }
-            if sh.files.len > 0 {
-                items[k] = "main"
+            if shell.files.len > 0 {
+                items[position] = "main"
             }
             new(Var { value: Value.Indexed(items) })
         }
@@ -707,56 +707,56 @@ pub fn dynamic(sh: *Shell, name: str) -> *Var? {
 pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     let globals: [str: *Var] = [:]
     let inherited: [str: str] = [:]
-    for k, v in env {
-        if !syntax.is_name(k) {
-            if k != "_" {
-                inherited[k] = v
+    for key, value in env {
+        if !syntax.is_name(key) {
+            if key != "_" {
+                inherited[key] = value
             }
             continue
         }
-        let x = scalar(v)
-        x.exported = true
-        globals[k] = x
+        let variable = scalar(value)
+        variable.exported = true
+        globals[key] = variable
     }
-    let sh = new(Shell {
+    let shell = new(Shell {
         globals, frames: [], top_positional: [], functions: [:], aliases: [:], opts: Options {},
         arg0: "lsh", cwd, fds: [0: 0, 1: 1, 2: 2], status: 0, flow: Flow.Normal, traps: [:], subshell: 0,
         jobs: [], last_job: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, self_path,
         optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [], holds: new_holds(),
         seed: time.now_nanos(), started: time.now(), pending: chan[str](16), interrupts: atomic.int(0), watched: [], killed: false,
     })
-    sh.import_functions(inherited)
-    let _ = sh.set("PWD", cwd)
-    sh.export_name("PWD")
-    let _ = sh.set("OPTIND", "1")
-    sh.mounts = host.mounts_of(env)
-    sh.drive = host.drive_of(cwd, sh.mounts) ?? ""
-    if sh.get("PS4") == none {
-        let _ = sh.set("PS4", "+ ")
+    shell.import_functions(inherited)
+    let _ = shell.set("PWD", cwd)
+    shell.export_name("PWD")
+    let _ = shell.set("OPTIND", "1")
+    shell.mounts = host.mounts_of(env)
+    shell.drive = host.drive_of(cwd, shell.mounts) ?? ""
+    if shell.get("PS4") == none {
+        let _ = shell.set("PS4", "+ ")
     }
-    let _ = sh.set("COMP_WORDBREAKS", " \t\n\"'@><=;|&(:")
-    let _ = sh.set("IFS", " \t\n")
-    let _ = sh.set("OPTERR", "1")
-    let _ = sh.set("HOSTNAME", host.hostname())
-    let _ = sh.set("BASH", self_path)
-    let _ = sh.set("BASH_VERSION", "5.3.0(1)-release")
+    let _ = shell.set("COMP_WORDBREAKS", " \t\n\"'@><=;|&(:")
+    let _ = shell.set("IFS", " \t\n")
+    let _ = shell.set("OPTERR", "1")
+    let _ = shell.set("HOSTNAME", host.hostname())
+    let _ = shell.set("BASH", self_path)
+    let _ = shell.set("BASH_VERSION", "5.3.0(1)-release")
     let machine = "x86_64-pc-windows" when host.windows else "x86_64-pc-linux-gnu"
     let info: [i64: str] = [0: "5", 1: "3", 2: "0", 3: "1", 4: "release", 5: machine]
-    sh.globals["BASH_VERSINFO"] = new(Var { value: Value.Indexed(info), readonly: true })
-    let _ = sh.set("OSTYPE", "windows" when host.windows else "linux-gnu")
-    let _ = sh.set("HOSTTYPE", "x86_64")
-    let _ = sh.set("MACHTYPE", machine)
+    shell.globals["BASH_VERSINFO"] = new(Var { value: Value.Indexed(info), readonly: true })
+    let _ = shell.set("OSTYPE", "windows" when host.windows else "linux-gnu")
+    let _ = shell.set("HOSTTYPE", "x86_64")
+    let _ = shell.set("MACHTYPE", machine)
     for name, value in ["PPID": os.ppid(), "UID": os.uid(), "EUID": os.euid()] {
-        sh.globals[name] = new(Var { value: Value.Scalar("{value}"), readonly: true, integer: true })
+        shell.globals[name] = new(Var { value: Value.Scalar("{value}"), readonly: true, integer: true })
     }
-    let level = text.parse_int(sh.get_or("SHLVL", "0")) or 0
-    let _ = sh.set("SHLVL", "{level + 1}")
-    sh.export_name("SHLVL")
-    sh.set_option_defaults()
-    if sh.get("SHELL") == none {
-        let _ = sh.set("SHELL", login_shell(self_path))
+    let level = text.parse_int(shell.get_or("SHLVL", "0")) or 0
+    let _ = shell.set("SHLVL", "{level + 1}")
+    shell.export_name("SHLVL")
+    shell.set_option_defaults()
+    if shell.get("SHELL") == none {
+        let _ = shell.set("SHELL", login_shell(self_path))
     }
-    sh
+    shell
 }
 
 /// The shell bash puts in an unset `SHELL`: the user's login shell from `/etc/passwd`, or this shell on Windows, which has no such file.
@@ -768,59 +768,59 @@ fn login_shell(self_path: str) -> str {
     user.shell
 }
 
-fn set_option_defaults(sh: *Shell) {
+fn set_option_defaults(shell: *Shell) {
     if !host.windows {
         return
     }
-    match sh.get("HOME") ?? sh.get("USERPROFILE") {
-        some(p) => {
-            let _ = sh.set("HOME", host.shell_path(p, sh.mounts))
-            sh.export_name("HOME")
+    match shell.get("HOME") ?? shell.get("USERPROFILE") {
+        some(home) => {
+            let _ = shell.set("HOME", host.shell_path(home, shell.mounts))
+            shell.export_name("HOME")
         }
         none => {}
     }
-    if sh.get("LANG") == none {
-        let _ = sh.set("LANG", host.user_locale() + ".UTF-8")
-        sh.export_name("LANG")
+    if shell.get("LANG") == none {
+        let _ = shell.set("LANG", host.user_locale() + ".UTF-8")
+        shell.export_name("LANG")
     }
-    match sh.get("SHELL") {
-        some(p) => {
-            if text.index_byte(p, '\\') >= 0 || (p.len > 1 && p[1] == ':') {
-                let _ = sh.set("SHELL", host.shell_path(p, sh.mounts))
+    match shell.get("SHELL") {
+        some(current_shell) => {
+            if text.index_byte(current_shell, '\\') >= 0 || (current_shell.len > 1 && current_shell[1] == ':') {
+                let _ = shell.set("SHELL", host.shell_path(current_shell, shell.mounts))
             }
         }
         none => {}
     }
-    match sh.get("PATH") {
-        some(p) => {
-            if text.index_byte(p, ';') >= 0 || (p.len > 1 && p[1] == ':') {
+    match shell.get("PATH") {
+        some(search_path) => {
+            if text.index_byte(search_path, ';') >= 0 || (search_path.len > 1 && search_path[1] == ':') {
                 var dirs: str[] = []
-                for d in text.split(p, ';') {
-                    if d.len > 0 {
-                        dirs.push(host.shell_path(d, sh.mounts))
+                for directory in text.split(search_path, ';') {
+                    if directory.len > 0 {
+                        dirs.push(host.shell_path(directory, shell.mounts))
                     }
                 }
-                sh.set("PATH", text.join(dirs, ":"))
+                shell.set("PATH", text.join(dirs, ":"))
             }
         }
         none => {}
     }
-    let path = sh.get_or("PATH", "")
+    let path = shell.get_or("PATH", "")
     if !slices.contains(path_entries(path), "/usr/bin") {
-        let _ = sh.set("PATH", "/usr/bin:" + path when path.len > 0 else "/usr/bin")
+        let _ = shell.set("PATH", "/usr/bin:" + path when path.len > 0 else "/usr/bin")
     }
 }
 
 /// Starts forwarding the operating system signal behind the trap `name` to the shell, once.
-pub fn watch_signal(sh: *Shell, name: str) {
+pub fn watch_signal(shell: *Shell, name: str) {
     let number = signal_number(name)
-    if number == 0 || number == 9 || number == 19 || sh.subshell > 0 || sh.watched.contains(name) {
+    if number == 0 || number == 9 || number == 19 || shell.subshell > 0 || shell.watched.contains(name) {
         return
     }
     let which = signal_of(number) ?? return
     let watch = signals.notify_handle([which]) or return
-    sh.watched.push(name)
-    spawn forward(watch, name, sh.pending, sh.interrupts)
+    shell.watched.push(name)
+    spawn forward(watch, name, shell.pending, shell.interrupts)
 }
 
 fn forward(watch: signals.WatchHandle, name: str, pending: chan[str], interrupts: atomic.Int) {
@@ -832,8 +832,8 @@ fn forward(watch: signals.WatchHandle, name: str, pending: chan[str], interrupts
     }
 }
 
-fn signal_of(n: i64) -> signals.Signal? {
-    match n {
+fn signal_of(number: i64) -> signals.Signal? {
+    match number {
         1 => signals.Signal.Hangup
         2 => signals.Signal.Interrupt
         3 => signals.Signal.Quit
@@ -846,54 +846,54 @@ fn signal_of(n: i64) -> signals.Signal? {
 }
 
 /// Delivers a signal that `kill` sent to this shell.
-pub fn deliver(sh: *Shell, name: str) {
-    match sh.traps[name] {
+pub fn deliver(shell: *Shell, name: str) {
+    match shell.traps[name] {
         some(action) => {
             if action.len > 0 {
-                sh.pending <- name
+                shell.pending <- name
             }
         }
         none => {
             if name == "CHLD" || name == "WINCH" || name == "CONT" {
                 return
             }
-            sh.status = 128 + signal_number(name)
-            sh.flow = Flow.Exit
-            sh.killed = true
+            shell.status = 128 + signal_number(name)
+            shell.flow = Flow.Exit
+            shell.killed = true
         }
     }
 }
 
 /// Runs the traps of signals that arrived since the last check.
-pub fn poll_signals(sh: *Shell) {
-    if sh.in_trap {
+pub fn poll_signals(shell: *Shell) {
+    if shell.in_trap {
         return
     }
     for {
         let name = select {
-            n = <-sh.pending => n ?? ""
+            arrived = <-shell.pending => arrived ?? ""
             else => ""
         }
         if name.len == 0 {
             return
         }
-        match sh.traps[name] {
+        match shell.traps[name] {
             some(action) => {
                 if action.len > 0 {
-                    sh.run_trap(action, "trap")
+                    shell.run_trap(action, "trap")
                 }
             }
             none => {
-                if name == "INT" && sh.opts.interactive {
-                    sh.status = 130
-                    sh.flow = Flow.Interrupt
+                if name == "INT" && shell.opts.interactive {
+                    shell.status = 130
+                    shell.flow = Flow.Interrupt
                 }
             }
         }
     }
 }
 
-pub fn signal_process(sh: *Shell, pid: i64, number: i64) -> bool {
+pub fn signal_process(shell: *Shell, pid: i64, number: i64) -> bool {
     sys.kill(pid, number) or return false
     true
 }

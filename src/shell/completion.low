@@ -36,8 +36,8 @@ struct CompArgs {
     into: str
 }
 
-fn action_letter(c: u8) -> str? {
-    match c {
+fn action_letter(letter: u8) -> str? {
+    match letter {
         'a' => some("alias")
         'b' => some("builtin")
         'c' => some("command")
@@ -55,229 +55,229 @@ fn action_letter(c: u8) -> str? {
 }
 
 fn letter_of_action(action: str) -> str? {
-    for c in "abcdefgjksuv" {
-        if action_letter(u8(c)) == some(action) {
-            return some(text.from_char(c))
+    for letter in "abcdefgjksuv" {
+        if action_letter(u8(letter)) == some(action) {
+            return some(text.from_char(letter))
         }
     }
     none
 }
 
 /// Parses the options of `complete`, `compgen` and `compopt`. Returns none after reporting a bad option.
-fn comp_args(sh: *Shell, argv: str[]) -> CompArgs? {
-    var a = CompArgs { spec: new(CompSpec {}), removed: [], names: [], print: false, remove: false, into: "" }
-    var i = 1
-    for i < argv.len {
-        let arg = argv[i]
+fn comp_args(shell: *Shell, argv: str[]) -> CompArgs? {
+    var parsed = CompArgs { spec: new(CompSpec {}), removed: [], names: [], print: false, remove: false, into: "" }
+    var index = 1
+    for index < argv.len {
+        let arg = argv[index]
         if arg == "--" {
-            i += 1
+            index += 1
             break
         }
         if arg.len < 2 || (arg[0] != '-' && arg[0] != '+') {
             break
         }
-        let on = arg[0] == '-'
-        var k = 1
-        for k < arg.len {
-            let c = arg[k]
-            k += 1
-            let takes = text.index_byte("oAGWCFXPSV", c) >= 0
+        let enabled = arg[0] == '-'
+        var position = 1
+        for position < arg.len {
+            let letter = arg[position]
+            position += 1
+            let takes = text.index_byte("oAGWCFXPSV", letter) >= 0
             var value = ""
             if takes {
-                if k < arg.len {
-                    value = arg[k..]
-                    k = arg.len
+                if position < arg.len {
+                    value = arg[position..]
+                    position = arg.len
                 } else {
-                    i += 1
-                    if i >= argv.len {
-                        sh.error("{argv[0]}: -{text.from_char(u32(c))}: option requires an argument")
+                    index += 1
+                    if index >= argv.len {
+                        shell.error("{argv[0]}: -{text.from_char(u32(letter))}: option requires an argument")
                         return none
                     }
-                    value = argv[i]
+                    value = argv[index]
                 }
             }
-            match c {
+            match letter {
                 'o' => {
-                    if on {
-                        a.spec.options.push(value)
+                    if enabled {
+                        parsed.spec.options.push(value)
                     } else {
-                        a.removed.push(value)
+                        parsed.removed.push(value)
                     }
                 }
-                'A' => a.spec.actions.push(value)
+                'A' => parsed.spec.actions.push(value)
                 'G' => {
-                    a.spec.glob = value
+                    parsed.spec.glob = value
                 }
                 'W' => {
-                    a.spec.wordlist = value
+                    parsed.spec.wordlist = value
                 }
                 'C' => {
-                    a.spec.command = value
+                    parsed.spec.command = value
                 }
                 'F' => {
-                    a.spec.function = value
+                    parsed.spec.function = value
                 }
                 'X' => {
-                    a.spec.filter = value
+                    parsed.spec.filter = value
                 }
                 'P' => {
-                    a.spec.prefix = value
+                    parsed.spec.prefix = value
                 }
                 'S' => {
-                    a.spec.suffix = value
+                    parsed.spec.suffix = value
                 }
                 'p' => {
-                    a.print = true
+                    parsed.print = true
                 }
                 'V' => {
-                    a.into = value
+                    parsed.into = value
                 }
                 'r' => {
-                    a.remove = true
+                    parsed.remove = true
                 }
-                'D' => a.names.push("-D")
-                'E' => a.names.push("-E")
-                'I' => a.names.push("-I")
+                'D' => parsed.names.push("-D")
+                'E' => parsed.names.push("-E")
+                'I' => parsed.names.push("-I")
                 _ => {
-                    match action_letter(c) {
-                        some(action) => a.spec.actions.push(action)
+                    match action_letter(letter) {
+                        some(action) => parsed.spec.actions.push(action)
                         none => {
-                            sh.error("{argv[0]}: -{text.from_char(u32(c))}: invalid option")
+                            shell.error("{argv[0]}: -{text.from_char(u32(letter))}: invalid option")
                             return none
                         }
                     }
                 }
             }
         }
-        i += 1
+        index += 1
     }
-    for name in argv[i..] {
-        a.names.push(name)
+    for name in argv[index..] {
+        parsed.names.push(name)
     }
-    some(a)
+    some(parsed)
 }
 
-fn complete(sh: *Shell, argv: str[]) -> i64 {
-    let a = comp_args(sh, argv) ?? return 2
-    if a.print || argv.len == 1 {
-        return sh.print_completions(a.names)
+fn complete(shell: *Shell, argv: str[]) -> i64 {
+    let parsed = comp_args(shell, argv) ?? return 2
+    if parsed.print || argv.len == 1 {
+        return shell.print_completions(parsed.names)
     }
-    sh.own_specs()
-    if a.remove {
-        if a.names.len == 0 {
-            sh.completions = [:]
+    shell.own_specs()
+    if parsed.remove {
+        if parsed.names.len == 0 {
+            shell.completions = [:]
         }
-        for name in a.names {
-            sh.completions.delete(name)
+        for name in parsed.names {
+            shell.completions.delete(name)
         }
         return 0
     }
-    for name in a.names {
-        sh.completions[name] = new(*a.spec)
+    for name in parsed.names {
+        shell.completions[name] = new(*parsed.spec)
     }
     0
 }
 
-fn print_completions(sh: *Shell, names: str[]) -> i64 {
+fn print_completions(shell: *Shell, names: str[]) -> i64 {
     var status = 0
-    var s = ""
+    var listing = ""
     var shown = names
     if shown.len == 0 {
-        for name in sh.completions {
+        for name in shell.completions {
             shown.push(name)
         }
     }
     for name in shown {
-        match sh.completions[name] {
+        match shell.completions[name] {
             some(spec) => {
-                s += "complete" + spec_flags(spec) + " " + (shell_quote(name) when name.len == 0 else name) + "\n"
+                listing += "complete" + spec_flags(spec) + " " + (shell_quote(name) when name.len == 0 else name) + "\n"
             }
             none => {
-                sh.error("complete: {name}: no completion specification")
+                shell.error("complete: {name}: no completion specification")
                 status = 1
             }
         }
     }
-    let _ = sh.out(s)
+    let _ = shell.out(listing)
     status
 }
 
 fn spec_flags(spec: *CompSpec) -> str {
-    var s = ""
-    for o in spec.options {
-        s += " -o {o}"
+    var flags = ""
+    for option in spec.options {
+        flags += " -o {option}"
     }
     for action in spec.actions {
-        s += " -" + (letter_of_action(action) ?? "A {action}")
+        flags += " -" + (letter_of_action(action) ?? "A {action}")
     }
     let pairs = [["G", spec.glob], ["W", spec.wordlist], ["X", spec.filter], ["P", spec.prefix], ["S", spec.suffix], ["F", spec.function], ["C", spec.command]]
-    for p in pairs {
-        if p[1].len > 0 {
-            s += " -{p[0]} " + (p[1] when p[0] == "F" else shell_quote(p[1]))
+    for pair in pairs {
+        if pair[1].len > 0 {
+            flags += " -{pair[0]} " + (pair[1] when pair[0] == "F" else shell_quote(pair[1]))
         }
     }
-    s
+    flags
 }
 
-fn compgen(sh: *Shell, argv: str[]) -> i64 {
-    let a = comp_args(sh, argv) ?? return 2
-    let word = a.names[0] when a.names.len > 0 else ""
-    let found = sh.generate(a.spec, word, none)
-    if a.into.len > 0 {
-        sh.store_words(a.into, found)
+fn compgen(shell: *Shell, argv: str[]) -> i64 {
+    let parsed = comp_args(shell, argv) ?? return 2
+    let word = parsed.names[0] when parsed.names.len > 0 else ""
+    let found = shell.generate(parsed.spec, word, none)
+    if parsed.into.len > 0 {
+        shell.store_words(parsed.into, found)
     } else if found.len > 0 {
-        let _ = sh.out(text.join(found, "\n") + "\n")
+        let _ = shell.out(text.join(found, "\n") + "\n")
     }
     1 when found.len == 0 else 0
 }
 
 /// Gives a subshell its own copy of the `complete` specifications before it changes them.
-fn own_specs(sh: *Shell) {
-    if sh.own_completions {
+fn own_specs(shell: *Shell) {
+    if shell.own_completions {
         return
     }
     let specs: [str: *CompSpec] = [:]
-    for k, v in sh.completions {
-        specs[k] = new(*v)
+    for name, spec in shell.completions {
+        specs[name] = new(*spec)
     }
-    sh.completions = specs
-    sh.own_completions = true
+    shell.completions = specs
+    shell.own_completions = true
 }
 
-fn compopt(sh: *Shell, argv: str[]) -> i64 {
-    let a = comp_args(sh, argv) ?? return 2
+fn compopt(shell: *Shell, argv: str[]) -> i64 {
+    let parsed = comp_args(shell, argv) ?? return 2
     var targets: *CompSpec[] = []
-    if a.names.len == 0 {
-        match sh.completing {
+    if parsed.names.len == 0 {
+        match shell.completing {
             some(spec) => targets.push(spec)
             none => {
-                sh.error("compopt: not currently executing completion function")
+                shell.error("compopt: not currently executing completion function")
                 return 1
             }
         }
     }
-    if a.names.len > 0 {
-        sh.own_specs()
+    if parsed.names.len > 0 {
+        shell.own_specs()
     }
-    for name in a.names {
-        match sh.completions[name] {
+    for name in parsed.names {
+        match shell.completions[name] {
             some(spec) => targets.push(spec)
             none => {
-                sh.error("compopt: {name}: no completion specification")
+                shell.error("compopt: {name}: no completion specification")
                 return 1
             }
         }
     }
     for spec in targets {
-        for o in a.spec.options {
-            if !spec.options.contains(o) {
-                spec.options.push(o)
+        for option in parsed.spec.options {
+            if !spec.options.contains(option) {
+                spec.options.push(option)
             }
         }
         var kept: str[] = []
-        for o in spec.options {
-            if !a.removed.contains(o) {
-                kept.push(o)
+        for option in spec.options {
+            if !parsed.removed.contains(option) {
+                kept.push(option)
             }
         }
         spec.options = kept
@@ -286,33 +286,33 @@ fn compopt(sh: *Shell, argv: str[]) -> i64 {
 }
 
 /// The completions `spec` generates for `word`, in the order bash gives them. `context` holds the command line when the editor asks, and is none for `compgen`.
-fn generate(sh: *Shell, spec: *CompSpec, word: str, context: CompLine?) -> str[] {
+fn generate(shell: *Shell, spec: *CompSpec, word: str, context: CompLine?) -> str[] {
     var found: str[] = []
     for action in spec.actions {
-        for name in sh.action_names(action, word) {
+        for name in shell.action_names(action, word) {
             found.push(name)
         }
     }
     if spec.glob.len > 0 {
-        for path in expand_paths(sh.io_quick(), spec.glob, GlobOptions { dotglob: sh.opts.dotglob, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob, collate: sh.collating() }) {
+        for path in expand_paths(shell.io_quick(), spec.glob, GlobOptions { dotglob: shell.opts.dotglob, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating() }) {
             found.push(path)
         }
     }
     if spec.wordlist.len > 0 {
-        for w in sh.wordlist(spec.wordlist) {
-            if text.starts_with(w, word) {
-                found.push(w)
+        for candidate in shell.wordlist(spec.wordlist) {
+            if text.starts_with(candidate, word) {
+                found.push(candidate)
             }
         }
     }
     if spec.function.len > 0 {
-        for w in sh.call_completion(spec.function, word, context) {
-            found.push(w)
+        for candidate in shell.call_completion(spec.function, word, context) {
+            found.push(candidate)
         }
     }
     if spec.command.len > 0 {
         let body = syntax.parse(spec.command) or return found
-        let output = sh.capture(body) or ""
+        let output = shell.capture(body) or ""
         for line in text.split(output, '\n') {
             if line.len > 0 {
                 found.push(line)
@@ -323,17 +323,17 @@ fn generate(sh: *Shell, spec: *CompSpec, word: str, context: CompLine?) -> str[]
         let negate = spec.filter[0] == '!'
         let pat = text.replace(spec.filter[1..] when negate else spec.filter, "&", word)
         var kept: str[] = []
-        for w in found {
-            if matches(pat, w, sh.opts.extglob, false) == negate {
-                kept.push(w)
+        for candidate in found {
+            if matches(pat, candidate, shell.opts.extglob, false) == negate {
+                kept.push(candidate)
             }
         }
         found = kept
     }
     if spec.prefix.len > 0 || spec.suffix.len > 0 {
         var wrapped: str[] = []
-        for w in found {
-            wrapped.push(spec.prefix + w + spec.suffix)
+        for candidate in found {
+            wrapped.push(spec.prefix + candidate + spec.suffix)
         }
         found = wrapped
     }
@@ -341,113 +341,113 @@ fn generate(sh: *Shell, spec: *CompSpec, word: str, context: CompLine?) -> str[]
 }
 
 /// The words of a `-W` word list as bash makes them: split at `IFS` characters outside quotes and expansions, then each expanded without globbing.
-fn wordlist(sh: *Shell, list: str) -> str[] {
+fn wordlist(shell: *Shell, list: str) -> str[] {
     var out: str[] = []
-    for raw in split_outside_quotes(list, sh.ifs()) {
+    for raw in split_outside_quotes(list, shell.ifs()) {
         let word = syntax.whole_word(raw) or {
             out.push(raw)
             continue
         }
-        let fields = sh.expand_unglobbed(word) or [raw]
-        for f in fields {
-            out.push(f)
+        let fields = shell.expand_unglobbed(word) or [raw]
+        for field in fields {
+            out.push(field)
         }
     }
     out
 }
 
-/// Splits `s` at runs of the characters in `ifs` that are outside quotes, backslash escapes, `$(...)`, `${...}` and backquotes.
-fn split_outside_quotes(s: str, ifs: str) -> str[] {
+/// Splits `input` at runs of the characters in `ifs` that are outside quotes, backslash escapes, `$(...)`, `${...}` and backquotes.
+fn split_outside_quotes(input: str, ifs: str) -> str[] {
     var out: str[] = []
     var start = 0
     var quote: u8 = 0
     var depth = 0
-    var i = 0
-    for i < s.len {
-        let c = s[i]
+    var index = 0
+    for index < input.len {
+        let byte = input[index]
         if quote == '\'' {
-            if c == '\'' {
+            if byte == '\'' {
                 quote = 0
             }
-        } else if c == '\\' {
-            i += 1
-        } else if quote == '"' && c == '"' && depth == 0 {
+        } else if byte == '\\' {
+            index += 1
+        } else if quote == '"' && byte == '"' && depth == 0 {
             quote = 0
-        } else if c == '$' && i + 1 < s.len && (s[i + 1] == '(' || s[i + 1] == '{') {
+        } else if byte == '$' && index + 1 < input.len && (input[index + 1] == '(' || input[index + 1] == '{') {
             depth += 1
-            i += 1
-        } else if depth > 0 && (c == ')' || c == '}') {
+            index += 1
+        } else if depth > 0 && (byte == ')' || byte == '}') {
             depth -= 1
-        } else if depth == 0 && quote == 0 && (c == '\'' || c == '"' || c == '`') {
-            quote = c
-        } else if quote == '`' && c == '`' {
+        } else if depth == 0 && quote == 0 && (byte == '\'' || byte == '"' || byte == '`') {
+            quote = byte
+        } else if quote == '`' && byte == '`' {
             quote = 0
-        } else if quote == 0 && depth == 0 && text.index_byte(ifs, c) >= 0 {
-            if i > start {
-                out.push(s[start..i])
+        } else if quote == 0 && depth == 0 && text.index_byte(ifs, byte) >= 0 {
+            if index > start {
+                out.push(input[start..index])
             }
-            start = i + 1
+            start = index + 1
         }
-        i += 1
+        index += 1
     }
-    if start < s.len {
-        out.push(s[start..])
+    if start < input.len {
+        out.push(input[start..])
     }
     out
 }
 
 /// Runs a completion function as bash does, with `COMP_WORDS`, `COMP_CWORD`, `COMP_LINE` and `COMP_POINT` set and the command, the word and the word before it as arguments, and returns `COMPREPLY`.
-fn call_completion(sh: *Shell, name: str, word: str, context: CompLine?) -> str[] {
-    let f = sh.functions[name] ?? return []
-    let c = context ?? CompLine { words: [], cword: 0, line: "", point: 0 }
-    sh.global_var("COMP_WORDS").set_array(c.words.indexed())
-    let _ = sh.set("COMP_CWORD", "{c.cword}")
-    let _ = sh.set("COMP_LINE", c.line)
-    let _ = sh.set("COMP_POINT", "{c.point}")
-    let _ = sh.set("COMP_TYPE", "9")
-    let _ = sh.set("COMP_KEY", "9")
-    let _ = sh.unset("COMPREPLY")
-    let command = c.words[0] when c.words.len > 0 else ""
-    let previous = c.words[c.cword - 1] when c.cword > 0 && c.cword <= c.words.len else ""
-    let status = sh.status
-    sh.restart_completion = sh.call_function(f, [name, command, word, previous]) == 124
-    if sh.flow != Flow.Exit {
-        sh.flow = Flow.Normal
+fn call_completion(shell: *Shell, name: str, word: str, context: CompLine?) -> str[] {
+    let callee = shell.functions[name] ?? return []
+    let comp_line = context ?? CompLine { words: [], cword: 0, line: "", point: 0 }
+    shell.global_var("COMP_WORDS").set_array(comp_line.words.indexed())
+    let _ = shell.set("COMP_CWORD", "{comp_line.cword}")
+    let _ = shell.set("COMP_LINE", comp_line.line)
+    let _ = shell.set("COMP_POINT", "{comp_line.point}")
+    let _ = shell.set("COMP_TYPE", "9")
+    let _ = shell.set("COMP_KEY", "9")
+    let _ = shell.unset("COMPREPLY")
+    let command = comp_line.words[0] when comp_line.words.len > 0 else ""
+    let previous = comp_line.words[comp_line.cword - 1] when comp_line.cword > 0 && comp_line.cword <= comp_line.words.len else ""
+    let status = shell.status
+    shell.restart_completion = shell.call_function(callee, [name, command, word, previous]) == 124
+    if shell.flow != Flow.Exit {
+        shell.flow = Flow.Normal
     }
-    sh.status = status
+    shell.status = status
     var reply: str[] = []
-    match sh.lookup("COMPREPLY") {
-        some(v) => {
-            if !v.unset {
-                reply = values(v)
+    match shell.lookup("COMPREPLY") {
+        some(variable) => {
+            if !variable.unset {
+                reply = values(variable)
             }
         }
         none => {}
     }
-    for n in ["COMP_WORDS", "COMP_CWORD", "COMP_LINE", "COMP_POINT", "COMP_TYPE", "COMP_KEY", "COMPREPLY"] {
-        let _ = sh.unset(n)
+    for variable_name in ["COMP_WORDS", "COMP_CWORD", "COMP_LINE", "COMP_POINT", "COMP_TYPE", "COMP_KEY", "COMPREPLY"] {
+        let _ = shell.unset(variable_name)
     }
     reply
 }
 
 /// The names an `-A` action lists that start with `word`.
-fn action_names(sh: *Shell, action: str, word: str) -> str[] {
+fn action_names(shell: *Shell, action: str, word: str) -> str[] {
     var names: str[] = []
     match action {
-        "file" => return sh.file_names(word, false)
-        "directory" => return sh.file_names(word, true)
-        "command" => return sh.command_names(word)
+        "file" => return shell.file_names(word, false)
+        "directory" => return shell.file_names(word, true)
+        "command" => return shell.command_names(word)
         "alias" => {
-            for n in sh.aliases {
-                names.push(n)
+            for name in shell.aliases {
+                names.push(name)
             }
         }
         "builtin" => {
-            names = builtin_names(sh)
+            names = builtin_names(shell)
         }
         "function" => {
-            for n in sh.functions {
-                names.push(n)
+            for name in shell.functions {
+                names.push(name)
             }
         }
         "keyword" => {
@@ -460,58 +460,58 @@ fn action_names(sh: *Shell, action: str, word: str) -> str[] {
             names = shopt_names()
         }
         "variable" => {
-            names = sh.variable_names(false, false)
+            names = shell.variable_names(false, false)
         }
         "export" => {
-            names = sh.variable_names(true, false)
+            names = shell.variable_names(true, false)
         }
         "arrayvar" => {
-            names = sh.variable_names(false, true)
+            names = shell.variable_names(false, true)
         }
         _ => {}
     }
     var out: str[] = []
-    for n in names {
-        if text.starts_with(n, word) {
-            out.push(n)
+    for name in names {
+        if text.starts_with(name, word) {
+            out.push(name)
         }
     }
     sort_strs(mut out)
     out
 }
 
-fn variable_names(sh: *Shell, exported: bool, arrays: bool) -> str[] {
+fn variable_names(shell: *Shell, exported: bool, arrays: bool) -> str[] {
     var names: str[] = []
     let seen: [str: bool] = [:]
-    let add = fn(k: str, v: *Var) {
-        if v.unset || seen[k] != none || (exported && !v.exported) {
+    let add = fn(name: str, variable: *Var) {
+        if variable.unset || seen[name] != none || (exported && !variable.exported) {
             return
         }
         if arrays {
-            match v.value {
+            match variable.value {
                 Scalar(_) => return
                 _ => {}
             }
         }
-        seen[k] = true
-        names.push(k)
+        seen[name] = true
+        names.push(name)
     }
-    for k, v in sh.globals {
-        add(k, v)
+    for name, variable in shell.globals {
+        add(name, variable)
     }
-    for f in sh.frames {
-        for k, v in f.vars {
-            add(k, v)
+    for frame in shell.frames {
+        for name, variable in frame.vars {
+            add(name, variable)
         }
     }
     names
 }
 
 /// The files, or only the directories, whose paths start with `word`, sorted and spelled as typed, without a trailing slash.
-fn file_names(sh: *Shell, word: str, directories: bool) -> str[] {
+fn file_names(shell: *Shell, word: str, directories: bool) -> str[] {
     let slash = last_index(word, '/')
     if slash < 0 && word.len > 0 && word[0] == '~' {
-        return sh.label_completions(word[1..])
+        return shell.label_completions(word[1..])
     }
     let dir = word[..slash + 1]
     let start = word[slash + 1..]
@@ -522,12 +522,12 @@ fn file_names(sh: *Shell, word: str, directories: bool) -> str[] {
         listed = dir[..dir.len - 1]
     }
     var names: str[] = []
-    for entry in file.list(host.native_dir(sh.io_quick(), sh.tilde_argument(listed))) or [] {
+    for entry in file.list(host.native_dir(shell.io_quick(), shell.tilde_argument(listed))) or [] {
         if !text.starts_with(entry, start) || (entry[0] == '.' && (start.len == 0 || start[0] != '.')) {
             continue
         }
         let path = dir + entry
-        if directories && !sh.is_directory(sh.tilde_argument(path)) {
+        if directories && !shell.is_directory(shell.tilde_argument(path)) {
             continue
         }
         names.push(path)
@@ -537,12 +537,12 @@ fn file_names(sh: *Shell, word: str, directories: bool) -> str[] {
 }
 
 /// `~name/` for each label whose name starts with `prefix`, in an interactive shell.
-fn label_completions(sh: *Shell, prefix: str) -> str[] {
+fn label_completions(shell: *Shell, prefix: str) -> str[] {
     var names: str[] = []
-    if !sh.opts.interactive {
+    if !shell.opts.interactive {
         return names
     }
-    for name in sh.label_names() {
+    for name in shell.label_names() {
         if text.starts_with(name, prefix) {
             names.push("~" + name + "/")
         }

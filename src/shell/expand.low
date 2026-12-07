@@ -21,157 +21,157 @@ struct Builder {
     vanished: bool
 }
 
-fn builder(sh: *Shell, split: bool) -> *Builder {
-    new(Builder { fields: [], text: [], pat: [], started: false, state: 0, ifs: sh.ifs(), split, regex: false, vanished: false })
+fn builder(shell: *Shell, split: bool) -> *Builder {
+    new(Builder { fields: [], text: [], pat: [], started: false, state: 0, ifs: shell.ifs(), split, regex: false, vanished: false })
 }
 
-pub fn ifs(sh: *Shell) -> str {
-    sh.get("IFS") ?? " \t\n"
+pub fn ifs(shell: *Shell) -> str {
+    shell.get("IFS") ?? " \t\n"
 }
 
-fn push_field(b: *Builder) {
-    b.fields.push(Field { text: str(b.text), pat: str(b.pat) })
-    b.text = []
-    b.pat = []
-    b.started = false
+fn push_field(builder: *Builder) {
+    builder.fields.push(Field { text: str(builder.text), pat: str(builder.pat) })
+    builder.text = []
+    builder.pat = []
+    builder.started = false
 }
 
-fn finish(b: *Builder) -> Field[] {
-    if b.started {
-        b.push_field()
+fn finish(builder: *Builder) -> Field[] {
+    if builder.started {
+        builder.push_field()
     }
-    b.fields
+    builder.fields
 }
 
-fn add_quoted(b: *Builder, s: str) {
-    b.started = true
-    b.state = 0
-    for c in bytes(s) {
-        b.text.push(c)
+fn add_quoted(builder: *Builder, content: str) {
+    builder.started = true
+    builder.state = 0
+    for byte in bytes(content) {
+        builder.text.push(byte)
     }
-    let q = regex_quote(s) when b.regex else pattern_quote(s)
-    for c in bytes(q) {
-        b.pat.push(c)
+    let escaped = regex_quote(content) when builder.regex else pattern_quote(content)
+    for byte in bytes(escaped) {
+        builder.pat.push(byte)
     }
 }
 
-fn add_raw(b: *Builder, s: str) {
-    if s.len == 0 {
+fn add_raw(builder: *Builder, content: str) {
+    if content.len == 0 {
         return
     }
-    b.started = true
-    b.state = 0
-    for c in bytes(s) {
-        b.text.push(c)
-        b.pat.push(c)
+    builder.started = true
+    builder.state = 0
+    for byte in bytes(content) {
+        builder.text.push(byte)
+        builder.pat.push(byte)
     }
 }
 
-fn is_ifs_space(c: u8) -> bool {
-    c == ' ' || c == '\t' || c == '\n'
+fn is_ifs_space(byte: u8) -> bool {
+    byte == ' ' || byte == '\t' || byte == '\n'
 }
 
 /// Appends the result of an unquoted expansion, splitting it into fields at IFS characters.
-fn add_split(b: *Builder, s: str) {
-    if !b.split || b.ifs.len == 0 {
-        b.add_raw(s)
+fn add_split(builder: *Builder, content: str) {
+    if !builder.split || builder.ifs.len == 0 {
+        builder.add_raw(content)
         return
     }
-    for i in 0..s.len {
-        let c = s[i]
-        if text.index_byte(b.ifs, c) < 0 {
-            b.started = true
-            b.state = 0
-            b.text.push(c)
-            b.pat.push(c)
+    for index in 0..content.len {
+        let byte = content[index]
+        if text.index_byte(builder.ifs, byte) < 0 {
+            builder.started = true
+            builder.state = 0
+            builder.text.push(byte)
+            builder.pat.push(byte)
             continue
         }
-        if is_ifs_space(c) {
-            if b.state == 0 && b.started {
-                b.push_field()
-                b.state = 1
+        if is_ifs_space(byte) {
+            if builder.state == 0 && builder.started {
+                builder.push_field()
+                builder.state = 1
             }
             continue
         }
-        if b.state == 1 {
-            b.state = 2
+        if builder.state == 1 {
+            builder.state = 2
             continue
         }
-        b.push_field()
-        b.state = 2
+        builder.push_field()
+        builder.state = 2
     }
 }
 
 /// Ends the current field, as between the elements of an unquoted `$@`.
-fn break_field(b: *Builder) {
-    if b.started {
-        b.push_field()
+fn break_field(builder: *Builder) {
+    if builder.started {
+        builder.push_field()
     }
-    b.state = 0
+    builder.state = 0
 }
 
-fn pattern_quote(s: str) -> str {
+fn pattern_quote(content: str) -> str {
     var out: u8[] = []
-    for i in 0..s.len {
-        let c = s[i]
-        if c == '*' || c == '?' || c == '[' || c == ']' || c == '\\' || c == '(' || c == ')' || c == '|' || c == '@' || c == '!' || c == '+' || c == '&' {
+    for index in 0..content.len {
+        let byte = content[index]
+        if byte == '*' || byte == '?' || byte == '[' || byte == ']' || byte == '\\' || byte == '(' || byte == ')' || byte == '|' || byte == '@' || byte == '!' || byte == '+' || byte == '&' {
             out.push('\\')
         }
-        out.push(c)
+        out.push(byte)
     }
     str(out)
 }
 
-fn regex_quote(s: str) -> str {
+fn regex_quote(content: str) -> str {
     var out: u8[] = []
-    for i in 0..s.len {
-        let c = s[i]
-        if text.index_byte("\\.+*?()|[]{{}}^$", c) >= 0 {
+    for index in 0..content.len {
+        let byte = content[index]
+        if text.index_byte("\\.+*?()|[]{{}}^$", byte) >= 0 {
             out.push('\\')
         }
-        out.push(c)
+        out.push(byte)
     }
     str(out)
 }
 
 /// Expands `words` into fields: braces, tildes, parameters, commands and arithmetic, then splitting and globbing.
-pub fn expand_words(sh: *Shell, words: syntax.Word[]) -> str[] ! Fault {
+pub fn expand_words(shell: *Shell, words: syntax.Word[]) -> str[] ! Fault {
     var out: str[] = []
-    for w in words {
-        for each in brace_expand(w) {
-            sh.expand_into(each, mut out)?
+    for word in words {
+        for each in brace_expand(word) {
+            shell.expand_into(each, mut out)?
         }
     }
     out
 }
 
-fn expand_into(sh: *Shell, w: syntax.Word, mut out: str[]) ! Fault {
-    let b = builder(sh, true)
-    sh.parts_into(b, tilde(sh, w.parts, false), false)?
-    for f in b.finish() {
-        if sh.opts.noglob || !has_glob(f.pat) {
-            out.push(f.text)
+fn expand_into(shell: *Shell, word: syntax.Word, mut out: str[]) ! Fault {
+    let assembly = builder(shell, true)
+    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
+    for field in assembly.finish() {
+        if shell.opts.noglob || !has_glob(field.pat) {
+            out.push(field.text)
             continue
         }
-        let ignore = sh.get_or("GLOBIGNORE", "")
-        let found = sh.glob_ignore(ignore, expand_paths(sh.io_quick(), f.pat, GlobOptions { dotglob: sh.opts.dotglob || ignore.len > 0, globstar: sh.opts.globstar, extglob: sh.opts.extglob, nocase: sh.opts.nocaseglob, collate: sh.collating() }))
+        let ignore = shell.get_or("GLOBIGNORE", "")
+        let found = shell.glob_ignore(ignore, expand_paths(shell.io_quick(), field.pat, GlobOptions { dotglob: shell.opts.dotglob || ignore.len > 0, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating() }))
         if found.len > 0 {
             for path in found {
                 out.push(path)
             }
             continue
         }
-        if sh.opts.failglob {
-            fail Fault.Error("no match: {f.text}", 1, false)
+        if shell.opts.failglob {
+            fail Fault.Error("no match: {field.text}", 1, false)
         }
-        if !sh.opts.nullglob {
-            out.push(f.text)
+        if !shell.opts.nullglob {
+            out.push(field.text)
         }
     }
 }
 
 /// Drops the paths that match a pattern of `GLOBIGNORE`.
-fn glob_ignore(sh: *Shell, ignore: str, paths: str[]) -> str[] {
+fn glob_ignore(shell: *Shell, ignore: str, paths: str[]) -> str[] {
     if ignore.len == 0 {
         return paths
     }
@@ -180,7 +180,7 @@ fn glob_ignore(sh: *Shell, ignore: str, paths: str[]) -> str[] {
     for path in paths {
         var hit = false
         for pat in patterns {
-            if pat.len > 0 && matches(pat, path, sh.opts.extglob, false) {
+            if pat.len > 0 && matches(pat, path, shell.opts.extglob, false) {
                 hit = true
             }
         }
@@ -192,53 +192,53 @@ fn glob_ignore(sh: *Shell, ignore: str, paths: str[]) -> str[] {
 }
 
 /// The text of a word that expansion leaves as it is: one literal without a tilde, or one quoted part.
-fn plain_text(w: syntax.Word) -> str? {
-    if w.parts.len != 1 {
+fn plain_text(word: syntax.Word) -> str? {
+    if word.parts.len != 1 {
         return none
     }
-    match w.parts[0] {
-        Lit(t) => {
-            if text.index_byte(t, '~') >= 0 {
+    match word.parts[0] {
+        Lit(literal) => {
+            if text.index_byte(literal, '~') >= 0 {
                 return none
             }
-            some(t)
+            some(literal)
         }
-        Quoted(t) => some(t)
+        Quoted(content) => some(content)
         _ => none
     }
 }
 
-/// Expands `w` to one string with no splitting or globbing, as for an assignment or a redirection.
-pub fn expand_one(sh: *Shell, w: syntax.Word) -> str ! Fault {
-    match plain_text(w) {
-        some(t) => return t
+/// Expands `word` to one string with no splitting or globbing, as for an assignment or a redirection.
+pub fn expand_one(shell: *Shell, word: syntax.Word) -> str ! Fault {
+    match plain_text(word) {
+        some(content) => return content
         none => {}
     }
-    let b = builder(sh, false)
-    sh.parts_into(b, tilde(sh, w.parts, false), false)?
-    join_fields(b.finish())
+    let assembly = builder(shell, false)
+    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
+    join_fields(assembly.finish())
 }
 
-/// Expands `w` as bash expands the words of `compgen -W`: tildes, parameters, commands and arithmetic, then splitting and quote removal, with no globbing.
-pub fn expand_unglobbed(sh: *Shell, w: syntax.Word) -> str[] ! Fault {
-    let b = builder(sh, true)
-    sh.parts_into(b, tilde(sh, w.parts, false), false)?
+/// Expands `word` as bash expands the words of `compgen -W`: tildes, parameters, commands and arithmetic, then splitting and quote removal, with no globbing.
+pub fn expand_unglobbed(shell: *Shell, word: syntax.Word) -> str[] ! Fault {
+    let assembly = builder(shell, true)
+    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
     var out: str[] = []
-    for f in b.finish() {
-        out.push(f.text)
+    for field in assembly.finish() {
+        out.push(field.text)
     }
     out
 }
 
 /// Expands the value of an assignment, where a tilde after `:` also expands.
-pub fn expand_value(sh: *Shell, w: syntax.Word) -> str ! Fault {
-    match plain_text(w) {
-        some(t) => return t
+pub fn expand_value(shell: *Shell, word: syntax.Word) -> str ! Fault {
+    match plain_text(word) {
+        some(content) => return content
         none => {}
     }
-    let b = builder(sh, false)
-    sh.parts_into(b, tilde(sh, w.parts, true), false)?
-    join_fields(b.finish())
+    let assembly = builder(shell, false)
+    shell.parts_into(assembly, tilde(shell, word.parts, true), false)?
+    join_fields(assembly.finish())
 }
 
 fn join_fields(fields: Field[]) -> str {
@@ -246,71 +246,71 @@ fn join_fields(fields: Field[]) -> str {
         return fields[0].text
     }
     var parts: str[] = []
-    for f in fields {
-        parts.push(f.text)
+    for field in fields {
+        parts.push(field.text)
     }
     text.join(parts, " ")
 }
 
-/// Expands `w` to a glob pattern in which quoted characters are escaped.
-pub fn expand_pattern(sh: *Shell, w: syntax.Word) -> str ! Fault {
-    let b = builder(sh, false)
-    sh.parts_into(b, tilde(sh, w.parts, false), false)?
-    let fields = b.finish()
+/// Expands `word` to a glob pattern in which quoted characters are escaped.
+pub fn expand_pattern(shell: *Shell, word: syntax.Word) -> str ! Fault {
+    let assembly = builder(shell, false)
+    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
+    let fields = assembly.finish()
     var parts: str[] = []
-    for f in fields {
-        parts.push(f.pat)
+    for field in fields {
+        parts.push(field.pat)
     }
     text.join(parts, " ")
 }
 
 /// Expands the right side of `=~` to a regular expression in which quoted characters are escaped.
-pub fn expand_regex(sh: *Shell, w: syntax.Word) -> str ! Fault {
-    let b = builder(sh, false)
-    b.regex = true
-    sh.parts_into(b, w.parts, false)?
-    let fields = b.finish()
+pub fn expand_regex(shell: *Shell, word: syntax.Word) -> str ! Fault {
+    let assembly = builder(shell, false)
+    assembly.regex = true
+    shell.parts_into(assembly, word.parts, false)?
+    let fields = assembly.finish()
     var parts: str[] = []
-    for f in fields {
-        parts.push(f.pat)
+    for field in fields {
+        parts.push(field.pat)
     }
     text.join(parts, " ")
 }
 
-fn tilde(sh: *Shell, parts: syntax.Part[], assignment: bool) -> syntax.Part[] {
+fn tilde(shell: *Shell, parts: syntax.Part[], assignment: bool) -> syntax.Part[] {
     if parts.len == 0 {
         return parts
     }
     var out: syntax.Part[] = []
-    for i, part in parts {
+    for index, part in parts {
         match part {
-            Lit(t) => {
-                if i == 0 && t.len > 0 && t[0] == '~' {
-                    var end = text.index_byte(t, '/')
+            Lit(literal) => {
+                if index == 0 && literal.len > 0 && literal[0] == '~' {
+                    var end = text.index_byte(literal, '/')
                     if end < 0 {
-                        end = t.len
+                        end = literal.len
                     }
                     if assignment {
-                        let colon = text.index_byte(t, ':')
+                        let colon = text.index_byte(literal, ':')
                         if colon >= 0 && colon < end {
                             end = colon
                         }
                     }
-                    if end == t.len && i + 1 < parts.len {
+                    if end == literal.len && index + 1 < parts.len {
                         out.push(part)
                         continue
                     }
-                    match sh.tilde_home(t[1..end]) {
+                    match shell.tilde_home(literal[1..end]) {
                         some(home) => {
                             out.push(syntax.Part.Quoted(home))
-                            out.push(syntax.Part.Lit(assignment_tildes(sh, t[end..]) when assignment else t[end..]))
+                            out.push(syntax.Part.Lit(assignment_tildes(shell, literal[end..]) when assignment else literal[end..]))
                             continue
                         }
                         none => {}
                     }
                 }
-                if assignment && text.index(t, ":~") >= 0 {
-                    out.push(syntax.Part.Lit(assignment_tildes(sh, t)))
+                if assignment && text.index(literal, ":~") >= 0 {
+                    out.push(syntax.Part.Lit(assignment_tildes(shell, literal)))
                     continue
                 }
                 out.push(part)
@@ -321,18 +321,18 @@ fn tilde(sh: *Shell, parts: syntax.Part[], assignment: bool) -> syntax.Part[] {
     out
 }
 
-fn assignment_tildes(sh: *Shell, t: str) -> str {
-    let pieces = text.split(t, ':')
-    for i in 1..pieces.len {
-        let p = pieces[i]
-        if p.len > 0 && p[0] == '~' {
-            var end = text.index_byte(p, '/')
+fn assignment_tildes(shell: *Shell, content: str) -> str {
+    let pieces = text.split(content, ':')
+    for index in 1..pieces.len {
+        let piece = pieces[index]
+        if piece.len > 0 && piece[0] == '~' {
+            var end = text.index_byte(piece, '/')
             if end < 0 {
-                end = p.len
+                end = piece.len
             }
-            match sh.tilde_home(p[1..end]) {
+            match shell.tilde_home(piece[1..end]) {
                 some(home) => {
-                    pieces[i] = home + p[end..]
+                    pieces[index] = home + piece[end..]
                 }
                 none => {}
             }
@@ -341,86 +341,86 @@ fn assignment_tildes(sh: *Shell, t: str) -> str {
     text.join(pieces, ":")
 }
 
-fn tilde_home(sh: *Shell, user: str) -> str? {
+fn tilde_home(shell: *Shell, user: str) -> str? {
     match user {
-        "" => sh.get("HOME")
-        "+" => sh.cwd
-        "-" => sh.get("OLDPWD")
-        _ => sh.interactive_label(user)
+        "" => shell.get("HOME")
+        "+" => shell.cwd
+        "-" => shell.get("OLDPWD")
+        _ => shell.interactive_label(user)
     }
 }
 
-fn parts_into(sh: *Shell, b: *Builder, parts: syntax.Part[], quoted: bool) ! Fault {
+fn parts_into(shell: *Shell, builder: *Builder, parts: syntax.Part[], quoted: bool) ! Fault {
     for part in parts {
-        sh.part_into(b, part, quoted)?
+        shell.part_into(builder, part, quoted)?
     }
 }
 
 /// Expands the word of an operator such as `${x:-word}`, whose unquoted text is split like an expansion.
-fn op_word_into(sh: *Shell, b: *Builder, parts: syntax.Part[], quoted: bool) ! Fault {
+fn op_word_into(shell: *Shell, builder: *Builder, parts: syntax.Part[], quoted: bool) ! Fault {
     for part in parts {
         match part {
-            Lit(t) => {
+            Lit(literal) => {
                 if quoted {
-                    b.add_quoted(t)
+                    builder.add_quoted(literal)
                 } else {
-                    b.add_split(t)
+                    builder.add_split(literal)
                 }
             }
-            _ => sh.part_into(b, part, quoted)?
+            _ => shell.part_into(builder, part, quoted)?
         }
     }
 }
 
-fn part_into(sh: *Shell, b: *Builder, part: syntax.Part, quoted: bool) ! Fault {
+fn part_into(shell: *Shell, builder: *Builder, part: syntax.Part, quoted: bool) ! Fault {
     match part {
-        Lit(t) => {
+        Lit(literal) => {
             if quoted {
-                b.add_quoted(t)
+                builder.add_quoted(literal)
             } else {
-                b.add_raw(t)
+                builder.add_raw(literal)
             }
         }
-        Quoted(t) => b.add_quoted(t)
+        Quoted(content) => builder.add_quoted(content)
         Double(inner) => {
-            b.vanished = false
-            sh.parts_into(b, inner, true)?
-            if !(inner.len == 1 && b.vanished) {
-                b.started = true
-                b.state = 0
+            builder.vanished = false
+            shell.parts_into(builder, inner, true)?
+            if !(inner.len == 1 && builder.vanished) {
+                builder.started = true
+                builder.state = 0
             }
         }
-        Param(p) => sh.param_into(b, p, quoted)?
+        Param(param) => shell.param_into(builder, param, quoted)?
         Command(body) => {
-            let out = sh.capture(body)?
-            sh.emit(b, trim_newlines(out), quoted)
+            let out = shell.capture(body)?
+            shell.emit(builder, trim_newlines(out), quoted)
         }
-        Arith(w) => {
-            let expr = sh.expand_one(w)?
-            let v = sh.expansion_arith(expr)?
-            sh.emit(b, "{v}", quoted)
+        Arith(word) => {
+            let expr = shell.expand_one(word)?
+            let value = shell.expansion_arith(expr)?
+            shell.emit(builder, "{value}", quoted)
         }
         Process(body, output) => {
-            let path = sh.process_substitution(body, output)?
-            b.add_quoted(path)
+            let path = shell.process_substitution(body, output)?
+            builder.add_quoted(path)
         }
     }
 }
 
-fn emit(sh: *Shell, b: *Builder, s: str, quoted: bool) {
+fn emit(shell: *Shell, builder: *Builder, content: str, quoted: bool) {
     if quoted {
-        b.add_quoted(s)
+        builder.add_quoted(content)
     } else {
-        b.add_split(s)
+        builder.add_split(content)
     }
 }
 
-fn trim_newlines(s: str) -> str {
-    var end = s.len
-    for end > 0 && (s[end - 1] == '\n') {
+fn trim_newlines(content: str) -> str {
+    var end = content.len
+    for end > 0 && (content[end - 1] == '\n') {
         end -= 1
     }
-    s[..end]
+    content[..end]
 }
 
 /// What a parameter holds before its operator applies.
@@ -433,31 +433,31 @@ struct Got {
     isset: bool
 }
 
-fn single(v: str?) -> Got {
-    match v {
-        some(s) => Got { vals: [s], multi: false, star: false, isset: true }
+fn single(value: str?) -> Got {
+    match value {
+        some(content) => Got { vals: [content], multi: false, star: false, isset: true }
         none => Got { vals: [], multi: false, star: false, isset: false }
     }
 }
 
-fn lookup_param(sh: *Shell, p: *syntax.Param) -> Got ! Fault {
-    var name = p.name
-    var index = p.index
-    if p.indirect && p.index == none {
-        match sh.find_var(p.name) {
-            some(v) => {
-                if v.nameref && !v.unset {
-                    return single(some(scalar_of(v)))
+fn lookup_param(shell: *Shell, param: *syntax.Param) -> Got ! Fault {
+    var name = param.name
+    var index = param.index
+    if param.indirect && param.index == none {
+        match shell.find_var(param.name) {
+            some(variable) => {
+                if variable.nameref && !variable.unset {
+                    return single(some(scalar_of(variable)))
                 }
             }
             none => {}
         }
     }
-    if p.indirect {
-        let target = sh.lookup_param(new(syntax.Param { name: p.name, index: p.index, indirect: false, op: syntax.Op.Plain }))?
+    if param.indirect {
+        let target = shell.lookup_param(new(syntax.Param { name: param.name, index: param.index, indirect: false, op: syntax.Op.Plain }))?
         let ref = target.vals[0] when target.vals.len > 0 else ""
         if ref.len == 0 {
-            fail Fault.Error("{p.name}: invalid indirect expansion", 1, false)
+            fail Fault.Error("{param.name}: invalid indirect expansion", 1, false)
         }
         let open = text.index_byte(ref, '[')
         if open > 0 && ref[ref.len - 1] == ']' {
@@ -472,8 +472,8 @@ fn lookup_param(sh: *Shell, p: *syntax.Param) -> Got ! Fault {
         }
     }
     match index {
-        some(ix) => sh.lookup_element(name, ix)
-        none => sh.lookup_name(name)
+        some(subscript) => shell.lookup_element(name, subscript)
+        none => shell.lookup_name(name)
     }
 }
 
@@ -487,77 +487,77 @@ fn is_special(name: str) -> bool {
     name.len == 1 && text.index_byte("@*#?-$!", name[0]) >= 0
 }
 
-fn lookup_element(sh: *Shell, name: str, ix: syntax.Word) -> Got ! Fault {
-    let key_text = syntax.plain(ix)
-    let v = sh.lookup(name)
+fn lookup_element(shell: *Shell, name: str, subscript: syntax.Word) -> Got ! Fault {
+    let key_text = syntax.plain(subscript)
+    let variable = shell.lookup(name)
     if key_text == "@" || key_text == "*" {
-        let vals: str[] = match v {
-            some(x) => values(x)
+        let vals: str[] = match variable {
+            some(found) => values(found)
             none => []
         }
         return Got { vals, multi: true, star: key_text == "*", isset: vals.len > 0 }
     }
-    let target = v ?? return single(none)
+    let target = variable ?? return single(none)
     if target.unset {
         return single(none)
     }
     match target.value {
         Assoc(items) => {
-            let key = sh.expand_one(ix)?
+            let key = shell.expand_one(subscript)?
             single(items[key])
         }
         Indexed(items) => {
-            var i = sh.expansion_arith(sh.expand_one(ix)?)?
-            if i < 0 {
-                let ks = indices(items)
-                if ks.len == 0 {
+            var position = shell.expansion_arith(shell.expand_one(subscript)?)?
+            if position < 0 {
+                let positions = indices(items)
+                if positions.len == 0 {
                     fail Fault.Error("{name}: bad array subscript", 1, false)
                 }
-                i = ks[ks.len - 1] + 1 + i
+                position = positions[positions.len - 1] + 1 + position
             }
-            single(items[i])
+            single(items[position])
         }
-        Scalar(s) => {
-            let i = sh.expansion_arith(sh.expand_one(ix)?)?
-            single(s when i == 0 || i == -1)
+        Scalar(content) => {
+            let position = shell.expansion_arith(shell.expand_one(subscript)?)?
+            single(content when position == 0 || position == -1)
         }
     }
 }
 
-fn lookup_name(sh: *Shell, name: str) -> Got ! Fault {
-    let c = name[0]
-    if c >= '0' && c <= '9' {
-        let n = text.parse_int(name) or 0
-        if n == 0 {
-            return single(some(sh.arg0))
+fn lookup_name(shell: *Shell, name: str) -> Got ! Fault {
+    let byte = name[0]
+    if byte >= '0' && byte <= '9' {
+        let number = text.parse_int(name) or 0
+        if number == 0 {
+            return single(some(shell.arg0))
         }
-        let args = sh.positional()
-        return single(args[n - 1] when n <= args.len)
+        let args = shell.positional()
+        return single(args[number - 1] when number <= args.len)
     }
     if name.len == 1 {
-        match c {
-            '@' => return Got { vals: sh.positional(), multi: true, star: false, isset: sh.positional().len > 0 }
-            '*' => return Got { vals: sh.positional(), multi: true, star: true, isset: sh.positional().len > 0 }
-            '#' => return single(some("{sh.positional().len}"))
-            '?' => return single(some("{sh.status}"))
-            '-' => return single(some(sh.flags()))
-            '$' => return single(some("{sh.pid}"))
+        match byte {
+            '@' => return Got { vals: shell.positional(), multi: true, star: false, isset: shell.positional().len > 0 }
+            '*' => return Got { vals: shell.positional(), multi: true, star: true, isset: shell.positional().len > 0 }
+            '#' => return single(some("{shell.positional().len}"))
+            '?' => return single(some("{shell.status}"))
+            '-' => return single(some(shell.flags()))
+            '$' => return single(some("{shell.pid}"))
             '!' => {
-                if sh.last_job == 0 {
+                if shell.last_job == 0 {
                     return single(none)
                 }
-                return single(some("{sh.last_job}"))
+                return single(some("{shell.last_job}"))
             }
             _ => {}
         }
     }
-    match sh.lookup(name) {
-        some(v) => {
-            if v.unset {
+    match shell.lookup(name) {
+        some(variable) => {
+            if variable.unset {
                 return single(none)
             }
-            match v.value {
-                Scalar(s) => single(some(s))
+            match variable.value {
+                Scalar(content) => single(some(content))
                 Indexed(items) => single(items[0])
                 Assoc(items) => single(items["0"])
             }
@@ -567,25 +567,25 @@ fn lookup_name(sh: *Shell, name: str) -> Got ! Fault {
 }
 
 /// Evaluates arithmetic inside a word, where bash abandons the whole command line on an error.
-fn expansion_arith(sh: *Shell, expr: str) -> i64 ! Fault {
-    sh.arith(expr) catch {
-        f => {
-            sh.flow = Flow.Abandon
-            fail f
+fn expansion_arith(shell: *Shell, expr: str) -> i64 ! Fault {
+    shell.arith(expr) catch {
+        failure => {
+            shell.flow = Flow.Abandon
+            fail failure
         }
     }
 }
 
-fn flags(sh: *Shell) -> str {
-    let o = sh.opts
+fn flags(shell: *Shell) -> str {
+    let options = shell.opts
     var out = ""
-    for f in [Flag { on: o.allexport, c: "a" }, Flag { on: o.errexit, c: "e" }, Flag { on: o.noglob, c: "f" }, Flag { on: true, c: "h" }, Flag { on: o.interactive, c: "i" }, Flag { on: o.monitor, c: "m" }, Flag { on: o.noexec, c: "n" }, Flag { on: o.nounset, c: "u" }, Flag { on: o.verbose, c: "v" }, Flag { on: o.xtrace, c: "x" }, Flag { on: true, c: "B" }, Flag { on: o.noclobber, c: "C" }, Flag { on: o.errtrace, c: "E" }, Flag { on: o.histexpand, c: "H" }] {
-        if f.on {
-            out += f.c
+    for flag in [Flag { on: options.allexport, c: "a" }, Flag { on: options.errexit, c: "e" }, Flag { on: options.noglob, c: "f" }, Flag { on: true, c: "h" }, Flag { on: options.interactive, c: "i" }, Flag { on: options.monitor, c: "m" }, Flag { on: options.noexec, c: "n" }, Flag { on: options.nounset, c: "u" }, Flag { on: options.verbose, c: "v" }, Flag { on: options.xtrace, c: "x" }, Flag { on: true, c: "B" }, Flag { on: options.noclobber, c: "C" }, Flag { on: options.errtrace, c: "E" }, Flag { on: options.histexpand, c: "H" }] {
+        if flag.on {
+            out += flag.c
         }
     }
-    if sh.reading != 0 {
-        out += text.from_char(u32(sh.reading))
+    if shell.reading != 0 {
+        out += text.from_char(u32(shell.reading))
     }
     out
 }
@@ -595,161 +595,161 @@ struct Flag {
     c: str
 }
 
-fn param_into(sh: *Shell, b: *Builder, p: *syntax.Param, quoted: bool) ! Fault {
-    match p.op {
-        Bad(t) => fail Fault.Error("{t}: bad substitution", 1, true)
+fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bool) ! Fault {
+    match param.op {
+        Bad(substitution) => fail Fault.Error("{substitution}: bad substitution", 1, true)
         _ => {}
     }
-    let got = sh.lookup_param(p)?
-    let label = p.name
-    match p.op {
+    let got = shell.lookup_param(param)?
+    let label = param.name
+    match param.op {
         Plain => {
-            if !got.isset && sh.opts.nounset && !got.multi {
+            if !got.isset && shell.opts.nounset && !got.multi {
                 fail Fault.Error("{label}: unbound variable", 1, true)
             }
-            sh.emit_list(b, got, quoted)
+            shell.emit_list(builder, got, quoted)
         }
         Length => {
             if got.multi {
-                sh.emit(b, "{got.vals.len}", quoted)
+                shell.emit(builder, "{got.vals.len}", quoted)
             } else {
-                if !got.isset && sh.opts.nounset {
+                if !got.isset && shell.opts.nounset {
                     fail Fault.Error("{label}: unbound variable", 1, true)
                 }
-                let v = got.vals[0] when got.vals.len > 0 else ""
-                sh.emit(b, "{char_count(v)}", quoted)
+                let value = got.vals[0] when got.vals.len > 0 else ""
+                shell.emit(builder, "{char_count(value)}", quoted)
             }
         }
-        Default(colon, w) => {
+        Default(colon, word) => {
             if is_missing(got, colon) {
-                sh.op_word_into(b, tilde(sh, w.parts, false), quoted)?
+                shell.op_word_into(builder, tilde(shell, word.parts, false), quoted)?
             } else {
-                sh.emit_list(b, got, quoted)
+                shell.emit_list(builder, got, quoted)
             }
         }
-        Alternative(colon, w) => {
+        Alternative(colon, word) => {
             if !is_missing(got, colon) {
-                sh.op_word_into(b, tilde(sh, w.parts, false), quoted)?
+                shell.op_word_into(builder, tilde(shell, word.parts, false), quoted)?
             }
         }
-        Assign(colon, w) => {
+        Assign(colon, word) => {
             if is_missing(got, colon) {
-                let value = sh.expand_one(w)?
-                match p.index {
-                    some(ix) => sh.assign_element(p.name, ix, value)?
+                let value = shell.expand_one(word)?
+                match param.index {
+                    some(subscript) => shell.assign_element(param.name, subscript, value)?
                     none => {
-                        if !syntax.is_name(p.name) {
-                            fail Fault.Error("${p.name}: cannot assign in this way", 1, true)
+                        if !syntax.is_name(param.name) {
+                            fail Fault.Error("${param.name}: cannot assign in this way", 1, true)
                         }
-                        if !sh.set(p.name, value) {
-                            fail Fault.Error("{p.name}: readonly variable", 1, false)
+                        if !shell.set(param.name, value) {
+                            fail Fault.Error("{param.name}: readonly variable", 1, false)
                         }
                     }
                 }
-                sh.emit(b, value, quoted)
+                shell.emit(builder, value, quoted)
             } else {
-                sh.emit_list(b, got, quoted)
+                shell.emit_list(builder, got, quoted)
             }
         }
-        Error(colon, w) => {
+        Error(colon, word) => {
             if is_missing(got, colon) {
-                let message = sh.expand_one(w)?
+                let message = shell.expand_one(word)?
                 let shown = message when message.len > 0 else "parameter null or not set"
                 fail Fault.Error("{label}: {shown}", 1, true)
             }
-            sh.emit_list(b, got, quoted)
+            shell.emit_list(builder, got, quoted)
         }
-        Prefix(longest, w) => {
-            let pat = sh.expand_pattern(w)?
-            sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { trim_prefix(sh, v, pat, longest) }), quoted)
+        Prefix(longest, word) => {
+            let pat = shell.expand_pattern(word)?
+            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { trim_prefix(shell, value, pat, longest) }), quoted)
         }
-        Suffix(longest, w) => {
-            let pat = sh.expand_pattern(w)?
-            sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { trim_suffix(sh, v, pat, longest) }), quoted)
+        Suffix(longest, word) => {
+            let pat = shell.expand_pattern(word)?
+            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { trim_suffix(shell, value, pat, longest) }), quoted)
         }
-        Replace(all, anchor, pw, ww) => {
-            let pat = sh.expand_pattern(pw)?
-            let with = sh.expand_pattern(ww)?
-            sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { replace(sh, v, pat, with, all, anchor) }), quoted)
+        Replace(all, anchor, pattern_word, with_word) => {
+            let pat = shell.expand_pattern(pattern_word)?
+            let with = shell.expand_pattern(with_word)?
+            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { replace(shell, value, pat, with, all, anchor) }), quoted)
         }
-        Case(mode, all, pw) => {
-            let pat = match pw {
-                some(w) => sh.expand_pattern(w)?
+        Case(mode, all, pattern_word) => {
+            let pat = match pattern_word {
+                some(word) => shell.expand_pattern(word)?
                 none => "?"
             }
-            sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { change_case(sh, v, pat, mode, all) }), quoted)
+            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { change_case(shell, value, pat, mode, all) }), quoted)
         }
-        Slice(ow, lw) => {
-            if !got.isset && !got.multi && sh.opts.nounset {
-                fail Fault.Error("{p.name}: unbound variable", 1, true)
+        Slice(offset_word, length_word) => {
+            if !got.isset && !got.multi && shell.opts.nounset {
+                fail Fault.Error("{param.name}: unbound variable", 1, true)
             }
             if !got.isset || (got.multi && got.vals.len == 0) {
                 if got.multi {
-                    sh.emit_list(b, got, quoted)
+                    shell.emit_list(builder, got, quoted)
                 } else {
-                    sh.emit(b, "", quoted)
+                    shell.emit(builder, "", quoted)
                 }
                 return
             }
-            let offset = sh.expansion_arith(sh.expand_one(ow)?)?
+            let offset = shell.expansion_arith(shell.expand_one(offset_word)?)?
             var length: i64? = none
-            match lw {
-                some(w) => {
-                    length = some(sh.expansion_arith(sh.expand_one(w)?)?)
+            match length_word {
+                some(word) => {
+                    length = some(shell.expansion_arith(shell.expand_one(word)?)?)
                 }
                 none => {}
             }
             if got.multi {
                 var list = got.vals
-                if p.name == "@" || p.name == "*" {
-                    var with_zero: str[] = [sh.arg0]
-                    for v in got.vals {
-                        with_zero.push(v)
+                if param.name == "@" || param.name == "*" {
+                    var with_zero: str[] = [shell.arg0]
+                    for element in got.vals {
+                        with_zero.push(element)
                     }
                     list = with_zero
                 }
-                let picked = sh.slice_elements(p.name, offset, length)? ?? slice_list(list, offset, length)?
-                sh.emit_list(b, Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
+                let picked = shell.slice_elements(param.name, offset, length)? ?? slice_list(list, offset, length)?
+                shell.emit_list(builder, Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
             } else {
-                let v = got.vals[0] when got.vals.len > 0 else ""
-                sh.emit(b, slice_str(v, offset, length)?, quoted)
+                let value = got.vals[0] when got.vals.len > 0 else ""
+                shell.emit(builder, slice_str(value, offset, length)?, quoted)
             }
         }
-        Transform(op) => {
-            if op == 'a' && !got.multi {
-                sh.emit(b, sh.attributes(p.name), quoted)
+        Transform(operator) => {
+            if operator == 'a' && !got.multi {
+                shell.emit(builder, shell.attributes(param.name), quoted)
                 return
             }
-            if (op == 'K' || op == 'k') && got.multi {
-                sh.key_values(b, p.name, op == 'K', quoted)
+            if (operator == 'K' || operator == 'k') && got.multi {
+                shell.key_values(builder, param.name, operator == 'K', quoted)
                 return
             }
-            sh.emit_list(b, sh.map_vals(got, fn(v: str) -> str { transform(sh, p.name, v, op) }), quoted)
+            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { transform(shell, param.name, value, operator) }), quoted)
         }
-        Names(at) => {
+        Names(at_sign) => {
             var names: str[] = []
-            for k in sh.globals {
-                if text.starts_with(k, p.name) {
-                    names.push(k)
+            for variable_name in shell.globals {
+                if text.starts_with(variable_name, param.name) {
+                    names.push(variable_name)
                 }
             }
-            for f in sh.frames {
-                for k in f.vars {
-                    if text.starts_with(k, p.name) && !names.contains(k) {
-                        names.push(k)
+            for frame in shell.frames {
+                for variable_name in frame.vars {
+                    if text.starts_with(variable_name, param.name) && !names.contains(variable_name) {
+                        names.push(variable_name)
                     }
                 }
             }
             sort_strs(mut names)
-            sh.emit_list(b, Got { vals: names, multi: true, star: !at, isset: true }, quoted)
+            shell.emit_list(builder, Got { vals: names, multi: true, star: !at_sign, isset: true }, quoted)
         }
         Bad(_) => {}
-        Keys(at) => {
-            let ks: str[] = match sh.lookup(p.name) {
-                some(v) => keys(v)
+        Keys(at_sign) => {
+            let key_list: str[] = match shell.lookup(param.name) {
+                some(variable) => keys(variable)
                 none => []
             }
-            sh.emit_list(b, Got { vals: ks, multi: true, star: !at, isset: true }, quoted)
+            shell.emit_list(builder, Got { vals: key_list, multi: true, star: !at_sign, isset: true }, quoted)
         }
     }
 }
@@ -773,260 +773,260 @@ fn is_missing(got: Got, colon: bool) -> bool {
     got.vals.len == 0 || got.vals[0].len == 0
 }
 
-fn map_vals(sh: *Shell, got: Got, f: fn(str) -> str) -> Got {
+fn map_vals(shell: *Shell, got: Got, mapper: fn(str) -> str) -> Got {
     var vals: str[] = []
-    for v in got.vals {
-        vals.push(f(v))
+    for value in got.vals {
+        vals.push(mapper(value))
     }
     Got { vals, multi: got.multi, star: got.star, isset: got.isset }
 }
 
-fn emit_list(sh: *Shell, b: *Builder, got: Got, quoted: bool) {
+fn emit_list(shell: *Shell, builder: *Builder, got: Got, quoted: bool) {
     if got.multi && got.vals.len == 0 && !(got.star && quoted) {
-        b.vanished = true
+        builder.vanished = true
         return
     }
     if !got.multi {
         if got.vals.len > 0 {
-            sh.emit(b, got.vals[0], quoted)
+            shell.emit(builder, got.vals[0], quoted)
         } else if quoted {
-            b.started = true
+            builder.started = true
         }
         return
     }
-    if got.star && (quoted || !b.split) {
-        let sep = b.ifs[..1] when b.ifs.len > 0 else ""
+    if got.star && (quoted || !builder.split) {
+        let sep = builder.ifs[..1] when builder.ifs.len > 0 else ""
         let joined = text.join(got.vals, sep)
-        sh.emit(b, joined, quoted)
+        shell.emit(builder, joined, quoted)
         return
     }
-    for i, v in got.vals {
-        if i > 0 {
-            if quoted || b.split {
-                b.break_field()
+    for index, element in got.vals {
+        if index > 0 {
+            if quoted || builder.split {
+                builder.break_field()
                 if quoted {
-                    b.started = true
+                    builder.started = true
                 }
             } else {
-                b.add_raw(" ")
+                builder.add_raw(" ")
             }
         }
-        sh.emit(b, v, quoted)
+        shell.emit(builder, element, quoted)
     }
 }
 
-pub fn char_count(s: str) -> i64 {
-    var n = 0
-    for i in 0..s.len {
-        if (s[i] & 0xC0) != 0x80 {
-            n += 1
+pub fn char_count(content: str) -> i64 {
+    var count = 0
+    for index in 0..content.len {
+        if (content[index] & 0xC0) != 0x80 {
+            count += 1
         }
     }
-    n
+    count
 }
 
-fn glob_match(sh: *Shell, pat: str, s: str) -> bool {
-    matches(pat, s, sh.opts.extglob, sh.opts.nocasematch)
+fn glob_match(shell: *Shell, pat: str, content: str) -> bool {
+    matches(pat, content, shell.opts.extglob, shell.opts.nocasematch)
 }
 
-fn trim_prefix(sh: *Shell, v: str, pat: str, longest: bool) -> str {
+fn trim_prefix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     if longest {
-        var k = v.len
-        for k >= 0 {
-            if sh.glob_match(pat, v[..k]) {
-                return v[k..]
+        var cut = value.len
+        for cut >= 0 {
+            if shell.glob_match(pat, value[..cut]) {
+                return value[cut..]
             }
-            k -= 1
+            cut -= 1
         }
-        return v
+        return value
     }
-    for k in 0..v.len + 1 {
-        if sh.glob_match(pat, v[..k]) {
-            return v[k..]
+    for cut in 0..value.len + 1 {
+        if shell.glob_match(pat, value[..cut]) {
+            return value[cut..]
         }
     }
-    v
+    value
 }
 
-fn trim_suffix(sh: *Shell, v: str, pat: str, longest: bool) -> str {
+fn trim_suffix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     if longest {
-        for k in 0..v.len + 1 {
-            if sh.glob_match(pat, v[k..]) {
-                return v[..k]
+        for cut in 0..value.len + 1 {
+            if shell.glob_match(pat, value[cut..]) {
+                return value[..cut]
             }
         }
-        return v
+        return value
     }
-    var k = v.len
-    for k >= 0 {
-        if sh.glob_match(pat, v[k..]) {
-            return v[..k]
+    var cut = value.len
+    for cut >= 0 {
+        if shell.glob_match(pat, value[cut..]) {
+            return value[..cut]
         }
-        k -= 1
+        cut -= 1
     }
-    v
+    value
 }
 
 /// The replacement text for one match: `&` is the matched text and a backslash quotes the next character.
-fn replacement(sh: *Shell, with: str, matched: str) -> str {
+fn replacement(shell: *Shell, with: str, matched: str) -> str {
     var out: u8[] = []
-    var i = 0
-    for i < with.len {
-        let c = with[i]
-        if c == '\\' && i + 1 < with.len {
-            out.push(with[i + 1])
-            i += 2
+    var index = 0
+    for index < with.len {
+        let byte = with[index]
+        if byte == '\\' && index + 1 < with.len {
+            out.push(with[index + 1])
+            index += 2
             continue
         }
-        if c == '&' && sh.opts.patsub_replacement {
-            for m in bytes(matched) {
-                out.push(m)
+        if byte == '&' && shell.opts.patsub_replacement {
+            for matched_byte in bytes(matched) {
+                out.push(matched_byte)
             }
         } else {
-            out.push(c)
+            out.push(byte)
         }
-        i += 1
+        index += 1
     }
     str(out)
 }
 
-fn replace(sh: *Shell, v: str, pat: str, with: str, all: bool, anchor: u8) -> str {
+fn replace(shell: *Shell, value: str, pat: str, with: str, all: bool, anchor: u8) -> str {
     if pat.len == 0 && anchor == 0 {
-        return v
+        return value
     }
     if anchor == '#' {
-        var k = v.len
-        for k >= 0 {
-            if sh.glob_match(pat, v[..k]) {
-                return sh.replacement(with, v[..k]) + v[k..]
+        var cut = value.len
+        for cut >= 0 {
+            if shell.glob_match(pat, value[..cut]) {
+                return shell.replacement(with, value[..cut]) + value[cut..]
             }
-            k -= 1
+            cut -= 1
         }
-        return v
+        return value
     }
     if anchor == '%' {
-        for k in 0..v.len + 1 {
-            if sh.glob_match(pat, v[k..]) {
-                return v[..k] + sh.replacement(with, v[k..])
+        for cut in 0..value.len + 1 {
+            if shell.glob_match(pat, value[cut..]) {
+                return value[..cut] + shell.replacement(with, value[cut..])
             }
         }
-        return v
+        return value
     }
     var out: u8[] = []
-    var i = 0
+    var index = 0
     var replaced = false
-    for i < v.len {
+    for index < value.len {
         if replaced && !all {
             break
         }
         var hit = -1
-        var k = v.len
-        for k > i {
-            if sh.glob_match(pat, v[i..k]) {
-                hit = k
+        var cut = value.len
+        for cut > index {
+            if shell.glob_match(pat, value[index..cut]) {
+                hit = cut
                 break
             }
-            k -= 1
+            cut -= 1
         }
         if hit < 0 {
-            out.push(v[i])
-            i += 1
+            out.push(value[index])
+            index += 1
             continue
         }
-        for c in bytes(sh.replacement(with, v[i..hit])) {
-            out.push(c)
+        for byte in bytes(shell.replacement(with, value[index..hit])) {
+            out.push(byte)
         }
-        i = hit
+        index = hit
         replaced = true
     }
-    for c in bytes(v[i..]) {
-        out.push(c)
+    for byte in bytes(value[index..]) {
+        out.push(byte)
     }
     str(out)
 }
 
-fn change_case(sh: *Shell, v: str, pat: str, mode: syntax.CaseMode, all: bool) -> str {
+fn change_case(shell: *Shell, value: str, pat: str, mode: syntax.CaseMode, all: bool) -> str {
     var out: u8[] = []
-    for i in 0..v.len {
-        let c = v[i]
-        if (all || i == 0) && sh.glob_match(pat, v[i..i + 1]) {
-            out.push(case_byte(c, mode))
+    for index in 0..value.len {
+        let byte = value[index]
+        if (all || index == 0) && shell.glob_match(pat, value[index..index + 1]) {
+            out.push(case_byte(byte, mode))
         } else {
-            out.push(c)
+            out.push(byte)
         }
     }
     str(out)
 }
 
-fn case_byte(c: u8, mode: syntax.CaseMode) -> u8 {
-    let up = c >= 'a' && c <= 'z'
-    let low = c >= 'A' && c <= 'Z'
+fn case_byte(byte: u8, mode: syntax.CaseMode) -> u8 {
+    let lowercase = byte >= 'a' && byte <= 'z'
+    let uppercase = byte >= 'A' && byte <= 'Z'
     match mode {
-        Upper => c - 32 when up else c
-        Lower => c + 32 when low else c
+        Upper => byte - 32 when lowercase else byte
+        Lower => byte + 32 when uppercase else byte
         Toggle => {
-            if up {
-                return c - 32
+            if lowercase {
+                return byte - 32
             }
-            c + 32 when low else c
+            byte + 32 when uppercase else byte
         }
     }
 }
 
-fn slice_str(v: str, offset: i64, length: i64?) -> str ! Fault {
+fn slice_str(value: str, offset: i64, length: i64?) -> str ! Fault {
     var start = offset
     if start < 0 {
-        start = v.len + start
+        start = value.len + start
         if start < 0 {
             return ""
         }
     }
-    if start > v.len {
+    if start > value.len {
         return ""
     }
-    var end = v.len
+    var end = value.len
     match length {
-        some(n) => {
-            if n < 0 {
-                end = v.len + n
+        some(amount) => {
+            if amount < 0 {
+                end = value.len + amount
                 if end < start {
-                    fail Fault.Error("{n}: substring expression < 0", 1, false)
+                    fail Fault.Error("{amount}: substring expression < 0", 1, false)
                 }
-            } else if start + n < v.len {
-                end = start + n
+            } else if start + amount < value.len {
+                end = start + amount
             }
         }
         none => {}
     }
-    v[start..end]
+    value[start..end]
 }
 
 /// Slices an indexed array by subscript, so `${a[@]:2}` starts at the first element whose index is at least 2.
-fn slice_elements(sh: *Shell, name: str, offset: i64, length: i64?) -> str[]? ! Fault {
+fn slice_elements(shell: *Shell, name: str, offset: i64, length: i64?) -> str[]? ! Fault {
     if name == "@" || name == "*" {
         return none
     }
-    let v = sh.lookup(name) ?? return none
-    let items = match v.value {
+    let variable = shell.lookup(name) ?? return none
+    let items = match variable.value {
         Indexed(items) => items
         _ => return none
     }
-    let ks = indices(items)
+    let positions = indices(items)
     var start = offset
     if start < 0 {
-        start = (ks[ks.len - 1] + 1 when ks.len > 0 else 0) + start
+        start = (positions[positions.len - 1] + 1 when positions.len > 0 else 0) + start
         if start < 0 {
             return some([])
         }
     }
-    let limit = length ?? ks.len
+    let limit = length ?? positions.len
     if limit < 0 {
         fail Fault.Error("{limit}: substring expression < 0", 1, false)
     }
     var out: str[] = []
-    for k in ks {
-        if k >= start && out.len < limit {
-            out.push(items[k] ?? "")
+    for position in positions {
+        if position >= start && out.len < limit {
+            out.push(items[position] ?? "")
         }
     }
     some(out)
@@ -1045,12 +1045,12 @@ fn slice_list(vals: str[], offset: i64, length: i64?) -> str[] ! Fault {
     }
     var end = vals.len
     match length {
-        some(n) => {
-            if n < 0 {
-                fail Fault.Error("{n}: substring expression < 0", 1, false)
+        some(amount) => {
+            if amount < 0 {
+                fail Fault.Error("{amount}: substring expression < 0", 1, false)
             }
-            if start + n < vals.len {
-                end = start + n
+            if start + amount < vals.len {
+                end = start + amount
             }
         }
         none => {}
@@ -1058,96 +1058,96 @@ fn slice_list(vals: str[], offset: i64, length: i64?) -> str[] ! Fault {
     vals[start..end]
 }
 
-/// Quotes `s` for reuse as shell input, as `${x@Q}` and `printf %q` do.
-pub fn shell_quote(s: str) -> str {
-    if s.len == 0 {
+/// Quotes `content` for reuse as shell input, as `${x@Q}` and `printf %q` do.
+pub fn shell_quote(content: str) -> str {
+    if content.len == 0 {
         return "''"
     }
-    if has_control(s) {
-        return ansi_quote(s)
+    if has_control(content) {
+        return ansi_quote(content)
     }
     var plain = true
-    for i in 0..s.len {
-        let c = s[i]
-        if !(syntax.is_name_char(c) || text.index_byte("-./_:=+,@%^", c) >= 0) {
+    for index in 0..content.len {
+        let byte = content[index]
+        if !(syntax.is_name_char(byte) || text.index_byte("-./_:=+,@%^", byte) >= 0) {
             plain = false
         }
     }
     if plain {
-        return "'{s}'"
+        return "'{content}'"
     }
-    "'" + text.replace(s, "'", "'\\''") + "'"
+    "'" + text.replace(content, "'", "'\\''") + "'"
 }
 
 /// `${a[@]@K}` as one word of keys and double-quoted values, and `${a[@]@k}` as the keys and values as separate words.
-fn key_values(sh: *Shell, b: *Builder, name: str, one_word: bool, quoted: bool) {
-    let v = sh.lookup(name) ?? return
-    let ks = keys(v)
-    let vs = values(v)
+fn key_values(shell: *Shell, builder: *Builder, name: str, one_word: bool, quoted: bool) {
+    let variable = shell.lookup(name) ?? return
+    let key_names = keys(variable)
+    let element_values = values(variable)
     var words: str[] = []
     var pairs: str[] = []
-    for i, k in ks {
-        words.push(k)
-        words.push(vs[i])
-        pairs.push("{k} \"{double_quote_escape(vs[i])}\"")
+    for index, key in key_names {
+        words.push(key)
+        words.push(element_values[index])
+        pairs.push("{key} \"{double_quote_escape(element_values[index])}\"")
     }
     if !one_word {
-        sh.emit_list(b, Got { vals: words, multi: true, star: false, isset: true }, quoted)
+        shell.emit_list(builder, Got { vals: words, multi: true, star: false, isset: true }, quoted)
         return
     }
-    let assoc = match v.value {
+    let assoc = match variable.value {
         Assoc(_) => true
         _ => false
     }
-    sh.emit(b, text.join(pairs, " ") + (" " when assoc && pairs.len > 0 else ""), quoted)
+    shell.emit(builder, text.join(pairs, " ") + (" " when assoc && pairs.len > 0 else ""), quoted)
 }
 
-fn double_quote_escape(s: str) -> str {
+fn double_quote_escape(content: str) -> str {
     var out: u8[] = []
-    for c in bytes(s) {
-        if c == '"' || c == '\\' || c == '$' || c == '`' {
+    for byte in bytes(content) {
+        if byte == '"' || byte == '\\' || byte == '$' || byte == '`' {
             out.push('\\')
         }
-        out.push(c)
+        out.push(byte)
     }
     str(out)
 }
 
-fn transform(sh: *Shell, name: str, v: str, op: u8) -> str {
-    match op {
-        'Q' => shell_quote(v)
-        'K' => shell_quote(v)
-        'k' => shell_quote(v)
+fn transform(shell: *Shell, name: str, value: str, operator: u8) -> str {
+    match operator {
+        'Q' => shell_quote(value)
+        'K' => shell_quote(value)
+        'k' => shell_quote(value)
         'E' => {
             var out: u8[] = []
-            var i = 0
-            for i < v.len {
-                if v[i] == '\\' {
-                    i = syntax.escape(v, i + 1, mut out, true)
+            var index = 0
+            for index < value.len {
+                if value[index] == '\\' {
+                    index = syntax.escape(value, index + 1, mut out, true)
                     continue
                 }
-                out.push(v[i])
-                i += 1
+                out.push(value[index])
+                index += 1
             }
             str(out)
         }
-        'U' => text.upper(v)
-        'L' => text.lower(v)
-        'u' => text.upper(v[..1]) + v[1..] when v.len > 0 else v
+        'U' => text.upper(value)
+        'L' => text.lower(value)
+        'u' => text.upper(value[..1]) + value[1..] when value.len > 0 else value
         'A' => {
-            let attrs = sh.attributes(name)
-            let assignment = "{name}={shell_quote(v)}"
+            let attrs = shell.attributes(name)
+            let assignment = "{name}={shell_quote(value)}"
             assignment when attrs.len == 0 else "declare -{attrs} {assignment}"
         }
-        'a' => sh.attributes(name)
-        _ => v
+        'a' => shell.attributes(name)
+        _ => value
     }
 }
 
-fn attributes(sh: *Shell, name: str) -> str {
-    let v = sh.lookup(name) ?? return ""
+fn attributes(shell: *Shell, name: str) -> str {
+    let variable = shell.lookup(name) ?? return ""
     var out = ""
-    match v.value {
+    match variable.value {
         Indexed(_) => {
             out += "a"
         }
@@ -1156,31 +1156,31 @@ fn attributes(sh: *Shell, name: str) -> str {
         }
         Scalar(_) => {}
     }
-    if v.integer {
+    if variable.integer {
         out += "i"
     }
-    if v.case == 1 {
+    if variable.case == 1 {
         out += "l"
     }
-    if v.case == 2 {
+    if variable.case == 2 {
         out += "u"
     }
-    if v.readonly {
+    if variable.readonly {
         out += "r"
     }
-    if v.exported {
+    if variable.exported {
         out += "x"
     }
     out
 }
 
 /// Brace expansion of one word into the words it stands for.
-pub fn brace_expand(w: syntax.Word) -> syntax.Word[] {
+pub fn brace_expand(word: syntax.Word) -> syntax.Word[] {
     var has = false
-    for part in w.parts {
+    for part in word.parts {
         match part {
-            Lit(t) => {
-                if text.index_byte(t, '{') >= 0 {
+            Lit(literal) => {
+                if text.index_byte(literal, '{') >= 0 {
                     has = true
                 }
             }
@@ -1188,14 +1188,14 @@ pub fn brace_expand(w: syntax.Word) -> syntax.Word[] {
         }
     }
     if !has {
-        return [w]
+        return [word]
     }
     var atoms: Atom[] = []
-    for part in w.parts {
+    for part in word.parts {
         match part {
-            Lit(t) => {
-                for i in 0..t.len {
-                    atoms.push(Atom { c: t[i], part: none })
+            Lit(literal) => {
+                for index in 0..literal.len {
+                    atoms.push(Atom { c: literal[index], part: none })
                 }
             }
             _ => atoms.push(Atom { c: 0, part: some(part) })
@@ -1213,25 +1213,25 @@ struct Atom {
     part: syntax.Part?
 }
 
-fn is_char(a: Atom, c: u8) -> bool {
-    a.part == none && a.c == c
+fn is_char(atom: Atom, byte: u8) -> bool {
+    atom.part == none && atom.c == byte
 }
 
 fn regroup(atoms: Atom[]) -> syntax.Part[] {
     var out: syntax.Part[] = []
     var lit: u8[] = []
-    for a in atoms {
-        match a.part {
-            some(p) => {
+    for atom in atoms {
+        match atom.part {
+            some(part) => {
                 if lit.len > 0 {
                     out.push(syntax.Part.Lit(str(lit)))
                     lit = []
                 }
-                out.push(p)
+                out.push(part)
             }
             none => {
-                if lit.len > 0 || !syntax.is_name_char(a.c) || !extend_bare(mut out, a.c) {
-                    lit.push(a.c)
+                if lit.len > 0 || !syntax.is_name_char(atom.c) || !extend_bare(mut out, atom.c) {
+                    lit.push(atom.c)
                 }
             }
         }
@@ -1242,17 +1242,17 @@ fn regroup(atoms: Atom[]) -> syntax.Part[] {
     out
 }
 
-/// Joins `c` to a `$name` that ends `out`, as `$v{a,b}` makes `$va $vb`.
-fn extend_bare(mut out: syntax.Part[], c: u8) -> bool {
+/// Joins `byte` to a `$name` that ends `out`, as `$v{a,b}` makes `$va $vb`.
+fn extend_bare(mut out: syntax.Part[], byte: u8) -> bool {
     if out.len == 0 {
         return false
     }
     match out[out.len - 1] {
-        Param(p) => {
-            if !p.bare {
+        Param(param) => {
+            if !param.bare {
                 return false
             }
-            out[out.len - 1] = syntax.Part.Param(new(syntax.Param { name: p.name + str([c]), index: none, indirect: false, op: syntax.Op.Plain, bare: true }))
+            out[out.len - 1] = syntax.Part.Param(new(syntax.Param { name: param.name + str([byte]), index: none, indirect: false, op: syntax.Op.Plain, bare: true }))
             true
         }
         _ => false
@@ -1260,36 +1260,36 @@ fn extend_bare(mut out: syntax.Part[], c: u8) -> bool {
 }
 
 fn braces(atoms: Atom[]) -> Atom[][] {
-    var i = 0
-    for i < atoms.len {
-        if !is_char(atoms[i], '{') {
-            i += 1
+    var index = 0
+    for index < atoms.len {
+        if !is_char(atoms[index], '{') {
+            index += 1
             continue
         }
-        let found = brace_body(atoms, i)
+        let found = brace_body(atoms, index)
         match found {
             some(alts) => {
                 var out: Atom[][] = []
                 let close = alts.close
                 for alt in alts.items {
                     var joined: Atom[] = []
-                    for a in atoms[..i] {
-                        joined.push(a)
+                    for atom in atoms[..index] {
+                        joined.push(atom)
                     }
-                    for a in alt {
-                        joined.push(a)
+                    for atom in alt {
+                        joined.push(atom)
                     }
-                    for a in atoms[close + 1..] {
-                        joined.push(a)
+                    for atom in atoms[close + 1..] {
+                        joined.push(atom)
                     }
-                    for e in braces(joined) {
-                        out.push(e)
+                    for expanded in braces(joined) {
+                        out.push(expanded)
                     }
                 }
                 return out
             }
             none => {
-                i += 1
+                index += 1
             }
         }
     }
@@ -1305,21 +1305,21 @@ fn brace_body(atoms: Atom[], open: i64) -> Alternatives? {
     var depth = 0
     var commas: i64[] = []
     var close = -1
-    var i = open
-    for i < atoms.len {
-        let a = atoms[i]
-        if is_char(a, '{') {
+    var index = open
+    for index < atoms.len {
+        let atom = atoms[index]
+        if is_char(atom, '{') {
             depth += 1
-        } else if is_char(a, '}') {
+        } else if is_char(atom, '}') {
             depth -= 1
             if depth == 0 {
-                close = i
+                close = index
                 break
             }
-        } else if is_char(a, ',') && depth == 1 {
-            commas.push(i)
+        } else if is_char(atom, ',') && depth == 1 {
+            commas.push(index)
         }
-        i += 1
+        index += 1
     }
     if close < 0 {
         return none
@@ -1327,34 +1327,34 @@ fn brace_body(atoms: Atom[], open: i64) -> Alternatives? {
     if commas.len > 0 {
         var items: Atom[][] = []
         var start = open + 1
-        for c in commas {
-            items.push(atoms[start..c])
-            start = c + 1
+        for comma in commas {
+            items.push(atoms[start..comma])
+            start = comma + 1
         }
         items.push(atoms[start..close])
         return Alternatives { items, close }
     }
     var inner: u8[] = []
-    for a in atoms[open + 1..close] {
-        if a.part != none {
+    for atom in atoms[open + 1..close] {
+        if atom.part != none {
             return none
         }
-        inner.push(a.c)
+        inner.push(atom.c)
     }
     let seq = sequence(str(inner)) ?? return none
     var items: Atom[][] = []
-    for s in seq {
+    for element in seq {
         var item: Atom[] = []
-        for k in 0..s.len {
-            item.push(Atom { c: s[k], part: none })
+        for index in 0..element.len {
+            item.push(Atom { c: element[index], part: none })
         }
         items.push(item)
     }
     Alternatives { items, close }
 }
 
-fn sequence(s: str) -> str[]? {
-    let parts = text.split_str(s, "..")
+fn sequence(content: str) -> str[]? {
+    let parts = text.split_str(content, "..")
     if parts.len < 2 || parts.len > 3 {
         return none
     }
@@ -1368,49 +1368,49 @@ fn sequence(s: str) -> str[]? {
             step = -step
         }
     }
-    let a = parts[0]
-    let z = parts[1]
-    let first: i64? = text.parse_int(a) or none
+    let start_text = parts[0]
+    let end_text = parts[1]
+    let first: i64? = text.parse_int(start_text) or none
     match first {
-        some(x) => {
-            let y = text.parse_int(z) or return none
+        some(start_value) => {
+            let end_value = text.parse_int(end_text) or return none
             var width = 0
-            if (a.len > 1 && (a[0] == '0' || (a[0] == '-' && a[1] == '0'))) || (z.len > 1 && (z[0] == '0' || (z[0] == '-' && z[1] == '0'))) {
-                width = a.len when a.len > z.len else z.len
+            if (start_text.len > 1 && (start_text[0] == '0' || (start_text[0] == '-' && start_text[1] == '0'))) || (end_text.len > 1 && (end_text[0] == '0' || (end_text[0] == '-' && end_text[1] == '0'))) {
+                width = start_text.len when start_text.len > end_text.len else end_text.len
             }
             var out: str[] = []
-            if x <= y {
-                var v = x
-                for v <= y {
-                    out.push(pad_number(v, width))
-                    v += step
+            if start_value <= end_value {
+                var current = start_value
+                for current <= end_value {
+                    out.push(pad_number(current, width))
+                    current += step
                 }
             } else {
-                var v = x
-                for v >= y {
-                    out.push(pad_number(v, width))
-                    v -= step
+                var current = start_value
+                for current >= end_value {
+                    out.push(pad_number(current, width))
+                    current -= step
                 }
             }
             return out
         }
         none => {}
     }
-    if a.len == 1 && z.len == 1 {
+    if start_text.len == 1 && end_text.len == 1 {
         var out: str[] = []
-        let x = i64(a[0])
-        let y = i64(z[0])
-        if x <= y {
-            var v = x
-            for v <= y {
-                out.push(text.from_char(u32(v)))
-                v += step
+        let start_code = i64(start_text[0])
+        let end_code = i64(end_text[0])
+        if start_code <= end_code {
+            var current = start_code
+            for current <= end_code {
+                out.push(text.from_char(u32(current)))
+                current += step
             }
         } else {
-            var v = x
-            for v >= y {
-                out.push(text.from_char(u32(v)))
-                v -= step
+            var current = start_code
+            for current >= end_code {
+                out.push(text.from_char(u32(current)))
+                current -= step
             }
         }
         return out
@@ -1418,12 +1418,12 @@ fn sequence(s: str) -> str[]? {
     none
 }
 
-fn pad_number(v: i64, width: i64) -> str {
+fn pad_number(number: i64, width: i64) -> str {
     if width == 0 {
-        return "{v}"
+        return "{number}"
     }
-    let neg = v < 0
-    var digits = "{-v when neg else v}"
+    let neg = number < 0
+    var digits = "{-number when neg else number}"
     let room = width - (1 when neg else 0)
     for digits.len < room {
         digits = "0" + digits

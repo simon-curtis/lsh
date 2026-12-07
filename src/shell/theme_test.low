@@ -5,52 +5,52 @@ fn facts() -> PromptFacts {
     PromptFacts { user: "u", host: "h", dir: "proj", head: some(GitHead { root: "/x/proj", branch: "main" }), status: none, clock: "10:00", jobs: 0, took_ms: 0, failed: false, superuser: false, columns: 40 }
 }
 
-fn test_git_status_porcelain_gives_the_markers_and_the_remote_counts(t: *testing.T) {
-    let s = parse_git_status("## main...origin/main [ahead 2, behind 13]\n M a\nA  b\n?? c\n")
-    t.is_true(s.dirty)
-    t.is_true(s.staged)
-    t.is_true(s.untracked)
-    t.equal(s.ahead, 2)
-    t.equal(s.behind, 13)
+fn test_git_status_porcelain_gives_the_markers_and_the_remote_counts(test: *testing.T) {
+    let status = parse_git_status("## main...origin/main [ahead 2, behind 13]\n M a\nA  b\n?? c\n")
+    test.is_true(status.dirty)
+    test.is_true(status.staged)
+    test.is_true(status.untracked)
+    test.equal(status.ahead, 2)
+    test.equal(status.behind, 13)
 }
 
-fn test_a_clean_tree_has_no_markers(t: *testing.T) {
-    let s = parse_git_status("## main\n")
-    t.is_false(s.dirty || s.staged || s.untracked)
-    t.equal(s.ahead + s.behind, 0)
+fn test_a_clean_tree_has_no_markers(test: *testing.T) {
+    let status = parse_git_status("## main\n")
+    test.is_false(status.dirty || status.staged || status.untracked)
+    test.equal(status.ahead + status.behind, 0)
 }
 
-fn test_the_directory_is_named_from_its_repository_or_home(t: *testing.T) {
-    t.equal(prompt_dir("/g/cma/main/src", "/d/Users/me", some("/g/cma/main")), "main/src")
-    t.equal(prompt_dir("/home/me/git/lsh", "/home/me", some("/home/me/git/lsh")), "lsh")
-    t.equal(prompt_dir("/home/me/notes", "/home/me", none), "~/notes")
-    t.equal(prompt_dir("/home/meow", "/home/me", none), "/home/meow")
+fn test_the_directory_is_named_from_its_repository_or_home(test: *testing.T) {
+    test.equal(prompt_dir("/g/cma/main/src", "/d/Users/me", some("/g/cma/main")), "main/src")
+    test.equal(prompt_dir("/home/me/git/lsh", "/home/me", some("/home/me/git/lsh")), "lsh")
+    test.equal(prompt_dir("/home/me/notes", "/home/me", none), "~/notes")
+    test.equal(prompt_dir("/home/meow", "/home/me", none), "/home/meow")
 }
 
-fn test_the_first_line_fills_the_width_less_one_with_the_clock_last(t: *testing.T) {
-    let p = render_prompt(facts())
-    let first = term_text(p[..text.index_byte(p, '\n')])
-    t.equal(text.char_count(first), 39)
-    t.is_true(text.starts_with(first, "u@h proj (main) "))
-    t.is_true(text.ends_with(first, "10:00"))
+fn test_the_first_line_fills_the_width_less_one_with_the_clock_last(test: *testing.T) {
+    let prompt = render_prompt(facts())
+    let first = term_text(prompt[..text.index_byte(prompt, '\n')])
+    test.equal(text.char_count(first), 39)
+    test.is_true(text.starts_with(first, "u@h proj (main) "))
+    test.is_true(text.ends_with(first, "10:00"))
 }
 
-fn test_the_arrow_is_red_after_a_failure_and_a_slow_command_shows_its_time(t: *testing.T) {
-    var f = facts()
-    f.failed = true
-    f.took_ms = 65000
-    f.jobs = 2
-    let p = render_prompt(f)
-    let lines = text.split(term_text(p), '\n')
-    t.equal(lines[1], "[2] took 1m 5s")
-    t.is_true(text.index(p, "\x1b[38;2;215;95;95m\x1b[1m>") >= 0)
+fn test_the_arrow_is_red_after_a_failure_and_a_slow_command_shows_its_time(test: *testing.T) {
+    var prompt_facts = facts()
+    prompt_facts.failed = true
+    prompt_facts.took_ms = 65000
+    prompt_facts.jobs = 2
+    let prompt = render_prompt(prompt_facts)
+    let lines = text.split(term_text(prompt), '\n')
+    test.equal(lines[1], "[2] took 1m 5s")
+    test.is_true(text.index(prompt, "\x1b[38;2;215;95;95m\x1b[1m>") >= 0)
 }
 
-fn test_markers_and_remote_counts_follow_the_branch(t: *testing.T) {
-    var f = facts()
-    f.columns = 80
-    f.status = some(GitStatus { dirty: true, untracked: true, ahead: 1 })
-    let first = term_text(text.split(render_prompt(f), '\n')[0])
-    t.is_true(text.starts_with(first, "u@h proj (main) *? ↑1 "))
-    t.equal(text.char_count(first), 79)
+fn test_markers_and_remote_counts_follow_the_branch(test: *testing.T) {
+    var prompt_facts = facts()
+    prompt_facts.columns = 80
+    prompt_facts.status = some(GitStatus { dirty: true, untracked: true, ahead: 1 })
+    let first = term_text(text.split(render_prompt(prompt_facts), '\n')[0])
+    test.is_true(text.starts_with(first, "u@h proj (main) *? ↑1 "))
+    test.equal(text.char_count(first), 79)
 }

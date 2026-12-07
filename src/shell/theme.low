@@ -48,30 +48,30 @@ struct Refresh {
     facts: PromptFacts
 }
 
-fn rgb(r: i64, g: i64, b: i64) -> str {
-    "\x1b[38;2;{r};{g};{b}m"
+fn rgb(red: i64, green: i64, blue: i64) -> str {
+    "\x1b[38;2;{red};{green};{blue}m"
 }
 
 const plain = "\x1b[0m"
 
 /// The theme prompt: every line before the last ends with a newline, and the last line is the `>` the line editor follows.
-fn render_prompt(f: PromptFacts) -> str {
-    var shown = "{f.user}@{f.host} {f.dir}"
-    var line = rgb(95, 135, 135) + "{f.user}@{f.host}" + plain + " " + rgb(135, 215, 255) + f.dir + plain
-    match f.head {
-        some(h) => {
-            shown += " ({h.branch})"
-            line += " " + rgb(128, 128, 128) + "(" + h.branch + ")" + plain
-            match f.status {
-                some(s) => {
+fn render_prompt(facts: PromptFacts) -> str {
+    var shown = "{facts.user}@{facts.host} {facts.dir}"
+    var line = rgb(95, 135, 135) + "{facts.user}@{facts.host}" + plain + " " + rgb(135, 215, 255) + facts.dir + plain
+    match facts.head {
+        some(head) => {
+            shown += " ({head.branch})"
+            line += " " + rgb(128, 128, 128) + "(" + head.branch + ")" + plain
+            match facts.status {
+                some(status) => {
                     var marks = ""
-                    if s.dirty {
+                    if status.dirty {
                         marks += rgb(215, 175, 135) + "*"
                     }
-                    if s.staged {
+                    if status.staged {
                         marks += rgb(135, 175, 135) + "+"
                     }
-                    if s.untracked {
+                    if status.untracked {
                         marks += rgb(128, 128, 128) + "?"
                     }
                     if marks.len > 0 {
@@ -79,11 +79,11 @@ fn render_prompt(f: PromptFacts) -> str {
                         line += " " + marks + plain
                     }
                     var remote = ""
-                    if s.ahead > 0 {
-                        remote += "↑{s.ahead}"
+                    if status.ahead > 0 {
+                        remote += "↑{status.ahead}"
                     }
-                    if s.behind > 0 {
-                        remote += "↓{s.behind}"
+                    if status.behind > 0 {
+                        remote += "↓{status.behind}"
                     }
                     if remote.len > 0 {
                         shown += " " + remote
@@ -95,48 +95,48 @@ fn render_prompt(f: PromptFacts) -> str {
         }
         none => {}
     }
-    let pad = f.columns - text.char_count(shown) - f.clock.len - 1
+    let pad = facts.columns - text.char_count(shown) - facts.clock.len - 1
     if pad >= 1 {
-        line += text.repeat(" ", pad) + rgb(128, 128, 128) + f.clock + plain
+        line += text.repeat(" ", pad) + rgb(128, 128, 128) + facts.clock + plain
     }
     var out = line + "\n"
     var second = ""
-    if f.jobs > 0 {
-        second += rgb(135, 175, 175) + "[{f.jobs}]" + plain
+    if facts.jobs > 0 {
+        second += rgb(135, 175, 175) + "[{facts.jobs}]" + plain
     }
-    if f.took_ms >= 2000 {
+    if facts.took_ms >= 2000 {
         if second.len > 0 {
             second += " "
         }
-        second += rgb(215, 175, 135) + "took " + took(f.took_ms) + plain
+        second += rgb(215, 175, 135) + "took " + took(facts.took_ms) + plain
     }
     if second.len > 0 {
         out += second + "\n"
     }
-    let arrow = rgb(215, 95, 95) when f.failed else rgb(95, 175, 95)
-    out + arrow + "\x1b[1m" + ("#" when f.superuser else ">") + plain + " "
+    let arrow = rgb(215, 95, 95) when facts.failed else rgb(95, 175, 95)
+    out + arrow + "\x1b[1m" + ("#" when facts.superuser else ">") + plain + " "
 }
 
 /// The text left after removing escape sequences.
-fn term_text(s: str) -> str {
+fn term_text(input: str) -> str {
     var out: u8[] = []
-    var i = 0
-    for i < s.len {
-        if s[i] == 0x1b {
-            for i < s.len && s[i] != 'm' {
-                i += 1
+    var index = 0
+    for index < input.len {
+        if input[index] == 0x1b {
+            for index < input.len && input[index] != 'm' {
+                index += 1
             }
-            i += 1
+            index += 1
             continue
         }
-        out.push(s[i])
-        i += 1
+        out.push(input[index])
+        index += 1
     }
     str(out)
 }
 
-fn took(ms: i64) -> str {
-    let seconds = ms / 1000
+fn took(milliseconds: i64) -> str {
+    let seconds = milliseconds / 1000
     if seconds < 60 {
         return "{seconds}s"
     }
@@ -146,9 +146,9 @@ fn took(ms: i64) -> str {
 /// The directory as the prompt shows it: inside a repository, the repository folder's name and the path below it; elsewhere, the path with the home directory as `~`.
 fn prompt_dir(cwd: str, home: str, root: str?) -> str {
     match root {
-        some(r) => {
-            let name = r[last_slash(r) + 1..] when r.len > 1 else r
-            return name + cwd[r.len..] when r != "/" else cwd
+        some(repository) => {
+            let name = repository[last_slash(repository) + 1..] when repository.len > 1 else repository
+            return name + cwd[repository.len..] when repository != "/" else cwd
         }
         none => {}
     }
@@ -159,10 +159,10 @@ fn prompt_dir(cwd: str, home: str, root: str?) -> str {
 }
 
 /// The repository holding `cwd`: the nearest folder upwards, at most 64 levels, with a `.git` folder or file, and the branch its `HEAD` names, or the first 7 characters of a detached commit.
-fn git_head(x: host.Io, cwd: str) -> GitHead? {
+fn git_head(context: host.Io, cwd: str) -> GitHead? {
     var dir = cwd
     for _ in 0..64 {
-        let dot = host.native(x, (dir when dir != "/" else "") + "/.git")
+        let dot = host.native(context, (dir when dir != "/" else "") + "/.git")
         if file.exists(dot) {
             let branch = head_branch(git_dir(dot) ?? return none) ?? return none
             return some(GitHead { root: dir, branch })
@@ -205,93 +205,93 @@ fn head_branch(dir: str) -> str? {
 
 /// Reads the output of `git status --porcelain=v1 --branch`.
 fn parse_git_status(out: str) -> GitStatus {
-    var s = GitStatus {}
+    var status = GitStatus {}
     for line in text.split(out, '\n') {
         if line.len < 2 {
             continue
         }
         if text.starts_with(line, "## ") {
-            s.ahead = count_after(line, "ahead ")
-            s.behind = count_after(line, "behind ")
+            status.ahead = count_after(line, "ahead ")
+            status.behind = count_after(line, "behind ")
             continue
         }
         if line[0] == '?' && line[1] == '?' {
-            s.untracked = true
+            status.untracked = true
             continue
         }
         if line[0] != ' ' {
-            s.staged = true
+            status.staged = true
         }
         if line[1] != ' ' {
-            s.dirty = true
+            status.dirty = true
         }
     }
-    s
+    status
 }
 
 fn count_after(line: str, word: str) -> i64 {
-    let at = text.index(line, word)
-    if at < 0 {
+    let position = text.index(line, word)
+    if position < 0 {
         return 0
     }
-    var end = at + word.len
+    var end = position + word.len
     for end < line.len && line[end] >= '0' && line[end] <= '9' {
         end += 1
     }
-    text.parse_int(line[at + word.len..end]) or 0
+    text.parse_int(line[position + word.len..end]) or 0
 }
 
 /// Whether the prompt is lsh's own: `PS1` still holds the value an interactive shell on a terminal starts with.
-fn uses_theme(sh: *Shell) -> bool {
-    sh.get("PS1") == some(themed_ps1)
+fn uses_theme(shell: *Shell) -> bool {
+    shell.get("PS1") == some(themed_ps1)
 }
 
 /// The facts the theme prompt shows now, before `git status` has answered.
-fn prompt_facts(sh: *Shell, took_ms: i64, columns: i64) -> PromptFacts {
-    let head = git_head(sh.io_quick(), sh.cwd)
+fn prompt_facts(shell: *Shell, took_ms: i64, columns: i64) -> PromptFacts {
+    let head = git_head(shell.io_quick(), shell.cwd)
     var root: str? = none
     match head {
-        some(h) => {
-            root = some(h.root)
+        some(repository) => {
+            root = some(repository.root)
         }
         none => {}
     }
     let full = os.hostname() or "localhost"
     let dot = text.index_byte(full, '.')
     PromptFacts {
-        user: sh.get("USER") ?? sh.get("USERNAME") ?? "user",
+        user: shell.get("USER") ?? shell.get("USERNAME") ?? "user",
         host: full[..dot] when dot >= 0 else full,
-        dir: prompt_dir(sh.cwd, sh.get_or("HOME", ""), root),
+        dir: prompt_dir(shell.cwd, shell.get_or("HOME", ""), root),
         head,
         status: none,
-        clock: sh.clock("%H:%M"),
-        jobs: sh.jobs.len,
+        clock: shell.clock("%H:%M"),
+        jobs: shell.jobs.len,
         took_ms,
-        failed: sh.status != 0,
+        failed: shell.status != 0,
         superuser: !host.windows && os.euid() == 0,
         columns,
     }
 }
 
 /// Starts `git status` for the prompt in `facts`, unless the directory is outside a repository or `git` is not on `PATH`. It looks `git` up without counting a use in `hash`, and runs it in a process group of its own so that stopping it also stops a program `git` starts.
-fn start_git_status(sh: *Shell, facts: PromptFacts) -> Refresh? {
+fn start_git_status(shell: *Shell, facts: PromptFacts) -> Refresh? {
     if facts.head == none {
         return none
     }
-    let found = match sh.hash["git"] {
-        some(h) => h.path
-        none => sh.search_path("git") ?? return none
+    let found = match shell.hash["git"] {
+        some(entry) => entry.path
+        none => shell.search_path("git") ?? return none
     }
-    let program = host.native(sh.io_quick(), found) when host.windows else found
-    var env = sh.environment()
+    let program = host.native(shell.io_quick(), found) when host.windows else found
+    var env = shell.environment()
     if host.windows {
-        env = windows_environment(env, sh.mounts, sh.drive)
+        env = windows_environment(env, shell.mounts, shell.drive)
     }
     let cmd = process.Command {
         program,
         args: ["--no-optional-locks", "status", "--porcelain=v1", "--branch"],
         env: some(env),
-        dir: host.native(sh.io_quick(), sh.cwd),
+        dir: host.native(shell.io_quick(), shell.cwd),
         stdin: process.Stdio.Null,
         stdout: process.Stdio.Piped,
         stderr: process.Stdio.Null,
@@ -307,7 +307,7 @@ fn start_git_status(sh: *Shell, facts: PromptFacts) -> Refresh? {
 fn read_git_status(child: *process.ChildHandle, status: chan[GitStatus]) {
     defer close(status)
     let out = match child.stdout {
-        some(s) => io.read_all(s) or return
+        some(stream) => io.read_all(stream) or return
         none => return
     }
     let exit = process.wait_on(child) or return
@@ -317,8 +317,8 @@ fn read_git_status(child: *process.ChildHandle, status: chan[GitStatus]) {
 }
 
 /// Stops a `git status` the prompt no longer waits for.
-fn stop_git_status(r: Refresh) {
-    process.kill_on(r.child, signals.Signal.Kill) or {}
+fn stop_git_status(refresh: Refresh) {
+    process.kill_on(refresh.child, signals.Signal.Kill) or {}
 }
 
 /// Milliseconds since an arbitrary start, for timing a command.

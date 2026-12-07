@@ -5,140 +5,140 @@ import std/text
 import syntax
 
 /// Evaluates a `[[ ... ]]` expression.
-pub fn cond(sh: *Shell, c: *syntax.Cond) -> bool ! Fault {
-    match *c {
-        Word(w) => sh.expand_one(w)?.len > 0
-        Unary(op, arg) => sh.unary_test(op, sh.expand_one(arg)?)
-        Binary(op, l, r) => sh.binary_cond(op, l, r)?
-        Not(inner) => !sh.cond(inner)?
-        And(a, b) => sh.cond(a)? && sh.cond(b)?
-        Or(a, b) => sh.cond(a)? || sh.cond(b)?
+pub fn cond(shell: *Shell, condition: *syntax.Cond) -> bool ! Fault {
+    match *condition {
+        Word(word) => shell.expand_one(word)?.len > 0
+        Unary(operator, arg) => shell.unary_test(operator, shell.expand_one(arg)?)
+        Binary(operator, left, right) => shell.binary_cond(operator, left, right)?
+        Not(inner) => !shell.cond(inner)?
+        And(left, right) => shell.cond(left)? && shell.cond(right)?
+        Or(left, right) => shell.cond(left)? || shell.cond(right)?
     }
 }
 
-fn binary_cond(sh: *Shell, op: str, l: syntax.Word, r: syntax.Word) -> bool ! Fault {
-    let left = sh.expand_one(l)?
-    if op == "==" || op == "=" || op == "!=" {
-        let pat = sh.expand_pattern(r)?
-        let hit = matches(pat, left, true, sh.opts.nocasematch)
-        return hit when op != "!=" else !hit
+fn binary_cond(shell: *Shell, operator: str, left_word: syntax.Word, right_word: syntax.Word) -> bool ! Fault {
+    let left = shell.expand_one(left_word)?
+    if operator == "==" || operator == "=" || operator == "!=" {
+        let pat = shell.expand_pattern(right_word)?
+        let hit = matches(pat, left, true, shell.opts.nocasematch)
+        return hit when operator != "!=" else !hit
     }
-    if op == "=~" {
-        let source = sh.expand_regex(r)?
+    if operator == "=~" {
+        let source = shell.expand_regex(right_word)?
         let translated = posix_brackets(source)
-        let pattern = "(?i)" + translated when sh.opts.nocasematch else translated
-        let re = regex.compile(pattern) catch {
+        let pattern = "(?i)" + translated when shell.opts.nocasematch else translated
+        let compiled = regex.compile(pattern) catch {
             _ => fail Fault.Error("invalid regular expression `{source}'", 2, false)
         }
-        let found = regex.find(re, left)
+        let found = regex.find(compiled, left)
         let items: [i64: str] = [:]
         match found {
-            some(m) => {
-                for g in 0..regex.group_count(re) + 1 {
-                    items[g] = regex.group(m, g) ?? ""
+            some(matched) => {
+                for group in 0..regex.group_count(compiled) + 1 {
+                    items[group] = regex.group(matched, group) ?? ""
                 }
             }
             none => {}
         }
-        sh.global_var("BASH_REMATCH").set_array(items)
+        shell.global_var("BASH_REMATCH").set_array(items)
         return found != none
     }
-    let right = sh.expand_one(r)?
-    match op {
-        "<" => sh.sorts_before(left, right)
-        ">" => sh.sorts_before(right, left)
-        "-eq" => sh.arith(left)? == sh.arith(right)?
-        "-ne" => sh.arith(left)? != sh.arith(right)?
-        "-lt" => sh.arith(left)? < sh.arith(right)?
-        "-le" => sh.arith(left)? <= sh.arith(right)?
-        "-gt" => sh.arith(left)? > sh.arith(right)?
-        "-ge" => sh.arith(left)? >= sh.arith(right)?
-        _ => sh.file_compare(op, left, right)
+    let right = shell.expand_one(right_word)?
+    match operator {
+        "<" => shell.sorts_before(left, right)
+        ">" => shell.sorts_before(right, left)
+        "-eq" => shell.arith(left)? == shell.arith(right)?
+        "-ne" => shell.arith(left)? != shell.arith(right)?
+        "-lt" => shell.arith(left)? < shell.arith(right)?
+        "-le" => shell.arith(left)? <= shell.arith(right)?
+        "-gt" => shell.arith(left)? > shell.arith(right)?
+        "-ge" => shell.arith(left)? >= shell.arith(right)?
+        _ => shell.file_compare(operator, left, right)
     }
 }
 
-fn stat(sh: *Shell, path: str, follow: bool) -> sys.Stat? {
+fn stat(shell: *Shell, path: str, follow: bool) -> sys.Stat? {
     if path.len == 0 {
         return none
     }
-    let st = host.stat(sh.io_quick(), path, follow) or return none
-    if path[path.len - 1] == '/' && st.kind != sys.Kind.Dir {
+    let info = host.stat(shell.io_quick(), path, follow) or return none
+    if path[path.len - 1] == '/' && info.kind != sys.Kind.Dir {
         return none
     }
-    st
+    info
 }
 
-fn file_compare(sh: *Shell, op: str, left: str, right: str) -> bool {
-    let a = sh.stat(left, true)
-    let b = sh.stat(right, true)
-    match op {
+fn file_compare(shell: *Shell, operator: str, left: str, right: str) -> bool {
+    let left_info = shell.stat(left, true)
+    let right_info = shell.stat(right, true)
+    match operator {
         "-nt" => {
-            let x = a ?? return false
-            let y = b ?? return true
-            x.modified > y.modified
+            let left_entry = left_info ?? return false
+            let right_entry = right_info ?? return true
+            left_entry.modified > right_entry.modified
         }
         "-ot" => {
-            let y = b ?? return false
-            let x = a ?? return true
-            x.modified < y.modified
+            let right_entry = right_info ?? return false
+            let left_entry = left_info ?? return true
+            left_entry.modified < right_entry.modified
         }
         _ => {
-            let x = a ?? return false
-            let y = b ?? return false
-            x.device == y.device && x.inode == y.inode
+            let left_entry = left_info ?? return false
+            let right_entry = right_info ?? return false
+            left_entry.device == right_entry.device && left_entry.inode == right_entry.inode
         }
     }
 }
 
 /// Evaluates a unary test such as `-f path` or `-z text`.
-pub fn unary_test(sh: *Shell, op: str, v: str) -> bool {
-    match op {
-        "-z" => v.len == 0
-        "-n" => v.len > 0
-        "-v" => sh.is_set(v)
-        "-o" => sh.option_value(v) ?? false
+pub fn unary_test(shell: *Shell, operator: str, value: str) -> bool {
+    match operator {
+        "-z" => value.len == 0
+        "-n" => value.len > 0
+        "-v" => shell.is_set(value)
+        "-o" => shell.option_value(value) ?? false
         "-t" => {
-            let n = text.parse_int(v) or return false
-            let fd = sh.fd(n)
-            fd >= 0 && sys.is_terminal(fd)
+            let number = text.parse_int(value) or return false
+            let descriptor = shell.fd(number)
+            descriptor >= 0 && sys.is_terminal(descriptor)
         }
-        "-L" => sh.kind_is(v, false, sys.Kind.Symlink)
-        "-h" => sh.kind_is(v, false, sys.Kind.Symlink)
-        _ => sh.file_test(op, v)
+        "-L" => shell.kind_is(value, false, sys.Kind.Symlink)
+        "-h" => shell.kind_is(value, false, sys.Kind.Symlink)
+        _ => shell.file_test(operator, value)
     }
 }
 
-fn kind_is(sh: *Shell, path: str, follow: bool, kind: sys.Kind) -> bool {
-    let st = sh.stat(path, follow) ?? return false
-    st.kind == kind
+fn kind_is(shell: *Shell, path: str, follow: bool, kind: sys.Kind) -> bool {
+    let info = shell.stat(path, follow) ?? return false
+    info.kind == kind
 }
 
-fn file_test(sh: *Shell, op: str, path: str) -> bool {
-    let st = sh.stat(path, true) ?? return false
-    match op {
+fn file_test(shell: *Shell, operator: str, path: str) -> bool {
+    let info = shell.stat(path, true) ?? return false
+    match operator {
         "-e" => true
         "-a" => true
-        "-f" => st.kind == sys.Kind.Regular
-        "-d" => st.kind == sys.Kind.Dir
-        "-s" => st.size > 0
-        "-r" => host.windows || (st.mode & 0o444) != 0
-        "-w" => (st.mode & 0o222) != 0
+        "-f" => info.kind == sys.Kind.Regular
+        "-d" => info.kind == sys.Kind.Dir
+        "-s" => info.size > 0
+        "-r" => host.windows || (info.mode & 0o444) != 0
+        "-w" => (info.mode & 0o222) != 0
         "-x" => {
             if host.windows {
-                return st.kind == sys.Kind.Dir || windows_executable(path)
+                return info.kind == sys.Kind.Dir || windows_executable(path)
             }
-            sys.access(host.native(sh.io_quick(), path), sys.Access.Executable)
+            sys.access(host.native(shell.io_quick(), path), sys.Access.Executable)
         }
-        "-p" => st.kind == sys.Kind.Fifo
-        "-S" => st.kind == sys.Kind.Socket
-        "-b" => st.kind == sys.Kind.BlockDevice
-        "-c" => st.kind == sys.Kind.CharDevice
-        "-g" => (st.mode & 0o2000) != 0
-        "-u" => (st.mode & 0o4000) != 0
-        "-k" => (st.mode & 0o1000) != 0
+        "-p" => info.kind == sys.Kind.Fifo
+        "-S" => info.kind == sys.Kind.Socket
+        "-b" => info.kind == sys.Kind.BlockDevice
+        "-c" => info.kind == sys.Kind.CharDevice
+        "-g" => (info.mode & 0o2000) != 0
+        "-u" => (info.mode & 0o4000) != 0
+        "-k" => (info.mode & 0o1000) != 0
         "-O" => true
         "-G" => true
-        "-N" => st.modified > st.accessed
+        "-N" => info.modified > info.accessed
         _ => false
     }
 }
@@ -153,46 +153,46 @@ fn windows_executable(path: str) -> bool {
     false
 }
 
-fn is_set(sh: *Shell, name: str) -> bool {
+fn is_set(shell: *Shell, name: str) -> bool {
     let open = text.index_byte(name, '[')
     if open > 0 && name[name.len - 1] == ']' {
         let base = name[..open]
         let key = name[open + 1..name.len - 1]
-        let v = sh.lookup(base) ?? return false
-        if v.unset {
+        let variable = shell.lookup(base) ?? return false
+        if variable.unset {
             return false
         }
-        match v.value {
+        match variable.value {
             Assoc(items) => return items[key] != none
             Indexed(items) => {
-                let i = sh.arith(key) or return false
-                return items[i] != none
+                let index = shell.arith(key) or return false
+                return items[index] != none
             }
             Scalar(_) => return key == "0"
         }
     }
     if name.len > 0 && name[0] >= '0' && name[0] <= '9' {
-        let n = text.parse_int(name) or return false
-        return n <= sh.positional().len
+        let number = text.parse_int(name) or return false
+        return number <= shell.positional().len
     }
-    let v = sh.lookup(name) ?? return false
-    if v.unset {
+    let variable = shell.lookup(name) ?? return false
+    if variable.unset {
         return false
     }
-    match v.value {
+    match variable.value {
         Indexed(items) => items[0] != none
         Assoc(items) => items["0"] != none
         Scalar(_) => true
     }
 }
 
-fn is_unary_op(s: str) -> bool {
-    s.len == 2 && s[0] == '-' && text.index_byte("abcdefghknoprstuvwxzGLNOS", s[1]) >= 0
+fn is_unary_op(candidate: str) -> bool {
+    candidate.len == 2 && candidate[0] == '-' && text.index_byte("abcdefghknoprstuvwxzGLNOS", candidate[1]) >= 0
 }
 
-fn is_binary_op(s: str) -> bool {
-    for op in ["=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"] {
-        if op == s {
+fn is_binary_op(candidate: str) -> bool {
+    for operator in ["=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"] {
+        if operator == candidate {
             return true
         }
     }
@@ -200,25 +200,25 @@ fn is_binary_op(s: str) -> bool {
 }
 
 /// The `test` and `[` builtins.
-pub fn test_builtin(sh: *Shell, argv: str[]) -> i64 {
+pub fn test_builtin(shell: *Shell, argv: str[]) -> i64 {
     var args = argv[1..]
     if argv[0] == "[" {
         if args.len == 0 || args[args.len - 1] != "]" {
-            sh.error("[: missing `]'")
+            shell.error("[: missing `]'")
             return 2
         }
         args = args[..args.len - 1]
     }
-    let t = new(Tester { sh, args, pos: 0 })
-    let ok = t.by_count(args.len) catch {
-        f => {
-            match f {
-                Error(message, _, _) => sh.error("{argv[0]}: {message}")
+    let tester = new(Tester { sh: shell, args, pos: 0 })
+    let succeeded = tester.by_count(args.len) catch {
+        failure => {
+            match failure {
+                Error(message, _, _) => shell.error("{argv[0]}: {message}")
             }
             return 2
         }
     }
-    0 when ok else 1
+    0 when succeeded else 1
 }
 
 struct Tester {
@@ -227,186 +227,186 @@ struct Tester {
     pos: i64
 }
 
-fn by_count(t: *Tester, n: i64) -> bool ! Fault {
-    let a = t.args
-    match n {
+fn by_count(tester: *Tester, count: i64) -> bool ! Fault {
+    let words = tester.args
+    match count {
         0 => false
-        1 => a[0].len > 0
+        1 => words[0].len > 0
         2 => {
-            if a[0] == "!" {
-                return a[1].len == 0
+            if words[0] == "!" {
+                return words[1].len == 0
             }
-            if is_unary_op(a[0]) {
-                return t.sh.unary_test(a[0], a[1])
+            if is_unary_op(words[0]) {
+                return tester.sh.unary_test(words[0], words[1])
             }
-            fail fault("{a[0]}: unary operator expected")
+            fail fault("{words[0]}: unary operator expected")
         }
         3 => {
-            if is_binary_op(a[1]) {
-                return t.binary(a[0], a[1], a[2])
+            if is_binary_op(words[1]) {
+                return tester.binary(words[0], words[1], words[2])
             }
-            if a[1] == "-a" {
-                return a[0].len > 0 && a[2].len > 0
+            if words[1] == "-a" {
+                return words[0].len > 0 && words[2].len > 0
             }
-            if a[1] == "-o" {
-                return a[0].len > 0 || a[2].len > 0
+            if words[1] == "-o" {
+                return words[0].len > 0 || words[2].len > 0
             }
-            if a[0] == "!" {
-                t.args = a[1..]
-                return !t.by_count(2)?
+            if words[0] == "!" {
+                tester.args = words[1..]
+                return !tester.by_count(2)?
             }
-            if a[0] == "(" && a[2] == ")" {
-                return a[1].len > 0
+            if words[0] == "(" && words[2] == ")" {
+                return words[1].len > 0
             }
-            fail fault("{a[1]}: binary operator expected")
+            fail fault("{words[1]}: binary operator expected")
         }
         4 => {
-            if a[0] == "!" {
-                t.args = a[1..]
-                return !t.by_count(3)?
+            if words[0] == "!" {
+                tester.args = words[1..]
+                return !tester.by_count(3)?
             }
-            if a[0] == "(" && a[3] == ")" {
-                t.args = a[1..3]
-                return t.by_count(2)?
+            if words[0] == "(" && words[3] == ")" {
+                tester.args = words[1..3]
+                return tester.by_count(2)?
             }
-            t.parse_all()?
+            tester.parse_all()?
         }
-        _ => t.parse_all()?
+        _ => tester.parse_all()?
     }
 }
 
-fn parse_all(t: *Tester) -> bool ! Fault {
-    let v = t.or_expr()?
-    if t.pos < t.args.len {
-        fail fault("{t.args[t.pos]}: unexpected argument")
+fn parse_all(tester: *Tester) -> bool ! Fault {
+    let value = tester.or_expr()?
+    if tester.pos < tester.args.len {
+        fail fault("{tester.args[tester.pos]}: unexpected argument")
     }
-    v
+    value
 }
 
-fn or_expr(t: *Tester) -> bool ! Fault {
-    var v = t.and_expr()?
-    for t.pos < t.args.len && t.args[t.pos] == "-o" {
-        t.pos += 1
-        let r = t.and_expr()?
-        v = v || r
+fn or_expr(tester: *Tester) -> bool ! Fault {
+    var value = tester.and_expr()?
+    for tester.pos < tester.args.len && tester.args[tester.pos] == "-o" {
+        tester.pos += 1
+        let right = tester.and_expr()?
+        value = value || right
     }
-    v
+    value
 }
 
-fn and_expr(t: *Tester) -> bool ! Fault {
-    var v = t.not_expr()?
-    for t.pos < t.args.len && t.args[t.pos] == "-a" {
-        t.pos += 1
-        let r = t.not_expr()?
-        v = v && r
+fn and_expr(tester: *Tester) -> bool ! Fault {
+    var value = tester.not_expr()?
+    for tester.pos < tester.args.len && tester.args[tester.pos] == "-a" {
+        tester.pos += 1
+        let right = tester.not_expr()?
+        value = value && right
     }
-    v
+    value
 }
 
-fn not_expr(t: *Tester) -> bool ! Fault {
-    if t.pos < t.args.len && t.args[t.pos] == "!" {
-        t.pos += 1
-        return !t.not_expr()?
+fn not_expr(tester: *Tester) -> bool ! Fault {
+    if tester.pos < tester.args.len && tester.args[tester.pos] == "!" {
+        tester.pos += 1
+        return !tester.not_expr()?
     }
-    t.primary()
+    tester.primary()
 }
 
-fn primary(t: *Tester) -> bool ! Fault {
-    if t.pos >= t.args.len {
+fn primary(tester: *Tester) -> bool ! Fault {
+    if tester.pos >= tester.args.len {
         fail fault("argument expected")
     }
-    let a = t.args[t.pos]
-    if a == "(" {
-        t.pos += 1
-        let v = t.or_expr()?
-        if t.pos >= t.args.len || t.args[t.pos] != ")" {
+    let word = tester.args[tester.pos]
+    if word == "(" {
+        tester.pos += 1
+        let value = tester.or_expr()?
+        if tester.pos >= tester.args.len || tester.args[tester.pos] != ")" {
             fail fault("`)' expected")
         }
-        t.pos += 1
-        return v
+        tester.pos += 1
+        return value
     }
-    if t.pos + 2 < t.args.len + 0 && is_binary_op(t.args[t.pos + 1]) {
-        let v = t.binary(a, t.args[t.pos + 1], t.args[t.pos + 2])?
-        t.pos += 3
-        return v
+    if tester.pos + 2 < tester.args.len + 0 && is_binary_op(tester.args[tester.pos + 1]) {
+        let value = tester.binary(word, tester.args[tester.pos + 1], tester.args[tester.pos + 2])?
+        tester.pos += 3
+        return value
     }
-    if is_unary_op(a) && t.pos + 1 < t.args.len {
-        let v = t.sh.unary_test(a, t.args[t.pos + 1])
-        t.pos += 2
-        return v
+    if is_unary_op(word) && tester.pos + 1 < tester.args.len {
+        let value = tester.sh.unary_test(word, tester.args[tester.pos + 1])
+        tester.pos += 2
+        return value
     }
-    t.pos += 1
-    a.len > 0
+    tester.pos += 1
+    word.len > 0
 }
 
-fn integer(s: str) -> i64 ! Fault {
-    let trimmed = text.trim(s)
+fn integer(input: str) -> i64 ! Fault {
+    let trimmed = text.trim(input)
     text.parse_int(trimmed) catch {
-        _ => fail fault("{s}: integer expression expected")
+        _ => fail fault("{input}: integer expression expected")
     }
 }
 
-fn binary(t: *Tester, l: str, op: str, r: str) -> bool ! Fault {
-    match op {
-        "=" => l == r
-        "==" => l == r
-        "!=" => l != r
-        "<" => l < r
-        ">" => l > r
-        "-eq" => integer(l)? == integer(r)?
-        "-ne" => integer(l)? != integer(r)?
-        "-lt" => integer(l)? < integer(r)?
-        "-le" => integer(l)? <= integer(r)?
-        "-gt" => integer(l)? > integer(r)?
-        "-ge" => integer(l)? >= integer(r)?
-        _ => t.sh.file_compare(op, l, r)
+fn binary(tester: *Tester, left: str, operator: str, right: str) -> bool ! Fault {
+    match operator {
+        "=" => left == right
+        "==" => left == right
+        "!=" => left != right
+        "<" => left < right
+        ">" => left > right
+        "-eq" => integer(left)? == integer(right)?
+        "-ne" => integer(left)? != integer(right)?
+        "-lt" => integer(left)? < integer(right)?
+        "-le" => integer(left)? <= integer(right)?
+        "-gt" => integer(left)? > integer(right)?
+        "-ge" => integer(left)? >= integer(right)?
+        _ => tester.sh.file_compare(operator, left, right)
     }
 }
 
 /// Rewrites the bracket expressions of a POSIX regular expression for `std/regex`: classes such as `[:space:]` become ranges, and a backslash or a leading `]` is literal.
-fn posix_brackets(re: str) -> str {
+fn posix_brackets(expression: str) -> str {
     var out = ""
-    var i = 0
-    for i < re.len {
-        let c = re[i]
-        if c == '\\' && i + 1 < re.len {
-            out += re[i..i + 2]
-            i += 2
+    var index = 0
+    for index < expression.len {
+        let byte = expression[index]
+        if byte == '\\' && index + 1 < expression.len {
+            out += expression[index..index + 2]
+            index += 2
             continue
         }
-        if c != '[' {
-            out += re[i..i + 1]
-            i += 1
+        if byte != '[' {
+            out += expression[index..index + 1]
+            index += 1
             continue
         }
         out += "["
-        i += 1
-        if i < re.len && re[i] == '^' {
+        index += 1
+        if index < expression.len && expression[index] == '^' {
             out += "^"
-            i += 1
+            index += 1
         }
-        if i < re.len && re[i] == ']' {
+        if index < expression.len && expression[index] == ']' {
             out += "\\]"
-            i += 1
+            index += 1
         }
-        for i < re.len && re[i] != ']' {
-            if re[i] == '[' && i + 1 < re.len && re[i + 1] == ':' {
-                let close = text.index(re[i + 2..], ":]")
+        for index < expression.len && expression[index] != ']' {
+            if expression[index] == '[' && index + 1 < expression.len && expression[index + 1] == ':' {
+                let close = text.index(expression[index + 2..], ":]")
                 if close >= 0 {
-                    out += class_ranges(re[i + 2..i + 2 + close])
-                    i += close + 4
+                    out += class_ranges(expression[index + 2..index + 2 + close])
+                    index += close + 4
                     continue
                 }
             }
-            if re[i] == '\\' || re[i] == '[' {
+            if expression[index] == '\\' || expression[index] == '[' {
                 out += "\\"
             }
-            out += re[i..i + 1]
-            i += 1
+            out += expression[index..index + 1]
+            index += 1
         }
-        if i < re.len {
+        if index < expression.len {
             out += "]"
-            i += 1
+            index += 1
         }
     }
     out
