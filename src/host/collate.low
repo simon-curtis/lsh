@@ -57,7 +57,7 @@ pub fn collation_key(s: str) -> str {
             }
             continue
         }
-        let width = utf8_width(c)
+        let width = text.lead_len(c)
         let end = i + width when i + width <= s.len else s.len
         let cp = code_point(s[i..end])
         let currency = currency_weight(cp)
@@ -108,27 +108,12 @@ fn punctuation_weight(c: u8) -> u8 {
     u8(3 + i64(c) - 0x20)
 }
 
-fn utf8_width(lead: u8) -> i64 {
-    if lead >= 0xF0 {
-        return 4
-    }
-    if lead >= 0xE0 {
-        return 3
-    }
-    if lead >= 0xC0 {
-        return 2
-    }
-    1
-}
-
 fn code_point(b: str) -> i64 {
-    if b.len == 2 {
-        return (i64(b[0]) & 0x1F) << 6 | (i64(b[1]) & 0x3F)
+    match b.len {
+        2 => (i64(b[0]) & 0x1F) << 6 | (i64(b[1]) & 0x3F)
+        3 => (i64(b[0]) & 0x0F) << 12 | (i64(b[1]) & 0x3F) << 6 | (i64(b[2]) & 0x3F)
+        _ => -1
     }
-    if b.len == 3 {
-        return (i64(b[0]) & 0x0F) << 12 | (i64(b[1]) & 0x3F) << 6 | (i64(b[2]) & 0x3F)
-    }
-    -1
 }
 
 /// The first-level weight of a currency sign, which sorts after punctuation and before digits, or 0.

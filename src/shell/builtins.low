@@ -1804,7 +1804,7 @@ fn mapfile(sh: *Shell, argv: str[]) -> i64 {
 
 /// Makes `name` the indexed array of `words`.
 pub fn store_words(sh: *Shell, name: str, words: str[]) {
-    var items: [i64: str] = [:]
+    let items: [i64: str] = [:]
     for i, w in words {
         items[i] = w
     }

@@ -146,92 +146,96 @@ fn translate(src: str, d: Dialect) -> Translation {
         var emitted = ""
         var quantifier = false
         var opens = false
-        if c == '\\' {
-            if i + 1 >= src.len {
-                return Translation { pattern: "", problem: "trailing backslash (\\)" }
-            }
-            let e = src[i + 1]
-            i += 2
-            if !d.extended && (e == '(' || e == ')' || e == '|' || e == '{' || e == '+' || e == '?') {
-                match e {
-                    '(' => {
-                        emitted = "("
-                        opens = true
+        match c {
+            '\\' => {
+                if i + 1 >= src.len {
+                    return Translation { pattern: "", problem: "trailing backslash (\\)" }
+                }
+                let e = src[i + 1]
+                i += 2
+                if !d.extended && (e == '(' || e == ')' || e == '|' || e == '{' || e == '+' || e == '?') {
+                    match e {
+                        '(' => {
+                            emitted = "("
+                            opens = true
+                        }
+                        ')' => {
+                            emitted = ")"
+                        }
+                        '|' => {
+                            emitted = "|"
+                            opens = true
+                        }
+                        '{' => {
+                            let iv = interval(src, i, false) ?? return Translation { pattern: "", problem: "unmatched \\{{" }
+                            emitted = iv.text
+                            i = iv.next
+                            quantifier = true
+                        }
+                        _ => {
+                            emitted = "\\" + str([e]) when at_start else str([e])
+                            quantifier = !at_start
+                        }
                     }
-                    ')' => {
-                        emitted = ")"
-                    }
-                    '|' => {
-                        emitted = "|"
-                        opens = true
-                    }
-                    '{' => {
-                        let iv = interval(src, i, false) ?? return Translation { pattern: "", problem: "unmatched \\{{" }
-                        emitted = iv.text
-                        i = iv.next
-                        quantifier = true
-                    }
-                    _ => {
-                        emitted = "\\" + str([e]) when at_start else str([e])
-                        quantifier = !at_start
+                } else if e >= '1' && e <= '9' {
+                    return Translation { pattern: "", problem: "back-references are not supported" }
+                } else {
+                    emitted = match e {
+                        '<' => "\\b"
+                        '>' => "\\b"
+                        'b' => "\\b"
+                        'B' => "\\B"
+                        'w' => "[A-Za-z0-9_]"
+                        'W' => "[^A-Za-z0-9_]"
+                        's' => "\\s"
+                        'S' => "\\S"
+                        '`' => "\\A"
+                        '\'' => "\\z"
+                        'n' => "\\n"
+                        't' => "\\t" when d.sed else "t"
+                        _ => literal_text(e)
                     }
                 }
-            } else if e >= '1' && e <= '9' {
-                return Translation { pattern: "", problem: "back-references are not supported" }
-            } else {
-                emitted = match e {
-                    '<' => "\\b"
-                    '>' => "\\b"
-                    'b' => "\\b"
-                    'B' => "\\B"
-                    'w' => "[A-Za-z0-9_]"
-                    'W' => "[^A-Za-z0-9_]"
-                    's' => "\\s"
-                    'S' => "\\S"
-                    '`' => "\\A"
-                    '\'' => "\\z"
-                    'n' => "\\n"
-                    't' => "\\t" when d.sed else "t"
-                    _ => literal_text(e)
-                }
             }
-        } else if c == '[' {
-            let b = bracket(src, i, d)
-            if b.problem.len > 0 {
-                return Translation { pattern: "", problem: b.problem }
-            }
-            emitted = b.text
-            i = b.next
-        } else {
-            i += 1
-            if c == '*' || d.extended && (c == '+' || c == '?') {
-                emitted = literal_text(c) when at_start else str([c])
-                quantifier = !at_start
-            } else if d.extended && c == '{' {
-                match interval(src, i, true) {
-                    some(iv) => {
-                        emitted = iv.text
-                        i = iv.next
-                        quantifier = !at_start
-                    }
-                    none => {
-                        emitted = "\\{{"
-                    }
+            '[' => {
+                let b = bracket(src, i, d)
+                if b.problem.len > 0 {
+                    return Translation { pattern: "", problem: b.problem }
                 }
-            } else if d.extended && (c == '(' || c == '|') {
-                emitted = str([c])
-                opens = true
-            } else if d.extended && c == ')' {
-                emitted = ")"
-            } else if c == '^' && (d.extended || at_start) {
-                out += start_anchor
-                continue
-            } else if c == '$' && (d.extended || i == src.len || text.starts_with(src[i..], "\\)") || text.starts_with(src[i..], "\\|")) {
-                emitted = end_anchor
-            } else if c == '.' {
-                emitted = "."
-            } else {
-                emitted = literal_text(c)
+                emitted = b.text
+                i = b.next
+            }
+            _ => {
+                i += 1
+                if c == '*' || d.extended && (c == '+' || c == '?') {
+                    emitted = literal_text(c) when at_start else str([c])
+                    quantifier = !at_start
+                } else if d.extended && c == '{' {
+                    match interval(src, i, true) {
+                        some(iv) => {
+                            emitted = iv.text
+                            i = iv.next
+                            quantifier = !at_start
+                        }
+                        none => {
+                            emitted = "\\{{"
+                        }
+                    }
+                } else if d.extended && (c == '(' || c == '|') {
+                    emitted = str([c])
+                    opens = true
+                } else if d.extended && c == ')' {
+                    emitted = ")"
+                } else if c == '^' && (d.extended || at_start) {
+                    out += start_anchor
+                    continue
+                } else if c == '$' && (d.extended || i == src.len || text.starts_with(src[i..], "\\)") || text.starts_with(src[i..], "\\|")) {
+                    emitted = end_anchor
+                } else if c == '.' {
+                    emitted = "."
+                } else {
+                    emitted = literal_text(c)
+                }
             }
         }
         if quantifier && quantified {

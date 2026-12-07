@@ -374,12 +374,10 @@ fn binary_level(a: *Arith, min: i64) -> *Node ! Fault {
         a.skip()
         let from = a.pos
         let r = a.binary_level(p + 1)?
-        if op == "||" {
-            n = new(Node.Either(n, r))
-        } else if op == "&&" {
-            n = new(Node.Both(n, r))
-        } else {
-            n = new(Node.Binary(op, n, r, from))
+        n = match op {
+            "||" => new(Node.Either(n, r))
+            "&&" => new(Node.Both(n, r))
+            _ => new(Node.Binary(op, n, r, from))
         }
     }
 }
