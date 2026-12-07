@@ -45,7 +45,9 @@ fn proc_path(path: str, listing: bool) -> str {
     path
 }
 
-pub fn clear_proc() {}
+fn is_running(pid: i64) -> bool {
+    file.exists("/proc/{pid}")
+}
 
 pub fn take_suspend_key() -> bool {
     false

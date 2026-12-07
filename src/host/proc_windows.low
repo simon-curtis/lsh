@@ -83,16 +83,11 @@ fn temp_base() -> str {
 }
 
 fn proc_root() -> str {
-    temp_base() + "/lsh-proc-{GetCurrentProcessId()}"
+    temp_base() + "/lsh-{GetCurrentProcessId()}/proc"
 }
 
-/// Removes the files written for `/proc`. The shell calls it as it exits.
-pub fn clear_proc() {
-    file.remove_all(proc_root()) or {}
-}
-
-fn is_running(pid: u32) -> bool {
-    let h = OpenProcess(0x100000, 0, pid)
+fn is_running(pid: i64) -> bool {
+    let h = OpenProcess(0x100000, 0, u32(pid))
     if h == 0 {
         return false
     }
@@ -101,25 +96,11 @@ fn is_running(pid: u32) -> bool {
     waited == 258
 }
 
-/// Removes the `/proc` files of shells that ended without removing their own.
-fn sweep_dead() {
-    let base = temp_base()
-    for e in sys.list_dir(base) or [] {
-        if !text.starts_with(e.name, "lsh-proc-") {
-            continue
-        }
-        let pid = text.parse_int(e.name[9..]) or continue
-        if !is_running(u32(pid)) {
-            file.remove_all(base + "/" + e.name) or {}
-        }
-    }
-}
-
 /// The Windows path that holds the generated file or directory for the shell path `path`, which is `/proc` or below it. With `listing`, a directory also gets its entries, as a directory listing needs; without it only the entry itself is written.
 pub fn proc_path(path: str, listing: bool) -> str {
     let root = proc_root()
     if !file.exists(root) {
-        sweep_dead()
+        let _ = own_temp() or ""
         file.mkdir_all(root) or {}
     }
     var names: str[] = []

@@ -1,0 +1,51 @@
+import std/file
+import std/io
+import std/os
+import std/sys
+import std/text
+
+/// The native path of the folder in the temporary directory that holds this shell's own files, created on first use after removing the folders of shells that have ended. The shell removes it with `clear_temp` as it exits.
+pub fn own_temp() -> str ! io.Error {
+    let dir = own_temp_path()
+    if !file.is_dir(dir) {
+        sweep_ended()
+        file.mkdir(dir) catch {
+            io.Error.Exists => {}
+            e => fail e
+        }
+    }
+    dir
+}
+
+/// Removes this shell's temporary folder. The shell calls it as it exits.
+pub fn clear_temp() {
+    file.remove_all(own_temp_path()) or {}
+}
+
+fn own_temp_path() -> str {
+    file.child_path(os.temp_dir_path(), "lsh-{os.pid()}")
+}
+
+/// Removes the temporary folders of shells that ended without removing their own, as a killed shell does.
+fn sweep_ended() {
+    let base = os.temp_dir_path()
+    for e in sys.list_dir(base) or [] {
+        let pid = temp_owner(e.name) ?? continue
+        if pid != os.pid() && !is_running(pid) {
+            file.remove_all(file.child_path(base, e.name)) or {}
+        }
+    }
+}
+
+/// The process id in a temporary folder name of the form `lsh-<pid>`, or none for any other name.
+fn temp_owner(name: str) -> i64? {
+    if !text.starts_with(name, "lsh-") || name.len == 4 {
+        return none
+    }
+    for i in 4..name.len {
+        if name[i] < '0' || name[i] > '9' {
+            return none
+        }
+    }
+    some(text.parse_int(name[4..]) or return none)
+}

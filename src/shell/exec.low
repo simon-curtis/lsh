@@ -1,5 +1,6 @@
 import host
 import std/atomic
+import std/file
 import std/io
 import std/os
 import std/process
@@ -1185,11 +1186,12 @@ pub fn process_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str
 
 /// Process substitution through a temporary file, for Windows, where a pipe end has no path: `<(...)` runs to the end into the file first, and `>(...)` reads the file once the command ends.
 fn file_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
-    sh.next_temp += 1
-    let path = "/tmp/lsh-{os.pid()}-{sh.next_temp}"
-    let h = sys.open(host.native(sh.io_quick(), path), sys.Open.Truncate, 0o600) catch {
-        e => fail fault("{path}: {host.reason(e)}")
+    let dir = host.own_temp() catch {
+        e => fail fault("process substitution: {host.reason(e)}")
     }
+    let temp = sh.fresh_temp_file(dir)?
+    let h = temp.handle
+    let path = host.shell_path(temp.path, sh.mounts)
     if output {
         sys.close_on(h)
         sh.deferred.push(Deferred { path, body: some(body) })
@@ -1198,6 +1200,24 @@ fn file_substitution(sh: *Shell, body: *syntax.List, output: bool) -> str ! Faul
     sh.run_substitution(body, 1, h.fd)
     sh.deferred.push(Deferred { path, body: none })
     path
+}
+
+struct TempFile {
+    path: str
+    handle: sys.FdHandle
+}
+
+/// A new empty file in `dir`, open for writing. A name another subshell of this shell has taken is passed over, since subshells count their files apart.
+fn fresh_temp_file(sh: *Shell, dir: str) -> TempFile ! Fault {
+    for {
+        sh.next_temp += 1
+        let path = file.child_path(dir, "{sh.next_temp}")
+        let handle = sys.open(path, sys.Open.Fresh, 0o600) catch {
+            io.Error.Exists => continue
+            e => fail fault("{path}: {host.reason(e)}")
+        }
+        return TempFile { path, handle }
+    }
 }
 
 /// Runs `body` in a subshell whose descriptor `n` is `fd`, which it closes at the end.
@@ -1941,6 +1961,8 @@ fn start_program(sh: *Shell, program: str, argv: str[], extra: [str: str]) -> i6
     }
     if converts {
         env = windows_environment(env, sh.mounts, sh.drive)
+    } else if host.windows {
+        env = native_temp_dirs(env, sh.mounts, sh.drive)
     }
     var cmd = process.command(program, args)
     cmd.arg0 = argv[0]
@@ -2055,6 +2077,16 @@ fn windows_environment(env: [str: str], mounts: [str: str], drive: str) -> [str:
         } else {
             out[k] = v
         }
+    }
+    native_temp_dirs(out, mounts, drive)
+}
+
+/// `env` with `TEMP` and `TMP` in Windows form, as Windows reads them for every program, lsh included, to find its temporary directory.
+fn native_temp_dirs(env: [str: str], mounts: [str: str], drive: str) -> [str: str] {
+    let out: [str: str] = [:]
+    for k, v in env {
+        let temp = (k == "TEMP" || k == "TMP") && v.len > 0 && v[0] == '/'
+        out[k] = host.to_windows(v, mounts, drive) when temp else v
     }
     out
 }

@@ -44,11 +44,13 @@ lsh spells Windows paths in shell form:
 - `/tmp` is `%TEMP%`, and `/dev/null` is `NUL`.
 - Any other absolute path is at the root of the current drive: the drive of the last directory `cd` reached that named one. After `cd /g/work`, `/usr/local/bin` is `G:\usr\local\bin`, and `cd /` goes to `G:\` with `PWD` set to `/`.
 
-`HOME` comes from `USERPROFILE`, and `PATH` is `/usr/bin` followed by the Windows `PATH` in shell form. A Windows program gets `PATH` without `/usr/bin` and `/bin`. An unset `LANG` becomes the user's Windows locale with UTF-8, such as `en_GB.UTF-8`.
+`HOME` comes from `USERPROFILE`, and `PATH` is `/usr/bin` followed by the Windows `PATH` in shell form. A Windows program gets `PATH` without `/usr/bin` and `/bin`, and `HOME` and `SHELL` in Windows form. Every program lsh starts, lsh included, gets `TEMP` and `TMP` in Windows form, since Windows reads them to find the temporary directory. An unset `LANG` becomes the user's Windows locale with UTF-8, such as `en_GB.UTF-8`.
 
 A program that is not lsh gets its arguments in Windows form: `/c/x` becomes `C:/x`, a list such as `/c/a:/c/b` becomes `C:/a;C:/b`, and `//x` becomes `/x`, for switches such as `cmd //c`. `LSH_NO_PATHCONV` set to anything keeps every argument as it is. `LSH_ARG_CONV_EXCL` lists prefixes, separated by `;`, of arguments to keep, with `*` for all.
 
-`/proc` on Windows holds `cpuinfo`, `meminfo`, `uptime`, `version`, `self/cmdline`, `self/environ` and `registry`. lsh writes each file under `%TEMP%\lsh-proc-<pid>` when it is opened, so redirects, file tests and the in-process tools read it. Programs lsh starts do not see it.
+`/proc` on Windows holds `cpuinfo`, `meminfo`, `uptime`, `version`, `self/cmdline`, `self/environ` and `registry`. lsh writes each file under `%TEMP%\lsh-<pid>\proc` when it is opened, so redirects, file tests and the in-process tools read it. Programs lsh starts do not see it.
+
+lsh keeps its own files on Windows, `/proc` and the files behind process substitution, in `%TEMP%\lsh-<pid>`. It removes the folder as it exits, and a shell that makes one first removes the folders of shells that have ended, as a killed shell's is left.
 
 ## What lsh supports
 
