@@ -125,7 +125,7 @@ fn stat_input(t: *Tool, path: str) -> sys.Stat? {
     if path == "-" {
         return sys.fstat(t.x.stdin) or none
     }
-    sys.stat(host.native(t.x, path), true) or none
+    host.stat(t.x, path, true) or none
 }
 
 fn wc_count(t: *Tool, path: str, fd: i64, utf8: bool) -> Counts {

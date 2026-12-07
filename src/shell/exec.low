@@ -1018,7 +1018,7 @@ fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
         _ => {
             let target = sh.redirect_target(r.target)?
             if (r.op == syntax.RedirOp.Out || r.op == syntax.RedirOp.Both) && sh.opts.noclobber {
-                let st: sys.Stat? = sys.stat(host.native(sh.io_quick(), target), true) or none
+                let st: sys.Stat? = host.stat(sh.io_quick(), target, true) or none
                 match st {
                     some(info) => {
                         if info.kind == sys.Kind.Regular {

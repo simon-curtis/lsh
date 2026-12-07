@@ -42,7 +42,7 @@ lsh spells Windows paths in shell form:
 
 - `/c/...` is `C:\...`, for each drive letter.
 - `/tmp` is `%TEMP%`, and `/dev/null` is `NUL`.
-- `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` are the command's own descriptors, in redirections and for the tools lsh runs in process.
+- `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` are the command's own descriptors, in redirections, file tests and the tools lsh runs in process. `/dev/zero`, `/dev/random` and `/dev/urandom` are character devices that the tools read. `/dev` and `/dev/fd` list these.
 - Any other absolute path is at the root of the current drive: the drive of the last directory `cd` reached that named one. After `cd /g/work`, `/usr/local/bin` is `G:\usr\local\bin`, and `cd /` goes to `G:\` with `PWD` set to `/`.
 
 `HOME` comes from `USERPROFILE`, and `PATH` is `/usr/bin` followed by the Windows `PATH` in shell form. A Windows program gets `PATH` without `/usr/bin` and `/bin`, and `HOME` and `SHELL` in Windows form. Every program lsh starts, lsh included, gets `TEMP` and `TMP` in Windows form, since Windows reads them to find the temporary directory. An unset `LANG` becomes the user's Windows locale with UTF-8, such as `en_GB.UTF-8`.

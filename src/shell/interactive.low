@@ -65,7 +65,7 @@ pub fn startup(sh: *Shell, s: *Startup) {
 }
 
 fn source_existing(sh: *Shell, path: str) -> bool {
-    let st = sys.stat(host.native(sh.io_quick(), path), true) or return false
+    let st = host.stat(sh.io_quick(), path, true) or return false
     if st.kind == sys.Kind.Dir {
         return false
     }

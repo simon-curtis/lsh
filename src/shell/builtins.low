@@ -849,7 +849,7 @@ fn cd(sh: *Shell, argv: str[]) -> i64 {
         }
     }
     if !sh.is_directory(target) {
-        let st: sys.Stat? = sys.stat(host.native(sh.io_quick(), target), true) or none
+        let st: sys.Stat? = host.stat(sh.io_quick(), target, true) or none
         let reason = "Not a directory" when st != none else "No such file or directory"
         sh.error("cd: {dir}: {reason}")
         return 1
@@ -862,7 +862,7 @@ fn cd(sh: *Shell, argv: str[]) -> i64 {
 }
 
 fn is_directory(sh: *Shell, path: str) -> bool {
-    let st = sys.stat(host.native(sh.io_quick(), path), true) or return false
+    let st = host.stat(sh.io_quick(), path, true) or return false
     st.kind == sys.Kind.Dir
 }
 

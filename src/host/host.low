@@ -1,5 +1,7 @@
+import std/file
 import std/io
 import std/os
+import std/slices
 import std/sys
 import std/text
 import std/time
@@ -249,6 +251,9 @@ pub fn native(x: Io, path: str) -> str {
     if full == "/proc" || text.starts_with(full, "/proc/") {
         return proc_path(full, false)
     }
+    if is_dev_dir(full) {
+        return dev_dir(x, full, false)
+    }
     to_windows(full, x.mounts, current_drive(x))
 }
 
@@ -278,7 +283,7 @@ pub fn shared_stream(x: Io, path: str) -> i64? {
     if !windows {
         return none
     }
-    stream_of(x, path)
+    stream_of(x, absolute(x, path))
 }
 
 /// The drive an absolute path naming no drive is on for `x`.
@@ -289,15 +294,82 @@ pub fn current_drive(x: Io) -> str {
     drive_of(x.cwd, x.mounts) ?? x.mounts["SystemDrive"] ?? "C:"
 }
 
-/// The path the operating system lists for the directory `path`, as `native` gives it. On Windows a directory under `/proc` gets its entries first.
+/// The path the operating system lists for the directory `path`, as `native` gives it. On Windows a directory under `/proc`, and `/dev` and `/dev/fd`, get their entries first.
 pub fn native_dir(x: Io, path: str) -> str {
     if windows {
         let full = absolute(x, path)
         if full == "/proc" || text.starts_with(full, "/proc/") {
             return proc_path(full, true)
         }
+        if is_dev_dir(full) {
+            return dev_dir(x, full, true)
+        }
     }
     native(x, path)
+}
+
+/// The status of the file `path` names for `x`, following a final symbolic link with `follow`. On Windows `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` give the status of the command's own descriptors, and `/dev/zero`, `/dev/random` and `/dev/urandom` that of `NUL`.
+pub fn stat(x: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
+    match shared_stream(x, path) {
+        some(fd) => {
+            if fd < 0 {
+                fail io.Error.NotFound
+            }
+            return sys.fstat(fd)?
+        }
+        none => {}
+    }
+    if windows && is_endless_device(absolute(x, path)) {
+        return sys.stat("NUL", follow)?
+    }
+    sys.stat(native(x, path), follow)?
+}
+
+fn is_endless_device(path: str) -> bool {
+    path == "/dev/zero" || path == "/dev/urandom" || path == "/dev/random"
+}
+
+fn is_dev_dir(path: str) -> bool {
+    path == "/dev" || path == "/dev/fd"
+}
+
+/// The folder lsh keeps for `/dev` or `/dev/fd` on Windows, which has neither. With `listing` it holds an empty file for each device or for each descriptor the command has open, so a listing names them; their status comes from `stat`.
+fn dev_dir(x: Io, path: str, listing: bool) -> str {
+    let dev = file.child_path(own_temp() or return to_windows(path, x.mounts, current_drive(x)), "dev")
+    let fds = file.child_path(dev, "fd")
+    if !listing {
+        file.mkdir_all(fds) or {}
+        return dev when path == "/dev" else fds
+    }
+    if path == "/dev" {
+        file.mkdir_all(fds) or {}
+        for name in ["null", "random", "stderr", "stdin", "stdout", "urandom", "zero"] {
+            file.write_text(file.child_path(dev, name), "") or {}
+        }
+        return dev
+    }
+    file.remove_all(fds) or {}
+    file.mkdir_all(fds) or {}
+    for n in x.open_fds() {
+        file.write_text(file.child_path(fds, "{n}"), "") or {}
+    }
+    fds
+}
+
+/// The descriptor numbers open in `x`, in order: 0, 1 and 2, then each numbered descriptor the shell has open.
+fn open_fds(x: Io) -> i64[] {
+    var out: i64[] = [0, 1, 2]
+    var more: i64[] = []
+    for n, fd in x.fds {
+        if n > 2 && fd >= 0 {
+            more.push(n)
+        }
+    }
+    slices.sort(mut more)
+    for n in more {
+        out.push(n)
+    }
+    out
 }
 
 /// Removes `.` segments, folds `..` segments and repeated separators, and keeps a leading `/` or drive.

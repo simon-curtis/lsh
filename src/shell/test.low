@@ -64,11 +64,7 @@ fn stat(sh: *Shell, path: str, follow: bool) -> sys.Stat? {
     if path.len == 0 {
         return none
     }
-    match host.shared_stream(sh.io_quick(), path) {
-        some(fd) => return sys.fstat(fd) or none
-        none => {}
-    }
-    let st = sys.stat(host.native(sh.io_quick(), path), follow) or return none
+    let st = host.stat(sh.io_quick(), path, follow) or return none
     if path[path.len - 1] == '/' && st.kind != sys.Kind.Dir {
         return none
     }

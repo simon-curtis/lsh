@@ -82,15 +82,15 @@ fn mode_value(spec: str, base: i64, dir: bool) -> i64? {
 }
 
 fn lstat_of(t: *Tool, path: str) -> sys.Stat ! io.Error {
-    sys.stat(host.native(t.x, path), false)?
+    host.stat(t.x, path, false)?
 }
 
 fn stat_with(t: *Tool, path: str, follow: bool) -> sys.Stat ! io.Error {
-    sys.stat(host.native(t.x, path), follow)?
+    host.stat(t.x, path, follow)?
 }
 
 fn stat_of(t: *Tool, path: str) -> sys.Stat ! io.Error {
-    sys.stat(host.native(t.x, path), true)?
+    host.stat(t.x, path, true)?
 }
 
 fn is_directory(t: *Tool, path: str) -> bool {

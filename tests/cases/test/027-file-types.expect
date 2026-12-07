@@ -5,3 +5,9 @@ stdin from a pipe is a pipe
 /dev/null is not a socket
 /dev/null is not a block device
 . is not a character device
+/dev and /dev/fd are directories
+/dev/zero and /dev/urandom are character devices
+/dev/fd/7 is open
+/dev/fd/8 is not open
+names relative to /dev work
+names relative to /dev/fd work

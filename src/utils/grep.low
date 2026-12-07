@@ -345,7 +345,7 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     if run.t.o.failed {
         return
     }
-    let st = sys.stat(host.native(run.t.x, path), top || run.c.follow) catch {
+    let st = host.stat(run.t.x, path, top || run.c.follow) catch {
         e => {
             grep_problem(run, "{path}: {host.reason(e)}")
             return
@@ -423,7 +423,7 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
     let c = run.c
     let name = c.label when path == "-" else shown
     if path != "-" {
-        let st = sys.stat(host.native(t.x, path), true) catch {
+        let st = host.stat(t.x, path, true) catch {
             e => {
                 grep_problem(run, "{path}: {host.reason(e)}")
                 return

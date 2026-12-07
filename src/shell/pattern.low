@@ -414,7 +414,7 @@ fn descend(x: host.Io, base: str, o: GlobOptions, mut out: str[]) {
         }
         let path = join(base, name)
         out.push(path)
-        let st = sys.stat(host.native(x, path), false) or continue
+        let st = host.stat(x, path, false) or continue
         if st.kind == sys.Kind.Dir {
             descend(x, path, o, mut out)
         }
@@ -467,11 +467,11 @@ fn list(x: host.Io, dir: str) -> str[] {
 }
 
 fn is_dir(x: host.Io, path: str) -> bool {
-    let st = sys.stat(host.native(x, path), true) or return false
+    let st = host.stat(x, path, true) or return false
     st.kind == sys.Kind.Dir
 }
 
 fn exists(x: host.Io, path: str) -> bool {
-    let _ = sys.stat(host.native(x, path), false) or return false
+    let _ = host.stat(x, path, false) or return false
     true
 }

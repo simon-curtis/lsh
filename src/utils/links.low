@@ -259,7 +259,7 @@ fn canonical(t: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.Error 
             continue
         }
         let candidate = prefix + "/" + text.join(resolved, "/") + ("/" when resolved.len > 0 else "") + part
-        let st = sys.stat(host.native(t.x, candidate), !resolve) catch {
+        let st = host.stat(t.x, candidate, !resolve) catch {
             e => {
                 let last = i >= pending.len || all_empty(pending[i..])
                 if need == Existing || need == Parents && !last || e != NotFound && need != Missing {
