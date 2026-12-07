@@ -41,39 +41,39 @@ fn usage() {
 
 fn options() -> Options {
     let args = os.args()
-    var o = Options {}
-    var i = 1
-    for i < args.len {
-        let a = args[i]
-        i += 1
-        match a {
+    var settings = Options {}
+    var index = 1
+    for index < args.len {
+        let argument = args[index]
+        index += 1
+        match argument {
             "--shell" => {
-                o.shell = args[i] when i < args.len else ""
-                i += 1
+                settings.shell = args[index] when index < args.len else ""
+                index += 1
             }
             "--record" => {
-                o.record = true
+                settings.record = true
             }
             "-v" => {
-                o.verbose = true
+                settings.verbose = true
             }
             "--filter" => {
-                o.filter = args[i] when i < args.len else ""
-                i += 1
+                settings.filter = args[index] when index < args.len else ""
+                index += 1
             }
             "--timeout" => {
-                o.timeout = text.parse_int(args[i] when i < args.len else "10000") or 10000
-                i += 1
+                settings.timeout = text.parse_int(args[index] when index < args.len else "10000") or 10000
+                index += 1
             }
             _ => {
-                o.dirs.push(a)
+                settings.dirs.push(argument)
             }
         }
     }
-    if o.shell.len == 0 || o.dirs.len == 0 {
+    if settings.shell.len == 0 || settings.dirs.len == 0 {
         usage()
     }
-    o
+    settings
 }
 
 fn collect(dir: str, mut out: str[]) {
@@ -82,8 +82,8 @@ fn collect(dir: str, mut out: str[]) {
     sort(mut sorted)
     for name in sorted {
         let path = file.child_path(dir, name)
-        let st = sys.stat(path, true) or continue
-        if st.kind == sys.Kind.Dir {
+        let stat = sys.stat(path, true) or continue
+        if stat.kind == sys.Kind.Dir {
             collect(path, mut out)
         } else if text.ends_with(name, ".sh") {
             out.push(path)
@@ -91,15 +91,15 @@ fn collect(dir: str, mut out: str[]) {
     }
 }
 
-fn sort(mut xs: str[]) {
-    for i in 1..xs.len {
-        let v = xs[i]
-        var j = i - 1
-        for j >= 0 && xs[j] > v {
-            xs[j + 1] = xs[j]
-            j -= 1
+fn sort(mut items: str[]) {
+    for index in 1..items.len {
+        let value = items[index]
+        var position = index - 1
+        for position >= 0 && items[position] > value {
+            items[position + 1] = items[position]
+            position -= 1
         }
-        xs[j + 1] = v
+        items[position + 1] = value
     }
 }
 
@@ -107,8 +107,8 @@ fn environment(home: str) -> [str: str] {
     let env: [str: str] = [:]
     for name in ["PATH", "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "SystemDrive"] {
         match os.env(name) {
-            some(v) => {
-                env[name] = v
+            some(value) => {
+                env[name] = value
             }
             none => {}
         }
@@ -130,10 +130,10 @@ fn absolute(path: str) -> str {
     file.child_path(cwd, path)
 }
 
-fn execute(o: Options, case: str) -> Outcome ! io.Error {
+fn execute(settings: Options, case: str) -> Outcome ! io.Error {
     let home = file.temp_dir("lshtest-")?
     defer file.remove_all(home) or {}
-    var cmd = process.command(o.shell, [case])
+    var cmd = process.command(settings.shell, [case])
     cmd.env = some(environment(home))
     cmd.dir = home
     cmd.stdin = process.Stdio.Null
@@ -141,12 +141,12 @@ fn execute(o: Options, case: str) -> Outcome ! io.Error {
     cmd.stderr = process.Stdio.Piped
     cmd.group = true
     using child = process.start(cmd)?
-    let h = child.handle
+    let handle = child.handle
     let finished = chan[bool](1)
     let expired = chan[bool](1)
-    spawn watchdog(h, finished, expired, o.timeout)
-    let out_stream = h.stdout ?? fail io.Error.Invalid
-    let err_stream = h.stderr ?? fail io.Error.Invalid
+    spawn watchdog(handle, finished, expired, settings.timeout)
+    let out_stream = handle.stdout ?? fail io.Error.Invalid
+    let err_stream = handle.stderr ?? fail io.Error.Invalid
     let stdout, stderr = fork { io.read_all(out_stream) or [], io.read_all(err_stream) or [] }
     let exit = process.wait(child)?
     finished <- true
@@ -161,35 +161,35 @@ fn execute(o: Options, case: str) -> Outcome ! io.Error {
     Outcome { status, stdout: str(stdout), stderr: str(stderr), timed_out }
 }
 
-fn watchdog(h: *process.ChildHandle, finished: chan[bool], expired: chan[bool], ms: i64) {
+fn watchdog(handle: *process.ChildHandle, finished: chan[bool], expired: chan[bool], milliseconds: i64) {
     select {
         <-finished => {}
-        after(ms) => {
+        after(milliseconds) => {
             expired <- true
-            process.kill_on(h, signals.Signal.Kill) or {}
+            process.kill_on(handle, signals.Signal.Kill) or {}
         }
     }
 }
 
-fn expectation(o: Outcome) -> str {
-    "status {o.status}\n{o.stdout}"
+fn expectation(outcome: Outcome) -> str {
+    "status {outcome.status}\n{outcome.stdout}"
 }
 
-fn judge(o: Options, case: str) -> Verdict {
-    let outcome = execute(o, case) catch {
-        e => return Verdict { case, passed: false, detail: "could not run: {e}" }
+fn judge(settings: Options, case: str) -> Verdict {
+    let outcome = execute(settings, case) catch {
+        failure => return Verdict { case, passed: false, detail: "could not run: {failure}" }
     }
     let expect_path = case[..case.len - 3] + ".expect"
-    if o.record {
+    if settings.record {
         file.write_text(expect_path, expectation(outcome)) catch {
-            e => return Verdict { case, passed: false, detail: "could not write: {e}" }
+            failure => return Verdict { case, passed: false, detail: "could not write: {failure}" }
         }
         return Verdict { case, passed: true, detail: "" }
     }
     let windows_path = case[..case.len - 3] + ".windows.expect"
     let expected_path = windows_path when host.windows && file.exists(windows_path) else expect_path
     let expected = file.read_text(expected_path) catch {
-        e => return Verdict { case, passed: false, detail: "no .expect file: {e}" }
+        failure => return Verdict { case, passed: false, detail: "no .expect file: {failure}" }
     }
     let actual = expectation(outcome)
     if outcome.timed_out {
@@ -206,12 +206,12 @@ fn describe(expected: str, actual: str, stderr: str) -> str {
     let got = text.split(actual, '\n')
     var out = ""
     var shown = 0
-    let n = want.len when want.len > got.len else got.len
-    for i in 0..n {
-        let w = want[i] when i < want.len else "<missing>"
-        let g = got[i] when i < got.len else "<missing>"
-        if w != g {
-            out += "  line {i + 1}\n    want {text.quote(w)}\n    got  {text.quote(g)}\n"
+    let count = want.len when want.len > got.len else got.len
+    for index in 0..count {
+        let want_line = want[index] when index < want.len else "<missing>"
+        let got_line = got[index] when index < got.len else "<missing>"
+        if want_line != got_line {
+            out += "  line {index + 1}\n    want {text.quote(want_line)}\n    got  {text.quote(got_line)}\n"
             shown += 1
             if shown == 3 {
                 break
@@ -226,37 +226,37 @@ fn describe(expected: str, actual: str, stderr: str) -> str {
 }
 
 fn main() {
-    var o = options()
-    o.shell = absolute(o.shell)
+    var settings = options()
+    settings.shell = absolute(settings.shell)
     var cases: str[] = []
-    for dir in o.dirs {
+    for dir in settings.dirs {
         collect(absolute(dir), mut cases)
     }
-    if o.filter.len > 0 {
+    if settings.filter.len > 0 {
         var kept: str[] = []
-        for c in cases {
-            if text.contains(c, o.filter) {
-                kept.push(c)
+        for case in cases {
+            if text.contains(case, settings.filter) {
+                kept.push(case)
             }
         }
         cases = kept
     }
     var verdicts: Verdict[] = []
-    for c in cases {
-        verdicts.push(Verdict { case: c, passed: false, detail: "" })
+    for case in cases {
+        verdicts.push(Verdict { case, passed: false, detail: "" })
     }
-    let opts = o
+    let opts = settings
     let all = cases
-    parallel.each(all.len, fn(i: i64) {
-        verdicts[i] = judge(opts, all[i])
+    parallel.each(all.len, fn(index: i64) {
+        verdicts[index] = judge(opts, all[index])
     })
     var failed = 0
-    for v in verdicts {
-        if !v.passed {
+    for verdict in verdicts {
+        if !verdict.passed {
             failed += 1
-            print("FAIL {v.case}")
-            if o.verbose {
-                sys.write_all(1, bytes(v.detail)) or {}
+            print("FAIL {verdict.case}")
+            if settings.verbose {
+                sys.write_all(1, bytes(verdict.detail)) or {}
             }
         }
     }
