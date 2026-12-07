@@ -1,10 +1,10 @@
 import std/testing
 
-fn test_only_a_folder_named_lsh_and_a_pid_belongs_to_a_shell(t: *testing.T) {
-    t.equal(temp_owner("lsh-56616"), some(56616))
-    t.equal(temp_owner("lsh-56616-1"), none)
-    t.equal(temp_owner("lsh-proc-12"), none)
-    t.equal(temp_owner("lsh-type-872748"), none)
-    t.equal(temp_owner("lshtest-abc"), none)
-    t.equal(temp_owner("lsh-"), none)
+fn test_only_a_folder_named_lsh_and_a_pid_belongs_to_a_shell(test: *testing.T) {
+    test.equal(temp_owner("lsh-56616"), some(56616))
+    test.equal(temp_owner("lsh-56616-1"), none)
+    test.equal(temp_owner("lsh-proc-12"), none)
+    test.equal(temp_owner("lsh-type-872748"), none)
+    test.equal(temp_owner("lshtest-abc"), none)
+    test.equal(temp_owner("lsh-"), none)
 }

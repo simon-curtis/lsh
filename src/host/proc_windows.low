@@ -10,11 +10,11 @@ extern "kernel32" {
     fn GetSystemTimes(idle: ptr, kernel: ptr, user: ptr) -> i32
     fn GetCurrentProcessId() -> u32
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> i64
-    fn WaitForSingleObject(handle: i64, ms: u32) -> u32
+    fn WaitForSingleObject(handle: i64, milliseconds: u32) -> u32
     fn CloseHandle(handle: i64) -> i32
     fn GetLogicalProcessorInformation(info: ptr, mut size: u32) -> i32
-    fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, n: i32, wide: ptr, chars: i32) -> i32
-    fn WideCharToMultiByte(page: u32, flags: u32, wide: ptr, chars: i32, text: ptr, n: i32, fallback: ptr, used: ptr) -> i32
+    fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, length: i32, wide: ptr, chars: i32) -> i32
+    fn WideCharToMultiByte(page: u32, flags: u32, wide: ptr, chars: i32, text: ptr, length: i32, fallback: ptr, used: ptr) -> i32
 }
 
 extern "kernel32" {
@@ -38,13 +38,13 @@ const utf8_page: u32 = 65001
 const key_read: u32 = 0x20019
 const more_data = 234
 
-fn wide(s: str) -> u8[] {
-    let src = cstr(s)
+fn wide(content: str) -> u8[] {
+    let src = cstr(content)
     let chars = MultiByteToWideChar(utf8_page, 0, src, -1, null, 0)
     let out = io.buffer(2 * i64(chars) + 2)
-    let at = pin(out)
-    let _ = MultiByteToWideChar(utf8_page, 0, src, -1, at, chars)
-    unpin(at)
+    let pointer = pin(out)
+    let _ = MultiByteToWideChar(utf8_page, 0, src, -1, pointer, chars)
+    unpin(pointer)
     out
 }
 
@@ -52,30 +52,30 @@ fn narrow(units: u8[], chars: i64) -> str {
     if chars <= 0 {
         return ""
     }
-    let from = pin(units)
-    let n = WideCharToMultiByte(utf8_page, 0, from, i32(chars), null, 0, null, null)
-    let out = io.buffer(i64(n))
-    let to = pin(out)
-    let _ = WideCharToMultiByte(utf8_page, 0, from, i32(chars), to, n, null, null)
-    unpin(to)
-    unpin(from)
+    let source = pin(units)
+    let length = WideCharToMultiByte(utf8_page, 0, source, i32(chars), null, 0, null, null)
+    let out = io.buffer(i64(length))
+    let destination = pin(out)
+    let _ = WideCharToMultiByte(utf8_page, 0, source, i32(chars), destination, length, null, null)
+    unpin(destination)
+    unpin(source)
     str(out)
 }
 
 fn wide_chars(units: u8[]) -> i64 {
-    var n = 0
-    for 2 * n + 1 < units.len && (units[2 * n] != 0 || units[2 * n + 1] != 0) {
-        n += 1
+    var count = 0
+    for 2 * count + 1 < units.len && (units[2 * count] != 0 || units[2 * count + 1] != 0) {
+        count += 1
     }
-    n
+    count
 }
 
-fn le(buf: u8[], at: i64, width: i64) -> u64 {
-    var v: u64 = 0
-    for i in 0..width {
-        v |= u64(buf[at + i]) << u64(8 * i)
+fn le(buf: u8[], offset: i64, width: i64) -> u64 {
+    var value: u64 = 0
+    for index in 0..width {
+        value |= u64(buf[offset + index]) << u64(8 * index)
     }
-    v
+    value
 }
 
 fn temp_base() -> str {
@@ -87,12 +87,12 @@ fn proc_root() -> str {
 }
 
 fn is_running(pid: i64) -> bool {
-    let h = OpenProcess(0x100000, 0, u32(pid))
-    if h == 0 {
+    let handle = OpenProcess(0x100000, 0, u32(pid))
+    if handle == 0 {
         return false
     }
-    let waited = WaitForSingleObject(h, 0)
-    let _ = CloseHandle(h)
+    let waited = WaitForSingleObject(handle, 0)
+    let _ = CloseHandle(handle)
     waited == 258
 }
 
@@ -104,9 +104,9 @@ pub fn proc_path(path: str, listing: bool) -> str {
         file.mkdir_all(root) or {}
     }
     var names: str[] = []
-    for p in text.split(path[5..], '/') {
-        if p.len > 0 {
-            names.push(p)
+    for segment in text.split(path[5..], '/') {
+        if segment.len > 0 {
+            names.push(segment)
         }
     }
     let own = "{GetCurrentProcessId()}"
@@ -152,8 +152,8 @@ fn top_files() -> str[] {
 }
 
 fn is_top(name: str) -> bool {
-    for t in top_files() {
-        if t == name {
+    for candidate in top_files() {
+        if candidate == name {
             return true
         }
     }
@@ -173,15 +173,15 @@ fn build_self(dir: str, names: str[]) {
     file.mkdir_all(dir) or {}
     if names.len == 0 || names[0] == "cmdline" {
         var line = ""
-        for a in os.args() {
-            line += a + "\0"
+        for argument in os.args() {
+            line += argument + "\0"
         }
         write(dir + "/cmdline", line)
     }
     if names.len == 0 || names[0] == "environ" {
         var env = ""
-        for k, v in os.environment() {
-            env += "{k}={v}\0"
+        for key, value in os.environment() {
+            env += "{key}={value}\0"
         }
         write(dir + "/environ", env)
     }
@@ -190,10 +190,10 @@ fn build_self(dir: str, names: str[]) {
 fn memory() -> u64[] {
     let buf = io.buffer(64)
     buf[0] = 64
-    let at = pin(buf)
-    let ok = GlobalMemoryStatusEx(at)
-    unpin(at)
-    if ok == 0 {
+    let pointer = pin(buf)
+    let succeeded = GlobalMemoryStatusEx(pointer)
+    unpin(pointer)
+    if succeeded == 0 {
         return [0, 0, 0, 0]
     }
     [le(buf, 8, 8), le(buf, 16, 8), le(buf, 24, 8), le(buf, 32, 8)]
@@ -202,11 +202,11 @@ fn memory() -> u64[] {
 /// The size and use in KB of every page file together, from `SystemPagefileInformation`.
 fn page_files() -> u64[] {
     let buf = io.buffer(8192)
-    let at = pin(buf)
+    let pointer = pin(buf)
     var written: u32 = 0
-    let rc = NtQuerySystemInformation(18, at, 8192, mut written)
-    unpin(at)
-    if rc != 0 || written == 0 {
+    let result = NtQuerySystemInformation(18, pointer, 8192, mut written)
+    unpin(pointer)
+    if result != 0 || written == 0 {
         return [0, 0]
     }
     var total: u64 = 0
@@ -225,9 +225,9 @@ fn page_files() -> u64[] {
 }
 
 fn meminfo() -> str {
-    let m = memory()
-    let total = m[0] / 1024
-    let free = m[1] / 1024
+    let figures = memory()
+    let total = figures[0] / 1024
+    let free = figures[1] / 1024
     let swap = page_files()
     let swap_total = swap[0]
     let swap_free = swap[0] - swap[1]
@@ -238,31 +238,31 @@ fn meminfo() -> str {
     out
 }
 
-fn hundredths(v: u64) -> str {
-    let frac = v % 100
-    "{v / 100}." + ("0" when frac < 10 else "") + "{frac}"
+fn hundredths(value: u64) -> str {
+    let frac = value % 100
+    "{value / 100}." + ("0" when frac < 10 else "") + "{frac}"
 }
 
 fn uptime() -> str {
-    let up = GetTickCount64() / 10
+    let elapsed = GetTickCount64() / 10
     let idle = io.buffer(8)
     let kernel = io.buffer(8)
     let user = io.buffer(8)
-    let a = pin(idle)
-    let b = pin(kernel)
-    let c = pin(user)
-    let ok = GetSystemTimes(a, b, c)
-    unpin(c)
-    unpin(b)
-    unpin(a)
+    let idle_pointer = pin(idle)
+    let kernel_pointer = pin(kernel)
+    let user_pointer = pin(user)
+    let succeeded = GetSystemTimes(idle_pointer, kernel_pointer, user_pointer)
+    unpin(user_pointer)
+    unpin(kernel_pointer)
+    unpin(idle_pointer)
     let cpus = u64(os.cpu_count()) when os.cpu_count() > 0 else 1
-    let idle_hundredths = le(idle, 0, 8) / 100000 / cpus when ok != 0 else 0
-    "{hundredths(up)} {hundredths(idle_hundredths)}\n"
+    let idle_hundredths = le(idle, 0, 8) / 100000 / cpus when succeeded != 0 else 0
+    "{hundredths(elapsed)} {hundredths(idle_hundredths)}\n"
 }
 
 fn version() -> str {
-    let v = windows_version()
-    "Windows_NT version {v[0]}.{v[1]}.{v[2]} (lsh)\n"
+    let parts = windows_version()
+    "Windows_NT version {parts[0]}.{parts[1]}.{parts[2]} (lsh)\n"
 }
 
 /// Reads the Windows version from KUSER_SHARED_DATA, which every process maps at 0x7FFE0000.
@@ -286,11 +286,11 @@ fn layout() -> Layout {
     var size: u32 = 0
     let _ = GetLogicalProcessorInformation(null, mut size)
     let buf = io.buffer(i64(size))
-    let at = pin(buf)
-    let ok = GetLogicalProcessorInformation(at, mut size)
-    unpin(at)
+    let pointer = pin(buf)
+    let succeeded = GetLogicalProcessorInformation(pointer, mut size)
+    unpin(pointer)
     var cores: i64[] = []
-    if ok == 0 {
+    if succeeded == 0 {
         return Layout { cores, cache_kb: 0 }
     }
     var core = 0
@@ -324,20 +324,20 @@ fn cpuinfo() -> str {
     let shape = layout()
     let cores = shape.cores
     var core_count = 0
-    for c in cores {
-        if c + 1 > core_count {
-            core_count = c + 1
+    for core in cores {
+        if core + 1 > core_count {
+            core_count = core + 1
         }
     }
     var out = ""
-    for i, name in processors {
+    for index, name in processors {
         let key = "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\" + name
         let vendor = reg_text(key, "VendorIdentifier")
         let model_name = text.trim(reg_text(key, "ProcessorNameString"))
         let raw = text.parse_int(reg_text(key, "~MHz")) or 0
         let mhz = (raw + 9) / 10 * 10
         let ident = text.fields(reg_text(key, "Identifier"))
-        out += "processor\t: {i}\n"
+        out += "processor\t: {index}\n"
         out += "vendor_id\t: {vendor}\n"
         out += "cpu family\t: {field_after(ident, "Family")}\n"
         out += "model\t\t: {field_after(ident, "Model")}\n"
@@ -347,19 +347,19 @@ fn cpuinfo() -> str {
         out += "cache size\t: {shape.cache_kb} KB\n"
         out += "physical id\t: 0\n"
         out += "siblings\t: {processors.len}\n"
-        out += "core id\t\t: {cores[i] when i < cores.len else 0}\n"
+        out += "core id\t\t: {cores[index] when index < cores.len else 0}\n"
         out += "cpu cores\t: {core_count}\n"
-        out += "apicid\t\t: {i}\n"
-        out += "initial apicid\t: {i}\n"
+        out += "apicid\t\t: {index}\n"
+        out += "initial apicid\t: {index}\n"
         out += "power management:\n\n"
     }
     out
 }
 
 fn field_after(words: str[], name: str) -> str {
-    for i, w in words {
-        if w == name && i + 1 < words.len {
-            return words[i + 1]
+    for index, word in words {
+        if word == name && index + 1 < words.len {
+            return words[index + 1]
         }
     }
     ""
@@ -376,11 +376,11 @@ fn hive_names() -> str[] {
 
 fn open_key(top: i64, sub: str) -> i64? {
     let name = wide(sub)
-    let at = pin(name)
+    let pointer = pin(name)
     var opened: i64 = 0
-    let rc = RegOpenKeyExW(top, at, 0, key_read, mut opened)
-    unpin(at)
-    if rc != 0 {
+    let result = RegOpenKeyExW(top, pointer, 0, key_read, mut opened)
+    unpin(pointer)
+    if result != 0 {
         return none
     }
     opened
@@ -395,15 +395,15 @@ fn subkeys(top: i64, sub: str) -> str[] {
     defer close_key(key)
     var out: str[] = []
     let buf = io.buffer(520)
-    let at = pin(buf)
-    for i in 0..1000000 {
+    let pointer = pin(buf)
+    for index in 0..1000000 {
         var chars: u32 = 256
-        if RegEnumKeyExW(key, u32(i), at, mut chars, null, null, null, null) != 0 {
+        if RegEnumKeyExW(key, u32(index), pointer, mut chars, null, null, null, null) != 0 {
             break
         }
         out.push(narrow(buf, i64(chars)))
     }
-    unpin(at)
+    unpin(pointer)
     out
 }
 
@@ -412,15 +412,15 @@ fn value_names(top: i64, sub: str) -> str[] {
     defer close_key(key)
     var out: str[] = []
     let buf = io.buffer(32770)
-    let at = pin(buf)
-    for i in 0..1000000 {
+    let pointer = pin(buf)
+    for index in 0..1000000 {
         var chars: u32 = 16384
-        if RegEnumValueW(key, u32(i), at, mut chars, null, null, null, null) != 0 {
+        if RegEnumValueW(key, u32(index), pointer, mut chars, null, null, null, null) != 0 {
             break
         }
         out.push(narrow(buf, i64(chars)))
     }
-    unpin(at)
+    unpin(pointer)
     out
 }
 
@@ -433,22 +433,22 @@ fn query(top: i64, sub: str, name: str) -> RegValue? {
     let key = open_key(top, sub) ?? return none
     defer close_key(key)
     let wname = wide(name)
-    let n = pin(wname)
-    defer unpin(n)
+    let name_pointer = pin(wname)
+    defer unpin(name_pointer)
     var kind: u32 = 0
     var size: u32 = 0
-    if RegQueryValueExW(key, n, null, mut kind, null, mut size) != 0 {
+    if RegQueryValueExW(key, name_pointer, null, mut kind, null, mut size) != 0 {
         return none
     }
     for {
         let data = io.buffer(i64(size) + 2)
-        let d = pin(data)
-        let rc = RegQueryValueExW(key, n, null, mut kind, d, mut size)
-        unpin(d)
-        if rc == 0 {
+        let data_pointer = pin(data)
+        let result = RegQueryValueExW(key, name_pointer, null, mut kind, data_pointer, mut size)
+        unpin(data_pointer)
+        if result == 0 {
             return RegValue { kind, data: data[..i64(size)] }
         }
-        if i64(rc) != more_data {
+        if i64(result) != more_data {
             return none
         }
     }
@@ -456,21 +456,21 @@ fn query(top: i64, sub: str, name: str) -> RegValue? {
 
 fn reg_text(sub: str, name: str) -> str {
     let top = hive("HKEY_LOCAL_MACHINE") ?? return ""
-    let v = query(top, sub, name) ?? return ""
-    match v.kind {
-        4 => "{le(v.data, 0, 4)}"
-        11 => "{le(v.data, 0, 8)}"
-        _ => narrow(v.data, wide_chars(v.data))
+    let value = query(top, sub, name) ?? return ""
+    match value.kind {
+        4 => "{le(value.data, 0, 4)}"
+        11 => "{le(value.data, 0, 8)}"
+        _ => narrow(value.data, wide_chars(value.data))
     }
 }
 
 /// The bytes `/proc/registry` holds for a registry value: strings in UTF-8 with their terminating NUL, and every other type as stored.
-fn value_bytes(v: RegValue) -> str {
-    match v.kind {
-        1 => narrow(v.data, v.data.len / 2)
-        2 => narrow(v.data, v.data.len / 2)
-        7 => narrow(v.data, v.data.len / 2)
-        _ => str(v.data)
+fn value_bytes(value: RegValue) -> str {
+    match value.kind {
+        1 => narrow(value.data, value.data.len / 2)
+        2 => narrow(value.data, value.data.len / 2)
+        7 => narrow(value.data, value.data.len / 2)
+        _ => str(value.data)
     }
 }
 
@@ -478,8 +478,8 @@ fn build_registry(dir: str, names: str[], listing: bool) {
     file.mkdir(dir) or {}
     if names.len == 0 {
         if listing {
-            for h in hive_names() {
-                file.mkdir(dir + "/" + h) or {}
+            for hive_name in hive_names() {
+                file.mkdir(dir + "/" + hive_name) or {}
             }
         }
         return
@@ -507,22 +507,22 @@ fn build_registry(dir: str, names: str[], listing: bool) {
     }
     let parent = text.join(below[..below.len - 1], "\\")
     let last = below[below.len - 1]
-    let v = query(top, parent, "" when last == "@" else last) ?? return
+    let value = query(top, parent, "" when last == "@" else last) ?? return
     file.mkdir_all(dir + "/" + text.join(names[..names.len - 1], "/")) or {}
-    write(full, value_bytes(v))
+    write(full, value_bytes(value))
 }
 
 fn is_dir(path: str) -> bool {
-    let st = sys.stat(path, true) or return false
-    st.kind == sys.Kind.Dir
+    let stat = sys.stat(path, true) or return false
+    stat.kind == sys.Kind.Dir
 }
 
 /// Makes the directory `full` hold one directory per subkey and one file per value of the key, creating what is missing and removing what the key no longer has.
 fn sync_key(full: str, top: i64, sub: str) {
     let present: [str: bool] = [:]
-    for e in sys.list_dir(full) or [] {
-        if e.name != "." && e.name != ".." {
-            present[text.lower(e.name)] = false
+    for entry in sys.list_dir(full) or [] {
+        if entry.name != "." && entry.name != ".." {
+            present[text.lower(entry.name)] = false
         }
     }
     for name in subkeys(top, sub) {
@@ -534,13 +534,13 @@ fn sync_key(full: str, top: i64, sub: str) {
     }
     for name in value_names(top, sub) {
         let shown = "@" when name.len == 0 else name
-        let v = query(top, sub, name) ?? continue
-        write(full + "/" + shown, value_bytes(v))
+        let value = query(top, sub, name) ?? continue
+        write(full + "/" + shown, value_bytes(value))
         present[text.lower(shown)] = true
     }
-    for e in sys.list_dir(full) or [] {
-        if present[text.lower(e.name)] == some(false) {
-            file.remove_all(full + "/" + e.name) or {}
+    for entry in sys.list_dir(full) or [] {
+        if present[text.lower(entry.name)] == some(false) {
+            file.remove_all(full + "/" + entry.name) or {}
         }
     }
 }
@@ -555,21 +555,21 @@ const filetime_unix_offset: i64 = 11644473600
 /// The link count and creation time of the file at the Windows path `path`, which `sys.Stat` does not carry, following a symbolic link when `follow` is set.
 pub fn file_extra(path: str, follow: bool) -> FileExtra? {
     let name = wide(path)
-    let at = pin(name)
+    let pointer = pin(name)
     let flags = backup_semantics when follow else backup_semantics | open_reparse_point
-    let h = CreateFileW(at, read_attributes, share_all, null, open_existing, flags, 0)
-    unpin(at)
-    if h == -1 {
+    let handle = CreateFileW(pointer, read_attributes, share_all, null, open_existing, flags, 0)
+    unpin(pointer)
+    if handle == -1 {
         return none
     }
     defer {
-        let _ = CloseHandle(h)
+        let _ = CloseHandle(handle)
     }
     let info = io.buffer(52)
-    let p = pin(info)
-    let ok = GetFileInformationByHandle(h, p)
-    unpin(p)
-    if ok == 0 {
+    let info_pointer = pin(info)
+    let succeeded = GetFileInformationByHandle(handle, info_pointer)
+    unpin(info_pointer)
+    if succeeded == 0 {
         return none
     }
     let created = io.le64(info, 4) / 10000000 - filetime_unix_offset

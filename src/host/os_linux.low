@@ -20,9 +20,9 @@ pub fn groups() -> str[] {
             out.push(gid)
         }
         if text.starts_with(line, "Groups:") {
-            for g in text.fields(line[7..]) {
-                if g != gid {
-                    out.push(g)
+            for group in text.fields(line[7..]) {
+                if group != gid {
+                    out.push(group)
                 }
             }
         }
@@ -38,7 +38,7 @@ pub fn cpu_seconds() -> f64[] {
     if fields.len < 15 {
         return [0.0, 0.0]
     }
-    let ticks = fn(i: i64) -> f64 { f64(text.parse_int(fields[i]) or 0) / 100.0 }
+    let ticks = fn(index: i64) -> f64 { f64(text.parse_int(fields[index]) or 0) / 100.0 }
     [ticks(11) + ticks(13), ticks(12) + ticks(14)]
 }
 

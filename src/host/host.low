@@ -63,77 +63,77 @@ pub struct Out {
     stopped: fn() -> bool = fn() -> bool { false }
 }
 
-pub fn out(fd: i64) -> *Out {
-    new(Out { fd, buf: [], failed: false, broken: false })
+pub fn out(descriptor: i64) -> *Out {
+    new(Out { fd: descriptor, buf: [], failed: false, broken: false })
 }
 
-/// Buffered output to `fd` that stops once Ctrl+C reaches the command running with `x`.
-pub fn out_for(x: Io, fd: i64) -> *Out {
-    new(Out { fd, buf: [], failed: false, broken: false, stopped: x.stopped })
+/// Buffered output to `descriptor` that stops once Ctrl+C reaches the command running with `context`.
+pub fn out_for(context: Io, descriptor: i64) -> *Out {
+    new(Out { fd: descriptor, buf: [], failed: false, broken: false, stopped: context.stopped })
 }
 
-pub fn put(o: *Out, s: str) {
-    io.append(mut o.buf, bytes(s))
-    if o.buf.len >= 65536 {
-        o.flush()
+pub fn put(output: *Out, content: str) {
+    io.append(mut output.buf, bytes(content))
+    if output.buf.len >= 65536 {
+        output.flush()
     }
 }
 
-pub fn put_bytes(o: *Out, b: u8[]) {
-    io.append(mut o.buf, b)
-    if o.buf.len >= 65536 {
-        o.flush()
+pub fn put_bytes(output: *Out, data: u8[]) {
+    io.append(mut output.buf, data)
+    if output.buf.len >= 65536 {
+        output.flush()
     }
 }
 
-pub fn line(o: *Out, s: str) {
-    o.put(s)
-    o.buf.push('\n')
+pub fn line(output: *Out, content: str) {
+    output.put(content)
+    output.buf.push('\n')
 }
 
-pub fn flush(o: *Out) {
-    if o.buf.len == 0 || o.failed {
-        o.buf.truncate(0)
+pub fn flush(output: *Out) {
+    if output.buf.len == 0 || output.failed {
+        output.buf.truncate(0)
         return
     }
-    if o.stopped() {
-        o.failed = true
-        o.interrupted = true
-        o.buf.truncate(0)
+    if output.stopped() {
+        output.failed = true
+        output.interrupted = true
+        output.buf.truncate(0)
         return
     }
-    sys.write_all(o.fd, o.buf) catch {
-        e => {
-            o.failed = true
-            o.broken = e == io.Error.BrokenPipe
+    sys.write_all(output.fd, output.buf) catch {
+        failure => {
+            output.failed = true
+            output.broken = failure == io.Error.BrokenPipe
         }
     }
-    o.buf.truncate(0)
+    output.buf.truncate(0)
 }
 
 /// Writes `prog: message` and a newline to standard error.
-pub fn complain(x: Io, prog: str, message: str) {
-    sys.write_all(x.stderr, bytes("{prog}: {message}\n")) or {}
+pub fn complain(context: Io, prog: str, message: str) {
+    sys.write_all(context.stderr, bytes("{prog}: {message}\n")) or {}
 }
 
-/// Reads from `fd` as `sys.read` does. While a terminal has nothing to read, it checks `x.stopped` every 20 ms and fails with `Aborted` once Ctrl+C has arrived, so a command reading the keyboard stops without taking the next line.
-pub fn read(x: Io, fd: i64, buf: u8[]) -> i64 ! io.Error {
-    if sys.is_terminal(fd) {
-        for !sys.readable_now(fd) {
-            if x.stopped() {
+/// Reads from `descriptor` as `sys.read` does. While a terminal has nothing to read, it checks `context.stopped` every 20 ms and fails with `Aborted` once Ctrl+C has arrived, so a command reading the keyboard stops without taking the next line.
+pub fn read(context: Io, descriptor: i64, buf: u8[]) -> i64 ! io.Error {
+    if sys.is_terminal(descriptor) {
+        for !sys.readable_now(descriptor) {
+            if context.stopped() {
                 fail io.Error.Aborted
             }
             time.sleep_for(duration.milliseconds(20))
         }
     }
-    sys.read(fd, buf)
+    sys.read(descriptor, buf)
 }
 
 /// Sleeps for `seconds`, or until Ctrl+C arrives; returns false when Ctrl+C cut it short.
-pub fn pause(x: Io, seconds: f64) -> bool {
+pub fn pause(context: Io, seconds: f64) -> bool {
     let end = time.now_nanos() + i64(seconds * 1e9)
     for {
-        if x.stopped() {
+        if context.stopped() {
             return false
         }
         let left = end - time.now_nanos()
@@ -144,65 +144,65 @@ pub fn pause(x: Io, seconds: f64) -> bool {
     }
 }
 
-/// Reads everything from `fd` until end of input, stopping as `read` does on Ctrl+C.
-pub fn read_stream(x: Io, fd: i64) -> u8[] ! io.Error {
+/// Reads everything from `descriptor` until end of input, stopping as `read` does on Ctrl+C.
+pub fn read_stream(context: Io, descriptor: i64) -> u8[] ! io.Error {
     var out: u8[] = []
     let buf = io.buffer(65536)
     for {
-        let n = read(x, fd, buf)?
-        if n == 0 {
+        let count = read(context, descriptor, buf)?
+        if count == 0 {
             return out
         }
-        io.append(mut out, buf[..n])
+        io.append(mut out, buf[..count])
     }
 }
 
-/// Reads everything from `fd` until end of input.
-pub fn read_all(fd: i64) -> u8[] ! io.Error {
+/// Reads everything from `descriptor` until end of input.
+pub fn read_all(descriptor: i64) -> u8[] ! io.Error {
     var out: u8[] = []
     let buf = io.buffer(65536)
     for {
-        let n = sys.read(fd, buf)?
-        if n == 0 {
+        let count = sys.read(descriptor, buf)?
+        if count == 0 {
             return out
         }
-        io.append(mut out, buf[..n])
+        io.append(mut out, buf[..count])
     }
 }
 
 /// Reads the whole file at `path`, or standard input for `-`.
-pub fn read_input(x: Io, path: str) -> u8[] ! io.Error {
+pub fn read_input(context: Io, path: str) -> u8[] ! io.Error {
     if path == "-" {
-        return read_stream(x, x.stdin)
+        return read_stream(context, context.stdin)
     }
-    match shared_stream(x, path) {
-        some(fd) => {
-            if fd < 0 {
+    match shared_stream(context, path) {
+        some(descriptor) => {
+            if descriptor < 0 {
                 fail io.Error.NotFound
             }
-            return read_stream(x, fd)
+            return read_stream(context, descriptor)
         }
         none => {}
     }
-    let h = sys.open(native(x, path), sys.Open.Read, 0)?
-    defer sys.close_on(h)
-    read_all(h.fd)
+    let handle = sys.open(native(context, path), sys.Open.Read, 0)?
+    defer sys.close_on(handle)
+    read_all(handle.fd)
 }
 
 /// The words bash gives for a file it cannot run.
 pub const exec_format_error: str = "cannot execute binary file: Exec format error"
 
 /// The text of an `io.Error` as the coreutils print it.
-pub fn reason(e: io.Error) -> str {
-    match e {
+pub fn reason(failure: io.Error) -> str {
+    match failure {
         NotFound => "No such file or directory"
         Denied => "Permission denied"
         Exists => "File exists"
         NotDir => "Not a directory"
         IsDir => "Is a directory"
         NotEmpty => "Directory not empty"
-        Os(code) => exec_format_error when bad_format(code) else "{e}"
-        _ => "{e}"
+        Os(code) => exec_format_error when bad_format(code) else "{failure}"
+        _ => "{failure}"
     }
 }
 
@@ -210,10 +210,10 @@ pub fn reason(e: io.Error) -> str {
 pub fn split_lines(data: str) -> str[] {
     var lines: str[] = []
     var start = 0
-    for i in 0..data.len {
-        if data[i] == '\n' {
-            lines.push(data[start..i])
-            start = i + 1
+    for index in 0..data.len {
+        if data[index] == '\n' {
+            lines.push(data[start..index])
+            start = index + 1
         }
     }
     if start < data.len {
@@ -231,41 +231,41 @@ pub fn is_absolute(path: str) -> bool {
 }
 
 /// Joins `path` to the working directory unless it is absolute, and cleans `.` and `..` segments.
-pub fn absolute(x: Io, path: str) -> str {
+pub fn absolute(context: Io, path: str) -> str {
     if is_absolute(path) {
         return clean(path)
     }
     if path.len == 0 {
-        return x.cwd
+        return context.cwd
     }
-    clean("{x.cwd}/{path}")
+    clean("{context.cwd}/{path}")
 }
 
 /// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does. On Windows a path under `/proc` opens a file lsh writes as it is asked for.
-pub fn native(x: Io, path: str) -> str {
+pub fn native(context: Io, path: str) -> str {
     if !windows {
-        match stream_of(x, path) {
-            some(fd) => return "/proc/self/fd/{fd}"
+        match stream_of(context, path) {
+            some(descriptor) => return "/proc/self/fd/{descriptor}"
             none => {}
         }
-        if is_absolute(path) || x.cwd.len == 0 {
+        if is_absolute(path) || context.cwd.len == 0 {
             return path
         }
-        return x.cwd when path.len == 0 else "{x.cwd}/{path}"
+        return context.cwd when path.len == 0 else "{context.cwd}/{path}"
     }
-    let full = absolute(x, path)
+    let full = absolute(context, path)
     if full == "/proc" || text.starts_with(full, "/proc/") {
         return proc_path(full, false)
     }
     if is_dev_dir(full) {
-        return dev_dir(x, full, false)
+        return dev_dir(context, full, false)
     }
-    to_windows(full, x.mounts, current_drive(x))
+    to_windows(full, context.mounts, current_drive(context))
 }
 
-/// The descriptor that `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/N` names for `x`: the command's own streams and numbered descriptors, as a forked bash's are. -1 for a number the command has not open; none for any other path.
-pub fn stream_of(x: Io, path: str) -> i64? {
-    let n = match path {
+/// The descriptor that `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/N` names for `context`: the command's own streams and numbered descriptors, as a forked bash's are. -1 for a number the command has not open; none for any other path.
+pub fn stream_of(context: Io, path: str) -> i64? {
+    let number = match path {
         "/dev/stdin" => 0
         "/dev/stdout" => 1
         "/dev/stderr" => 2
@@ -276,59 +276,59 @@ pub fn stream_of(x: Io, path: str) -> i64? {
             text.parse_int(path[8..]) or return none
         }
     }
-    match n {
-        0 => some(x.stdin)
-        1 => some(x.stdout)
-        2 => some(x.stderr)
-        _ => some(x.fds[n] ?? -1)
+    match number {
+        0 => some(context.stdin)
+        1 => some(context.stdout)
+        2 => some(context.stderr)
+        _ => some(context.fds[number] ?? -1)
     }
 }
 
 /// The descriptor a command uses in place of opening `path` on Windows, which has no file behind `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/N`. Other systems open the file `native` gives.
-pub fn shared_stream(x: Io, path: str) -> i64? {
+pub fn shared_stream(context: Io, path: str) -> i64? {
     if !windows {
         return none
     }
-    stream_of(x, absolute(x, path))
+    stream_of(context, absolute(context, path))
 }
 
-/// The drive an absolute path naming no drive is on for `x`.
-pub fn current_drive(x: Io) -> str {
-    if x.drive.len > 0 {
-        return x.drive
+/// The drive an absolute path naming no drive is on for `context`.
+pub fn current_drive(context: Io) -> str {
+    if context.drive.len > 0 {
+        return context.drive
     }
-    drive_of(x.cwd, x.mounts) ?? x.mounts["SystemDrive"] ?? "C:"
+    drive_of(context.cwd, context.mounts) ?? context.mounts["SystemDrive"] ?? "C:"
 }
 
 /// The path the operating system lists for the directory `path`, as `native` gives it. On Windows a directory under `/proc`, and `/dev` and `/dev/fd`, get their entries first.
-pub fn native_dir(x: Io, path: str) -> str {
+pub fn native_dir(context: Io, path: str) -> str {
     if windows {
-        let full = absolute(x, path)
+        let full = absolute(context, path)
         if full == "/proc" || text.starts_with(full, "/proc/") {
             return proc_path(full, true)
         }
         if is_dev_dir(full) {
-            return dev_dir(x, full, true)
+            return dev_dir(context, full, true)
         }
     }
-    native(x, path)
+    native(context, path)
 }
 
-/// The status of the file `path` names for `x`, following a final symbolic link with `follow`. On Windows `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` give the status of the command's own descriptors, and `/dev/zero`, `/dev/random` and `/dev/urandom` that of `NUL`.
-pub fn stat(x: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
-    match shared_stream(x, path) {
-        some(fd) => {
-            if fd < 0 {
+/// The status of the file `path` names for `context`, following a final symbolic link with `follow`. On Windows `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` give the status of the command's own descriptors, and `/dev/zero`, `/dev/random` and `/dev/urandom` that of `NUL`.
+pub fn stat(context: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
+    match shared_stream(context, path) {
+        some(descriptor) => {
+            if descriptor < 0 {
                 fail io.Error.NotFound
             }
-            return sys.fstat(fd)?
+            return sys.fstat(descriptor)?
         }
         none => {}
     }
-    if windows && is_endless_device(absolute(x, path)) {
+    if windows && is_endless_device(absolute(context, path)) {
         return sys.stat("NUL", follow)?
     }
-    sys.stat(native(x, path), follow)?
+    sys.stat(native(context, path), follow)?
 }
 
 fn is_endless_device(path: str) -> bool {
@@ -340,8 +340,8 @@ fn is_dev_dir(path: str) -> bool {
 }
 
 /// The folder lsh keeps for `/dev` or `/dev/fd` on Windows, which has neither. With `listing` it holds an empty file for each device or for each descriptor the command has open, so a listing names them; their status comes from `stat`.
-fn dev_dir(x: Io, path: str, listing: bool) -> str {
-    let dev = file.child_path(own_temp() or return to_windows(path, x.mounts, current_drive(x)), "dev")
+fn dev_dir(context: Io, path: str, listing: bool) -> str {
+    let dev = file.child_path(own_temp() or return to_windows(path, context.mounts, current_drive(context)), "dev")
     let fds = file.child_path(dev, "fd")
     if !listing {
         file.mkdir_all(fds) or {}
@@ -356,24 +356,24 @@ fn dev_dir(x: Io, path: str, listing: bool) -> str {
     }
     file.remove_all(fds) or {}
     file.mkdir_all(fds) or {}
-    for n in x.open_fds() {
-        file.write_text(file.child_path(fds, "{n}"), "") or {}
+    for number in context.open_fds() {
+        file.write_text(file.child_path(fds, "{number}"), "") or {}
     }
     fds
 }
 
-/// The descriptor numbers open in `x`, in order: 0, 1 and 2, then each numbered descriptor the shell has open.
-fn open_fds(x: Io) -> i64[] {
+/// The descriptor numbers open in `context`, in order: 0, 1 and 2, then each numbered descriptor the shell has open.
+fn open_fds(context: Io) -> i64[] {
     var out: i64[] = [0, 1, 2]
     var more: i64[] = []
-    for n, fd in x.fds {
-        if n > 2 && fd >= 0 {
-            more.push(n)
+    for number, descriptor in context.fds {
+        if number > 2 && descriptor >= 0 {
+            more.push(number)
         }
     }
     slices.sort(mut more)
-    for n in more {
-        out.push(n)
+    for number in more {
+        out.push(number)
     }
     out
 }
@@ -389,10 +389,10 @@ pub fn clean(path: str) -> str {
     let rooted = rest.len > 0 && (rest[0] == '/' || rest[0] == '\\')
     var parts: str[] = []
     var start = 0
-    for i in 0..rest.len + 1 {
-        if i == rest.len || rest[i] == '/' || (windows && rest[i] == '\\') {
-            let part = rest[start..i]
-            start = i + 1
+    for index in 0..rest.len + 1 {
+        if index == rest.len || rest[index] == '/' || (windows && rest[index] == '\\') {
+            let part = rest[start..index]
+            start = index + 1
             if part.len == 0 || part == "." {
                 continue
             }
@@ -419,10 +419,10 @@ pub fn clean(path: str) -> str {
 /// The variables of `env` that Windows paths map through.
 pub fn mounts_of(env: [str: str]) -> [str: str] {
     let out: [str: str] = [:]
-    for k in ["TEMP", "TMP", "SystemDrive"] {
-        match env[k] {
-            some(v) => {
-                out[k] = v
+    for key in ["TEMP", "TMP", "SystemDrive"] {
+        match env[key] {
+            some(value) => {
+                out[key] = value
             }
             none => {}
         }
@@ -494,13 +494,13 @@ pub fn open_device(path: str) -> i64? {
     some(pair.first)
 }
 
-fn fill_device(fd: i64, zero: bool) {
+fn fill_device(descriptor: i64, zero: bool) {
     let zeros = io.buffer(65536)
     for {
         let block = zeros when zero else sys.random_bytes(65536) or zeros
-        sys.write_all(fd, block) or break
+        sys.write_all(descriptor, block) or break
     }
-    sys.close_on(sys.wrap(fd))
+    sys.close_on(sys.wrap(descriptor))
 }
 
 /// The shell spelling of a Windows path: `C:\x` is `/c/x`.
@@ -512,6 +512,6 @@ pub fn from_windows(path: str) -> str {
     slashed
 }
 
-fn is_letter(c: u8) -> bool {
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+fn is_letter(char: u8) -> bool {
+    (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z')
 }

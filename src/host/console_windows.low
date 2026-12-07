@@ -20,8 +20,8 @@ const z_key = 0x5A
 const control_keys = 0xC
 const suspend_char = 0x1A
 
-fn is_suspend_key(records: u8[], at: i64) -> bool {
-    let base = at * record_size
+fn is_suspend_key(records: u8[], index: i64) -> bool {
+    let base = index * record_size
     if io.le16(records, base) != key_event {
         return false
     }
@@ -32,19 +32,19 @@ fn is_suspend_key(records: u8[], at: i64) -> bool {
 pub fn take_suspend_key() -> bool {
     let input = GetStdHandle(standard_input)
     let records = io.buffer(record_size * queue_room)
-    let at = pin(records)
+    let pointer = pin(records)
     var seen: u32 = 0
-    if PeekConsoleInputW(input, at, u32(queue_room), mut seen) == 0 || !has_suspend_press(records, i64(seen)) {
-        unpin(at)
+    if PeekConsoleInputW(input, pointer, u32(queue_room), mut seen) == 0 || !has_suspend_press(records, i64(seen)) {
+        unpin(pointer)
         return false
     }
     var taken: u32 = 0
-    let _ = ReadConsoleInputW(input, at, seen, mut taken)
-    unpin(at)
+    let _ = ReadConsoleInputW(input, pointer, seen, mut taken)
+    unpin(pointer)
     var kept: u8[] = []
-    for i in 0..i64(taken) {
-        if !is_suspend_key(records, i) {
-            io.append(mut kept, records[i * record_size..(i + 1) * record_size])
+    for index in 0..i64(taken) {
+        if !is_suspend_key(records, index) {
+            io.append(mut kept, records[index * record_size..(index + 1) * record_size])
         }
     }
     if kept.len > 0 {
@@ -57,8 +57,8 @@ pub fn take_suspend_key() -> bool {
 }
 
 fn has_suspend_press(records: u8[], count: i64) -> bool {
-    for i in 0..count {
-        if is_suspend_key(records, i) && io.le32(records, i * record_size + 4) != 0 {
+    for index in 0..count {
+        if is_suspend_key(records, index) && io.le32(records, index * record_size + 4) != 0 {
             return true
         }
     }
@@ -69,11 +69,11 @@ fn has_suspend_press(records: u8[], count: i64) -> bool {
 pub fn key_waiting() -> bool {
     let input = GetStdHandle(standard_input)
     let record = io.buffer(record_size)
-    let at = pin(record)
-    defer unpin(at)
+    let pointer = pin(record)
+    defer unpin(pointer)
     for {
         var seen: u32 = 0
-        if PeekConsoleInputW(input, at, 1, mut seen) == 0 {
+        if PeekConsoleInputW(input, pointer, 1, mut seen) == 0 {
             return sys.readable_now(0)
         }
         if seen == 0 {
@@ -83,7 +83,7 @@ pub fn key_waiting() -> bool {
             return true
         }
         var taken: u32 = 0
-        let _ = ReadConsoleInputW(input, at, 1, mut taken)
+        let _ = ReadConsoleInputW(input, pointer, 1, mut taken)
     }
 }
 

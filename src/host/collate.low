@@ -25,70 +25,70 @@ pub fn collation_of(env: [str: str]) -> str {
     ""
 }
 
-/// A key whose byte order is the order glibc gives `s` in a language locale. Currency signs, digits and letters compare first, with accents folded and case ignored and punctuation left out, then by accent, then by case, then by the punctuation and its place.
-pub fn collation_key(s: str) -> str {
+/// A key whose byte order is the order glibc gives `input` in a language locale. Currency signs, digits and letters compare first, with accents folded and case ignored and punctuation left out, then by accent, then by case, then by the punctuation and its place.
+pub fn collation_key(input: str) -> str {
     var primary: u8[] = []
     var accents: u8[] = []
     var cases: u8[] = []
     var rest: u8[] = []
-    var i = 0
-    for i < s.len {
-        let c = s[i]
-        if c < 0x80 {
-            i += 1
-            if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
-                let lower = c | 0x20
+    var position = 0
+    for position < input.len {
+        let char = input[position]
+        if char < 0x80 {
+            position += 1
+            if char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' {
+                let lower = char | 0x20
                 primary.push(0x30 + lower - 'a')
                 accents.push(0x10)
-                cases.push(0x11 when c < 'a' else 0x10)
+                cases.push(0x11 when char < 'a' else 0x10)
                 rest.push(0x70)
-            } else if c == '$' {
+            } else if char == '$' {
                 primary.push(0x08)
                 accents.push(0x10)
                 cases.push(0x10)
-                rest.push(punctuation_weight(c))
-            } else if c >= '0' && c <= '9' {
-                primary.push(0x10 + c - '0')
+                rest.push(punctuation_weight(char))
+            } else if char >= '0' && char <= '9' {
+                primary.push(0x10 + char - '0')
                 accents.push(0x10)
                 cases.push(0x10)
                 rest.push(0x70)
             } else {
-                rest.push(punctuation_weight(c))
+                rest.push(punctuation_weight(char))
             }
             continue
         }
-        let width = text.lead_len(c)
-        let end = i + width when i + width <= s.len else s.len
-        let cp = code_point(s[i..end])
-        let currency = currency_weight(cp)
+        let width = text.lead_len(char)
+        let end = position + width when position + width <= input.len else input.len
+        let codepoint = code_point(input[position..end])
+        let currency = currency_weight(codepoint)
         if currency > 0 {
             primary.push(currency)
             accents.push(0x10)
             cases.push(0x10)
             rest.push(0x70)
-            i = end
+            position = end
             continue
         }
-        match latin(cp) {
-            some(f) => {
-                for b in bytes(f.base) {
-                    primary.push(0x30 + b - 'a')
-                    accents.push(u8(0x10 + f.accent))
-                    cases.push(0x11 when f.upper else 0x10)
+        match latin(codepoint) {
+            some(folded) => {
+                for letter in bytes(folded.base) {
+                    primary.push(0x30 + letter - 'a')
+                    accents.push(u8(0x10 + folded.accent))
+                    cases.push(0x11 when folded.upper else 0x10)
                 }
                 rest.push(0x70)
             }
             none => {
                 primary.push(0xF0)
-                for b in bytes(s[i..end]) {
-                    primary.push(b)
+                for byte in bytes(input[position..end]) {
+                    primary.push(byte)
                 }
                 accents.push(0x10)
                 cases.push(0x10)
                 rest.push(0x70)
             }
         }
-        i = end
+        position = end
     }
     var key = primary
     key.push(1)
@@ -101,24 +101,24 @@ pub fn collation_key(s: str) -> str {
 }
 
 /// The last-level weight of an ASCII character that is not a letter or digit: byte order, below letters and digits.
-fn punctuation_weight(c: u8) -> u8 {
-    if c < 0x20 || c == 0x7f {
+fn punctuation_weight(char: u8) -> u8 {
+    if char < 0x20 || char == 0x7f {
         return 2
     }
-    u8(3 + i64(c) - 0x20)
+    u8(3 + i64(char) - 0x20)
 }
 
-fn code_point(b: str) -> i64 {
-    match b.len {
-        2 => (i64(b[0]) & 0x1F) << 6 | (i64(b[1]) & 0x3F)
-        3 => (i64(b[0]) & 0x0F) << 12 | (i64(b[1]) & 0x3F) << 6 | (i64(b[2]) & 0x3F)
+fn code_point(encoded: str) -> i64 {
+    match encoded.len {
+        2 => (i64(encoded[0]) & 0x1F) << 6 | (i64(encoded[1]) & 0x3F)
+        3 => (i64(encoded[0]) & 0x0F) << 12 | (i64(encoded[1]) & 0x3F) << 6 | (i64(encoded[2]) & 0x3F)
         _ => -1
     }
 }
 
 /// The first-level weight of a currency sign, which sorts after punctuation and before digits, or 0.
-fn currency_weight(cp: i64) -> u8 {
-    match cp {
+fn currency_weight(codepoint: i64) -> u8 {
+    match codepoint {
         0xA2 => 0x09
         0xA3 => 0x0A
         0xA4 => 0x0B
@@ -129,8 +129,8 @@ fn currency_weight(cp: i64) -> u8 {
 }
 
 /// How a Latin-1 or Latin Extended-A letter collates.
-fn latin(cp: i64) -> Folded? {
-    match cp {
+fn latin(codepoint: i64) -> Folded? {
+    match codepoint {
 0xC0 => some(Folded { base: "a", accent: 2, upper: true })
         0xC1 => some(Folded { base: "a", accent: 1, upper: true })
         0xC2 => some(Folded { base: "a", accent: 4, upper: true })
@@ -330,14 +330,14 @@ struct Keyed {
     value: str
 }
 
-/// Sorts `xs` in the order of a language locale, keeping equal strings in their order.
-pub fn sort_collated(mut xs: str[]) {
+/// Sorts `items` in the order of a language locale, keeping equal strings in their order.
+pub fn sort_collated(mut items: str[]) {
     var keyed: Keyed[] = []
-    for x in xs {
-        keyed.push(Keyed { key: collation_key(x), value: x })
+    for item in items {
+        keyed.push(Keyed { key: collation_key(item), value: item })
     }
-    slices.sort_stable_by(mut keyed, fn(a: Keyed, b: Keyed) -> bool { a.key < b.key })
-    for i, k in keyed {
-        xs[i] = k.value
+    slices.sort_stable_by(mut keyed, fn(left: Keyed, right: Keyed) -> bool { left.key < right.key })
+    for index, entry in keyed {
+        items[index] = entry.value
     }
 }

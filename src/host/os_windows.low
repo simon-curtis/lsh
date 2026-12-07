@@ -24,12 +24,12 @@ pub fn cpu_seconds() -> f64[] {
 /// The user's locale as a POSIX name, such as `en_GB` for Windows' `en-GB`, or `C` when Windows gives none.
 pub fn user_locale() -> str {
     let buf = io.buffer(170)
-    let at = pin(buf)
-    let n = GetUserDefaultLocaleName(at, 85)
-    unpin(at)
+    let pointer = pin(buf)
+    let length = GetUserDefaultLocaleName(pointer, 85)
+    unpin(pointer)
     var out: u8[] = []
-    for i in 0..n - 1 {
-        out.push('_' when buf[i * 2] == '-' else buf[i * 2])
+    for index in 0..length - 1 {
+        out.push('_' when buf[index * 2] == '-' else buf[index * 2])
     }
     "C" when out.len == 0 else str(out)
 }

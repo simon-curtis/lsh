@@ -11,7 +11,7 @@ pub fn own_temp() -> str ! io.Error {
         sweep_ended()
         file.mkdir(dir) catch {
             io.Error.Exists => {}
-            e => fail e
+            failure => fail failure
         }
     }
     dir
@@ -29,10 +29,10 @@ fn own_temp_path() -> str {
 /// Removes the temporary folders of shells that ended without removing their own, as a killed shell does.
 fn sweep_ended() {
     let base = os.temp_dir_path()
-    for e in sys.list_dir(base) or [] {
-        let pid = temp_owner(e.name) ?? continue
+    for entry in sys.list_dir(base) or [] {
+        let pid = temp_owner(entry.name) ?? continue
         if pid != os.pid() && !is_running(pid) {
-            file.remove_all(file.child_path(base, e.name)) or {}
+            file.remove_all(file.child_path(base, entry.name)) or {}
         }
     }
 }
@@ -42,8 +42,8 @@ fn temp_owner(name: str) -> i64? {
     if !text.starts_with(name, "lsh-") || name.len == 4 {
         return none
     }
-    for i in 4..name.len {
-        if name[i] < '0' || name[i] > '9' {
+    for index in 4..name.len {
+        if name[index] < '0' || name[index] > '9' {
             return none
         }
     }
