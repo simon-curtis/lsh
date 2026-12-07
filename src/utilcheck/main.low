@@ -11,47 +11,47 @@ import utils
 /// It runs the utility named by its own file name, without `.exe`, or else `utilcheck NAME ARGS...`. `utilcheck --list` prints every name.
 
 fn program_name(path: str) -> str {
-    var p = text.replace(path, "\\", "/")
-    let slash = text.last_index_byte(p, '/')
+    var base = text.replace(path, "\\", "/")
+    let slash = text.last_index_byte(base, '/')
     if slash >= 0 {
-        p = p[slash + 1..]
+        base = base[slash + 1..]
     }
-    text.trim_suffix(p, ".exe")
+    text.trim_suffix(base, ".exe")
 }
 
 /// The program `name` runs, searched in the `PATH` of the environment it will run with, as `execvp` does.
-fn program_path(x: host.Io, name: str) -> str? {
+fn program_path(context: host.Io, name: str) -> str? {
     if host.windows || text.index_byte(name, '/') >= 0 {
         return name
     }
-    for dir in text.split(x.env["PATH"] ?? "/bin:/usr/bin", ':') {
-        let candidate = host.absolute(x, (dir when dir.len > 0 else ".") + "/" + name)
-        let st = sys.stat(candidate, true) or continue
-        if st.kind == sys.Kind.Regular && st.mode & 0o111 != 0 {
+    for dir in text.split(context.env["PATH"] ?? "/bin:/usr/bin", ':') {
+        let candidate = host.absolute(context, (dir when dir.len > 0 else ".") + "/" + name)
+        let stat = sys.stat(candidate, true) or continue
+        if stat.kind == sys.Kind.Regular && stat.mode & 0o111 != 0 {
             return candidate
         }
     }
     none
 }
 
-fn launch(x: host.Io, argv: str[]) -> i64 {
-    let program = program_path(x, argv[0]) ?? {
-        host.complain(x, argv[0], "command not found")
+fn launch(context: host.Io, argv: str[]) -> i64 {
+    let program = program_path(context, argv[0]) ?? {
+        host.complain(context, argv[0], "command not found")
         return 127
     }
     var cmd = process.command(program, argv[1..])
-    cmd.env = some(x.env)
-    cmd.dir = host.native(x, x.cwd)
-    cmd.stdin = process.Stdio.Descriptor(x.stdin)
-    cmd.stdout = process.Stdio.Descriptor(x.stdout)
-    cmd.stderr = process.Stdio.Descriptor(x.stderr)
+    cmd.env = some(context.env)
+    cmd.dir = host.native(context, context.cwd)
+    cmd.stdin = process.Stdio.Descriptor(context.stdin)
+    cmd.stdout = process.Stdio.Descriptor(context.stdout)
+    cmd.stderr = process.Stdio.Descriptor(context.stderr)
     using child = process.start(cmd) catch {
         NotFound => {
-            host.complain(x, argv[0], "command not found")
+            host.complain(context, argv[0], "command not found")
             return 127
         }
-        e => {
-            host.complain(x, argv[0], host.reason(e))
+        failure => {
+            host.complain(context, argv[0], host.reason(failure))
             return 126
         }
     }
@@ -60,7 +60,7 @@ fn launch(x: host.Io, argv: str[]) -> i64 {
     }
     match exit {
         Exited(code) => code
-        Signaled(s) => 128 + signals.number(s)
+        Signaled(signal) => 128 + signals.number(signal)
     }
 }
 
@@ -85,7 +85,7 @@ fn main() {
         return
     }
     let cwd = os.getcwd() or "."
-    let x = host.Io {
+    let context = host.Io {
         stdin: 0
         stdout: 1
         stderr: 2
@@ -95,5 +95,5 @@ fn main() {
         run: launch
     }
     os.chdir("/") or {}
-    os.exit(run(x, argv))
+    os.exit(run(context, argv))
 }
