@@ -1919,6 +1919,7 @@ pub fn run_script_inline(sh: *Shell, path: str, argv: str[]) -> i64 {
     child.files = [argv[0]]
     child.top_positional = argv[1..]
     child.pid = sh.pid
+    child.inline = true
     let _ = child.run_source(src)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal

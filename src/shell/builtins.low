@@ -1,5 +1,6 @@
 import host
 import std/io
+import std/os
 import std/sys
 import std/text
 import std/time
@@ -2173,7 +2174,7 @@ fn kill(sh: *Shell, argv: str[]) -> i64 {
         }
         if pid == sh.pid {
             if sig != "0" {
-                sh.deliver(sig)
+                sh.signal_self(sig)
             }
             continue
         }
@@ -2192,7 +2193,45 @@ fn kill(sh: *Shell, argv: str[]) -> i64 {
             status = 1
         }
     }
-    status
+    sh.status when sh.flow == Flow.Exit else status
+}
+
+/// Sends `sig` to the shell `$$` names. A trapped or harmless signal goes to that shell's traps. An interactive shell ignores TERM and QUIT, and INT abandons the line it runs, unless a subshell sent it, as bash goes on when the program it waits for survives INT. Any other signal ends that shell as it would end bash, after the EXIT trap except for KILL, which no trap sees: the process at once, after an interactive shell's teardown, or only the script when the shell is a script running inside another's process.
+fn signal_self(sh: *Shell, sig: str) {
+    let root = sh.root ?? sh
+    if root.traps[sig] != none || sig == "CHLD" || sig == "WINCH" || sig == "CONT" {
+        root.deliver(sig)
+        return
+    }
+    if root.opts.interactive && (sig == "TERM" || sig == "QUIT") {
+        return
+    }
+    if root.opts.interactive && sig == "INT" {
+        if sh.root == none {
+            sh.status = 130
+            sh.flow = Flow.Interrupt
+        }
+        return
+    }
+    let status = 128 + signal_number(sig)
+    if sig == "KILL" {
+        root.traps.delete("EXIT")
+    }
+    if root.inline {
+        for s in [sh, root] {
+            s.status = status
+            s.flow = Flow.Exit
+        }
+        return
+    }
+    root.status = status
+    if root.opts.interactive {
+        root.end_interactive()
+    } else {
+        root.run_exit_trap()
+    }
+    host.clear_temp()
+    os.exit(status)
 }
 
 fn exec(sh: *Shell, argv: str[]) -> i64 {

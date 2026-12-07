@@ -176,6 +176,10 @@ pub struct Shell {
     pub last_in_job: bool = false
     /// Set while that command runs a program, for `start_program` to end the job's holds once the program has started.
     pub release_at_start: bool = false
+    /// The shell this one is a subshell or job of, the one `$$` names; none for that shell itself.
+    pub root: *Shell? = none
+    /// A script running inside another shell's process, so a signal that ends it must leave the process running.
+    pub inline: bool = false
     /// The shell's ends of process substitution pipes, closed when the command that made them ends.
     pub substituted: i64[] = []
     /// The temporary files of process substitutions on Windows, handled when the command that made them ends.
@@ -292,6 +296,7 @@ pub fn fork_state(sh: *Shell) -> *Shell {
     child.held = []
     child.last_in_job = false
     child.release_at_start = false
+    child.root = some(sh.root ?? sh)
     child.substituted = []
     child.deferred = []
     child.exiting = false

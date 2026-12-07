@@ -151,6 +151,11 @@ pub fn interactive(sh: *Shell) {
             }
         }
     }
+    sh.end_interactive()
+}
+
+/// What an interactive shell does as it ends: its EXIT trap, a hang-up to its stopped jobs, and the terminal given back.
+pub fn end_interactive(sh: *Shell) {
     sh.flow = Flow.Normal
     sh.run_exit_trap()
     sh.end_stopped_jobs()

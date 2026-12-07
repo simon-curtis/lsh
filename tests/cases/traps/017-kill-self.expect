@@ -1,0 +1,16 @@
+status 0
+kill: 137
+exit trap
+term: 143
+kill skips exit trap: 137
+function: 130
+caught
+after
+trapped from subshell: 0
+ignored
+ignored: 0
+alive
+end
+interactive: 0
+script term: 143
+script kill: 137

@@ -77,6 +77,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, lsh watches the console for Ctrl+Z. A program that reads console input itself can take the key first, so it may not stop. `kill -STOP %n` stops it.
 - On Windows, a job started in the background ignores Ctrl+C after `fg`, and `suspend` reports that it cannot suspend.
 - A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
+- A signal that `kill` sends to `$$` from a subshell ends the whole shell at once, so the rest of that subshell does not run, where bash's subshell process goes on.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
 - `declare -f` cannot keep some spellings the parser does not record. Backquotes print as `$(...)`, and quoting such as `\x` against `'x'` is chosen per character.
