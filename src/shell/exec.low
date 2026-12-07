@@ -946,6 +946,22 @@ fn close_substituted(sh: *Shell, mark: i64) {
     sh.substituted.truncate(mark)
 }
 
+/// The descriptor a redirection to `path` takes: the shell's own for a standard stream on Windows, or a file it opens and the redirection closes.
+fn open_redirect(sh: *Shell, path: str, how: sys.Open, mut s: Saved) -> i64 ! Fault {
+    match host.shared_stream(sh.io_quick(), path) {
+        some(fd) => {
+            if fd < 0 {
+                fail fault("{path}: No such file or directory")
+            }
+            return fd
+        }
+        none => {}
+    }
+    let fd = sh.open_path(path, how)?
+    s.opened.push(fd)
+    fd
+}
+
 fn open_path(sh: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
     if path.len == 0 {
         fail fault("{path}: No such file or directory")
@@ -1019,8 +1035,7 @@ fn apply_redir(sh: *Shell, r: syntax.Redir, mut s: Saved) ! Fault {
                 ReadWrite => sys.Open.Update
                 _ => sys.Open.Truncate
             }
-            let fd = sh.open_path(target, how)?
-            s.opened.push(fd)
+            let fd = sh.open_redirect(target, how, mut s)?
             if r.op == syntax.RedirOp.Both || r.op == syntax.RedirOp.BothAppend {
                 remember(mut s, sh, 1)
                 remember(mut s, sh, 2)
@@ -1088,8 +1103,7 @@ fn duplicate(sh: *Shell, r: syntax.Redir, n: i64, mut s: Saved) ! Fault {
             if r.op == syntax.RedirOp.DupIn {
                 fail fault("{target}: ambiguous redirect")
             }
-            let fd = sh.open_path(target, sys.Open.Truncate)?
-            s.opened.push(fd)
+            let fd = sh.open_redirect(target, sys.Open.Truncate, mut s)?
             remember(mut s, sh, 1)
             remember(mut s, sh, 2)
             sh.fds[1] = fd

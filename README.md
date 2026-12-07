@@ -42,6 +42,7 @@ lsh spells Windows paths in shell form:
 
 - `/c/...` is `C:\...`, for each drive letter.
 - `/tmp` is `%TEMP%`, and `/dev/null` is `NUL`.
+- `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` are the command's own descriptors, in redirections and for the tools lsh runs in process.
 - Any other absolute path is at the root of the current drive: the drive of the last directory `cd` reached that named one. After `cd /g/work`, `/usr/local/bin` is `G:\usr\local\bin`, and `cd /` goes to `G:\` with `PWD` set to `/`.
 
 `HOME` comes from `USERPROFILE`, and `PATH` is `/usr/bin` followed by the Windows `PATH` in shell form. A Windows program gets `PATH` without `/usr/bin` and `/bin`, and `HOME` and `SHELL` in Windows form. Every program lsh starts, lsh included, gets `TEMP` and `TMP` in Windows form, since Windows reads them to find the temporary directory. An unset `LANG` becomes the user's Windows locale with UTF-8, such as `en_GB.UTF-8`.
@@ -78,6 +79,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, a job started in the background ignores Ctrl+C after `fg`, and `suspend` reports that it cannot suspend.
 - A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
 - A signal that `kill` sends to `$$` from a subshell ends the whole shell at once, so the rest of that subshell does not run, where bash's subshell process goes on.
+- `test -p`, `-S` and `-b` are false for every file, since the file information lsh reads has no type for pipes, sockets and block devices.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
 - `declare -f` cannot keep some spellings the parser does not record. Backquotes print as `$(...)`, and quoting such as `\x` against `'x'` is chosen per character.

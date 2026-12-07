@@ -18,6 +18,8 @@ pub struct Io {
     pub mounts: [str: str] = [:]
     /// The drive, such as `G:`, that an absolute path naming no drive is on: the drive of the last working directory that named one. Empty means the drive of `cwd`.
     pub drive: str = ""
+    /// The command's numbered descriptors above 2, which `/dev/fd/N` names.
+    pub fds: [i64: i64] = [:]
     /// Runs a command line as the shell would, with these streams, and returns its status. `env` and `xargs` start their commands through it.
     pub run: fn(Io, str[]) -> i64
     /// Whether a command run in process may give up on an option it lacks by returning `passed_on`, so the shell runs the real program in its place.
@@ -165,6 +167,15 @@ pub fn read_input(x: Io, path: str) -> u8[] ! io.Error {
     if path == "-" {
         return read_stream(x, x.stdin)
     }
+    match shared_stream(x, path) {
+        some(fd) => {
+            if fd < 0 {
+                fail io.Error.NotFound
+            }
+            return read_stream(x, fd)
+        }
+        none => {}
+    }
     let h = sys.open(native(x, path), sys.Open.Read, 0)?
     defer sys.close_on(h)
     read_all(h.fd)
@@ -225,6 +236,10 @@ pub fn absolute(x: Io, path: str) -> str {
 /// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does. On Windows a path under `/proc` opens a file lsh writes as it is asked for.
 pub fn native(x: Io, path: str) -> str {
     if !windows {
+        match stream_of(x, path) {
+            some(fd) => return "/proc/self/fd/{fd}"
+            none => {}
+        }
         if is_absolute(path) || x.cwd.len == 0 {
             return path
         }
@@ -235,6 +250,35 @@ pub fn native(x: Io, path: str) -> str {
         return proc_path(full, false)
     }
     to_windows(full, x.mounts, current_drive(x))
+}
+
+/// The descriptor that `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/N` names for `x`: the command's own streams and numbered descriptors, as a forked bash's are. -1 for a number the command has not open; none for any other path.
+pub fn stream_of(x: Io, path: str) -> i64? {
+    let n = match path {
+        "/dev/stdin" => 0
+        "/dev/stdout" => 1
+        "/dev/stderr" => 2
+        _ => {
+            if !text.starts_with(path, "/dev/fd/") {
+                return none
+            }
+            text.parse_int(path[8..]) or return none
+        }
+    }
+    match n {
+        0 => some(x.stdin)
+        1 => some(x.stdout)
+        2 => some(x.stderr)
+        _ => some(x.fds[n] ?? -1)
+    }
+}
+
+/// The descriptor a command uses in place of opening `path` on Windows, which has no file behind `/dev/stdin`, `/dev/stdout`, `/dev/stderr` or `/dev/fd/N`. Other systems open the file `native` gives.
+pub fn shared_stream(x: Io, path: str) -> i64? {
+    if !windows {
+        return none
+    }
+    stream_of(x, path)
 }
 
 /// The drive an absolute path naming no drive is on for `x`.
