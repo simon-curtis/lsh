@@ -1,0 +1,6 @@
+status 0
+character special file
+fifo
+c
+c /dev/null
+/dev/null

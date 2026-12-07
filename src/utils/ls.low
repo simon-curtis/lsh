@@ -319,7 +319,11 @@ fn ls_indicator(o: LsOptions, e: LsEntry) -> str {
         Dir => "/"
         Symlink => "@" when o.classify && !o.long else ""
         Regular => "*" when o.classify && e.st.mode & 0o111 != 0 else ""
-        Other => "|" when o.classify else ""
+        Fifo => "|" when o.classify else ""
+        Socket => "=" when o.classify else ""
+        BlockDevice => ""
+        CharDevice => ""
+        Other => ""
     }
 }
 
@@ -394,7 +398,11 @@ fn ls_mode(st: sys.Stat) -> str {
         Dir => "d"
         Symlink => "l"
         Regular => "-"
-        Other => "p"
+        Fifo => "p"
+        Socket => "s"
+        BlockDevice => "b"
+        CharDevice => "c"
+        Other => "?"
     }
     var out = kind
     let m = st.mode

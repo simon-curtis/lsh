@@ -485,7 +485,11 @@ fn find_type_letter(st: sys.Stat) -> str {
         Regular => "f"
         Dir => "d"
         Symlink => "l"
-        Other => "p"
+        Fifo => "p"
+        Socket => "s"
+        BlockDevice => "b"
+        CharDevice => "c"
+        Other => "U"
     }
 }
 

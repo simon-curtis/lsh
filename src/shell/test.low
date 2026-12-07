@@ -64,6 +64,10 @@ fn stat(sh: *Shell, path: str, follow: bool) -> sys.Stat? {
     if path.len == 0 {
         return none
     }
+    match host.shared_stream(sh.io_quick(), path) {
+        some(fd) => return sys.fstat(fd) or none
+        none => {}
+    }
     let st = sys.stat(host.native(sh.io_quick(), path), follow) or return none
     if path[path.len - 1] == '/' && st.kind != sys.Kind.Dir {
         return none
@@ -132,10 +136,10 @@ fn file_test(sh: *Shell, op: str, path: str) -> bool {
             }
             sys.access(host.native(sh.io_quick(), path), sys.Access.Executable)
         }
-        "-p" => false
-        "-S" => false
-        "-b" => false
-        "-c" => st.kind == sys.Kind.Other
+        "-p" => st.kind == sys.Kind.Fifo
+        "-S" => st.kind == sys.Kind.Socket
+        "-b" => st.kind == sys.Kind.BlockDevice
+        "-c" => st.kind == sys.Kind.CharDevice
         "-g" => (st.mode & 0o2000) != 0
         "-u" => (st.mode & 0o4000) != 0
         "-k" => (st.mode & 0o1000) != 0

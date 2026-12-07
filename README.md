@@ -18,7 +18,7 @@ Any other command runs as a normal program, found through `PATH` and `PATHEXT`. 
 
 ## Building
 
-lsh builds with the `low` compiler, v0.3.139 or later.
+lsh builds with the `low` compiler, v0.3.141 or later.
 
 ```
 low build src/lsh -o out/lsh
@@ -74,12 +74,12 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. Symbolic links need Windows developer mode.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.
+- On Windows, a pipe or socket reports as a pipe and a console or `NUL` as a character device, so `test -S` and `test -b` are never true.
 - On Linux, text in a language locale such as `en_GB.UTF-8` sorts by glibc's rules. lsh matches GNU `sort` on ordinary names, but some strings dense with punctuation and `$` sort differently.
 - On Windows, lsh watches the console for Ctrl+Z. A program that reads console input itself can take the key first, so it may not stop. `kill -STOP %n` stops it.
 - On Windows, a job started in the background ignores Ctrl+C after `fg`, and `suspend` reports that it cannot suspend.
 - A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
 - A signal that `kill` sends to `$$` from a subshell ends the whole shell at once, so the rest of that subshell does not run, where bash's subshell process goes on.
-- `test -p`, `-S` and `-b` are false for every file, since the file information lsh reads has no type for pipes, sockets and block devices.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
 - `declare -f` cannot keep some spellings the parser does not record. Backquotes print as `$(...)`, and quoting such as `\x` against `'x'` is chosen per character.

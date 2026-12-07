@@ -166,7 +166,11 @@ fn stat_kind(st: sys.Stat) -> str {
         Dir => "directory"
         Symlink => "symbolic link"
         Regular => "regular empty file" when st.size == 0 else "regular file"
-        Other => "fifo"
+        Fifo => "fifo"
+        Socket => "socket"
+        BlockDevice => "block special file"
+        CharDevice => "character special file"
+        Other => "weird file"
     }
 }
 
@@ -175,7 +179,11 @@ fn stat_type_bits(st: sys.Stat) -> i64 {
         Dir => 0o40000
         Symlink => 0o120000
         Regular => 0o100000
-        Other => 0o10000
+        Fifo => 0o10000
+        Socket => 0o140000
+        BlockDevice => 0o60000
+        CharDevice => 0o20000
+        Other => 0
     }
 }
 
