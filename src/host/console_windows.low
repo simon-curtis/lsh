@@ -1,10 +1,15 @@
 import std/io
+import std/sys
 
 extern "kernel32" {
     fn GetStdHandle(which: i32) -> i64
     fn PeekConsoleInputW(input: i64, records: ptr, length: u32, mut read: u32) -> i32
     fn ReadConsoleInputW(input: i64, records: ptr, length: u32, mut read: u32) -> i32
     fn WriteConsoleInputW(input: i64, records: ptr, length: u32, mut written: u32) -> i32
+    fn GetConsoleOutputCP() -> u32
+    fn GetConsoleCP() -> u32
+    fn SetConsoleOutputCP(page: u32) -> i32
+    fn SetConsoleCP(page: u32) -> i32
 }
 
 const standard_input: i32 = -10
@@ -58,4 +63,64 @@ fn has_suspend_press(records: u8[], count: i64) -> bool {
         }
     }
     false
+}
+
+/// Whether a key press waits on standard input. Console events that carry no key, such as key releases, focus changes, mouse moves and a modifier pressed alone, are taken from the queue first, so they do not count.
+pub fn key_waiting() -> bool {
+    let input = GetStdHandle(standard_input)
+    let record = io.buffer(record_size)
+    let at = pin(record)
+    defer unpin(at)
+    for {
+        var seen: u32 = 0
+        if PeekConsoleInputW(input, at, 1, mut seen) == 0 {
+            return sys.readable_now(0)
+        }
+        if seen == 0 {
+            return false
+        }
+        if is_key_press(record) {
+            return true
+        }
+        var taken: u32 = 0
+        let _ = ReadConsoleInputW(input, at, 1, mut taken)
+    }
+}
+
+fn is_key_press(record: u8[]) -> bool {
+    if io.le16(record, 0) != key_event || io.le32(record, 4) == 0 {
+        return false
+    }
+    io.le16(record, 14) != 0 || !is_modifier(io.le16(record, 10))
+}
+
+fn is_modifier(key: i64) -> bool {
+    match key {
+        0x10 => true
+        0x11 => true
+        0x12 => true
+        0x14 => true
+        0x5B => true
+        0x5C => true
+        0x90 => true
+        0x91 => true
+        _ => key >= 0xA0 && key <= 0xA5
+    }
+}
+
+/// Sets the console to UTF-8, the encoding lsh reads and writes, and returns the code pages it had.
+pub fn use_utf8_console() -> CodePages {
+    let before = CodePages { input: GetConsoleCP(), output: GetConsoleOutputCP() }
+    let _ = SetConsoleOutputCP(65001)
+    let _ = SetConsoleCP(65001)
+    before
+}
+
+pub fn restore_code_pages(pages: CodePages) {
+    if pages.output != 0 {
+        let _ = SetConsoleOutputCP(pages.output)
+    }
+    if pages.input != 0 {
+        let _ = SetConsoleCP(pages.input)
+    }
 }

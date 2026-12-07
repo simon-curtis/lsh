@@ -33,3 +33,14 @@ pub fn user_locale() -> str {
 pub fn file_extra(path: str, follow: bool) -> FileExtra? {
     none
 }
+
+pub fn key_waiting() -> bool {
+    false
+}
+
+/// Sets nothing, since this system's terminals take UTF-8 as they are.
+pub fn use_utf8_console() -> CodePages {
+    CodePages { input: 0, output: 0 }
+}
+
+pub fn restore_code_pages(pages: CodePages) {}

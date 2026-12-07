@@ -180,6 +180,8 @@ pub struct Shell {
     pub root: *Shell? = none
     /// A script running inside another shell's process, so a signal that ends it must leave the process running.
     pub inline: bool = false
+    /// The console code pages an interactive shell found, given back as it ends.
+    pub code_pages: host.CodePages? = none
     /// The shell's ends of process substitution pipes, closed when the command that made them ends.
     pub substituted: i64[] = []
     /// The temporary files of process substitutions on Windows, handled when the command that made them ends.

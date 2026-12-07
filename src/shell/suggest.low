@@ -1,0 +1,232 @@
+import host
+import std/file
+import std/sys
+import std/text
+
+/// A line offered below the prompt, and the history line it came from, which Delete removes.
+struct Hint {
+    line: str
+    source: str
+}
+
+/// How suggestions see the file system: `resolve` turns a typed `cd` operand into an absolute shell path, or none, and `is_dir` says whether a shell path is a directory.
+struct PathView {
+    cwd: str
+    resolve: fn(str) -> str?
+    is_dir: fn(str) -> bool
+    /// The first component of an absolute path names a drive, so a path on another drive is shown whole.
+    drives: bool
+}
+
+const most_hints = 5
+
+/// The history lines to offer for the typed text, newest first, at most five: each line that starts with it, ignoring case, and, while the text is `cd` and one operand, each `cd` in the history whose operand contains that operand, ignoring case, rewritten relative to the current directory. A `cd` is offered only when its directory exists.
+fn suggestions(history: str[], typed: str, view: PathView) -> Hint[] {
+    if text.trim(typed).len == 0 {
+        return []
+    }
+    let lower = text.lower(typed)
+    let wanted = cd_operand(typed)
+    var out: Hint[] = []
+    var seen: [str: bool] = [:]
+    var i = history.len - 1
+    for i >= 0 && out.len < most_hints {
+        let entry = history[i]
+        i -= 1
+        if text.starts_with(text.lower(entry), lower) && entry != typed && entry != "exit" && entry != "clear" {
+            let target = cd_target(entry, view)
+            if target != none || cd_operand(entry) == none {
+                out.add_hint(mut seen, Hint { line: entry, source: entry }, target)
+            }
+        }
+        let w = wanted ?? continue
+        let stored = cd_operand(entry) ?? continue
+        if out.len >= most_hints || text.index(text.lower(stored), text.lower(w)) < 0 {
+            continue
+        }
+        let target = view.resolve(stored) ?? continue
+        if !view.is_dir(target) {
+            continue
+        }
+        let line = "cd " + quote_name(shown_path(view, target))
+        if line != typed {
+            out.add_hint(mut seen, Hint { line, source: entry }, some(target))
+        }
+    }
+    out
+}
+
+fn add_hint(mut out: Hint[], mut seen: [str: bool], h: Hint, target: str?) {
+    if out.len >= most_hints || seen[text.lower(h.line)] != none {
+        return
+    }
+    match target {
+        some(t) => {
+            let key = "\x00" + text.lower(t)
+            if seen[key] != none {
+                return
+            }
+            seen[key] = true
+        }
+        none => {}
+    }
+    seen[text.lower(h.line)] = true
+    out.push(h)
+}
+
+/// The directory a `cd` line in the history goes to, when it still exists; none for any other line.
+fn cd_target(entry: str, view: PathView) -> str? {
+    let operand = cd_operand(entry) ?? return none
+    let target = view.resolve(operand) ?? return none
+    if !view.is_dir(target) {
+        return none
+    }
+    some(target)
+}
+
+/// The operand of a line that is `cd` and exactly one word, unquoted; none for `cd -` or any other line.
+fn cd_operand(line: str) -> str? {
+    let words = text.fields(line)
+    if words.len != 2 || text.lower(words[0]) != "cd" || words[1] == "-" {
+        return none
+    }
+    let w = words[1]
+    if w.len >= 2 && (w[0] == '"' || w[0] == '\'') && w[w.len - 1] == w[0] {
+        return some(w[1..w.len - 1])
+    }
+    some(dequote(w))
+}
+
+/// `target` relative to the current directory, ending in `/`, or whole when it is on another drive.
+fn shown_path(view: PathView, target: str) -> str {
+    let from = path_parts(view.cwd)
+    let to = path_parts(target)
+    var common = 0
+    for common < from.len && common < to.len && from[common] == to[common] {
+        common += 1
+    }
+    if view.drives && common == 0 {
+        return target + "/" when target != "/" else target
+    }
+    var parts: str[] = []
+    for _ in common..from.len {
+        parts.push("..")
+    }
+    for p in to[common..] {
+        parts.push(p)
+    }
+    if parts.len == 0 {
+        return "./"
+    }
+    text.join(parts, "/") + "/"
+}
+
+fn path_parts(path: str) -> str[] {
+    var out: str[] = []
+    for p in text.split(path, '/') {
+        if p.len > 0 {
+            out.push(p)
+        }
+    }
+    out
+}
+
+/// `path` made absolute against `cwd`, with `.` and `..` steps taken.
+fn absolute_path(cwd: str, path: str) -> str {
+    let full = path when path.len > 0 && path[0] == '/' else cwd + "/" + path
+    var kept: str[] = []
+    for p in path_parts(full) {
+        if p == "." {
+            continue
+        }
+        if p == ".." {
+            if kept.len > 0 {
+                let _ = kept.pop()
+            }
+            continue
+        }
+        kept.push(p)
+    }
+    "/" + text.join(kept, "/")
+}
+
+/// The file-system view of the running shell: `~` is `HOME`, and other paths are taken against the current directory.
+fn path_view(sh: *Shell) -> PathView {
+    let home = sh.get_or("HOME", "")
+    let cwd = sh.cwd
+    let resolve = fn(operand: str) -> str? {
+        if operand == "~" || text.starts_with(operand, "~/") {
+            if home.len == 0 {
+                return none
+            }
+            return some(absolute_path(cwd, home + operand[1..]))
+        }
+        if text.starts_with(operand, "~") {
+            return none
+        }
+        some(absolute_path(cwd, operand))
+    }
+    let x = sh.io_quick()
+    let is_dir = fn(path: str) -> bool { file.is_dir(host.native(x, path)) }
+    PathView { cwd, resolve, is_dir, drives: host.windows }
+}
+
+/// Removes every copy of `line` from the history and from the history file, which is written anew in one step so another session's lines survive.
+fn forget_history_line(sh: *Shell, line: str) {
+    var kept: str[] = []
+    for entry in sh.history {
+        if entry != line {
+            kept.push(entry)
+        }
+    }
+    sh.history = kept
+    let path = host_path(sh, sh.history_file())
+    let data = file.read_text(path) or return
+    var out = ""
+    for entry in text.split(data, '\n') {
+        if entry.len > 0 && entry != line {
+            out += entry + "\n"
+        }
+    }
+    let temp = path + ".lsh-new"
+    let h = sys.open(temp, sys.Open.Truncate, 0o600) or return
+    sys.write_all(h.fd, bytes(out)) or {}
+    sys.close_on(h)
+    file.rename(temp, path) or {
+        sys.unlink(temp) or {}
+    }
+}
+
+/// The directory a typed `cd` goes to, for the hint after the line, shortened to its last folders when it is long.
+fn cd_hint(sh: *Shell, typed: str) -> str? {
+    let words = text.fields(typed)
+    if words.len == 0 || words.len > 2 || words[0] != "cd" {
+        return none
+    }
+    let home = sh.get_or("HOME", "")
+    let view = path_view(sh)
+    let target = (view.resolve(cd_operand(typed) ?? "") ?? return none) when words.len == 2 else home
+    if target.len == 0 || !view.is_dir(target) {
+        return none
+    }
+    some(short_path(prompt_dir(target, home, none)))
+}
+
+/// `path` cut to fit 48 columns, keeping its root and its last three, two or one folders.
+fn short_path(path: str) -> str {
+    if text.char_count(path) <= 48 {
+        return path
+    }
+    let parts = path_parts(path)
+    let root = "~" when text.starts_with(path, "~") else ""
+    for keep in [3, 2, 1] {
+        if parts.len <= keep {
+            continue
+        }
+        let s = root + "/.../" + text.join(parts[parts.len - keep..], "/")
+        if text.char_count(s) <= 48 || keep == 1 {
+            return s
+        }
+    }
+    path
+}

@@ -33,6 +33,15 @@ struct Editor {
     cutting: bool = false
     /// The key before cut text, so a cut now joins it in the kill buffer.
     after_cut: bool = false
+    /// The `git status` whose answer redraws the prompt's lines before its last.
+    refresh: Refresh? = none
+    hints: Hint[] = []
+    /// The hint chosen with Up and Down, or -1.
+    picked: i64 = -1
+    /// The directory a typed `cd` goes to, shown after the line.
+    arrow: str = ""
+    /// The line came from the history, so it offers no hints until it is edited.
+    browsed: bool = false
 }
 
 struct Snapshot {
@@ -48,16 +57,21 @@ pub enum Read {
     End
 }
 
-/// Reads one line from the terminal with editing, history and completion. A descriptor that is not a terminal is read plainly.
-pub fn edit_line(sh: *Shell, prompt: str) -> Read {
+/// Reads one line from the terminal with editing, history, suggestions from the history and completion. A descriptor that is not a terminal is read plainly. While `refresh` runs, its answer redraws the prompt.
+pub fn edit_line(sh: *Shell, prompt: str, refresh: Refresh?) -> Read {
     using _raw = term.enter_raw(0) or {
+        match refresh {
+            some(r) => stop_git_status(r)
+            none => {}
+        }
         return sh.read_plain(prompt)
     }
     let split = last_index(prompt, '\n') + 1
     let size = term.size(2) or term.Size { columns: 80, rows: 24 }
     let tail = prompt[split..]
-    let e = new(Editor { sh, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: sh.history.len, draft: "" })
-    e.show(e.lead)
+    let e = new(Editor { sh, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: sh.history.len, draft: "", refresh })
+    defer e.end_refresh()
+    e.show(rows_text(e.lead))
     e.redraw()
     var queued: term.Key? = none
     for {
@@ -68,7 +82,8 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
                 queued = none
             }
             none => {
-                key = term.read_key(0) or {
+                key = e.next_key() ?? {
+                    e.close_hints()
                     e.newline()
                     return Read.End
                 }
@@ -84,6 +99,11 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
         e.typing = false
         match key {
             Enter => {
+                if e.picked >= 0 {
+                    e.set_line(e.hints[e.picked].line)
+                    e.cursor = e.line.len
+                }
+                e.close_hints()
                 e.newline()
                 return Read.Line(str(e.line))
             }
@@ -91,17 +111,20 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
                 match c {
                     'd' => {
                         if e.line.len == 0 {
+                            e.close_hints()
                             e.newline()
                             return Read.End
                         }
                         e.delete_forward()
                     }
                     'c' => {
+                        e.close_hints()
                         e.to_end()
                         e.show("^C\r\n")
                         return Read.Cancelled
                     }
                     'r' => {
+                        e.close_hints()
                         queued = e.search()
                     }
                     '_' => {
@@ -116,13 +139,15 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
                     e.undo.push(before)
                 }
                 e.typing = true
-                if e.cursor < e.line.len {
-                    e.insert(text.from_char(c))
+                let listed = e.hints.len > 0 || e.arrow.len > 0
+                let at_end = e.cursor == e.line.len
+                let typed = text.from_char(c)
+                e.insert(typed)
+                e.update_hints()
+                if !at_end || listed || e.hints.len > 0 || e.arrow.len > 0 {
                     e.redraw()
                     continue
                 }
-                let typed = text.from_char(c)
-                e.insert(typed)
                 let end = e.end_column()
                 e.show(typed + "\r\n" when end % e.columns == 0 else typed)
                 e.row = end / e.columns
@@ -139,15 +164,39 @@ pub fn edit_line(sh: *Shell, prompt: str) -> Read {
         if record && str(e.line) != before.line {
             e.undo.push(before)
         }
+        if str(e.line) != before.line {
+            if e.browsed {
+                e.close_hints()
+            } else {
+                e.update_hints()
+            }
+        }
+        e.browsed = false
         e.redraw()
     }
 }
 
 fn key(e: *Editor, k: term.Key) {
     match k {
-        Tab => e.complete_word()
+        Tab => {
+            if e.picked >= 0 {
+                e.set_line(e.hints[e.picked].line)
+                e.cursor = e.line.len
+                return
+            }
+            e.close_hints()
+            e.redraw()
+            e.complete_word()
+        }
         Backspace => e.delete_back()
-        Delete => e.delete_forward()
+        Delete => {
+            if e.picked >= 0 {
+                e.forget_hint()
+                return
+            }
+            e.delete_forward()
+        }
+        Escape => e.close_hints()
         Left => {
             e.cursor = e.previous_char(e.cursor)
         }
@@ -160,10 +209,163 @@ fn key(e: *Editor, k: term.Key) {
         End => {
             e.cursor = e.line.len
         }
-        Up => e.browse(-1)
-        Down => e.browse(1)
+        Up => {
+            if e.picked >= 0 {
+                e.picked -= 1
+                return
+            }
+            e.close_hints()
+            e.browse(-1)
+        }
+        Down => {
+            if e.hints.len > 0 {
+                e.picked = e.picked + 1 when e.picked + 1 < e.hints.len else -1
+                return
+            }
+            e.browse(1)
+        }
         _ => {}
     }
+}
+
+/// The next key, redrawing the prompt meanwhile if `git status` answers before a key comes.
+fn next_key(e: *Editor) -> term.Key? {
+    for {
+        let r = e.refresh ?? break
+        if host.key_waiting() {
+            break
+        }
+        select {
+            s = <-r.status => {
+                e.refresh = none
+                match s {
+                    some(status) => e.repaint_lead(r.facts, status)
+                    none => {}
+                }
+            }
+            after(15) => {}
+        }
+    }
+    let k = term.read_key(0) or return none
+    some(k)
+}
+
+fn end_refresh(e: *Editor) {
+    match e.refresh {
+        some(r) => stop_git_status(r)
+        none => {}
+    }
+    e.refresh = none
+}
+
+/// Draws the prompt's lines before its last again, with what `git status` said.
+fn repaint_lead(e: *Editor, facts: PromptFacts, status: GitStatus) {
+    var f = facts
+    f.status = some(status)
+    let full = render_prompt(f)
+    let split = last_index(full, '\n') + 1
+    let up = e.row + screen_rows(e.lead, e.columns)
+    let s = "\x1b[{up}A" when up > 0 else ""
+    e.lead = visible(full[..split])
+    e.row = 0
+    e.show(s + "\r" + rows_text(e.lead))
+    e.redraw()
+}
+
+/// The screen rows the lines of `lead` take.
+fn screen_rows(lead: str, columns: i64) -> i64 {
+    var rows = 0
+    let lines = text.split(lead, '\n')
+    for line in lines[..lines.len - 1] {
+        let width = prompt_width(line)
+        rows += 1 when width == 0 else (width + columns - 1) / columns
+    }
+    rows
+}
+
+/// `lead` as written to a terminal whose output is not translated: each line cleared to its end and followed by a carriage return.
+fn rows_text(lead: str) -> str {
+    text.replace(lead, "\n", "\x1b[K\r\n")
+}
+
+fn update_hints(e: *Editor) {
+    let typed = str(e.line)
+    e.picked = -1
+    e.hints = suggestions(e.sh.history, typed, path_view(e.sh))
+    e.arrow = ""
+    match cd_hint(e.sh, typed) {
+        some(dir) => {
+            e.arrow = " -> " + dir
+        }
+        none => {}
+    }
+}
+
+fn close_hints(e: *Editor) {
+    let shown = e.hints.len > 0 || e.arrow.len > 0
+    e.hints = []
+    e.picked = -1
+    e.arrow = ""
+    if shown {
+        e.redraw()
+    }
+}
+
+/// Delete on a hint: removes the history line it came from, here and in the history file.
+fn forget_hint(e: *Editor) {
+    let h = e.hints[e.picked]
+    e.sh.forget_history_line(h.source)
+    var kept: Hint[] = []
+    for other in e.hints {
+        if other.source != h.source {
+            kept.push(other)
+        }
+    }
+    e.hints = kept
+    if e.picked >= e.hints.len {
+        e.picked = e.hints.len - 1
+    }
+}
+
+/// The rows below the line: one per hint, the chosen one highlighted, then how many there are.
+fn hint_rows(e: *Editor) -> str[] {
+    var out: str[] = []
+    let width = e.columns - 1
+    for i, h in e.hints {
+        let row = fit("░ " + printable(h.line), width)
+        if i == e.picked {
+            out.push("\x1b[48;2;48;48;80m\x1b[38;2;255;255;255m" + row + text.repeat(" ", width - text.char_count(row)) + "\x1b[0m")
+        } else {
+            out.push("\x1b[38;2;128;128;128m" + row + "\x1b[0m")
+        }
+    }
+    out.push("\x1b[38;2;95;135;175m" + fit("  ({e.picked + 1}/{e.hints.len}) history", width) + "\x1b[0m")
+    out
+}
+
+fn printable(s: str) -> str {
+    var out: u8[] = []
+    for b in bytes(s) {
+        out.push(' ' when b < 0x20 || b == 0x7F else b)
+    }
+    str(out)
+}
+
+/// The first `width` characters of `s`.
+fn fit(s: str, width: i64) -> str {
+    if text.char_count(s) <= width {
+        return s
+    }
+    var n = 0
+    var i = 0
+    for i < s.len && n < width {
+        i += 1
+        for i < s.len && (s[i] & 0xC0) == 0x80 {
+            i += 1
+        }
+        n += 1
+    }
+    s[..i]
 }
 
 fn control(e: *Editor, c: u32) {
@@ -187,7 +389,7 @@ fn control(e: *Editor, c: u32) {
         'y' => e.insert(e.sh.kill_buffer)
         't' => e.transpose()
         'l' => {
-            e.show("\x1b[H\x1b[2J" + e.lead)
+            e.show("\x1b[H\x1b[2J" + rows_text(e.lead))
             e.row = 0
         }
         'p' => e.browse(-1)
@@ -414,16 +616,28 @@ fn end_column(e: *Editor) -> i64 {
     e.prompt_width + text.char_count(str(e.line))
 }
 
-/// Draws the prompt's last line and the line, which may wrap over several rows, and puts the cursor in place.
+/// Draws the prompt's last line and the line, which may wrap over several rows, then the hints below it, and puts the cursor in place.
 fn redraw(e: *Editor) {
     var s = "\x1b[{e.row}A" when e.row > 0 else ""
-    s += "\r" + e.prompt + str(e.line) + "\x1b[J"
+    s += "\r" + e.prompt + str(e.line)
     let end = e.end_column()
-    if end > 0 && end % e.columns == 0 {
+    let wrapped = end > 0 && end % e.columns == 0
+    if e.arrow.len > 0 && !wrapped && end % e.columns + text.char_count(e.arrow) < e.columns {
+        s += "\x1b[38;2;128;128;128m" + e.arrow + "\x1b[0m"
+    }
+    s += "\x1b[J"
+    if wrapped {
         s += "\r\n"
     }
+    var below = 0
+    if e.hints.len > 0 {
+        for row in e.hint_rows() {
+            s += "\r\n" + row
+            below += 1
+        }
+    }
     let at = e.prompt_width + text.char_count(str(e.line[..e.cursor]))
-    let up = end / e.columns - at / e.columns
+    let up = end / e.columns + below - at / e.columns
     if up > 0 {
         s += "\x1b[{up}A"
     }
@@ -545,6 +759,7 @@ fn browse(e: *Editor, step: i64) {
     e.shown = target
     e.set_line(e.sh.history[target] when target < e.sh.history.len else e.draft)
     e.cursor = e.line.len
+    e.browsed = true
 }
 
 /// Completes the word before the cursor: a command name in command position, else through the `complete` specification of the command, else a path.
@@ -633,7 +848,7 @@ fn offer(e: *Editor, word: str, found: str[], nospace: bool, filenames: bool) {
         let name = f[last_index(f[..f.len - 1], '/') + 1..]
         shown.push(name + "/" when e.sh.is_directory(e.sh.expand_tilde(f)) && !text.ends_with(name, "/") else name)
     }
-    e.show(text.join(shown, "  ") + "\r\n" + e.lead)
+    e.show(text.join(shown, "  ") + "\r\n" + rows_text(e.lead))
     e.row = 0
 }
 

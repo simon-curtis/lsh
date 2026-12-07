@@ -1,5 +1,6 @@
 import host
 import std/os
+import std/term
 import std/sys
 import std/text
 import std/time
@@ -25,7 +26,7 @@ pub fn startup(sh: *Shell, s: *Startup) {
         sh.opts.histexpand = true
         sh.opts.history = true
         if sh.get("PS1") == none {
-            let _ = sh.set("PS1", "\\s-\\v\\$ ")
+            let _ = sh.set("PS1", themed_ps1 when term.is_tty(0) && term.is_tty(2) else "\\s-\\v\\$ ")
         }
         if sh.get("PS2") == none {
             let _ = sh.set("PS2", "> ")
@@ -78,10 +79,12 @@ fn source_existing(sh: *Shell, path: str) -> bool {
 
 /// Reads commands from the terminal and runs each complete one, until end of input or `exit`.
 pub fn interactive(sh: *Shell) {
+    sh.code_pages = some(host.use_utf8_console())
     sh.load_history()
     sh.watch_signal("INT")
     var buffer = ""
     var number = 1
+    var took_ms = 0
     for {
         if buffer.len == 0 {
             let _ = sys.enable_ansi(1)
@@ -92,9 +95,19 @@ pub fn interactive(sh: *Shell) {
                 break
             }
         }
-        let prompt = sh.prompt(buffer.len == 0, number)
+        var prompt = ""
+        var refresh: Refresh? = none
+        if buffer.len == 0 && sh.uses_theme() && term.is_tty(0) {
+            let size = term.size(2) or term.Size { columns: 80, rows: 24 }
+            let facts = sh.prompt_facts(took_ms, size.columns when size.columns > 0 else 80)
+            sh.report_directory(facts.dir)
+            prompt = render_prompt(facts)
+            refresh = sh.start_git_status(facts)
+        } else {
+            prompt = sh.prompt(buffer.len == 0, number)
+        }
         sh.runs_jobs = false
-        let read = sh.edit_line(prompt)
+        let read = sh.edit_line(prompt, refresh)
         sh.runs_jobs = true
         match read {
             End => {
@@ -136,7 +149,11 @@ pub fn interactive(sh: *Shell) {
                 }
                 sh.add_history(history_entry(buffer))
                 sh.drop_pending()
+                let started = millis()
                 let _ = sh.run_text(buffer)
+                if text.trim(buffer).len > 0 {
+                    took_ms = millis() - started
+                }
                 sh.lines_run += 1
                 buffer = ""
                 number += 1
@@ -154,13 +171,17 @@ pub fn interactive(sh: *Shell) {
     sh.end_interactive()
 }
 
-/// What an interactive shell does as it ends: its EXIT trap, a hang-up to its stopped jobs, and the terminal given back.
+/// What an interactive shell does as it ends: its EXIT trap, a hang-up to its stopped jobs, and the terminal and the console's code pages given back.
 pub fn end_interactive(sh: *Shell) {
     sh.flow = Flow.Normal
     sh.run_exit_trap()
     sh.end_stopped_jobs()
     match sh.control {
         some(c) => c.stop_control()
+        none => {}
+    }
+    match sh.code_pages {
+        some(p) => host.restore_code_pages(p)
         none => {}
     }
 }
@@ -371,4 +392,11 @@ fn index_dot(s: str) -> i64 {
         }
     }
     -1
+}
+
+/// Tells the terminal the window title and, for Windows Terminal, the current directory.
+fn report_directory(sh: *Shell, shown: str) {
+    let native = host.native(sh.io_quick(), sh.cwd)
+    let dir = text.replace(native, "/", "\\") when host.windows else native
+    sys.write_all(sh.fd(2), bytes("\x1b]2;{shown}\x07\x1b]9;9;{dir}\x07")) or {}
 }

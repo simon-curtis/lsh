@@ -31,6 +31,12 @@ pub struct Io {
 }
 
 
+/// A console's input and output code pages, for `restore_code_pages`; zero where there is no console to set.
+pub struct CodePages {
+    pub input: u32
+    pub output: u32
+}
+
 /// What `stat` shows of a file beyond `sys.Stat`: its hard link count and its creation time in seconds since the Unix epoch.
 pub struct FileExtra {
     pub links: i64
