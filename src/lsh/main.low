@@ -35,26 +35,26 @@ fn run() {
     let self = os.executable() or args[0]
     let raw_cwd = os.getcwd() or "/"
     let env = os.environment()
-    let sh = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env))
+    let session = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env))
     var command: str? = none
     var read_stdin = false
     let start = new(shell.Startup { login: args[0].len > 0 && args[0][0] == '-', profile: true, rc: true, rcfile: "" })
-    var i = 1
-    for i < args.len {
-        let a = args[i]
-        if a == "--" {
-            i += 1
+    var index = 1
+    for index < args.len {
+        let argument = args[index]
+        if argument == "--" {
+            index += 1
             break
         }
-        if a == "--version" {
+        if argument == "--version" {
             print("lsh 0.1.0 (GNU bash 5.3 compatible)")
             return
         }
-        if a == "--help" {
+        if argument == "--help" {
             usage()
         }
-        if a == "--norc" || a == "--noprofile" || a == "--login" || a == "--posix" || a == "--rcfile" || a == "--init-file" {
-            match a {
+        if argument == "--norc" || argument == "--noprofile" || argument == "--login" || argument == "--posix" || argument == "--rcfile" || argument == "--init-file" {
+            match argument {
                 "--norc" => {
                     start.rc = false
                 }
@@ -65,45 +65,45 @@ fn run() {
                     start.login = true
                 }
                 _ => {
-                    i += 1
-                    if i < args.len {
-                        start.rcfile = args[i]
+                    index += 1
+                    if index < args.len {
+                        start.rcfile = args[index]
                     }
                 }
             }
-            i += 1
+            index += 1
             continue
         }
-        if a.len < 2 || (a[0] != '-' && a[0] != '+') {
+        if argument.len < 2 || (argument[0] != '-' && argument[0] != '+') {
             break
         }
-        let on = a[0] == '-'
-        var k = 1
-        for k < a.len {
-            let c = a[k]
-            k += 1
-            match c {
+        let enable = argument[0] == '-'
+        var offset = 1
+        for offset < argument.len {
+            let flag = argument[offset]
+            offset += 1
+            match flag {
                 'c' => {
-                    i += 1
-                    if i >= args.len {
+                    index += 1
+                    if index >= args.len {
                         sys.write_all(2, bytes("lsh: -c: option requires an argument\n")) or {}
                         os.exit(2)
                     }
-                    command = some(args[i])
+                    command = some(args[index])
                 }
                 's' => {
                     read_stdin = true
                 }
                 'o' => {
-                    i += 1
-                    if i < args.len {
-                        sh.set_builtin_option(args[i], on)
+                    index += 1
+                    if index < args.len {
+                        session.set_builtin_option(args[index], enable)
                     }
                 }
                 'O' => {
-                    i += 1
-                    if i < args.len && !sh.set_shopt(args[i], on) {
-                        sys.write_all(2, bytes("lsh: {args[i]}: invalid shell option name\n")) or {}
+                    index += 1
+                    if index < args.len && !session.set_shopt(args[index], enable) {
+                        sys.write_all(2, bytes("lsh: {args[index]}: invalid shell option name\n")) or {}
                         usage()
                     }
                 }
@@ -111,63 +111,63 @@ fn run() {
                     start.login = true
                 }
                 'i' => {
-                    sh.opts.interactive = true
+                    session.opts.interactive = true
                 }
                 _ => {
-                    sh.set_builtin_option(text.from_char(u32(c)), on)
+                    session.set_builtin_option(text.from_char(u32(flag)), enable)
                 }
             }
         }
-        i += 1
+        index += 1
     }
-    var src = ""
+    var source = ""
     match command {
-        some(c) => {
-            src = c
-            if i < args.len {
-                sh.arg0 = args[i]
-                sh.top_positional = args[i + 1..]
+        some(given) => {
+            source = given
+            if index < args.len {
+                session.arg0 = args[index]
+                session.top_positional = args[index + 1..]
             } else {
-                sh.arg0 = program_name(args[0])
+                session.arg0 = program_name(args[0])
             }
-            sh.reading = 'c'
+            session.reading = 'c'
         }
         none => {
-            if i < args.len && !read_stdin {
-                let script = args[i]
-                sh.arg0 = script
-                sh.files.push(script)
-                sh.top_positional = args[i + 1..]
-                let path = host.native(sh.io_quick(), script)
-                let data = host.read_input(sh.io_quick(), path) catch {
-                    e => {
-                        sys.write_all(2, bytes("lsh: {script}: {host.reason(e)}\n")) or {}
+            if index < args.len && !read_stdin {
+                let script = args[index]
+                session.arg0 = script
+                session.files.push(script)
+                session.top_positional = args[index + 1..]
+                let path = host.native(session.io_quick(), script)
+                let data = host.read_input(session.io_quick(), path) catch {
+                    failure => {
+                        sys.write_all(2, bytes("lsh: {script}: {host.reason(failure)}\n")) or {}
                         os.exit(127)
                         return
                     }
                 }
-                src = str(data)
+                source = str(data)
             } else {
-                sh.top_positional = args[i..]
+                session.top_positional = args[index..]
                 if sys.is_terminal(0) && sys.is_terminal(2) {
-                    sh.opts.interactive = true
+                    session.opts.interactive = true
                 }
-                if sh.opts.interactive {
-                    sh.reading = 's'
-                    sh.startup(start)
-                    shell.interactive(sh)
+                if session.opts.interactive {
+                    session.reading = 's'
+                    session.startup(start)
+                    shell.interactive(session)
                     host.clear_temp()
-                    os.exit(sh.status)
+                    os.exit(session.status)
                 }
-                sh.reading = 's'
-                src = str(host.read_all(0) or [])
+                session.reading = 's'
+                source = str(host.read_all(0) or [])
             }
         }
     }
-    sh.startup(start)
-    let _ = sh.run_source(src)
-    sh.flow = shell.Flow.Normal
-    sh.run_exit_trap()
+    session.startup(start)
+    let _ = session.run_source(source)
+    session.flow = shell.Flow.Normal
+    session.run_exit_trap()
     host.clear_temp()
-    os.exit(sh.status)
+    os.exit(session.status)
 }
