@@ -14,6 +14,7 @@ fn windows_table() -> [str: fn(host.Io, str[]) -> i64] {
         "hostname": hostname_main
         "locale": locale_main
         "od": od_main
+        "ps": ps_main
         "reset": reset_main
         "stat": stat_main
         "timeout": timeout_main

@@ -54,3 +54,13 @@ pub fn use_utf8_console() -> CodePages {
 }
 
 pub fn restore_code_pages(pages: CodePages) {}
+
+/// The account names of processes, which only Windows asks for, since `ps` runs in process only there.
+pub fn process_users(pids: i64[]) -> [i64: str] {
+    [:]
+}
+
+/// The installed physical memory, which only Windows asks for, since `ps` runs in process only there.
+pub fn physical_memory() -> i64 {
+    0
+}
