@@ -395,22 +395,3 @@ fn report_exit(child: *process.ChildHandle, done: chan[i64]) {
         Signaled(sig) => 128 + signals.number(sig)
     }
 }
-
-/// The number of a signal given by number or by name, with or without `SIG`.
-fn signal_number(name: str) -> i64? {
-    let number = text.parse_int(name) or -1
-    if number >= 0 {
-        return some(number)
-    }
-    let names = ["HUP": 1, "INT": 2, "QUIT": 3, "KILL": 9, "USR1": 10, "USR2": 12, "ALRM": 14, "TERM": 15]
-    names[text.trim_prefix(text.upper(name), "SIG")]
-}
-
-fn signal_name(target: i64) -> str {
-    for name, number in ["HUP": 1, "INT": 2, "QUIT": 3, "KILL": 9, "USR1": 10, "USR2": 12, "ALRM": 14, "TERM": 15] {
-        if number == target {
-            return name
-        }
-    }
-    "{target}"
-}

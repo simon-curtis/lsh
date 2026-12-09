@@ -9,7 +9,7 @@ lsh is a bash-compatible shell written in [Low](https://github.com/simon-curtis/
   - Files and directories: `basename`, `cat`, `chmod`, `cp`, `dirname`, `find`, `ln`, `ls`, `mkdir`, `mktemp`, `mv`, `readlink`, `realpath`, `rm`, `rmdir`, `touch`
   - Text: `awk` (also as `gawk`), `cmp`, `comm`, `cut`, `diff`, `expr`, `grep`, `head`, `nl`, `paste`, `rev`, `sed`, `sort`, `tac`, `tail`, `tee`, `tr`, `uniq`, `wc`
   - Hashes: `md5sum`, `sha1sum`, `sha224sum`, `sha256sum`, `sha384sum`, `sha512sum`
-  - Environment and other: `date`, `env`, `printenv`, `seq`, `sleep`, `uname`, `which`, `xargs`, `yes`
+  - Environment and other: `date`, `env`, `pkill`, `printenv`, `seq`, `sleep`, `uname`, `which`, `xargs`, `yes`
   - On Windows, also `clear`, `hostname`, `locale`, `od`, `reset`, `stat`, `timeout` and `tput`, which Windows lacks or has as different programs. `tput` and `clear` write the sequences of `xterm-256color`, which Windows Terminal and the Windows console understand. `timeout` runs its command in a new lsh, in a job object it ends when time runs out.
 - **Tools at their POSIX paths.** A script that runs `/usr/bin/sed` or `/bin/ls` on Windows gets the in-process tool, and `/bin/sh` and `/bin/bash` run lsh. On Windows the tools live in `/usr/bin` and `/bin`, which hold nothing on disk, and lsh puts `/usr/bin` at the front of `PATH`. A command is looked up through `PATH` in order, as on a POSIX system, so `type`, `command -v`, `hash` and `which` agree with what runs. `/usr/bin` also holds `echo`, `printf`, `test`, `[`, `true`, `false`, `pwd` and `kill`, which run as the builtins, so `exec echo` works, and `sh` and `bash`, which run lsh.
 - **Parsed arithmetic is cached.** Each expression is parsed once and the tree is kept for later evaluations.
@@ -82,6 +82,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. Symbolic links need Windows developer mode.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.
+- `pkill` never signals the shell it runs in, so a pattern that matches the shell's own command line leaves the shell running. It carries out `-signal`, `--signal`, `-c`, `-e`, `-f`, `-i`, `-n`, `-o`, `-x`, `-P`, `-p`, `-u` and `-U`.
+- On Windows, `pkill` matches a program's name without `.exe`, ignoring case. `STOP` and `TSTP` suspend a process, `CONT` resumes it, and any other signal ends it. Every process has the user id `-1`.
 - On Windows, a pipe or socket reports as a pipe and a console or `NUL` as a character device, so `test -S` and `test -b` are never true.
 - On Linux, text in a language locale such as `en_GB.UTF-8` sorts by glibc's rules. lsh matches GNU `sort` on ordinary names, but some strings dense with punctuation and `$` sort differently.
 - On Windows, lsh watches the console for Ctrl+Z. A program that reads console input itself can take the key first, so it may not stop. `kill -STOP %n` stops it.

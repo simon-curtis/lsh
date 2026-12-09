@@ -1901,15 +1901,10 @@ fn getopts_end(shell: *Shell, name: str, ind: i64) -> i64 {
 }
 
 /// The trap name of a signal given by name or number.
-/// The Linux signal names by number, from 1, without `SIG`.
-fn signals() -> str[] {
-    ["HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"]
-}
-
 /// The name of signal `number` as `kill -l` spells it, real-time signals included, or empty for no signal.
 fn signal_of_number(number: i64) -> str {
     if number >= 1 && number <= 31 {
-        return signals()[number - 1]
+        return utils.signal_names()[number - 1]
     }
     if number >= 34 && number <= 49 {
         return "RTMIN" when number == 34 else "RTMIN+{number - 34}"
@@ -1965,7 +1960,7 @@ pub fn signal_name(input: str) -> str? {
 }
 
 pub fn signal_number(name: str) -> i64 {
-    for index, known in signals() {
+    for index, known in utils.signal_names() {
         if known == name {
             return index + 1
         }

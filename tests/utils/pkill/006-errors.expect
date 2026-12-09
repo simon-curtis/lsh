@@ -1,0 +1,14 @@
+status 0
+pkill: no matching criteria specified
+Try `pkill --help' for more information.
+rc=2
+pkill: only one pattern can be provided
+Try `pkill --help' for more information.
+rc=2
+pkill: not a number: abc
+rc=2
+pkill: pattern that searches for process name longer than 15 characters will result in zero matches
+Try `pkill -f' option to match against the complete command line.
+rc=1
+pkill: killing pid 1 failed: Operation not permitted
+rc=1

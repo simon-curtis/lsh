@@ -12,6 +12,10 @@ extern "kernel32" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> i64
     fn WaitForSingleObject(handle: i64, milliseconds: u32) -> u32
     fn CloseHandle(handle: i64) -> i32
+    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> i64
+    fn Process32FirstW(snapshot: i64, entry: ptr) -> i32
+    fn Process32NextW(snapshot: i64, entry: ptr) -> i32
+    fn GetProcessTimes(handle: i64, created: ptr, exited: ptr, kernel: ptr, user: ptr) -> i32
     fn GetLogicalProcessorInformation(info: ptr, mut size: u32) -> i32
     fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, length: i32, wide: ptr, chars: i32) -> i32
     fn WideCharToMultiByte(page: u32, flags: u32, wide: ptr, chars: i32, text: ptr, length: i32, fallback: ptr, used: ptr) -> i32
@@ -25,6 +29,7 @@ extern "kernel32" {
 
 extern "ntdll" {
     fn NtQuerySystemInformation(class: i32, info: ptr, size: u32, mut written: u32) -> i32
+    fn NtQueryInformationProcess(handle: i64, class: i32, info: ptr, size: u32, mut written: u32) -> i32
 }
 
 extern "advapi32" {
@@ -95,6 +100,85 @@ fn is_running(pid: i64) -> bool {
     let waited = WaitForSingleObject(handle, 0)
     let _ = CloseHandle(handle)
     waited == 258
+}
+
+const process_entry_size = 568
+const image_name_offset = 44
+const image_name_bytes = 520
+const query_limited_information: u32 = 0x1000
+const command_line_information: i32 = 60
+const command_line_text_offset = 16
+const command_line_capacity = 65552
+
+/// Every process a Toolhelp snapshot lists.
+pub fn processes() -> Process[] {
+    let snapshot = CreateToolhelp32Snapshot(2, 0)
+    if snapshot == -1 {
+        return []
+    }
+    defer {
+        let _ = CloseHandle(snapshot)
+    }
+    let entry = io.buffer(process_entry_size)
+    io.set_le32(entry, 0, process_entry_size)
+    let pointer = pin(entry)
+    defer unpin(pointer)
+    var out: Process[] = []
+    var more = Process32FirstW(snapshot, pointer) != 0
+    for more {
+        out.push(process_of(entry))
+        more = Process32NextW(snapshot, pointer) != 0
+    }
+    out
+}
+
+/// The process a `PROCESSENTRY32W` describes, with its command line and start time where Windows lets this process read them.
+fn process_of(entry: u8[]) -> Process {
+    let pid = i64(le(entry, 8, 4))
+    let image_units = entry[image_name_offset..image_name_offset + image_name_bytes]
+    let image = narrow(image_units, wide_chars(image_units))
+    let name = image[..image.len - 4] when text.ends_with(text.lower(image), ".exe") else image
+    var found = Process { pid, parent: i64(le(entry, 32, 4)), name, command: image, user: -1, effective_user: -1, started: 0 }
+    let handle = OpenProcess(query_limited_information, 0, u32(pid))
+    if handle == 0 {
+        return found
+    }
+    found.command = command_line(handle) ?? image
+    found.started = start_time(handle)
+    let _ = CloseHandle(handle)
+    found
+}
+
+/// The command line of the process behind `handle`, from `ProcessCommandLineInformation`: a `UNICODE_STRING` with its text after it.
+fn command_line(handle: i64) -> str? {
+    let info = io.buffer(command_line_capacity)
+    let pointer = pin(info)
+    var written: u32 = 0
+    let result = NtQueryInformationProcess(handle, command_line_information, pointer, u32(command_line_capacity), mut written)
+    unpin(pointer)
+    let length = i64(le(info, 0, 2))
+    if result != 0 || length == 0 || command_line_text_offset + length > info.len {
+        return none
+    }
+    some(narrow(info[command_line_text_offset..command_line_text_offset + length], length / 2))
+}
+
+/// The creation time of the process behind `handle` as a `FILETIME`, or zero when Windows does not give it.
+fn start_time(handle: i64) -> i64 {
+    let created = io.buffer(8)
+    let exited = io.buffer(8)
+    let kernel = io.buffer(8)
+    let user = io.buffer(8)
+    let created_pointer = pin(created)
+    let exited_pointer = pin(exited)
+    let kernel_pointer = pin(kernel)
+    let user_pointer = pin(user)
+    let succeeded = GetProcessTimes(handle, created_pointer, exited_pointer, kernel_pointer, user_pointer)
+    unpin(user_pointer)
+    unpin(kernel_pointer)
+    unpin(exited_pointer)
+    unpin(created_pointer)
+    i64(le(created, 0, 8)) when succeeded != 0 else 0
 }
 
 /// The Windows path that holds the generated file or directory for the shell path `path`, which is `/proc` or below it. With `listing`, a directory also gets its entries, as a directory listing needs; without it only the entry itself is written.

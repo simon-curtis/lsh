@@ -1,0 +1,8 @@
+status 0
+-9: 137
+-KILL: 137
+-SIGKILL: 137
+--signal=HUP: 129
+--signal 1: 129
+--signal SIGUSR1: 138
+rc=0

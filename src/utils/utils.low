@@ -28,6 +28,7 @@ fn table() -> [str: fn(host.Io, str[]) -> i64] {
         "mv": mv_main
         "nl": nl_main
         "paste": paste_main
+        "pkill": pkill_main
         "printenv": printenv_main
         "readlink": readlink_main
         "realpath": realpath_main

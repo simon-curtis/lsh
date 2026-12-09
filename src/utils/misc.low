@@ -565,3 +565,28 @@ fn cmp_char(byte: u8) -> str {
         _ => out + str([value])
     }
 }
+
+/// The Linux signal names by number, from 1, without `SIG`.
+pub fn signal_names() -> str[] {
+    ["HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM", "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"]
+}
+
+/// The number of a signal given by number or by name, with or without `SIG`.
+fn signal_number(name: str) -> i64? {
+    let number = text.parse_int(name) or -1
+    if number >= 0 {
+        return some(number)
+    }
+    let wanted = text.trim_prefix(text.upper(name), "SIG")
+    for index, candidate in signal_names() {
+        if candidate == wanted {
+            return some(index + 1)
+        }
+    }
+    none
+}
+
+fn signal_name(target: i64) -> str {
+    let names = signal_names()
+    names[target - 1] when target >= 1 && target <= names.len else "{target}"
+}

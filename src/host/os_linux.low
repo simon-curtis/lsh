@@ -50,6 +50,53 @@ fn is_running(pid: i64) -> bool {
     file.exists("/proc/{pid}")
 }
 
+/// Every process `/proc` lists.
+pub fn processes() -> Process[] {
+    var out: Process[] = []
+    for entry in sys.list_dir("/proc") or [] {
+        let pid = text.parse_int(entry.name) or continue
+        match process(pid) {
+            some(found) => out.push(found)
+            none => {}
+        }
+    }
+    out
+}
+
+/// The process `pid` from its `stat`, `cmdline` and `status` files, or `none` once it has gone.
+fn process(pid: i64) -> Process? {
+    let stat = file.read_text("/proc/{pid}/stat") or return none
+    let open = text.index_byte(stat, '(')
+    let close = text.last_index_byte(stat, ')')
+    if open < 0 || close < open {
+        return none
+    }
+    let fields = text.fields(stat[close + 1..])
+    if fields.len < 20 {
+        return none
+    }
+    let name = stat[open + 1..close]
+    let line = text.trim(text.replace(file.read_text("/proc/{pid}/cmdline") or "", "\0", " "))
+    var users = [-1, -1]
+    for row in text.split(file.read_text("/proc/{pid}/status") or "", '\n') {
+        if text.starts_with(row, "Uid:") {
+            let ids = text.fields(row[4..])
+            if ids.len >= 2 {
+                users = [text.parse_int(ids[0]) or -1, text.parse_int(ids[1]) or -1]
+            }
+        }
+    }
+    some(Process {
+        pid
+        parent: text.parse_int(fields[1]) or 0
+        name
+        command: line when line.len > 0 else name
+        user: users[0]
+        effective_user: users[1]
+        started: text.parse_int(fields[19]) or 0
+    })
+}
+
 pub fn take_suspend_key() -> bool {
     false
 }

@@ -20,6 +20,11 @@ fn is_running(pid: i64) -> bool {
     true
 }
 
+/// The running processes, which this system does not list, so there are none.
+pub fn processes() -> Process[] {
+    []
+}
+
 pub fn take_suspend_key() -> bool {
     false
 }

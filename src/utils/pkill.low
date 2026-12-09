@@ -1,0 +1,266 @@
+import host
+import std/file
+import std/io
+import std/regex
+import std/slices
+import std/sys
+import std/text
+
+/// What `pkill` selects processes by. A list that is `none` selects every process.
+struct Selection {
+    pattern: regex.Regex? = none
+    full: bool = false
+    pids: i64[]? = none
+    parents: i64[]? = none
+    users: i64[]? = none
+    effective_users: i64[]? = none
+}
+
+fn allows(wanted: i64[]?, value: i64) -> bool {
+    match wanted {
+        some(values) => slices.contains(values, value)
+        none => true
+    }
+}
+
+fn selects(selection: Selection, candidate: host.Process) -> bool {
+    if !allows(selection.pids, candidate.pid) || !allows(selection.parents, candidate.parent) {
+        return false
+    }
+    if !allows(selection.users, candidate.user) || !allows(selection.effective_users, candidate.effective_user) {
+        return false
+    }
+    match selection.pattern {
+        some(pattern) => regex.is_match(pattern, candidate.command when selection.full else candidate.name)
+        none => true
+    }
+}
+
+fn has_criteria(selection: Selection) -> bool {
+    selection.pattern != none || selection.pids != none || selection.parents != none || selection.users != none || selection.effective_users != none
+}
+
+/// Reports a usage mistake as procps does and returns its status.
+fn pkill_usage(utility: *Tool, message: str) -> i64 {
+    utility.note(message)
+    sys.write_all(utility.x.stderr, bytes("Try `pkill --help' for more information.\n")) or {}
+    2
+}
+
+/// Hands a value this tool cannot judge to the real program, or reports it where there is none.
+fn pkill_reject(utility: *Tool, message: str) -> i64 {
+    utility.refuse(message)
+    host.passed_on when utility.passed else utility.give_up(2)
+}
+
+/// The numbers in a comma-separated list, or `none` with the entry that is not one in `bad`.
+fn number_list(value: str, mut bad: str) -> i64[]? {
+    var out: i64[] = []
+    for entry in text.split(value, ',') {
+        let number = text.parse_int(entry) or {
+            bad = entry
+            return none
+        }
+        out.push(number)
+    }
+    out
+}
+
+/// The id of the user called `name` in `/etc/passwd`.
+fn user_id(name: str) -> i64? {
+    for row in text.split(file.read_text("/etc/passwd") or "", '\n') {
+        let fields = text.split(row, ':')
+        if fields.len > 2 && fields[0] == name {
+            return text.parse_int(fields[2]) or none
+        }
+    }
+    none
+}
+
+/// The ids in a comma-separated list of user ids and names, or `none` with the name no user has in `bad`.
+fn user_list(value: str, mut bad: str) -> i64[]? {
+    var out: i64[] = []
+    for entry in text.split(value, ',') {
+        let number: i64? = text.parse_int(entry) or user_id(entry)
+        out.push(number ?? {
+            bad = entry
+            return none
+        })
+    }
+    out
+}
+
+/// The pattern as a regular expression over a whole name or command line when `exact`, or anywhere in it.
+fn process_pattern(source: str, exact: bool, ignore_case: bool) -> regex.Regex? {
+    let translated = translate(source, Dialect { extended: true })
+    if translated.problem.len > 0 {
+        return none
+    }
+    let pattern = "^({translated.pattern})$" when exact else translated.pattern
+    let compiled = compile_pattern(pattern, ignore_case, false) or return none
+    some(compiled)
+}
+
+/// The one process that started last when `newest`, or first.
+fn extreme(candidates: host.Process[], newest: bool) -> host.Process[] {
+    if candidates.len == 0 {
+        return candidates
+    }
+    var best = candidates[0]
+    for candidate in candidates[1..] {
+        let later = candidate.started > best.started || (candidate.started == best.started && candidate.pid > best.pid)
+        if later == newest {
+            best = candidate
+        }
+    }
+    [best]
+}
+
+/// Sends `signal` to `target`, reporting a failure other than the process having gone.
+fn signal_target(utility: *Tool, target: host.Process, signal: i64) -> bool {
+    sys.kill(target.pid, signal) catch {
+        failure => {
+            if failure != io.Error.NotFound {
+                let why = "Operation not permitted" when failure == io.Error.Denied else host.reason(failure)
+                utility.note("killing pid {target.pid} failed: {why}")
+            }
+            return false
+        }
+    }
+    true
+}
+
+/// The position of the first `-SIGNAL` argument before `--`, or -1.
+fn signal_argument(args: str[]) -> i64 {
+    for index, argument in args {
+        if argument == "--" {
+            return -1
+        }
+        if argument.len > 1 && argument[0] == '-' && signal_number(argument[1..]) != none {
+            return index
+        }
+    }
+    -1
+}
+
+fn without(args: str[], position: i64) -> str[] {
+    var out: str[] = []
+    for index, argument in args {
+        if index != position {
+            out.push(argument)
+        }
+    }
+    out
+}
+
+/// Signals the processes a pattern and criteria select, as procps `pkill` does. It never signals the process it runs in, which is the shell.
+fn pkill_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "pkill")
+    var rest = args[1..]
+    var signal = 15
+    let named = signal_argument(rest)
+    if named >= 0 {
+        signal = signal_number(rest[named][1..]) ?? signal
+        rest = without(rest, named)
+    }
+    let spec = Spec {
+        shorts: "cefinoxP:p:u:U:"
+        longs: ["signal=", "count/c", "echo/e", "full/f", "ignore-case/i", "newest/n", "oldest/o", "exact/x", "parent=/P", "pid=/p", "euid=/u", "uid=/U"]
+    }
+    let parsed = utility.options(rest, spec) ?? return utility.bad_usage(2)
+    var selection = Selection {}
+    var count = false
+    var echo = false
+    var exact = false
+    var ignore_case = false
+    var newest = false
+    var oldest = false
+    var bad = ""
+    for option in parsed.list {
+        match option.key {
+            "signal" => {
+                signal = signal_number(option.value) ?? return utility.pkill_reject("Unknown signal \"{option.value}\".")
+            }
+            "c" => {
+                count = true
+            }
+            "e" => {
+                echo = true
+            }
+            "f" => {
+                selection.full = true
+            }
+            "i" => {
+                ignore_case = true
+            }
+            "n" => {
+                newest = true
+            }
+            "o" => {
+                oldest = true
+            }
+            "x" => {
+                exact = true
+            }
+            "P" => {
+                selection.parents = number_list(option.value, mut bad) ?? return utility.give_up_with("not a number: {bad}")
+            }
+            "p" => {
+                selection.pids = number_list(option.value, mut bad) ?? return utility.give_up_with("not a number: {bad}")
+            }
+            "u" => {
+                selection.effective_users = user_list(option.value, mut bad) ?? return utility.pkill_reject("invalid user name: {bad}")
+            }
+            "U" => {
+                selection.users = user_list(option.value, mut bad) ?? return utility.pkill_reject("invalid user name: {bad}")
+            }
+            _ => {}
+        }
+    }
+    if newest && oldest {
+        return utility.pkill_reject("-n and -o cannot be used together")
+    }
+    if parsed.operands.len > 1 {
+        return utility.pkill_usage("only one pattern can be provided")
+    }
+    if parsed.operands.len == 1 {
+        let source = parsed.operands[0]
+        selection.pattern = process_pattern(source, exact, ignore_case || host.windows) ?? return utility.pkill_reject("regex error: Invalid regular expression")
+        if !host.windows && !selection.full && source.len > 15 {
+            utility.note("pattern that searches for process name longer than 15 characters will result in zero matches\nTry `pkill -f' option to match against the complete command line.")
+        }
+    }
+    if !selection.has_criteria() {
+        return utility.pkill_usage("no matching criteria specified")
+    }
+    let own = sys.pid()
+    var chosen: host.Process[] = []
+    for candidate in host.processes() {
+        if candidate.pid != own && selection.selects(candidate) {
+            chosen.push(candidate)
+        }
+    }
+    if newest || oldest {
+        chosen = extreme(chosen, newest)
+    }
+    var killed = 0
+    for target in chosen {
+        if !utility.signal_target(target, signal) {
+            continue
+        }
+        killed += 1
+        if echo {
+            utility.o.line("{target.name} killed (pid {target.pid})")
+        }
+    }
+    if count {
+        utility.o.line("{chosen.len}")
+    }
+    utility.give_up(0 when killed > 0 else 1)
+}
+
+/// Reports `message` and ends with the status procps gives a bad value.
+fn give_up_with(utility: *Tool, message: str) -> i64 {
+    utility.note(message)
+    utility.give_up(2)
+}

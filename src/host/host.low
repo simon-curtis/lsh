@@ -45,6 +45,22 @@ pub struct FileExtra {
     pub created: i64
 }
 
+/// One running process, as `pkill` selects it.
+pub struct Process {
+    pub pid: i64
+    pub parent: i64
+    /// The program's name: the kernel's name of at most 15 bytes on Linux, the image name without `.exe` on Windows.
+    pub name: str
+    /// The command line, or the name where the system gives none.
+    pub command: str
+    /// The real user id, or -1 where the system has none.
+    pub user: i64
+    /// The effective user id, or -1 where the system has none.
+    pub effective_user: i64
+    /// When the process started, in a unit that only orders processes.
+    pub started: i64
+}
+
 /// The name of this machine, or the empty string when it cannot be read.
 pub fn hostname() -> str {
     os.hostname() or ""
