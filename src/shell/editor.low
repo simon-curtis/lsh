@@ -15,6 +15,7 @@ struct Editor {
     prompt: str
     prompt_width: i64
     columns: i64
+    rows: i64
     /// The screen row of the cursor, counted from the row the prompt's last line starts on.
     row: i64
     line: u8[]
@@ -42,6 +43,28 @@ struct Editor {
     arrow: str = ""
     /// The line came from the history, so it offers no hints until it is edited.
     browsed: bool = false
+    menu: Menu = Menu {}
+}
+
+/// The completions Tab lists below the line, empty while none are listed.
+struct Menu {
+    items: str[] = []
+    /// Each item as its row shows it.
+    shown: str[] = []
+    /// The word the items complete.
+    word: str = ""
+    label: str = ""
+    nospace: bool = false
+    filenames: bool = false
+    picked: i64 = 0
+    /// The first item in view.
+    first: i64 = 0
+}
+
+const most_menu_rows = 10
+
+fn open(menu: Menu) -> bool {
+    menu.items.len > 0
 }
 
 struct Snapshot {
@@ -69,7 +92,7 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
     let split = last_index(prompt, '\n') + 1
     let size = term.size(2) or term.Size { columns: 80, rows: 24 }
     let tail = prompt[split..]
-    let editor = new(Editor { sh: shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: shell.history.len, draft: "", refresh })
+    let editor = new(Editor { sh: shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, rows: size.rows when size.rows > 0 else 24, row: 0, line: [], cursor: 0, shown: shell.history.len, draft: "", refresh })
     defer editor.end_refresh()
     editor.show(rows_text(editor.lead))
     editor.redraw()
@@ -89,6 +112,9 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
                 }
             }
         }
+        if editor.menu.open() && !steers_menu(key) {
+            editor.close_hints()
+        }
         let before = Snapshot { line: str(editor.line), cursor: editor.cursor }
         let arg_run = editor.last_arg
         editor.last_arg = -1
@@ -99,7 +125,10 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
         editor.typing = false
         match key {
             Enter => {
-                if editor.picked >= 0 {
+                if editor.menu.open() {
+                    editor.accept_choice(false)
+                    editor.redraw()
+                } else if editor.picked >= 0 {
                     editor.set_line(editor.hints[editor.picked].line)
                     editor.cursor = editor.line.len
                 }
@@ -179,6 +208,10 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
 fn key(editor: *Editor, key: term.Key) {
     match key {
         Tab => {
+            if editor.menu.open() {
+                editor.accept_choice(true)
+                return
+            }
             if editor.picked >= 0 {
                 editor.set_line(editor.hints[editor.picked].line)
                 editor.cursor = editor.line.len
@@ -210,6 +243,12 @@ fn key(editor: *Editor, key: term.Key) {
             editor.cursor = editor.line.len
         }
         Up => {
+            if editor.menu.open() {
+                if editor.menu.picked > 0 {
+                    editor.menu.picked -= 1
+                }
+                return
+            }
             if editor.picked >= 0 {
                 editor.picked -= 1
                 return
@@ -218,6 +257,12 @@ fn key(editor: *Editor, key: term.Key) {
             editor.browse(-1)
         }
         Down => {
+            if editor.menu.open() {
+                if editor.menu.picked + 1 < editor.menu.items.len {
+                    editor.menu.picked += 1
+                }
+                return
+            }
             if editor.hints.len > 0 {
                 editor.picked = editor.picked + 1 when editor.picked + 1 < editor.hints.len else -1
                 return
@@ -302,7 +347,8 @@ fn update_hints(editor: *Editor) {
 }
 
 fn close_hints(editor: *Editor) {
-    let shown = editor.hints.len > 0 || editor.arrow.len > 0
+    let shown = editor.hints.len > 0 || editor.arrow.len > 0 || editor.menu.open()
+    editor.menu = Menu {}
     editor.hints = []
     editor.picked = -1
     editor.arrow = ""
@@ -332,15 +378,71 @@ fn hint_rows(editor: *Editor) -> str[] {
     var out: str[] = []
     let width = editor.columns - 1
     for index, hint in editor.hints {
-        let row = fit("░ " + printable(hint.line), width)
-        if index == editor.picked {
-            out.push("\x1b[48;2;48;48;80m\x1b[38;2;255;255;255m" + row + text.repeat(" ", width - text.char_count(row)) + "\x1b[0m")
-        } else {
-            out.push("\x1b[38;2;128;128;128m" + row + "\x1b[0m")
-        }
+        out.push(list_row("░ " + hint.line, index == editor.picked, width))
     }
-    out.push("\x1b[38;2;95;135;175m" + fit("  ({editor.picked + 1}/{editor.hints.len}) history", width) + "\x1b[0m")
+    out.push(count_row(editor.picked + 1, editor.hints.len, "history", width))
     out
+}
+
+/// The rows below the line while Tab's completions are listed: at most ten of them around the chosen one, then its place among them all. `line_rows` is how many screen rows the line takes.
+fn menu_rows(editor: *Editor, line_rows: i64) -> str[] {
+    var out: str[] = []
+    let width = editor.columns - 1
+    let total = editor.menu.items.len
+    var visible = editor.rows - line_rows - 1
+    if visible > most_menu_rows {
+        visible = most_menu_rows
+    }
+    if visible > total {
+        visible = total
+    }
+    if visible < 1 {
+        visible = 1
+    }
+    editor.menu.first = window_first(editor.menu.first, editor.menu.picked, total, visible)
+    for index in editor.menu.first..editor.menu.first + visible {
+        out.push(list_row("⏵ " + editor.menu.shown[index], index == editor.menu.picked, width))
+    }
+    out.push(count_row(editor.menu.picked + 1, total, editor.menu.label, width))
+    out
+}
+
+/// The first of `visible` rows to show from a list of `total` so that `picked` is among them, moving from `first` only when it has to.
+fn window_first(first: i64, picked: i64, total: i64, visible: i64) -> i64 {
+    var start = first
+    if picked < start {
+        start = picked
+    } else if picked >= start + visible {
+        start = picked - visible + 1
+    }
+    if start + visible > total {
+        start = total - visible
+    }
+    0 when start < 0 else start
+}
+
+/// One row of a list below the line, highlighted across `width` columns when it is the chosen one.
+fn list_row(content: str, chosen: bool, width: i64) -> str {
+    let row = fit(printable(content), width)
+    if chosen {
+        return "\x1b[48;2;48;48;80m\x1b[38;2;255;255;255m" + row + text.repeat(" ", width - text.char_count(row)) + "\x1b[0m"
+    }
+    "\x1b[38;2;128;128;128m" + row + "\x1b[0m"
+}
+
+fn count_row(position: i64, total: i64, label: str, width: i64) -> str {
+    "\x1b[38;2;95;135;175m" + fit("  ({position}/{total}) {label}", width) + "\x1b[0m"
+}
+
+/// Whether `key` acts on the listed completions; any other key closes them first.
+fn steers_menu(key: term.Key) -> bool {
+    match key {
+        Enter => true
+        Tab => true
+        Up => true
+        Down => true
+        _ => false
+    }
 }
 
 fn printable(content: str) -> str {
@@ -634,11 +736,15 @@ fn redraw(editor: *Editor) {
         output += "\r\n"
     }
     var below = 0
-    if editor.hints.len > 0 {
-        for row in editor.hint_rows() {
-            output += "\r\n" + row
-            below += 1
-        }
+    var rows: str[] = []
+    if editor.menu.open() {
+        rows = editor.menu_rows(end / editor.columns + 1)
+    } else if editor.hints.len > 0 {
+        rows = editor.hint_rows()
+    }
+    for row in rows {
+        output += "\r\n" + row
+        below += 1
     }
     let cursor_column = editor.prompt_width + text.char_count(str(editor.line[..editor.cursor]))
     let rows_up = end / editor.columns + below - cursor_column / editor.columns
@@ -772,14 +878,14 @@ fn complete_word(editor: *Editor) {
     let plain = dequote(word)
     if cword == 0 {
         let path = text.index_byte(plain, '/') >= 0
-        editor.offer(word, shell.file_names(plain, false) when path else shell.command_names(plain), false, path)
+        editor.offer(word, shell.file_names(plain, false) when path else shell.command_names(plain), false, path, "paths" when path else "commands")
         return
     }
     var running = new(CompSpec {})
     var found: str[] = []
     for attempt in 0..3 {
         let spec = shell.completions[words[0]] ?? shell.completions[words[0][last_index(words[0], '/') + 1..]] ?? shell.completions["-D"] ?? {
-            editor.offer(word, shell.file_names(plain, false), false, true)
+            editor.offer(word, shell.file_names(plain, false), false, true, "paths")
             return
         }
         running = new(*spec)
@@ -797,11 +903,11 @@ fn complete_word(editor: *Editor) {
         found = shell.file_names(plain, false)
         filenames = true
     }
-    editor.offer(word, found, running.options.contains("nospace"), filenames)
+    editor.offer(word, found, running.options.contains("nospace"), filenames, "paths" when filenames else "completions")
 }
 
-/// Replaces `word` before the cursor with the one completion, or the longest prefix all completions share, or else lists them.
-fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: bool) {
+/// Replaces `word` before the cursor with the one completion, or the longest prefix all completions share, or else lists them below the line under `label`.
+fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: bool, label: str) {
     var unique: str[] = []
     let seen: [str: bool] = [:]
     for candidate in found {
@@ -814,15 +920,7 @@ fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: boo
         return
     }
     if unique.len == 1 {
-        var completion = unique[0]
-        let directory = filenames && editor.sh.is_directory(editor.sh.tilde_argument(completion))
-        if directory && !text.ends_with(completion, "/") {
-            completion += "/"
-        }
-        editor.replace_word(word, quote_name(completion) when filenames else completion)
-        if !nospace && !directory {
-            editor.insert(" ")
-        }
+        editor.accept(word, unique[0], nospace, filenames)
         return
     }
     sort_strs(mut unique)
@@ -831,18 +929,31 @@ fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: boo
         editor.replace_word(word, quote_name(common) when filenames else common)
         return
     }
-    editor.newline()
     var shown: str[] = []
     for candidate in unique {
-        if !filenames {
-            shown.push(candidate)
-            continue
-        }
-        let name = candidate[last_index(candidate[..candidate.len - 1], '/') + 1..]
-        shown.push(name + "/" when editor.sh.is_directory(editor.sh.tilde_argument(candidate)) && !text.ends_with(name, "/") else name)
+        shown.push(candidate + "/" when filenames && !text.ends_with(candidate, "/") && editor.sh.is_directory(editor.sh.tilde_argument(candidate)) else candidate)
     }
-    editor.show(text.join(shown, "  ") + "\r\n" + rows_text(editor.lead))
-    editor.row = 0
+    editor.menu = Menu { items: unique, shown, word, label, nospace, filenames }
+}
+
+/// Puts `candidate` in place of `word` before the cursor, with a `/` after a directory and otherwise a space unless `nospace`.
+fn accept(editor: *Editor, word: str, candidate: str, nospace: bool, filenames: bool) {
+    var completion = candidate
+    let directory = filenames && editor.sh.is_directory(editor.sh.tilde_argument(completion))
+    if directory && !text.ends_with(completion, "/") {
+        completion += "/"
+    }
+    editor.replace_word(word, quote_name(completion) when filenames else completion)
+    if !nospace && !directory {
+        editor.insert(" ")
+    }
+}
+
+/// Puts the chosen completion on the line and closes the list. `spaced` allows the space after it.
+fn accept_choice(editor: *Editor, spaced: bool) {
+    let menu = editor.menu
+    editor.menu = Menu {}
+    editor.accept(menu.word, menu.items[menu.picked], menu.nospace || !spaced, menu.filenames)
 }
 
 fn replace_word(editor: *Editor, word: str, with: str) {
