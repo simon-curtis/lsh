@@ -714,9 +714,13 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
             }
             continue
         }
+        let name = inherited_name(key)
+        if name != key && env[name] != none {
+            continue
+        }
         let variable = scalar(value)
         variable.exported = true
-        globals[key] = variable
+        globals[name] = variable
     }
     let shell = new(Shell {
         globals, frames: [], top_positional: [], functions: [:], aliases: [:], opts: Options {},
@@ -757,6 +761,11 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         let _ = shell.set("SHELL", login_shell(self_path))
     }
     shell
+}
+
+/// The name of the variable the shell inherits as `key`: on Windows the search path is `PATH` however the environment spells it, as `Path` is.
+fn inherited_name(key: str) -> str {
+    "PATH" when host.windows && text.equal_fold(key, "PATH") else key
 }
 
 /// The shell bash puts in an unset `SHELL`: the user's login shell from `/etc/passwd`, or this shell on Windows, which has no such file.
