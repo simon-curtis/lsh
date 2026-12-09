@@ -45,13 +45,13 @@ pub struct FileExtra {
     pub created: i64
 }
 
-/// One running process, as `pkill` selects it.
+/// One running process, as `pgrep` and `pkill` select it.
 pub struct Process {
     pub pid: i64
     pub parent: i64
     /// The program's name: the kernel's name of at most 15 bytes on Linux, the image name without `.exe` on Windows.
     pub name: str
-    /// The command line, or the name where the system gives none.
+    /// The command line, which is empty where the system gives none, as for a Linux kernel thread.
     pub command: str
     /// The real user id, or -1 where the system has none.
     pub user: i64

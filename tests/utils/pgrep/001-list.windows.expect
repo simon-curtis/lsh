@@ -1,0 +1,12 @@
+status 0
+none: 1
+0
+count none: 1
+N
+N
+rc=0
+2
+n ping
+n ping
+N,N
+n ping and n ping

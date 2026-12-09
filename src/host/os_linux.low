@@ -90,7 +90,7 @@ fn process(pid: i64) -> Process? {
         pid
         parent: text.parse_int(fields[1]) or 0
         name
-        command: line when line.len > 0 else name
+        command: line
         user: users[0]
         effective_user: users[1]
         started: text.parse_int(fields[19]) or 0
