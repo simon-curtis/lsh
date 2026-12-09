@@ -57,8 +57,25 @@ pub struct Process {
     pub user: i64
     /// The effective user id, or -1 where the system has none.
     pub effective_user: i64
-    /// When the process started, in a unit that only orders processes.
+    /// When the process started: milliseconds since the Unix epoch on Windows, clock ticks since boot on Linux.
     pub started: i64
+    /// What `ps` shows beyond selection, which only Windows fills, since Linux runs the real `ps`.
+    pub usage: Usage = Usage {}
+}
+
+/// A process's threads, CPU time, memory and scheduling as `ps` shows them.
+pub struct Usage {
+    pub threads: i64 = 0
+    /// User and kernel CPU time together, in milliseconds. The idle process, whose time is the processors' idle time, has none.
+    pub cpu: i64 = 0
+    /// The working set, in bytes.
+    pub resident: i64 = 0
+    /// The virtual address space in use, in bytes.
+    pub virtual_size: i64 = 0
+    pub session: i64 = 0
+    pub priority: i64 = 0
+    /// `R` while a thread runs or is ready to, `T` when every thread is suspended, and `S` otherwise.
+    pub state: str = "S"
 }
 
 /// The name of this machine, or the empty string when it cannot be read.

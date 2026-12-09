@@ -1,0 +1,807 @@
+import host
+import std/slices
+import std/sys
+import std/text
+import std/time
+import std/time/zone
+
+/// A value `ps` can show: the key it is read by, its header and width, and whether it aligns right.
+struct Field {
+    key: str
+    header: str
+    width: i64
+    right: bool
+}
+
+fn numeric(key: str, header: str, width: i64) -> Field? {
+    Field { key, header, width, right: true }
+}
+
+fn textual(key: str, header: str, width: i64) -> Field? {
+    Field { key, header, width, right: false }
+}
+
+/// The field procps calls `name`, among those Windows can give.
+fn field_named(name: str) -> Field? {
+    match name {
+        "pid" => numeric("pid", "PID", 7)
+        "ppid" => numeric("ppid", "PPID", 7)
+        "comm" => textual("comm", "COMMAND", 15)
+        "ucomm" => textual("comm", "COMMAND", 15)
+        "ucmd" => textual("comm", "CMD", 15)
+        "args" => textual("args", "COMMAND", 27)
+        "command" => textual("args", "COMMAND", 27)
+        "cmd" => textual("args", "CMD", 27)
+        "user" => textual("user", "USER", 8)
+        "uname" => textual("user", "USER", 8)
+        "euser" => textual("user", "EUSER", 8)
+        "ruser" => textual("user", "RUSER", 8)
+        "uid" => numeric("uid", "UID", 5)
+        "euid" => numeric("uid", "EUID", 5)
+        "ruid" => numeric("uid", "RUID", 5)
+        "tty" => textual("tty", "TT", 8)
+        "tt" => textual("tty", "TT", 8)
+        "tname" => textual("tty", "TTY", 8)
+        "time" => numeric("time", "TIME", 8)
+        "cputime" => numeric("time", "TIME", 8)
+        "cputimes" => numeric("cputimes", "TIME", 8)
+        "bsdtime" => numeric("bsdtime", "TIME", 6)
+        "etime" => numeric("etime", "ELAPSED", 11)
+        "etimes" => numeric("etimes", "ELAPSED", 7)
+        "stime" => textual("stime", "STIME", 5)
+        "start_time" => textual("stime", "START", 5)
+        "start" => numeric("start", "STARTED", 8)
+        "lstart" => numeric("lstart", "STARTED", 24)
+        "stat" => textual("stat", "STAT", 4)
+        "s" => textual("stat", "S", 1)
+        "state" => textual("stat", "S", 1)
+        "nlwp" => numeric("threads", "NLWP", 4)
+        "thcount" => numeric("threads", "THCNT", 4)
+        "rss" => numeric("rss", "RSS", 5)
+        "rssize" => numeric("rss", "RSS", 5)
+        "rsz" => numeric("rss", "RSZ", 5)
+        "vsz" => numeric("vsz", "VSZ", 6)
+        "vsize" => numeric("vsz", "VSZ", 6)
+        "%cpu" => numeric("pcpu", "%CPU", 4)
+        "pcpu" => numeric("pcpu", "%CPU", 4)
+        "%mem" => numeric("pmem", "%MEM", 4)
+        "pmem" => numeric("pmem", "%MEM", 4)
+        "c" => numeric("c", "C", 2)
+        "pri" => numeric("pri", "PRI", 3)
+        "sess" => numeric("sess", "SESS", 7)
+        "session" => numeric("sess", "SESS", 7)
+        "sid" => numeric("sess", "SID", 7)
+        _ => none
+    }
+}
+
+/// The field an item such as `pid` or `pid:10` names, with its width set. Returns `none` with the item in `bad` when no field has its name.
+fn sized_field(item: str, mut bad: str) -> Field? {
+    let colon = text.index_byte(item, ':')
+    let name = item[..colon] when colon >= 0 else item
+    var field = field_named(name) ?? {
+        bad = name
+        return none
+    }
+    if colon >= 0 {
+        field.width = text.parse_int(item[colon + 1..]) or {
+            bad = name
+            return none
+        }
+    }
+    field
+}
+
+/// The columns of a format list such as `pid,comm=NAME`, separated by commas or spaces, where a header runs to the next separator. Returns `none` with the name no field has in `bad`.
+fn parse_format(list: str, mut bad: str) -> Field[]? {
+    var out: Field[] = []
+    for item in text.split(text.replace(list, " ", ","), ',') {
+        if item.len == 0 {
+            continue
+        }
+        let equals = text.index_byte(item, '=')
+        var field = sized_field(item[..equals] when equals >= 0 else item, mut bad) ?? return none
+        if equals >= 0 {
+            field.header = item[equals + 1..]
+            let sized = text.index_byte(item[..equals], ':') >= 0
+            if !sized && field.header.len > field.width {
+                field.width = field.header.len
+            }
+        }
+        out.push(field)
+    }
+    out
+}
+
+/// One `--sort` key: the field and whether it orders from the largest.
+struct OrderKey {
+    key: str
+    descending: bool
+}
+
+fn parse_sort(list: str, mut bad: str) -> OrderKey[]? {
+    var out: OrderKey[] = []
+    for item in text.split(list, ',') {
+        let descending = text.starts_with(item, "-")
+        let name = item[1..] when descending || text.starts_with(item, "+") else item
+        let field = field_named(name) ?? {
+            bad = name
+            return none
+        }
+        out.push(OrderKey { key: field.key, descending })
+    }
+    out
+}
+
+/// The process ids in a list separated by commas or spaces, or `none` when an entry is not one.
+fn pid_list(value: str) -> i64[]? {
+    var out: i64[] = []
+    for entry in text.split(text.replace(value, " ", ","), ',') {
+        if entry.len == 0 {
+            continue
+        }
+        let number = text.parse_int(entry) or return none
+        if number < 0 {
+            return none
+        }
+        out.push(number)
+    }
+    if out.len == 0 {
+        return none
+    }
+    out
+}
+
+/// What `ps` was asked for.
+struct Request {
+    every: bool = false
+    own_user: bool = false
+    deselect: bool = false
+    pids: i64[] = []
+    parents: i64[] = []
+    names: str[] = []
+    users: str[] = []
+    sessions: i64[] = []
+    columns: Field[] = []
+    full: bool = false
+    user_format: bool = false
+    bsd: bool = false
+    all_bsd: bool = false
+    without_tty_bsd: bool = false
+    headers: bool = true
+    sort: OrderKey[] = []
+    wide: i64 = 0
+    width: i64 = 0
+}
+
+fn has_list(request: Request) -> bool {
+    request.pids.len > 0 || request.parents.len > 0 || request.names.len > 0 || request.users.len > 0 || request.sessions.len > 0
+}
+
+/// Reports a mistake as procps `ps` does, with its usage hint and status 1.
+fn ps_error(utility: *Tool, message: str) -> i64 {
+    utility.o.flush()
+    let hint = "\nUsage:\n ps [options]\n\n Try 'ps --help <simple|list|output|threads|misc|all>'\n  or 'ps --help <s|l|o|t|m|a>'\n for additional help text.\n\nFor more details see ps(1).\n"
+    sys.write_all(utility.x.stderr, bytes("error: {message}\n{hint}")) or {}
+    utility.give_up(1)
+}
+
+/// Hands an option this tool lacks to the real program, or reports it as procps would where there is none.
+fn ps_unsupported(utility: *Tool, option: str) -> i64 {
+    if utility.x.may_pass {
+        return host.passed_on
+    }
+    utility.ps_error("unsupported option {option}")
+}
+
+/// Why parsing stopped: nothing, a mistake to report, or an option to hand on.
+struct Stop {
+    message: str = ""
+    option: str = ""
+    help: bool = false
+}
+
+fn stopped(stop: Stop) -> bool {
+    stop.message.len > 0 || stop.option.len > 0 || stop.help
+}
+
+/// Applies the value of an option that takes one, given by its letter or long name.
+fn take_value(mut request: Request, name: str, value: str) -> Stop {
+    var bad = ""
+    match name {
+        "p" => {
+            let pids = pid_list(value) ?? return Stop { message: "process ID list syntax error" }
+            request.pids = slices.concat(request.pids, pids)
+        }
+        "ppid" => {
+            let pids = pid_list(value) ?? return Stop { message: "process ID list syntax error" }
+            request.parents = slices.concat(request.parents, pids)
+        }
+        "C" => {
+            for name_entry in text.split(value, ',') {
+                request.names.push(text.lower(name_entry))
+            }
+        }
+        "u" => {
+            for user in text.split(value, ',') {
+                request.users.push(text.lower(user))
+            }
+        }
+        "s" => {
+            let sessions = pid_list(value) ?? return Stop { message: "process ID list syntax error" }
+            request.sessions = slices.concat(request.sessions, sessions)
+        }
+        "o" => {
+            let columns = parse_format(value, mut bad) ?? return Stop { message: "unknown user-defined format specifier \"{bad}\"" }
+            request.columns = slices.concat(request.columns, columns)
+        }
+        "k" => {
+            let keys = parse_sort(value, mut bad) ?? return Stop { message: "unknown sort specifier" }
+            request.sort = slices.concat(request.sort, keys)
+        }
+        "width" => {
+            request.width = text.parse_int(value) or return Stop { message: "number of columns must follow --cols, --width, or --columns" }
+        }
+        _ => {}
+    }
+    Stop {}
+}
+
+/// The name `take_value` knows a UNIX option letter that takes a value by, or the empty string.
+fn unix_value_option(letter: u8) -> str {
+    match letter {
+        'p' => "p"
+        'q' => "p"
+        'C' => "C"
+        'u' => "u"
+        'U' => "u"
+        's' => "s"
+        'o' => "o"
+        _ => ""
+    }
+}
+
+/// The name `take_value` knows a BSD option letter that takes a value by, or the empty string.
+fn bsd_value_option(letter: u8) -> str {
+    match letter {
+        'p' => "p"
+        'q' => "p"
+        'U' => "u"
+        'o' => "o"
+        'k' => "k"
+        _ => ""
+    }
+}
+
+/// The name `take_value` knows a long option that takes a value by, or the empty string.
+fn long_value_option(name: str) -> str {
+    match name {
+        "pid" => "p"
+        "quick-pid" => "p"
+        "ppid" => "ppid"
+        "user" => "u"
+        "User" => "u"
+        "sid" => "s"
+        "format" => "o"
+        "sort" => "k"
+        "cols" => "width"
+        "columns" => "width"
+        "width" => "width"
+        _ => ""
+    }
+}
+
+/// Applies a UNIX option without a value.
+fn unix_flag(mut request: Request, letter: u8) -> bool {
+    match letter {
+        'A' => {
+            request.every = true
+        }
+        'e' => {
+            request.every = true
+        }
+        'd' => {
+            request.every = true
+        }
+        'a' => {}
+        'N' => {
+            request.deselect = true
+        }
+        'f' => {
+            request.full = true
+        }
+        'w' => {
+            request.wide += 1
+        }
+        'h' => {
+            request.headers = false
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Applies a BSD option without a value.
+fn bsd_flag(mut request: Request, letter: u8) -> bool {
+    match letter {
+        'a' => {
+            request.all_bsd = true
+        }
+        'x' => {
+            request.without_tty_bsd = true
+        }
+        'u' => {
+            request.user_format = true
+        }
+        'h' => {
+            request.headers = false
+        }
+        'w' => {
+            request.wide += 1
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Applies a long option without a value.
+fn long_flag(mut request: Request, name: str) -> bool {
+    match name {
+        "no-headers" => {
+            request.headers = false
+        }
+        "no-heading" => {
+            request.headers = false
+        }
+        "headers" => {}
+        "deselect" => {
+            request.deselect = true
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Whether a cluster after `-` means its BSD options, as procps reads `-aux` and `-ax`: it holds only BSD letters, and read as UNIX options it would have `x`, which is not one, or `-u` taking the letters after it as a user.
+fn reads_as_bsd(letters: str) -> bool {
+    for letter in bytes(letters) {
+        if text.index_byte("auxhw", letter) < 0 {
+            return false
+        }
+    }
+    let user = text.index_byte(letters, 'u')
+    text.index_byte(letters, 'x') >= 0 || (user >= 0 && user < letters.len - 1)
+}
+
+/// Reads the arguments into `request`, in procps's mix of UNIX options after `-`, BSD options without one, and long options after `--`.
+fn parse_request(args: str[], mut request: Request) -> Stop {
+    var index = 0
+    for index < args.len {
+        let argument = args[index]
+        index += 1
+        if text.starts_with(argument, "--") {
+            let body = argument[2..]
+            let equals = text.index_byte(body, '=')
+            let name = body[..equals] when equals >= 0 else body
+            if name == "help" {
+                return Stop { help: true }
+            }
+            let target = long_value_option(name)
+            if target.len == 0 {
+                if equals >= 0 || !request.long_flag(name) {
+                    return Stop { option: argument }
+                }
+                continue
+            }
+            if equals < 0 && index >= args.len {
+                return Stop { message: "option --{name} requires an argument" }
+            }
+            let value = body[equals + 1..] when equals >= 0 else args[index]
+            if equals < 0 {
+                index += 1
+            }
+            let stop = request.take_value(target, value)
+            if stop.stopped() {
+                return stop
+            }
+            continue
+        }
+        let letters = argument[1..] when text.starts_with(argument, "-") else argument
+        let unix = text.starts_with(argument, "-") && !reads_as_bsd(letters)
+        if !unix && text.is_digits(letters) && letters.len > 0 {
+            request.bsd = true
+            let stop = request.take_value("p", letters)
+            if stop.stopped() {
+                return stop
+            }
+            continue
+        }
+        if !unix {
+            request.bsd = true
+        }
+        var position = 0
+        for position < letters.len {
+            let letter = letters[position]
+            position += 1
+            let target = unix_value_option(letter) when unix else bsd_value_option(letter)
+            if target.len == 0 {
+                let known = request.unix_flag(letter) when unix else request.bsd_flag(letter)
+                if !known {
+                    return Stop { option: ("-" when unix else "") + str([letter]) }
+                }
+                continue
+            }
+            var value = letters[position..]
+            if value.len == 0 {
+                if index >= args.len {
+                    return Stop { message: "option {argument} requires an argument" }
+                }
+                value = args[index]
+                index += 1
+            }
+            let stop = request.take_value(target, value)
+            if stop.stopped() {
+                return stop
+            }
+            position = letters.len
+        }
+    }
+    Stop {}
+}
+
+/// The columns to print: those asked for with `-o`, or the format `-f`, `u` or the BSD and UNIX defaults name.
+fn chosen_columns(request: Request) -> Field[] {
+    if request.columns.len > 0 {
+        return request.columns
+    }
+    var names: str[] = []
+    if request.user_format {
+        names = ["user", "pid", "%cpu", "%mem", "vsz", "rss", "tname", "stat", "start_time", "bsdtime", "args"]
+    } else if request.full {
+        names = ["user=UID", "pid", "ppid", "c", "stime", "tname", "time", "cmd"]
+    } else if request.bsd {
+        names = ["pid", "tname", "stat", "bsdtime", "args"]
+    } else {
+        names = ["pid", "tname", "time", "ucmd"]
+    }
+    var out: Field[] = []
+    for name in names {
+        var bad = ""
+        for field in parse_format(name, mut bad) ?? [] {
+            out.push(field)
+        }
+    }
+    out
+}
+
+/// The shell and every process it started, and theirs in turn: the processes of the shell's terminal.
+fn terminal_processes(every: host.Process[]) -> i64[] {
+    var out: i64[] = [sys.pid()]
+    var index = 0
+    for index < out.len {
+        let parent = out[index]
+        index += 1
+        for candidate in every {
+            if candidate.parent == parent && candidate.pid != parent && !slices.contains(out, candidate.pid) {
+                out.push(candidate.pid)
+            }
+        }
+    }
+    out
+}
+
+/// What the request's selection needs beyond the process itself: the account names and the processes of the shell's terminal.
+struct Known {
+    users: [i64: str]
+    own_user: str
+    terminal: i64[]
+}
+
+fn ps_selects(request: Request, known: Known, candidate: host.Process) -> bool {
+    let user = known.users[candidate.pid] ?? ""
+    if request.every || slices.contains(request.pids, candidate.pid) || slices.contains(request.parents, candidate.parent) {
+        return true
+    }
+    if slices.contains(request.names, text.lower(candidate.name)) || slices.contains(request.sessions, candidate.usage.session) {
+        return true
+    }
+    if user.len > 0 && slices.contains(request.users, text.lower(user)) || slices.contains(request.users, "{candidate.user}") {
+        return true
+    }
+    if request.own_user && user.len > 0 && user == known.own_user {
+        return true
+    }
+    if !request.every && !request.own_user && !request.has_list() {
+        return slices.contains(known.terminal, candidate.pid)
+    }
+    false
+}
+
+/// One run of `ps`: the request and what each column needs to show a process.
+struct Report {
+    request: Request
+    columns: Field[]
+    users: [i64: str]
+    zone: zone.Zone
+    now: i64
+    memory: i64
+}
+
+fn two(value: i64) -> str {
+    text.pad_left("{value}", 2, u32('0'))
+}
+
+/// Seconds as `[DD-]HH:MM:SS`, as procps shows CPU time.
+fn clock(seconds: i64) -> str {
+    let days = seconds / 86400
+    let rest = "{two(seconds / 3600 % 24)}:{two(seconds / 60 % 60)}:{two(seconds % 60)}"
+    "{days}-{rest}" when days > 0 else rest
+}
+
+/// Seconds as `[[DD-]HH:]MM:SS`, as procps shows elapsed time.
+fn elapsed_clock(seconds: i64) -> str {
+    let days = seconds / 86400
+    let hours = seconds / 3600 % 24
+    let rest = "{two(seconds / 60 % 60)}:{two(seconds % 60)}"
+    if days > 0 {
+        return "{days}-{two(hours)}:{rest}"
+    }
+    "{two(hours)}:{rest}" when hours > 0 else rest
+}
+
+/// A share in tenths of a percent as procps prints it: one decimal place below 100, whole numbers from there.
+fn per_mille(value: i64) -> str {
+    "{value / 10}.{value % 10}" when value < 1000 else "{value / 10}"
+}
+
+/// When `found` started, in seconds since the epoch, taking the present for a process Windows gives no start time.
+fn start_seconds(report: Report, found: host.Process) -> i64 {
+    found.started / 1000 when found.started > 0 else report.now / 1000
+}
+
+fn elapsed_millis(report: Report, found: host.Process) -> i64 {
+    report.now - found.started when found.started > 0 && report.now > found.started else 0
+}
+
+fn cpu_per_mille(report: Report, found: host.Process) -> i64 {
+    let elapsed = report.elapsed_millis(found)
+    found.usage.cpu * 1000 / elapsed when elapsed > 0 else 0
+}
+
+fn local_time(report: Report, format: str, epoch: i64) -> str {
+    strftime(format, broken_in(report.zone, epoch))
+}
+
+/// The start time as `stime` shows it: the time today, the month and day this year, else the year.
+fn short_start(report: Report, epoch: i64) -> str {
+    let started = broken_in(report.zone, epoch)
+    let today = broken_in(report.zone, report.now / 1000)
+    if started.year != today.year {
+        return strftime("%Y", started)
+    }
+    strftime("%H:%M", started) when started.yday == today.yday else strftime("%b%d", started)
+}
+
+/// What column `key` shows for `found`.
+fn value_of(report: Report, key: str, found: host.Process) -> str {
+    match key {
+        "pid" => "{found.pid}"
+        "ppid" => "{found.parent}"
+        "comm" => found.name
+        "args" => found.command
+        "user" => report.users[found.pid] ?? "?"
+        "uid" => "{found.user}"
+        "tty" => "?"
+        "time" => clock(found.usage.cpu / 1000)
+        "cputimes" => "{found.usage.cpu / 1000}"
+        "bsdtime" => "{found.usage.cpu / 60000}:{two(found.usage.cpu / 1000 % 60)}"
+        "etime" => elapsed_clock(report.elapsed_millis(found) / 1000)
+        "etimes" => "{report.elapsed_millis(found) / 1000}"
+        "stime" => report.short_start(report.start_seconds(found))
+        "start" => report.local_time("%H:%M:%S" when report.elapsed_millis(found) < 86400000 else "%b %d", report.start_seconds(found))
+        "lstart" => report.local_time("%a %b %e %H:%M:%S %Y", report.start_seconds(found))
+        "stat" => found.usage.state
+        "threads" => "{found.usage.threads}"
+        "rss" => "{found.usage.resident / 1024}"
+        "vsz" => "{found.usage.virtual_size / 1024}"
+        "pcpu" => per_mille(report.cpu_per_mille(found))
+        "pmem" => per_mille(found.usage.resident * 1000 / report.memory when report.memory > 0 else 0)
+        "c" => "{report.cpu_per_mille(found) / 10 when report.cpu_per_mille(found) < 990 else 99}"
+        "pri" => "{found.usage.priority}"
+        "sess" => "{found.usage.session}"
+        _ => ""
+    }
+}
+
+/// The number column `key` orders by, for the keys that hold numbers.
+fn order_of(report: Report, key: str, found: host.Process) -> i64? {
+    match key {
+        "pid" => found.pid
+        "ppid" => found.parent
+        "uid" => found.user
+        "time" => found.usage.cpu
+        "cputimes" => found.usage.cpu
+        "bsdtime" => found.usage.cpu
+        "etime" => report.elapsed_millis(found)
+        "etimes" => report.elapsed_millis(found)
+        "stime" => found.started
+        "start" => found.started
+        "lstart" => found.started
+        "threads" => found.usage.threads
+        "rss" => found.usage.resident
+        "vsz" => found.usage.virtual_size
+        "pcpu" => report.cpu_per_mille(found)
+        "c" => report.cpu_per_mille(found)
+        "pmem" => found.usage.resident
+        "pri" => found.usage.priority
+        "sess" => found.usage.session
+        _ => none
+    }
+}
+
+/// Whether `left` comes before `right` by the sort keys, then by process id.
+fn before(report: Report, left: host.Process, right: host.Process) -> bool {
+    for sort_key in report.request.sort {
+        let order = report.compare(sort_key.key, left, right)
+        if order != 0 {
+            return order > 0 when sort_key.descending else order < 0
+        }
+    }
+    left.pid < right.pid
+}
+
+fn compare(report: Report, key: str, left: host.Process, right: host.Process) -> i64 {
+    match report.order_of(key, left) {
+        some(left_number) => {
+            let right_number = report.order_of(key, right) ?? 0
+            return -1 when left_number < right_number else (1 when left_number > right_number else 0)
+        }
+        none => {}
+    }
+    let left_text = report.value_of(key, left)
+    let right_text = report.value_of(key, right)
+    -1 when left_text < right_text else (1 when left_text > right_text else 0)
+}
+
+/// `value` cut to `width` characters, with `+` in the last place for a user name as procps marks one.
+fn shorten(value: str, width: i64, key: str) -> str {
+    if text.char_count(value) <= width {
+        return value
+    }
+    let kept = clip(value, width - 1 when key == "user" else width)
+    kept + "+" when key == "user" else kept
+}
+
+/// The first `width` characters of `value`.
+fn clip(value: str, width: i64) -> str {
+    var count = 0
+    for index, byte in bytes(value) {
+        if byte & 0xC0 != 0x80 {
+            if count == width {
+                return value[..index]
+            }
+            count += 1
+        }
+    }
+    value
+}
+
+/// One line of the report. Each cell fills its column, a value cut to fit where it is text before the last column, and a cell that runs past its column takes the padding of the next, as in procps.
+fn ps_row(report: Report, cells: str[], header: bool) -> str {
+    var out = ""
+    var target = 0
+    for index, column in report.columns {
+        let last = index == report.columns.len - 1
+        if index > 0 {
+            out += " "
+            target += 1
+        }
+        target += column.width
+        let clipped = !header && !column.right && !last
+        let cell = shorten(cells[index], column.width, column.key) when clipped else cells[index]
+        let room = target - text.char_count(out) - text.char_count(cell)
+        let padding = text.repeat(" ", room) when room > 0 else ""
+        if column.right {
+            out += padding + cell
+        } else {
+            out += cell + ("" when last else padding)
+        }
+    }
+    out
+}
+
+/// The width a line may take: the terminal's, widened to 132 by one `w` and unlimited by two or by output that is not a terminal.
+fn line_limit(utility: *Tool, request: Request) -> i64 {
+    if request.width > 0 {
+        return request.width
+    }
+    if request.wide >= 2 || !sys.is_terminal(utility.x.stdout) {
+        return 0
+    }
+    let columns = (sys.window_size(utility.x.stdout) or sys.WindowSize { columns: 80, rows: 24 }).columns
+    columns when request.wide == 0 || columns > 132 else 132
+}
+
+fn emit(utility: *Tool, line: str, limit: i64) {
+    utility.o.line(clip(line, limit) when limit > 0 else line)
+}
+
+fn needs_users(request: Request) -> bool {
+    if request.users.len > 0 || request.own_user {
+        return true
+    }
+    for column in request.columns {
+        if column.key == "user" {
+            return true
+        }
+    }
+    false
+}
+
+const ps_help = "\nUsage:\n ps [options]\n\nBasic options:\n -A, -e               all processes\n -N, --deselect       negate selection\n a                    all with tty, including other users\n x                    processes without controlling ttys\n\nSelection by list:\n -C <command>         command name\n -p, p, --pid <PID>   process id\n -q, q, --quick-pid <PID>\n                      process id\n --ppid <PID>         parent process id\n -s, --sid <session>  session id\n -u, U, --user <UID>  user name\n\nOutput formats:\n -f                   full-format\n -o, o, --format <format>\n                      user-defined format\n u                    user-oriented format\n k, --sort            specify sort order\n -w, w                unlimited output width\n -h, h, --no-headers  do not print header\n\n --help               display this help and exit\n"
+
+/// Lists processes as procps `ps` does, for Windows, which has no `ps`.
+fn ps_main(context: host.Io, args: str[]) -> i64 {
+    let utility = tool(context, "ps")
+    var request = Request {}
+    let stop = parse_request(args[1..], mut request)
+    if stop.help {
+        if context.may_pass {
+            return host.passed_on
+        }
+        utility.o.put(ps_help)
+        return utility.finish()
+    }
+    if stop.option.len > 0 {
+        return utility.ps_unsupported(stop.option)
+    }
+    if stop.message.len > 0 {
+        return utility.ps_error(stop.message)
+    }
+    if request.all_bsd && request.without_tty_bsd {
+        request.every = true
+    } else if request.without_tty_bsd {
+        request.own_user = true
+    }
+    request.columns = chosen_columns(request)
+    let every = host.processes()
+    var all_pids: i64[] = []
+    for candidate in every {
+        all_pids.push(candidate.pid)
+    }
+    let users = host.process_users(all_pids) when request.needs_users() else [:]
+    let known = Known { users, own_user: users[sys.pid()] ?? "", terminal: terminal_processes(every) }
+    var chosen: host.Process[] = []
+    for candidate in every {
+        if request.ps_selects(known, candidate) != request.deselect {
+            chosen.push(candidate)
+        }
+    }
+    let report = Report {
+        request
+        columns: request.columns
+        users
+        zone: date_zone(context, false)
+        now: time.now_millis()
+        memory: host.physical_memory()
+    }
+    slices.sort_by(mut chosen, fn(left: host.Process, right: host.Process) -> bool { report.before(left, right) })
+    let limit = utility.line_limit(request)
+    var headers: str[] = []
+    var any_header = false
+    for column in report.columns {
+        headers.push(column.header)
+        any_header = any_header || column.header.len > 0
+    }
+    if request.headers && any_header {
+        utility.emit(report.ps_row(headers, true), limit)
+    }
+    for found in chosen {
+        var cells: str[] = []
+        for column in report.columns {
+            cells.push(report.value_of(column.key, found))
+        }
+        utility.emit(report.ps_row(cells, false), limit)
+    }
+    utility.give_up(0 when chosen.len > 0 else 1)
+}

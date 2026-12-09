@@ -12,10 +12,6 @@ extern "kernel32" {
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> i64
     fn WaitForSingleObject(handle: i64, milliseconds: u32) -> u32
     fn CloseHandle(handle: i64) -> i32
-    fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> i64
-    fn Process32FirstW(snapshot: i64, entry: ptr) -> i32
-    fn Process32NextW(snapshot: i64, entry: ptr) -> i32
-    fn GetProcessTimes(handle: i64, created: ptr, exited: ptr, kernel: ptr, user: ptr) -> i32
     fn GetLogicalProcessorInformation(info: ptr, mut size: u32) -> i32
     fn MultiByteToWideChar(page: u32, flags: u32, text: ptr, length: i32, wide: ptr, chars: i32) -> i32
     fn WideCharToMultiByte(page: u32, flags: u32, wide: ptr, chars: i32, text: ptr, length: i32, fallback: ptr, used: ptr) -> i32
@@ -33,6 +29,14 @@ extern "ntdll" {
 }
 
 extern "advapi32" {
+    fn OpenSCManagerW(machine: ptr, database: ptr, access: u32) -> i64
+    fn EnumServicesStatusExW(manager: i64, level: u32, kind: u32, state: u32, services: ptr, size: u32, mut needed: u32, mut returned: u32, mut resume: u32, group: ptr) -> i32
+    fn OpenServiceW(manager: i64, name: ptr, access: u32) -> i64
+    fn QueryServiceConfigW(service: i64, config: ptr, size: u32, mut needed: u32) -> i32
+    fn CloseServiceHandle(handle: i64) -> i32
+    fn OpenProcessToken(process: i64, access: u32, mut token: i64) -> i32
+    fn GetTokenInformation(token: i64, class: i32, info: ptr, size: u32, mut written: u32) -> i32
+    fn LookupAccountSidW(system: ptr, sid: ptr, name: ptr, mut name_chars: u32, domain: ptr, mut domain_chars: u32, mut kind: u32) -> i32
     fn RegOpenKeyExW(key: i64, sub: ptr, options: u32, access: u32, mut opened: i64) -> i32
     fn RegCloseKey(key: i64) -> i32
     fn RegQueryValueExW(key: i64, name: ptr, reserved: ptr, mut kind: u32, data: ptr, mut size: u32) -> i32
@@ -102,51 +106,120 @@ fn is_running(pid: i64) -> bool {
     waited == 258
 }
 
-const process_entry_size = 568
-const image_name_offset = 44
-const image_name_bytes = 520
+const process_information: i32 = 5
+const length_mismatch: i32 = -1073741820
+const process_header_size = 256
+const thread_entry_size = 80
+const filetime_unix_epoch = 116444736000000000
 const query_limited_information: u32 = 0x1000
 const command_line_information: i32 = 60
 const command_line_text_offset = 16
 const command_line_capacity = 65552
+const token_query: u32 = 8
+const token_user: i32 = 1
 
-/// Every process a Toolhelp snapshot lists.
+/// The bytes `SystemProcessInformation` wrote and the address they were written at, which the image names inside point into.
+struct Snapshot {
+    data: u8[]
+    base: i64
+}
+
+/// Every process `SystemProcessInformation` lists, with the command line of each that Windows lets this process read.
 pub fn processes() -> Process[] {
-    let snapshot = CreateToolhelp32Snapshot(2, 0)
-    if snapshot == -1 {
-        return []
-    }
-    defer {
-        let _ = CloseHandle(snapshot)
-    }
-    let entry = io.buffer(process_entry_size)
-    io.set_le32(entry, 0, process_entry_size)
-    let pointer = pin(entry)
-    defer unpin(pointer)
+    let snapshot = process_snapshot() ?? return []
     var out: Process[] = []
-    var more = Process32FirstW(snapshot, pointer) != 0
-    for more {
-        out.push(process_of(entry))
-        more = Process32NextW(snapshot, pointer) != 0
+    var entry = 0
+    for {
+        out.push(snapshot.process_at(entry))
+        let next = i64(le(snapshot.data, entry, 4))
+        if next == 0 {
+            break
+        }
+        entry += next
     }
     out
 }
 
-/// The process a `PROCESSENTRY32W` describes, with its command line and start time where Windows lets this process read them.
-fn process_of(entry: u8[]) -> Process {
-    let pid = i64(le(entry, 8, 4))
-    let image_units = entry[image_name_offset..image_name_offset + image_name_bytes]
-    let image = narrow(image_units, wide_chars(image_units))
-    let name = image[..image.len - 4] when text.ends_with(text.lower(image), ".exe") else image
-    var found = Process { pid, parent: i64(le(entry, 32, 4)), name, command: image, user: -1, effective_user: -1, started: 0 }
-    let handle = OpenProcess(query_limited_information, 0, u32(pid))
-    if handle == 0 {
-        return found
+fn process_snapshot() -> Snapshot? {
+    var size = 1 << 20
+    for size <= 1 << 28 {
+        let data = io.buffer(size)
+        let pointer = pin(data)
+        var written: u32 = 0
+        let result = NtQuerySystemInformation(process_information, pointer, u32(size), mut written)
+        unpin(pointer)
+        if result == 0 {
+            return Snapshot { data, base: i64(pointer) }
+        }
+        if result != length_mismatch {
+            return none
+        }
+        size = size * 2 when size * 2 > i64(written) else i64(written) + 65536
     }
-    found.command = command_line(handle) ?? image
-    found.started = start_time(handle)
-    let _ = CloseHandle(handle)
+    none
+}
+
+/// The process a `SYSTEM_PROCESS_INFORMATION` at `entry` describes, with its command line where Windows lets this process read it.
+fn process_at(snapshot: Snapshot, entry: i64) -> Process {
+    let data = snapshot.data
+    let pid = i64(le(data, entry + 80, 8))
+    let image = snapshot.image_name(entry)
+    let name = image[..image.len - 4] when text.ends_with(text.lower(image), ".exe") else image
+    let created = i64(le(data, entry + 32, 8))
+    var found = Process {
+        pid
+        parent: i64(le(data, entry + 88, 8))
+        name
+        command: image
+        user: -1
+        effective_user: -1
+        started: (created - filetime_unix_epoch) / 10000 when created > 0 else 0
+        usage: Usage {
+            threads: i64(le(data, entry + 4, 4))
+            cpu: i64(le(data, entry + 40, 8) + le(data, entry + 48, 8)) / 10000 when pid != 0 else 0
+            resident: i64(le(data, entry + 144, 8))
+            virtual_size: i64(le(data, entry + 120, 8))
+            session: i64(le(data, entry + 100, 4))
+            priority: i64(le(data, entry + 72, 4))
+            state: thread_state(data, entry)
+        }
+    }
+    let handle = OpenProcess(query_limited_information, 0, u32(pid))
+    if handle != 0 {
+        found.command = command_line(handle) ?? image
+        let _ = CloseHandle(handle)
+    }
     found
+}
+
+/// The image name of the process at `entry`, which Windows leaves empty for the idle process.
+fn image_name(snapshot: Snapshot, entry: i64) -> str {
+    let length = i64(le(snapshot.data, entry + 56, 2))
+    let start = i64(le(snapshot.data, entry + 64, 8)) - snapshot.base
+    if length == 0 || start < 0 || start + length > snapshot.data.len {
+        return "[System Process]"
+    }
+    narrow(snapshot.data[start..start + length], length / 2)
+}
+
+/// `R` when a thread of the process at `entry` runs or waits only for a processor, `T` when every thread is suspended, and `S` otherwise.
+fn thread_state(data: u8[], entry: i64) -> str {
+    let threads = i64(le(data, entry + 4, 4))
+    var suspended = 0
+    for index in 0..threads {
+        let thread = entry + process_header_size + index * thread_entry_size
+        if thread + thread_entry_size > data.len {
+            break
+        }
+        let state = le(data, thread + 68, 4)
+        if state == 1 || state == 2 || state == 3 || state == 7 {
+            return "R"
+        }
+        if state == 5 && le(data, thread + 72, 4) == 5 {
+            suspended += 1
+        }
+    }
+    "T" when threads > 0 && suspended == threads else "S"
 }
 
 /// The command line of the process behind `handle`, from `ProcessCommandLineInformation`: a `UNICODE_STRING` with its text after it.
@@ -163,22 +236,174 @@ fn command_line(handle: i64) -> str? {
     some(narrow(info[command_line_text_offset..command_line_text_offset + length], length / 2))
 }
 
-/// The creation time of the process behind `handle` as a `FILETIME`, or zero when Windows does not give it.
-fn start_time(handle: i64) -> i64 {
-    let created = io.buffer(8)
-    let exited = io.buffer(8)
-    let kernel = io.buffer(8)
-    let user = io.buffer(8)
-    let created_pointer = pin(created)
-    let exited_pointer = pin(exited)
-    let kernel_pointer = pin(kernel)
-    let user_pointer = pin(user)
-    let succeeded = GetProcessTimes(handle, created_pointer, exited_pointer, kernel_pointer, user_pointer)
-    unpin(user_pointer)
-    unpin(kernel_pointer)
-    unpin(exited_pointer)
-    unpin(created_pointer)
-    i64(le(created, 0, 8)) when succeeded != 0 else 0
+/// The account name that owns each process in `pids`: the account a running service runs as, which the service manager gives any user, else the owner of a process Windows lets this process open, looked up once per account.
+pub fn process_users(pids: i64[]) -> [i64: str] {
+    let accounts: [str: str] = [:]
+    let out: [i64: str] = [:]
+    let unopened: [i64: bool] = [:]
+    for pid in pids {
+        let sid = process_sid(pid) ?? {
+            unopened[pid] = true
+            continue
+        }
+        let key = str(sid)
+        match accounts[key] {
+            some(account) => {
+                out[pid] = account
+            }
+            none => {
+                let account = account_name(sid)
+                accounts[key] = account
+                out[pid] = account
+            }
+        }
+    }
+    if unopened.len > 0 {
+        for pid, account in service_accounts(unopened) {
+            out[pid] = account
+        }
+    }
+    out
+}
+
+const service_entry_size = 56
+const service_process_id_offset = 44
+const service_start_name_offset = 48
+
+/// The account each process in `wanted` that runs a Windows service runs as, by process id.
+fn service_accounts(wanted: [i64: bool]) -> [i64: str] {
+    let out: [i64: str] = [:]
+    let manager = OpenSCManagerW(null, null, 4)
+    if manager == 0 {
+        return out
+    }
+    defer {
+        let _ = CloseServiceHandle(manager)
+    }
+    var size: u32 = 0
+    var returned: u32 = 0
+    var resume: u32 = 0
+    let _ = EnumServicesStatusExW(manager, 0, 0x30, 1, null, 0, mut size, mut returned, mut resume, null)
+    let services = io.buffer(i64(size))
+    let pointer = pin(services)
+    resume = 0
+    let listed = EnumServicesStatusExW(manager, 0, 0x30, 1, pointer, size, mut size, mut returned, mut resume, null)
+    unpin(pointer)
+    if listed == 0 {
+        return out
+    }
+    let base = i64(pointer)
+    for index in 0..i64(returned) {
+        let entry = index * service_entry_size
+        let pid = i64(le(services, entry + service_process_id_offset, 4))
+        if wanted[pid] == none || out[pid] != none {
+            continue
+        }
+        let name = buffer_text(services, i64(le(services, entry, 8)) - base)
+        let account = service_account(manager, name)
+        if account.len > 0 {
+            out[pid] = account
+        }
+    }
+    out
+}
+
+/// The account the service called `name` runs as, by the name `LookupAccountSidW` gives it, or the empty string.
+fn service_account(manager: i64, name: str) -> str {
+    let wide_name = wide(name)
+    let name_pointer = pin(wide_name)
+    let service = OpenServiceW(manager, name_pointer, 1)
+    unpin(name_pointer)
+    if service == 0 {
+        return ""
+    }
+    defer {
+        let _ = CloseServiceHandle(service)
+    }
+    var needed: u32 = 0
+    let _ = QueryServiceConfigW(service, null, 0, mut needed)
+    let config = io.buffer(i64(needed))
+    let pointer = pin(config)
+    let succeeded = QueryServiceConfigW(service, pointer, needed, mut needed)
+    unpin(pointer)
+    if succeeded == 0 {
+        return ""
+    }
+    let start_name = buffer_text(config, i64(le(config, service_start_name_offset, 8)) - i64(pointer))
+    let account = start_name[text.last_index_byte(start_name, '\\') + 1..]
+    match text.lower(account) {
+        "" => "SYSTEM"
+        "localsystem" => "SYSTEM"
+        "system" => "SYSTEM"
+        "localservice" => "LOCAL SERVICE"
+        "local service" => "LOCAL SERVICE"
+        "networkservice" => "NETWORK SERVICE"
+        "network service" => "NETWORK SERVICE"
+        _ => account
+    }
+}
+
+/// The NUL-terminated UTF-16 text at `offset` in `data`, or the empty string when the offset lies outside it.
+fn buffer_text(data: u8[], offset: i64) -> str {
+    if offset < 0 || offset >= data.len {
+        return ""
+    }
+    let units = data[offset..]
+    narrow(units, wide_chars(units))
+}
+
+/// The security identifier of the user that owns process `pid`.
+fn process_sid(pid: i64) -> u8[]? {
+    let handle = OpenProcess(query_limited_information, 0, u32(pid))
+    if handle == 0 {
+        return none
+    }
+    defer {
+        let _ = CloseHandle(handle)
+    }
+    var token: i64 = 0
+    if OpenProcessToken(handle, token_query, mut token) == 0 {
+        return none
+    }
+    defer {
+        let _ = CloseHandle(token)
+    }
+    let info = io.buffer(256)
+    let pointer = pin(info)
+    var written: u32 = 0
+    let succeeded = GetTokenInformation(token, token_user, pointer, 256, mut written)
+    unpin(pointer)
+    let start = i64(le(info, 0, 8)) - i64(pointer)
+    if succeeded == 0 || start < 8 || start + 8 > info.len {
+        return none
+    }
+    let length = 8 + 4 * i64(info[start + 1])
+    if start + length > info.len {
+        return none
+    }
+    info[start..start + length]
+}
+
+/// The account name of the security identifier `sid`, without its domain, or the empty string when Windows cannot name it.
+fn account_name(sid: u8[]) -> str {
+    let name = io.buffer(512)
+    let domain = io.buffer(512)
+    let sid_pointer = pin(sid)
+    let name_pointer = pin(name)
+    let domain_pointer = pin(domain)
+    var name_chars: u32 = 256
+    var domain_chars: u32 = 256
+    var kind: u32 = 0
+    let succeeded = LookupAccountSidW(null, sid_pointer, name_pointer, mut name_chars, domain_pointer, mut domain_chars, mut kind)
+    unpin(domain_pointer)
+    unpin(name_pointer)
+    unpin(sid_pointer)
+    narrow(name, wide_chars(name)) when succeeded != 0 else ""
+}
+
+/// The installed physical memory, in bytes.
+pub fn physical_memory() -> i64 {
+    i64(memory()[0])
 }
 
 /// The Windows path that holds the generated file or directory for the shell path `path`, which is `/proc` or below it. With `listing`, a directory also gets its entries, as a directory listing needs; without it only the entry itself is written.
