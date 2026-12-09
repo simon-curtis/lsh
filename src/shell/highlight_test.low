@@ -1,0 +1,52 @@
+import std/testing
+
+/// One letter for the ink of each byte of `line`, and a dot for a plain byte.
+fn letters(line: str) -> str {
+    var out: u8[] = []
+    for ink in inks(line) {
+        let letter: u8 = match ink {
+            Plain => '.'
+            Command => 'c'
+            Keyword => 'k'
+            String => 's'
+            Flag => 'f'
+            Operator => 'o'
+            Variable => 'v'
+            Comment => '#'
+        }
+        out.push(letter)
+    }
+    str(out)
+}
+
+fn test_a_command_its_operands_and_its_options(test: *testing.T) {
+    test.equal(letters("git pull --rebase"), "ccc......ffffffff")
+}
+
+fn test_a_command_follows_each_control_operator(test: *testing.T) {
+    test.equal(letters("ls | wc -l && echo 'a b'; pwd"), "cc.o.cc.ff.oo.cccc.ssssso.ccc")
+}
+
+fn test_a_redirection_takes_the_next_word_as_its_file(test: *testing.T) {
+    test.equal(letters("> out echo hi 2>&1"), "o.....cccc.....oo.")
+}
+
+fn test_an_assignment_leaves_the_command_to_come(test: *testing.T) {
+    test.equal(letters("A=1 B=\"x y\" make -j"), "......sssss.cccc.ff")
+}
+
+fn test_keywords_of_a_loop(test: *testing.T) {
+    test.equal(letters("for x in a; do echo $x; done"), "kkk...kk..o.kk.cccc.vvo.kkkk")
+}
+
+fn test_a_command_substitution_holds_a_command(test: *testing.T) {
+    test.equal(letters("echo $(date +%s) ${{HOME}} $((1 + 2))"), "cccc.oocccc......vvvvvvv...........")
+}
+
+fn test_a_comment_runs_to_the_end(test: *testing.T) {
+    test.equal(letters("ls # all"), "cc.#####")
+}
+
+fn test_a_selection_keeps_the_ink_on_its_ground(test: *testing.T) {
+    test.equal(highlight("ls -l", 1, 4), rgb(135, 175, 135) + "l" + plain + selected_ground + rgb(135, 175, 135) + "s" + plain + selected_ground + rgb(255, 255, 255) + " " + plain + selected_ground + rgb(135, 175, 175) + "-" + plain + rgb(135, 175, 175) + "l" + plain)
+}

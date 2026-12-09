@@ -1,4 +1,5 @@
 import host
+import std/base64
 import std/file
 import std/slices
 import std/sys
@@ -44,6 +45,8 @@ struct Editor {
     /// The line came from the history, so it offers no hints until it is edited.
     browsed: bool = false
     menu: Menu = Menu {}
+    /// Where the selection started, which runs from there to the cursor, or -1.
+    anchor: i64 = -1
 }
 
 /// The completions Tab lists below the line, empty while none are listed.
@@ -65,6 +68,11 @@ const most_menu_rows = 10
 
 fn open(menu: Menu) -> bool {
     menu.items.len > 0
+}
+
+struct Span {
+    from: i64
+    until: i64
 }
 
 struct Snapshot {
@@ -98,23 +106,26 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
     editor.redraw()
     var queued: term.Key? = none
     for {
-        var key = term.Key.Unknown
+        var press = Press { key: term.Key.Unknown }
         match queued {
             some(queued_key) => {
-                key = queued_key
+                press.key = queued_key
                 queued = none
             }
             none => {
-                key = editor.next_key() ?? {
+                press = editor.next_key() ?? {
                     editor.close_hints()
                     editor.newline()
                     return Read.End
                 }
             }
         }
+        let key = press.key
         if editor.menu.open() && !steers_menu(key) {
             editor.close_hints()
         }
+        let held = -1 when editor.anchor == editor.cursor else editor.anchor
+        editor.anchor = -1
         let before = Snapshot { line: str(editor.line), cursor: editor.cursor }
         let arg_run = editor.last_arg
         editor.last_arg = -1
@@ -132,6 +143,9 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
                     editor.set_line(editor.hints[editor.picked].line)
                     editor.cursor = editor.line.len
                 }
+                if held >= 0 {
+                    editor.redraw()
+                }
                 editor.close_hints()
                 editor.newline()
                 return Read.Line(str(editor.line))
@@ -147,10 +161,19 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
                         editor.delete_forward()
                     }
                     'c' => {
-                        editor.close_hints()
-                        editor.to_end()
-                        editor.show("^C\r\n")
-                        return Read.Cancelled
+                        if held < 0 {
+                            editor.close_hints()
+                            editor.to_end()
+                            editor.show("^C\r\n")
+                            return Read.Cancelled
+                        }
+                        editor.copy(held)
+                    }
+                    'x' => {
+                        if held >= 0 {
+                            editor.copy(held)
+                            editor.remove_selected(held)
+                        }
                     }
                     'r' => {
                         editor.close_hints()
@@ -168,18 +191,10 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
                     editor.undo.push(before)
                 }
                 editor.typing = true
-                let listed = editor.hints.len > 0 || editor.arrow.len > 0
-                let at_end = editor.cursor == editor.line.len
-                let typed = text.from_char(char)
-                editor.insert(typed)
+                editor.remove_selected(held)
+                editor.insert(text.from_char(char))
                 editor.update_hints()
-                if !at_end || listed || editor.hints.len > 0 || editor.arrow.len > 0 {
-                    editor.redraw()
-                    continue
-                }
-                let end = editor.end_column()
-                editor.show(typed + "\r\n" when end % editor.columns == 0 else typed)
-                editor.row = end / editor.columns
+                editor.redraw()
                 continue
             }
             Alt(char) => {
@@ -188,7 +203,7 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
                 }
                 editor.alt(char)
             }
-            _ => editor.key(key)
+            _ => editor.key(press, held)
         }
         if record && str(editor.line) != before.line {
             editor.undo.push(before)
@@ -205,8 +220,9 @@ pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
     }
 }
 
-fn key(editor: *Editor, key: term.Key) {
-    match key {
+/// Acts on a key that is not a character. `held` is where the selection started before this key, or -1.
+fn key(editor: *Editor, press: Press, held: i64) {
+    match press.key {
         Tab => {
             if editor.menu.open() {
                 editor.accept_choice(true)
@@ -221,27 +237,31 @@ fn key(editor: *Editor, key: term.Key) {
             editor.redraw()
             editor.complete_word()
         }
-        Backspace => editor.delete_back()
-        Delete => {
-            if editor.picked >= 0 {
-                editor.forget_hint()
-                return
+        Backspace => {
+            if held >= 0 {
+                editor.remove_selected(held)
+            } else if press.ctrl {
+                editor.cut(editor.alnum_start(), editor.cursor)
+            } else {
+                editor.delete_back()
             }
-            editor.delete_forward()
+        }
+        Delete => {
+            if held >= 0 {
+                editor.remove_selected(held)
+            } else if editor.picked >= 0 {
+                editor.forget_hint()
+            } else if press.ctrl {
+                editor.cut(editor.cursor, editor.alnum_end())
+            } else {
+                editor.delete_forward()
+            }
         }
         Escape => editor.close_hints()
-        Left => {
-            editor.cursor = editor.previous_char(editor.cursor)
-        }
-        Right => {
-            editor.cursor = editor.next_char(editor.cursor)
-        }
-        Home => {
-            editor.cursor = 0
-        }
-        End => {
-            editor.cursor = editor.line.len
-        }
+        Left => editor.travel(press, held, editor.alnum_start() when press.ctrl else editor.previous_char(editor.cursor))
+        Right => editor.travel(press, held, editor.alnum_end() when press.ctrl else editor.next_char(editor.cursor))
+        Home => editor.travel(press, held, 0)
+        End => editor.travel(press, held, editor.line.len)
         Up => {
             if editor.menu.open() {
                 if editor.menu.picked > 0 {
@@ -273,8 +293,47 @@ fn key(editor: *Editor, key: term.Key) {
     }
 }
 
+/// Moves the cursor to `target`. With Shift the text passed over joins the selection, which starts at `held` or else at the cursor.
+fn travel(editor: *Editor, press: Press, held: i64, target: i64) {
+    if press.shift {
+        editor.anchor = held when held >= 0 else editor.cursor
+    }
+    editor.cursor = target
+}
+
+/// Removes the text between `anchor` and the cursor.
+fn remove_selected(editor: *Editor, anchor: i64) {
+    if anchor < 0 {
+        return
+    }
+    let span = editor.span(anchor)
+    editor.set_line(str(editor.line[..span.from]) + str(editor.line[span.until..]))
+    editor.cursor = span.from
+}
+
+/// The text between `anchor` and the cursor, whichever comes first.
+fn span(editor: *Editor, anchor: i64) -> Span {
+    if anchor < editor.cursor {
+        return Span { from: anchor, until: editor.cursor }
+    }
+    Span { from: editor.cursor, until: anchor }
+}
+
+/// Copies the text between `anchor` and the cursor to the terminal's clipboard and to the kill buffer.
+fn copy(editor: *Editor, anchor: i64) {
+    let span = editor.span(anchor)
+    editor.sh.kill_buffer = str(editor.line[span.from..span.until])
+    editor.show("\x1b]52;c;" + base64.encode(editor.line[span.from..span.until]) + "\x07")
+}
+
+/// The line as drawn, with its syntax coloured and the selection shown.
+fn painted_line(editor: *Editor) -> str {
+    let span = editor.span(editor.cursor when editor.anchor < 0 else editor.anchor)
+    highlight(str(editor.line), span.from, span.until)
+}
+
 /// The next key, redrawing the prompt meanwhile if `git status` answers before a key comes.
-fn next_key(editor: *Editor) -> term.Key? {
+fn next_key(editor: *Editor) -> Press? {
     for {
         let active = editor.refresh ?? break
         if host.key_waiting() {
@@ -291,8 +350,7 @@ fn next_key(editor: *Editor) -> term.Key? {
             after(15) => {}
         }
     }
-    let key = term.read_key(0) or return none
-    some(key)
+    read_press(0)
 }
 
 fn end_refresh(editor: *Editor) {
@@ -484,7 +542,6 @@ fn control(editor: *Editor, char: u32) {
         'f' => {
             editor.cursor = editor.next_char(editor.cursor)
         }
-        'h' => editor.delete_back()
         'k' => editor.cut(editor.cursor, editor.line.len)
         'u' => editor.cut(0, editor.cursor)
         'w' => editor.cut(editor.word_start(), editor.cursor)
@@ -639,7 +696,8 @@ fn search(editor: *Editor) -> term.Key? {
         editor.prompt = "{label}`{query}': "
         editor.prompt_width = term.visible_width(editor.prompt)
         editor.redraw()
-        let key = term.read_key(0) or return some(term.Key.Enter)
+        let press = read_press(0) ?? return some(term.Key.Enter)
+        let key = press.key
         var from = -1
         match key {
             Char(char) => {
@@ -725,7 +783,7 @@ fn end_column(editor: *Editor) -> i64 {
 /// Draws the prompt's last line and the line, which may wrap over several rows, then the hints below it, and puts the cursor in place.
 fn redraw(editor: *Editor) {
     var output = "\x1b[{editor.row}A" when editor.row > 0 else ""
-    output += "\r" + editor.prompt + str(editor.line)
+    output += "\r" + editor.prompt + editor.painted_line()
     let end = editor.end_column()
     let wrapped = end > 0 && end % editor.columns == 0
     if editor.arrow.len > 0 && !wrapped && end % editor.columns + text.char_count(editor.arrow) < editor.columns {

@@ -1,0 +1,100 @@
+import std/sys
+import std/term
+
+/// A key press and the modifiers held with it.
+struct Press {
+    key: term.Key
+    shift: bool = false
+    ctrl: bool = false
+}
+
+const escape_wait = 50
+
+/// The key in `sequence`, the bytes one key press sends. Shift and Ctrl come from the modifier parameter of a `CSI` sequence, and byte 8 is Ctrl+Backspace.
+fn decode_press(sequence: u8[]) -> Press {
+    if sequence.len == 1 && sequence[0] == 8 {
+        return Press { key: term.Key.Backspace, ctrl: true }
+    }
+    var plain = sequence
+    var modifiers = 0
+    let last = sequence.len - 1
+    var separator = -1
+    if sequence.len > 3 && sequence[0] == 27 && sequence[1] == '[' {
+        for index in 2..last {
+            if sequence[index] == ';' && separator < 0 {
+                separator = index
+            }
+        }
+    }
+    if separator >= 0 {
+        var code = 0
+        for byte in sequence[separator + 1..last] {
+            if byte >= '0' && byte <= '9' {
+                code = code * 10 + i64(byte - '0')
+            }
+        }
+        modifiers = code - 1 when code > 0 else 0
+        plain = []
+        for byte in sequence[..separator] {
+            plain.push(byte)
+        }
+        plain.push(sequence[last])
+    }
+    let keys = term.parse_keys(plain)
+    Press { key: keys[0] when keys.len > 0 else term.Key.Unknown, shift: modifiers & 1 != 0, ctrl: modifiers & 4 != 0 }
+}
+
+/// Reads one key press from the terminal on `descriptor`, or none at the end of input. A lone escape byte is the Escape key once nothing follows it for 50 milliseconds.
+fn read_press(descriptor: i64) -> Press? {
+    let first = next_byte(descriptor, -1) ?? return none
+    var sequence: u8[] = [first]
+    if first == 27 {
+        let second = next_byte(descriptor, escape_wait) ?? return some(decode_press(sequence))
+        sequence.push(second)
+        if second == 'O' {
+            sequence.push(next_byte(descriptor, escape_wait) ?? return some(decode_press(sequence)))
+        }
+        for second == '[' {
+            let byte = next_byte(descriptor, escape_wait) ?? break
+            sequence.push(byte)
+            if byte >= 64 && byte <= 126 {
+                break
+            }
+        }
+        return some(decode_press(sequence))
+    }
+    var following = 0
+    if first >= 0xF0 {
+        following = 3
+    } else if first >= 0xE0 {
+        following = 2
+    } else if first >= 0xC0 {
+        following = 1
+    }
+    for _ in 0..following {
+        sequence.push(next_byte(descriptor, escape_wait) ?? break)
+    }
+    some(decode_press(sequence))
+}
+
+/// The next byte of input, waiting `wait_ms` milliseconds for it, or without limit when `wait_ms` is negative.
+fn next_byte(descriptor: i64, wait_ms: i64) -> u8? {
+    var waited = 0
+    for !sys.readable_now(descriptor) {
+        if wait_ms < 0 {
+            sys.wait_input(descriptor)
+            continue
+        }
+        if waited >= wait_ms {
+            return none
+        }
+        sleep(2)
+        waited += 2
+    }
+    let one: u8[] = [0]
+    let count = sys.read(descriptor, one) or return none
+    if count == 0 {
+        return none
+    }
+    some(one[0])
+}

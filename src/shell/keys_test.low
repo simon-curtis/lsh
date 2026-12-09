@@ -1,0 +1,25 @@
+import std/term
+import std/testing
+
+fn test_a_modifier_parameter_gives_shift_and_ctrl(test: *testing.T) {
+    let shifted = decode_press(bytes("\x1b[1;2D"))
+    test.is_true(shifted.key == term.Key.Left && shifted.shift && !shifted.ctrl)
+    let both = decode_press(bytes("\x1b[1;6C"))
+    test.is_true(both.key == term.Key.Right && both.shift && both.ctrl)
+    let word_delete = decode_press(bytes("\x1b[3;5~"))
+    test.is_true(word_delete.key == term.Key.Delete && word_delete.ctrl && !word_delete.shift)
+}
+
+fn test_a_key_without_modifiers_decodes_as_itself(test: *testing.T) {
+    let home = decode_press(bytes("\x1b[H"))
+    test.is_true(home.key == term.Key.Home && !home.shift && !home.ctrl)
+    test.is_true(decode_press(bytes("\x1b")).key == term.Key.Escape)
+    test.is_true(decode_press(bytes("é")).key == term.Key.Char(0xE9))
+    test.is_true(decode_press(bytes("\x1bb")).key == term.Key.Alt('b'))
+}
+
+fn test_byte_eight_is_ctrl_backspace(test: *testing.T) {
+    let press = decode_press([8])
+    test.is_true(press.key == term.Key.Backspace && press.ctrl)
+    test.is_false(decode_press([127]).ctrl)
+}

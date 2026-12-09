@@ -63,6 +63,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - **Errors:** syntax errors and arithmetic errors use bash's words, with file and line. An arithmetic error in an expansion abandons the command line, as in bash.
 - **Interactive use:**
   - Line editing with emacs keys: Ctrl+R search, the kill ring, undo, and Alt+. for the last argument.
+  - Syntax colours on the line as it is typed: command names, keywords, quoted strings, options, operators and redirections, variables and comments.
+  - Selection. Shift with Left, Right, Home or End selects text, and Ctrl with Left or Right moves by a word, with or without Shift. A typed character replaces the selection, and Backspace or Delete removes it. Ctrl+C copies it to the terminal's clipboard through OSC 52 and Ctrl+X cuts it; both put it in the kill buffer for Ctrl+Y. Ctrl+Backspace and Ctrl+Delete remove a word. Byte 8 counts as Ctrl+Backspace, so Ctrl+H removes a word, and so does the Backspace key of a terminal that sends `^H` for it.
   - History in `~/.bash_history`, with `HISTCONTROL`.
   - `!!` history expansion.
   - Prompt escapes in `PS1`, and `PROMPT_COMMAND`.
