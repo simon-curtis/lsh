@@ -254,7 +254,29 @@ fn without(args: str[], position: i64) -> str[] {
 }
 
 fn selecting_longs() -> str[] {
-    ["count/c", "full/f", "ignore-case/i", "newest/n", "oldest/o", "exact/x", "parent=/P", "pid=/p", "euid=/u", "uid=/U"]
+    ["help/h", "count/c", "full/f", "ignore-case/i", "newest/n", "oldest/o", "exact/x", "parent=/P", "pid=/p", "euid=/u", "uid=/U"]
+}
+
+/// The help lines of the options `pgrep` and `pkill` share.
+const selecting_help = " -c, --count               count of matching processes\n -f, --full                use full command line to match\n -i, --ignore-case         match case insensitively\n -n, --newest              select most recently started\n -o, --oldest              select least recently started\n -p, --pid <PID,...>       match process PIDs\n -P, --parent <PPID,...>   match only child processes of the given parent\n -u, --euid <ID,...>       match by effective IDs\n -U, --uid <ID,...>        match by real IDs\n -x, --exact               match exactly with the command name\n\n -h, --help     display this help and exit\n"
+
+/// Whether `--help` was asked for.
+fn wants_help(parsed: Opts) -> bool {
+    for option in parsed.list {
+        if option.key == "h" {
+            return true
+        }
+    }
+    false
+}
+
+/// Answers `--help` with the options this tool carries out, where no real program can answer with all of its own.
+fn help(utility: *Tool, own: str) -> i64 {
+    if utility.x.may_pass {
+        return host.passed_on
+    }
+    utility.o.put("\nUsage:\n {utility.name} [options] <pattern>\n\nOptions:\n" + own + selecting_help)
+    utility.finish()
 }
 
 /// Signals the processes a pattern and criteria select, as procps `pkill` does.
@@ -270,7 +292,10 @@ fn pkill_main(context: host.Io, args: str[]) -> i64 {
     var longs = selecting_longs()
     longs.push("signal=")
     longs.push("echo/e")
-    let parsed = utility.options(rest, Spec { shorts: "cefinoxP:p:u:U:", longs }) ?? return utility.bad_usage(2)
+    let parsed = utility.options(rest, Spec { shorts: "cefhinoxP:p:u:U:", longs }) ?? return utility.bad_usage(2)
+    if wants_help(parsed) {
+        return utility.help(" -<sig>                    signal to send (either number or name)\n     --signal <sig>        signal to send (either number or name)\n -e, --echo                display what is killed\n")
+    }
     var count = false
     var echo = false
     for option in parsed.list {
@@ -322,7 +347,10 @@ fn pgrep_main(context: host.Io, args: str[]) -> i64 {
     for long in ["delimiter=/d", "list-name/l", "list-full/a", "inverse/v"] {
         longs.push(long)
     }
-    let parsed = utility.options(args[1..], Spec { shorts: "acd:filnovxP:p:u:U:", longs }) ?? return utility.bad_usage(2)
+    let parsed = utility.options(args[1..], Spec { shorts: "acd:fhilnovxP:p:u:U:", longs }) ?? return utility.bad_usage(2)
+    if wants_help(parsed) {
+        return utility.help(" -d, --delimiter <string>  specify output delimiter\n -l, --list-name           list PID and process name\n -a, --list-full           list PID and full command line\n -v, --inverse             negates the matching\n")
+    }
     var count = false
     var names = false
     var commands = false

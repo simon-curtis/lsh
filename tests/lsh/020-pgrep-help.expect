@@ -1,0 +1,29 @@
+status 0
+
+Usage:
+ pgrep [options] <pattern>
+
+Options:
+ -d, --delimiter <string>  specify output delimiter
+ -l, --list-name           list PID and process name
+ -a, --list-full           list PID and full command line
+ -v, --inverse             negates the matching
+ -c, --count               count of matching processes
+ -f, --full                use full command line to match
+ -i, --ignore-case         match case insensitively
+ -n, --newest              select most recently started
+ -o, --oldest              select least recently started
+ -p, --pid <PID,...>       match process PIDs
+ -P, --parent <PPID,...>   match only child processes of the given parent
+ -u, --euid <ID,...>       match by effective IDs
+ -U, --uid <ID,...>        match by real IDs
+ -x, --exact               match exactly with the command name
+
+ -h, --help     display this help and exit
+rc=0
+
+Usage:
+ pkill [options] <pattern>
+
+Options:
+ -<sig>                    signal to send (either number or name)
