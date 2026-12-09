@@ -332,6 +332,23 @@ pub fn native_dir(context: Io, path: str) -> str {
     native(context, path)
 }
 
+/// The entries of the directory `path` for `context`, as `native_dir` lists it. On Windows an entry under `/proc`, `/dev` or `/dev/fd` has no kind, since its status comes from `stat`.
+pub fn list(context: Io, path: str) -> sys.DirEntry[] ! io.Error {
+    let entries = sys.list_dir(native_dir(context, path))?
+    if !windows {
+        return entries
+    }
+    let full = absolute(context, path)
+    if !is_dev_dir(full) && full != "/proc" && !text.starts_with(full, "/proc/") {
+        return entries
+    }
+    var unknown: sys.DirEntry[] = []
+    for entry in entries {
+        unknown.push(sys.DirEntry { name: entry.name, kind: none })
+    }
+    unknown
+}
+
 /// The status of the file `path` names for `context`, following a final symbolic link with `follow`. On Windows `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` give the status of the command's own descriptors, and `/dev/zero`, `/dev/random` and `/dev/urandom` that of `NUL`.
 pub fn stat(context: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
     match shared_stream(context, path) {

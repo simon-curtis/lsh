@@ -1,6 +1,7 @@
 import host
 import std/io
 import std/os
+import std/slices
 import std/sys
 import std/text
 
@@ -112,6 +113,13 @@ fn child_names(utility: *Tool, path: str) -> str[] ! io.Error {
     }
     sort_names(mut names)
     names
+}
+
+/// The entries of the directory `path` in the order `child_names` gives their names.
+fn child_entries(utility: *Tool, path: str) -> sys.DirEntry[] ! io.Error {
+    var entries = host.list(utility.x, path)?
+    slices.sort_by(mut entries, fn(left: sys.DirEntry, right: sys.DirEntry) -> bool { left.name < right.name })
+    entries
 }
 
 /// Removes `path` and everything under it without following links, reporting each failure as rm does.

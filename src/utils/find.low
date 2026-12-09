@@ -45,12 +45,15 @@ struct FindRun {
     quit: bool
 }
 
-/// The file a primary is tested against: its path as find prints it, the starting point it came from and its depth.
+/// The file a primary is tested against: its path as find prints it, the starting point it came from, its depth and its kind. `status` holds its attributes once a primary has asked for them, and `unreadable` marks a file whose attributes could not be read.
 struct FindEntry {
     path: str
     start: str
     depth: i64
-    st: sys.Stat
+    kind: sys.Kind
+    follow: bool
+    status: sys.Stat? = none
+    unreadable: bool = false
 }
 
 fn find_main(context: host.Io, args: str[]) -> i64 {
@@ -414,16 +417,41 @@ fn find_exec(parser: *FindParser, name: str) -> i64 {
 }
 
 fn find_start(run: *FindRun, start: str) {
-    let stat = stat_with(run.t, start, run.follow || run.follow_start) catch {
-        failure => {
-            run.t.warn("'{start}': {host.reason(failure)}")
-            return
-        }
-    }
-    find_visit(run, FindEntry { path: start, start, depth: 0, st: stat })
+    let entry = new(FindEntry { path: start, start, depth: 0, kind: sys.Kind.Other, follow: run.follow || run.follow_start })
+    let status = find_status(run, entry) ?? return
+    entry.kind = status.kind
+    find_visit(run, entry)
 }
 
-fn find_visit(run: *FindRun, entry: FindEntry) {
+/// The attributes of `entry`, read on the first call. `none` when they cannot be read, which is reported once.
+fn find_status(run: *FindRun, entry: *FindEntry) -> sys.Stat? {
+    if entry.status != none || entry.unreadable {
+        return entry.status
+    }
+    let status = stat_with(run.t, entry.path, entry.follow) catch {
+        failure => {
+            run.t.warn("'{entry.path}': {host.reason(failure)}")
+            entry.unreadable = true
+            return none
+        }
+    }
+    entry.status = some(status)
+    entry.status
+}
+
+/// The entry for `listed` in the directory `parent`. The listing gives its kind, except where it names no kind more exact than `Other` or a symbolic link is followed. `none` when the kind cannot be read.
+fn find_child(run: *FindRun, parent: *FindEntry, listed: sys.DirEntry) -> *FindEntry? {
+    let path = parent.path + listed.name when text.ends_with(parent.path, "/") else parent.path + "/" + listed.name
+    let kind = listed.kind ?? sys.Kind.Other
+    let child = new(FindEntry { path, start: parent.start, depth: parent.depth + 1, kind, follow: run.follow })
+    if kind == sys.Kind.Other || run.follow && kind == sys.Kind.Symlink {
+        let status = find_status(run, child) ?? return none
+        child.kind = status.kind
+    }
+    child
+}
+
+fn find_visit(run: *FindRun, entry: *FindEntry) {
     if run.t.o.failed {
         run.quit = true
         return
@@ -437,22 +465,16 @@ fn find_visit(run: *FindRun, entry: FindEntry) {
     if run.quit {
         return
     }
-    if entry.st.kind == sys.Kind.Dir && within && (run.depth_first || !run.pruned) {
-        let names = child_names(run.t, entry.path) catch {
+    if entry.kind == sys.Kind.Dir && within && (run.depth_first || !run.pruned) {
+        let children = child_entries(run.t, entry.path) catch {
             failure => {
                 run.t.warn("'{entry.path}': {host.reason(failure)}")
                 return
             }
         }
-        for name in names {
-            let child = entry.path + name when text.ends_with(entry.path, "/") else entry.path + "/" + name
-            let stat = stat_with(run.t, child, run.follow) catch {
-                failure => {
-                    run.t.warn("'{child}': {host.reason(failure)}")
-                    continue
-                }
-            }
-            find_visit(run, FindEntry { path: child, start: entry.start, depth: entry.depth + 1, st: stat })
+        for listed in children {
+            let child = find_child(run, entry, listed) ?? continue
+            find_visit(run, child)
             if run.quit {
                 return
             }
@@ -480,8 +502,8 @@ fn find_compare(node: FindNode, value: i64) -> bool {
     }
 }
 
-fn find_type_letter(stat: sys.Stat) -> str {
-    match stat.kind {
+fn find_type_letter(kind: sys.Kind) -> str {
+    match kind {
         Regular => "f"
         Dir => "d"
         Symlink => "l"
@@ -493,7 +515,7 @@ fn find_type_letter(stat: sys.Stat) -> str {
     }
 }
 
-fn find_eval(run: *FindRun, index: i64, entry: FindEntry) -> bool {
+fn find_eval(run: *FindRun, index: i64, entry: *FindEntry) -> bool {
     let node = run.nodes[index]
     match node.op {
         "-a" => find_eval(run, node.left, entry) && !run.quit && find_eval(run, node.right, entry)
@@ -516,28 +538,31 @@ fn find_eval(run: *FindRun, index: i64, entry: FindEntry) -> bool {
         "-name" => glob_match(node.args[0], find_base(entry.path), node.fold)
         "-path" => glob_match(node.args[0], entry.path, node.fold)
         "-lname" => {
-            if entry.st.kind != sys.Kind.Symlink {
+            if entry.kind != sys.Kind.Symlink {
                 return false
             }
             let target = sys.readlink(host.native(run.t.x, entry.path)) or return false
             glob_match(node.args[0], target, node.fold)
         }
-        "-type" => find_type_matches(node, entry.st)
+        "-type" => find_type_matches(node, entry.kind)
         "-xtype" => {
-            let stat = stat_with(run.t, entry.path, entry.st.kind == sys.Kind.Symlink) or entry.st
-            find_type_matches(node, stat)
+            if !entry.follow && entry.kind != sys.Kind.Symlink {
+                return find_type_matches(node, entry.kind)
+            }
+            let other = stat_with(run.t, entry.path, entry.kind == sys.Kind.Symlink) or return find_type_matches(node, entry.kind)
+            find_type_matches(node, other.kind)
         }
         "-empty" => find_empty(run, entry)
-        "-newer" => entry.st.modified > node.number
-        "-size" => find_compare(node, (entry.st.size + node.unit - 1) / node.unit)
-        "-mtime" => find_compare(node, floor_div(run.now - entry.st.modified, node.unit))
-        "-atime" => find_compare(node, floor_div(run.now - entry.st.accessed, node.unit))
-        "-perm" => find_perm_matches(node, entry.st.mode & 0o7777)
-        "-user" => find_owner(node.args[0], entry.st.uid, true)
-        "-group" => find_owner(node.args[0], entry.st.gid, false)
-        "-uid" => find_compare(node, entry.st.uid)
-        "-gid" => find_compare(node, entry.st.gid)
-        "-inum" => find_compare(node, entry.st.inode)
+        "-newer" => find_attribute(run, node, entry)
+        "-size" => find_attribute(run, node, entry)
+        "-mtime" => find_attribute(run, node, entry)
+        "-atime" => find_attribute(run, node, entry)
+        "-perm" => find_attribute(run, node, entry)
+        "-user" => find_attribute(run, node, entry)
+        "-group" => find_attribute(run, node, entry)
+        "-uid" => find_attribute(run, node, entry)
+        "-gid" => find_attribute(run, node, entry)
+        "-inum" => find_attribute(run, node, entry)
         "-print" => {
             run.t.o.line(entry.path)
             true
@@ -557,8 +582,25 @@ fn find_eval(run: *FindRun, index: i64, entry: FindEntry) -> bool {
     }
 }
 
-fn find_type_matches(node: FindNode, stat: sys.Stat) -> bool {
-    let letter = find_type_letter(stat)
+/// Whether `entry` passes the primary `node`, which tests the attributes the listing does not give.
+fn find_attribute(run: *FindRun, node: FindNode, entry: *FindEntry) -> bool {
+    let status = find_status(run, entry) ?? return false
+    match node.op {
+        "-newer" => status.modified > node.number
+        "-size" => find_compare(node, (status.size + node.unit - 1) / node.unit)
+        "-mtime" => find_compare(node, floor_div(run.now - status.modified, node.unit))
+        "-atime" => find_compare(node, floor_div(run.now - status.accessed, node.unit))
+        "-perm" => find_perm_matches(node, status.mode & 0o7777)
+        "-user" => find_owner(node.args[0], status.uid, true)
+        "-group" => find_owner(node.args[0], status.gid, false)
+        "-uid" => find_compare(node, status.uid)
+        "-gid" => find_compare(node, status.gid)
+        _ => find_compare(node, status.inode)
+    }
+}
+
+fn find_type_matches(node: FindNode, kind: sys.Kind) -> bool {
+    let letter = find_type_letter(kind)
     for want in node.args {
         if want == letter || letter == "p" && text.contains("bcps", want) {
             return true
@@ -587,9 +629,12 @@ fn find_owner(want: str, identifier: i64, user: bool) -> bool {
     group.name == want
 }
 
-fn find_empty(run: *FindRun, entry: FindEntry) -> bool {
-    match entry.st.kind {
-        Regular => entry.st.size == 0
+fn find_empty(run: *FindRun, entry: *FindEntry) -> bool {
+    match entry.kind {
+        Regular => {
+            let status = find_status(run, entry) ?? return false
+            status.size == 0
+        }
         Dir => {
             let names = child_names(run.t, entry.path) or return false
             names.len == 0
@@ -598,7 +643,7 @@ fn find_empty(run: *FindRun, entry: FindEntry) -> bool {
     }
 }
 
-fn find_delete(run: *FindRun, entry: FindEntry) -> bool {
+fn find_delete(run: *FindRun, entry: *FindEntry) -> bool {
     if entry.path == "." {
         return true
     }
@@ -611,16 +656,16 @@ fn find_delete(run: *FindRun, entry: FindEntry) -> bool {
     true
 }
 
-fn find_remove(run: *FindRun, entry: FindEntry) ! io.Error {
+fn find_remove(run: *FindRun, entry: *FindEntry) ! io.Error {
     let native = host.native(run.t.x, entry.path)
-    if entry.st.kind == sys.Kind.Dir {
+    if entry.kind == sys.Kind.Dir {
         sys.rmdir(native)?
     } else {
         sys.unlink(native)?
     }
 }
 
-fn find_exec_run(run: *FindRun, index: i64, node: FindNode, entry: FindEntry) -> bool {
+fn find_exec_run(run: *FindRun, index: i64, node: FindNode, entry: *FindEntry) -> bool {
     let in_dir = node.op == "-execdir"
     let target = "./" + find_base(entry.path) when in_dir else entry.path
     if node.compare == 1 && !in_dir {
@@ -672,7 +717,7 @@ fn find_flush_batch(run: *FindRun, index: i64, paths: str[]) {
 }
 
 /// `format` expanded for one entry as `-printf` does.
-fn find_printf(run: *FindRun, format: str, entry: FindEntry) -> str {
+fn find_printf(run: *FindRun, format: str, entry: *FindEntry) -> str {
     var out = ""
     var position = 0
     for position < format.len {
@@ -728,70 +773,59 @@ fn find_printf(run: *FindRun, format: str, entry: FindEntry) -> str {
             'd' => {
                 piece = "{entry.depth}"
             }
-            's' => {
-                piece = "{entry.st.size}"
-            }
-            'k' => {
-                piece = "{(entry.st.size + 1023) / 1024}"
-            }
-            'm' => {
-                piece = text.radix(entry.st.mode & 0o7777, 8)
-            }
-            'M' => {
-                piece = ls_mode(entry.st)
-            }
             'y' => {
-                piece = find_type_letter(entry.st)
+                piece = find_type_letter(entry.kind)
             }
             'Y' => {
-                let stat = stat_with(run.t, entry.path, true) or entry.st
-                piece = find_type_letter(stat)
+                piece = find_type_letter(find_target_kind(run, entry))
             }
             'l' => {
-                if entry.st.kind == sys.Kind.Symlink {
+                if entry.kind == sys.Kind.Symlink {
                     piece = sys.readlink(host.native(run.t.x, entry.path)) or ""
                 }
             }
-            'u' => {
-                piece = find_owner_name(entry.st.uid, true)
-            }
-            'g' => {
-                piece = find_owner_name(entry.st.gid, false)
-            }
-            'U' => {
-                piece = "{entry.st.uid}"
-            }
-            'G' => {
-                piece = "{entry.st.gid}"
-            }
-            'i' => {
-                piece = "{entry.st.inode}"
-            }
-            'T' => {
-                if position < format.len {
-                    piece = find_time(run, format[position], entry.st.modified)
-                    position += 1
-                }
-            }
-            'A' => {
-                if position < format.len {
-                    piece = find_time(run, format[position], entry.st.accessed)
-                    position += 1
-                }
-            }
-            't' => {
-                piece = strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), entry.st.modified))
-            }
-            'a' => {
-                piece = strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), entry.st.accessed))
-            }
             _ => {
-                piece = format[flags_end - flags.len - 1..position]
+                if !text.contains("skmMugUGiTAta", str([directive])) {
+                    piece = format[flags_end - flags.len - 1..position]
+                } else {
+                    let status = find_status(run, entry) ?? return ""
+                    var specifier: u8 = 0
+                    if (directive == 'T' || directive == 'A') && position < format.len {
+                        specifier = format[position]
+                        position += 1
+                    }
+                    piece = find_attribute_text(run, directive, specifier, status)
+                }
             }
         }
         out += find_pad(piece, flags)
     }
     out
+}
+
+/// The kind of the file `entry` names once a symbolic link is followed, or the kind of `entry` itself where the link leads nowhere.
+fn find_target_kind(run: *FindRun, entry: *FindEntry) -> sys.Kind {
+    let target = stat_with(run.t, entry.path, true) or return entry.kind
+    target.kind
+}
+
+/// What the `-printf` directive `directive` writes for a file with the attributes `status`. `%T` and `%A` take the time format `specifier`, which is 0 where the format ends before it.
+fn find_attribute_text(run: *FindRun, directive: u8, specifier: u8, status: sys.Stat) -> str {
+    match directive {
+        's' => "{status.size}"
+        'k' => "{(status.size + 1023) / 1024}"
+        'm' => text.radix(status.mode & 0o7777, 8)
+        'M' => ls_mode(status)
+        'u' => find_owner_name(status.uid, true)
+        'g' => find_owner_name(status.gid, false)
+        'U' => "{status.uid}"
+        'G' => "{status.gid}"
+        'i' => "{status.inode}"
+        'T' => find_time(run, specifier, status.modified) when specifier != 0 else ""
+        'A' => find_time(run, specifier, status.accessed) when specifier != 0 else ""
+        't' => strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), status.modified))
+        _ => strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.t.x, false), status.accessed))
+    }
 }
 
 fn find_pad(piece: str, flags: str) -> str {
