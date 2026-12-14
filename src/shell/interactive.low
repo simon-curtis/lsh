@@ -101,18 +101,19 @@ pub fn interactive(shell: *Shell) {
             }
         }
         var prompt = ""
+        var report = ""
         var refresh: Refresh? = none
         if buffer.len == 0 && shell.uses_theme() && term.is_tty(0) {
             let size = term.size(2) or term.Size { columns: 80, rows: 24 }
             let facts = shell.prompt_facts(took_ms, size.columns when size.columns > 0 else 80)
-            shell.report_directory(facts.dir)
+            report = shell.directory_report(facts.dir)
             prompt = render_prompt(facts)
             refresh = shell.start_git_status(facts)
         } else {
             prompt = shell.prompt(buffer.len == 0, number)
         }
         shell.runs_jobs = false
-        let read = shell.edit_line(prompt, refresh)
+        let read = shell.edit_line(report, prompt, refresh)
         shell.runs_jobs = true
         match read {
             End => {
@@ -399,9 +400,9 @@ fn index_dot(input: str) -> i64 {
     -1
 }
 
-/// Tells the terminal the window title and, for Windows Terminal, the current directory.
-fn report_directory(shell: *Shell, shown: str) {
+/// What tells the terminal the window title and, for Windows Terminal, the current directory.
+fn directory_report(shell: *Shell, shown: str) -> str {
     let native = host.native(shell.io_quick(), shell.cwd)
     let dir = text.replace(native, "/", "\\") when host.windows else native
-    sys.write_all(shell.fd(2), bytes("\x1b]2;{shown}\x07\x1b]9;9;{dir}\x07")) or {}
+    "\x1b]2;{shown}\x07\x1b]9;9;{dir}\x07"
 }

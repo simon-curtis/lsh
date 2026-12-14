@@ -55,6 +55,11 @@ pub fn use_utf8_console() -> CodePages {
 
 pub fn restore_code_pages(pages: CodePages) {}
 
+/// The id of the process that started this one, which this system does not give.
+pub fn parent_pid() -> i64 {
+    -1
+}
+
 /// The account names of processes, which only Windows asks for, since `ps` runs in process only there.
 pub fn process_users(pids: i64[]) -> [i64: str] {
     [:]

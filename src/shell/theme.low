@@ -44,7 +44,8 @@ struct PromptFacts {
 /// A prompt the line editor redraws once `git status` has answered.
 struct Refresh {
     status: chan[GitStatus]
-    child: *process.ChildHandle
+    /// Takes a value when the prompt stops waiting, which ends `git status`.
+    dropped: chan[bool]
     facts: PromptFacts
 }
 
@@ -298,14 +299,19 @@ fn start_git_status(shell: *Shell, facts: PromptFacts) -> Refresh? {
         windowless: true,
         group: true,
     }
-    let child = process.start_handle(cmd) or return none
     let status = chan[GitStatus](1)
-    spawn read_git_status(child, status)
-    some(Refresh { status, child, facts })
+    let dropped = chan[bool](1)
+    spawn run_git_status(cmd, status, dropped)
+    some(Refresh { status, dropped, facts })
 }
 
-fn read_git_status(child: *process.ChildHandle, status: chan[GitStatus]) {
+/// Starts `git status` and sends what it prints to `status`. It runs apart from the prompt, which is drawn while the program starts.
+fn run_git_status(cmd: process.Command, status: chan[GitStatus], dropped: chan[bool]) {
     defer close(status)
+    let child = process.start_handle(cmd) or return
+    let ended = chan[bool](1)
+    defer close(ended)
+    spawn kill_when_dropped(child, dropped, ended)
     let out = match child.stdout {
         some(stream) => io.read_all(stream) or return
         none => return
@@ -316,9 +322,20 @@ fn read_git_status(child: *process.ChildHandle, status: chan[GitStatus]) {
     }
 }
 
-/// Stops a `git status` the prompt no longer waits for.
+/// Ends `child` if the prompt stops waiting for it before it ends by itself.
+fn kill_when_dropped(child: *process.ChildHandle, dropped: chan[bool], ended: chan[bool]) {
+    select {
+        _ = <-dropped => {
+            process.kill_on(child, signals.Signal.Kill) or {}
+        }
+        _ = <-ended => {}
+    }
+}
+
+/// Stops a `git status` the prompt no longer waits for, and returns once it has ended, so none outlives the shell.
 fn stop_git_status(refresh: Refresh) {
-    process.kill_on(refresh.child, signals.Signal.Kill) or {}
+    refresh.dropped <- true
+    for _ in refresh.status {}
 }
 
 /// Milliseconds since an arbitrary start, for timing a command.
