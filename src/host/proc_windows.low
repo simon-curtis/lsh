@@ -115,6 +115,10 @@ const query_limited_information: u32 = 0x1000
 const command_line_information: i32 = 60
 const command_line_text_offset = 16
 const command_line_capacity = 65552
+const basic_information: i32 = 0
+const basic_information_size = 48
+const parent_pid_offset = 40
+const current_process: i64 = -1
 const token_query: u32 = 8
 const token_user: i32 = 1
 
@@ -234,6 +238,19 @@ fn command_line(handle: i64) -> str? {
         return none
     }
     some(narrow(info[command_line_text_offset..command_line_text_offset + length], length / 2))
+}
+
+/// The id of the process that started this one, from `ProcessBasicInformation`, or -1 when Windows gives none.
+pub fn parent_pid() -> i64 {
+    let info = io.buffer(basic_information_size)
+    let pointer = pin(info)
+    var written: u32 = 0
+    let result = NtQueryInformationProcess(current_process, basic_information, pointer, u32(basic_information_size), mut written)
+    unpin(pointer)
+    if result != 0 {
+        return -1
+    }
+    i64(le(info, parent_pid_offset, 8))
 }
 
 /// The account name that owns each process in `pids`: the account a running service runs as, which the service manager gives any user, else the owner of a process Windows lets this process open, looked up once per account.

@@ -750,7 +750,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     let _ = shell.set("OSTYPE", "windows" when host.windows else "linux-gnu")
     let _ = shell.set("HOSTTYPE", "x86_64")
     let _ = shell.set("MACHTYPE", machine)
-    for name, value in ["PPID": os.ppid(), "UID": os.uid(), "EUID": os.euid()] {
+    for name, value in ["PPID": host.parent_pid(), "UID": os.uid(), "EUID": os.euid()] {
         shell.globals[name] = new(Var { value: Value.Scalar("{value}"), readonly: true, integer: true })
     }
     let level = text.parse_int(shell.get_or("SHLVL", "0")) or 0
