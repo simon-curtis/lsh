@@ -37,6 +37,8 @@ struct Editor {
     after_cut: bool = false
     /// The `git status` whose answer redraws the prompt's lines before its last.
     refresh: Refresh? = none
+    /// What the next redraw writes before the line, in one write with it.
+    ahead: str = ""
     hints: Hint[] = []
     /// The hint chosen with Up and Down, or -1.
     picked: i64 = -1
@@ -88,21 +90,21 @@ pub enum Read {
     End
 }
 
-/// Reads one line from the terminal with editing, history, suggestions from the history and completion. A descriptor that is not a terminal is read plainly. While `refresh` runs, its answer redraws the prompt.
-pub fn edit_line(shell: *Shell, prompt: str, refresh: Refresh?) -> Read {
+/// Reads one line from the terminal with editing, history, suggestions from the history and completion. A descriptor that is not a terminal is read plainly. `report` holds what the terminal is told before the prompt, and goes out in one write with it, since a console draws the first write at once and holds the next for a frame. While `refresh` runs, its answer redraws the prompt.
+pub fn edit_line(shell: *Shell, report: str, prompt: str, refresh: Refresh?) -> Read {
     using _raw = term.enter_raw(0) or {
         match refresh {
             some(active) => stop_git_status(active)
             none => {}
         }
-        return shell.read_plain(prompt)
+        return shell.read_plain(report + prompt)
     }
     let split = last_index(prompt, '\n') + 1
     let size = term.size(2) or term.Size { columns: 80, rows: 24 }
     let tail = prompt[split..]
     let editor = new(Editor { sh: shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, rows: size.rows when size.rows > 0 else 24, row: 0, line: [], cursor: 0, shown: shell.history.len, draft: "", refresh })
     defer editor.end_refresh()
-    editor.show(rows_text(editor.lead))
+    editor.ahead = report + rows_text(editor.lead)
     editor.redraw()
     var queued: term.Key? = none
     for {
@@ -782,7 +784,11 @@ fn end_column(editor: *Editor) -> i64 {
 
 /// Draws the prompt's last line and the line, which may wrap over several rows, then the hints below it, and puts the cursor in place.
 fn redraw(editor: *Editor) {
-    var output = "\x1b[{editor.row}A" when editor.row > 0 else ""
+    var output = editor.ahead
+    editor.ahead = ""
+    if editor.row > 0 {
+        output += "\x1b[{editor.row}A"
+    }
     output += "\r" + editor.prompt + editor.painted_line()
     let end = editor.end_column()
     let wrapped = end > 0 && end % editor.columns == 0
