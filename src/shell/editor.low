@@ -42,6 +42,8 @@ struct Editor {
     hints: Hint[] = []
     /// The hint chosen with Up and Down, or -1.
     picked: i64 = -1
+    /// The first hint in view.
+    hint_first: i64 = 0
     /// The directory a typed `cd` goes to, shown after the line.
     arrow: str = ""
     /// The line came from the history, so it offers no hints until it is edited.
@@ -67,6 +69,7 @@ struct Menu {
 }
 
 const most_menu_rows = 10
+const most_hint_rows = 5
 
 fn open(menu: Menu) -> bool {
     menu.items.len > 0
@@ -396,6 +399,7 @@ fn rows_text(lead: str) -> str {
 fn update_hints(editor: *Editor) {
     let typed = str(editor.line)
     editor.picked = -1
+    editor.hint_first = 0
     editor.hints = suggestions(editor.sh.history, typed, path_view(editor.sh))
     editor.arrow = ""
     match cd_hint(editor.sh, typed) {
@@ -411,6 +415,7 @@ fn close_hints(editor: *Editor) {
     editor.menu = Menu {}
     editor.hints = []
     editor.picked = -1
+    editor.hint_first = 0
     editor.arrow = ""
     if shown {
         editor.redraw()
@@ -433,12 +438,15 @@ fn forget_hint(editor: *Editor) {
     }
 }
 
-/// The rows below the line: one per hint, the chosen one highlighted, then how many there are.
+/// The rows below the line: at most five hints around the chosen one, which is highlighted, then its place among them all.
 fn hint_rows(editor: *Editor) -> str[] {
     var out: str[] = []
     let width = editor.columns - 1
-    for index, hint in editor.hints {
-        out.push(list_row("░ " + hint.line, index == editor.picked, width))
+    let total = editor.hints.len
+    let visible = most_hint_rows when total > most_hint_rows else total
+    editor.hint_first = window_first(editor.hint_first, editor.picked, total, visible)
+    for index in editor.hint_first..editor.hint_first + visible {
+        out.push(list_row("░ " + editor.hints[index].line, index == editor.picked, width))
     }
     out.push(count_row(editor.picked + 1, editor.hints.len, "history", width))
     out

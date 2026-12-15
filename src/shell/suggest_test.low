@@ -50,9 +50,13 @@ fn test_a_hint_keeps_the_history_line_it_came_from(test: *testing.T) {
     test.equal(hints[0].source, "cd /a/c")
 }
 
-fn test_at_most_five_hints_are_offered(test: *testing.T) {
+fn test_at_most_fifty_hints_are_offered(test: *testing.T) {
     let view = fake_view("/", [])
-    test.equal(suggestions(["x1", "x2", "x3", "x4", "x5", "x6", "x7"], "x", view).len, 5)
+    var history: str[] = []
+    for number in 0..60 {
+        history.push("x{number}")
+    }
+    test.equal(suggestions(history, "x", view).len, 50)
 }
 
 fn test_a_path_on_another_drive_is_shown_whole(test: *testing.T) {

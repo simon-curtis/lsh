@@ -18,9 +18,9 @@ struct PathView {
     drives: bool
 }
 
-const most_hints = 5
+const most_hints = 50
 
-/// The history lines to offer for the typed text, newest first, at most five: each line that starts with it, ignoring case, and, while the text is `cd` and one operand, each `cd` in the history whose operand contains that operand, ignoring case, rewritten relative to the current directory. A `cd` is offered only when its directory exists.
+/// The history lines to offer for the typed text, newest first, at most fifty: each line that starts with it, ignoring case, and, while the text is `cd` and one operand, each `cd` in the history whose operand contains that operand, ignoring case, rewritten relative to the current directory. A `cd` is offered only when its directory exists.
 fn suggestions(history: str[], typed: str, view: PathView) -> Hint[] {
     if text.trim(typed).len == 0 {
         return []
