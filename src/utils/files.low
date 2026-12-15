@@ -1,4 +1,5 @@
 import host
+import std/filepath
 import std/sys
 import std/text
 import std/time
@@ -60,9 +61,10 @@ fn make_dir(utility: *Tool, path: str, mode: i64, verbose: bool) -> bool {
 fn make_parents(utility: *Tool, path: str, mode: i64, verbose: bool) {
     var prefix = ""
     let parts = text.split(path, '/')
+    let volume = filepath.volume(path)
     for index, part in parts {
         prefix = (prefix + "/" when index > 0 else "") + part
-        if part.len == 0 || part == "." || part == ".." {
+        if part.len == 0 || part == "." || part == ".." || index == 0 && part == volume {
             continue
         }
         if is_directory(utility, prefix) {
