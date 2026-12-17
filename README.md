@@ -1,4 +1,9 @@
-# lsh
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/lsh-wordmark-white.svg">
+    <img src="assets/lsh-wordmark-black.svg" alt="lsh" width="160">
+  </picture>
+</h1>
 
 lsh is a bash-compatible shell written in [Low](https://github.com/simon-curtis/lowlang). It runs natively on Linux and Windows, with nothing else installed. It runs the common tools listed below in process. A script that calls any other program, such as `base64`, `du`, `gzip` or `file`, needs that program installed.
 
