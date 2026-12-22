@@ -28,8 +28,15 @@ fn is_suspend_key(records: u8[], index: i64) -> bool {
     io.le16(records, base + 14) == suspend_char || (io.le16(records, base + 10) == z_key && io.le32(records, base + 16) & control_keys != 0)
 }
 
+/// Calls `press` when Ctrl+Z was pressed since the last call.
+pub fn on_suspend_key(press: fn()) {
+    if take_suspend_key() {
+        press()
+    }
+}
+
 /// Whether Ctrl+Z was pressed since the last call. Takes the key from the console's input queue and keeps every other event in it, in order.
-pub fn take_suspend_key() -> bool {
+fn take_suspend_key() -> bool {
     let input = GetStdHandle(standard_input)
     let records = io.buffer(record_size * queue_room)
     let pointer = pin(records)

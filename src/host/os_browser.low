@@ -25,13 +25,12 @@ pub fn processes() -> Process[] {
     []
 }
 
-pub fn take_suspend_key() -> bool {
-    false
-}
+/// Calls nothing, since this system's terminals send `SIGTSTP` for Ctrl+Z.
+pub fn on_suspend_key(press: fn()) {}
 
-/// The user's locale, which this system keeps in the environment, so it is `C`.
-pub fn user_locale() -> str {
-    "C"
+/// The user's locale, which this system keeps in the environment, so it is `none`.
+pub fn user_locale() -> str? {
+    none
 }
 
 /// The link count and creation time of a file, which this system does not give lsh beyond `sys.Stat`, so it is `none`.
@@ -65,7 +64,7 @@ pub fn process_users(pids: i64[]) -> [i64: str] {
     [:]
 }
 
-/// The installed physical memory, which only Windows asks for, since `ps` runs in process only there.
-pub fn physical_memory() -> i64 {
-    0
+/// The installed physical memory, which only Windows asks for, since `ps` runs in process only there, so it is `none`.
+pub fn physical_memory() -> i64? {
+    none
 }

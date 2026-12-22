@@ -783,7 +783,7 @@ fn ps_main(context: host.Io, args: str[]) -> i64 {
         users
         zone: date_zone(context, false)
         now: time.now_millis()
-        memory: host.physical_memory()
+        memory: host.physical_memory() ?? 0
     }
     slices.sort_by(mut chosen, fn(left: host.Process, right: host.Process) -> bool { report.before(left, right) })
     let limit = utility.line_limit(request)

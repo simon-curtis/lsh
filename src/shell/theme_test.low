@@ -50,7 +50,7 @@ fn test_markers_and_remote_counts_follow_the_branch(test: *testing.T) {
     var prompt_facts = facts()
     prompt_facts.columns = 80
     prompt_facts.status = some(GitStatus { dirty: true, untracked: true, ahead: 1 })
-    let first = term_text(text.split(render_prompt(prompt_facts), '\n')[0])
+    let first = term_text(text.cut(render_prompt(prompt_facts), "\n").before)
     test.is_true(text.starts_with(first, "u@h proj (main) *? ↑1 "))
     test.equal(text.char_count(first), 79)
 }

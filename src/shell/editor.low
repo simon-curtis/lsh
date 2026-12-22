@@ -708,23 +708,20 @@ fn search(editor: *Editor) -> term.Key? {
         editor.redraw()
         let press = read_press(0) ?? return some(term.Key.Enter)
         let key = press.key
-        var from = -1
-        match key {
+        let from = match key {
             Char(char) => {
                 query += text.from_char(char)
-                from = found when found >= 0 else editor.sh.history.len - 1
+                found when found >= 0 else editor.sh.history.len - 1
             }
             Backspace => {
                 if query.len > 0 {
                     query = query[..query.len - 1]
                 }
-                from = editor.sh.history.len - 1
+                editor.sh.history.len - 1
             }
             Ctrl(char) => {
                 match char {
-                    'r' => {
-                        from = found - 1 when found >= 0 else editor.sh.history.len - 1
-                    }
+                    'r' => found - 1 when found >= 0 else editor.sh.history.len - 1
                     'g' => {
                         editor.prompt = prompt
                         editor.prompt_width = width

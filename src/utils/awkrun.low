@@ -693,13 +693,13 @@ fn ak_ensure_split(awk: *Awk) {
         return
     }
     awk.fields.truncate(0)
-    awk.ak_split_text(awk.record, mut awk.fields, awk.splitter)
+    awk_split_text(awk.record, mut awk.fields, awk.splitter)
     awk.nf = awk.fields.len
     awk.split = true
 }
 
 /// Splits `content` into `out` with `splitter`.
-fn ak_split_text(awk: *Awk, content: str, mut out: str[], splitter: AwkSplitter) {
+fn awk_split_text(content: str, mut out: str[], splitter: AwkSplitter) {
     if content.len == 0 {
         return
     }

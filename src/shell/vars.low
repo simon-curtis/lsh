@@ -245,7 +245,8 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
     if command == "readonly" {
         enabled += "r"
     }
-    let has = fn(flag: u8) -> bool { text.index_byte(enabled, flag) >= 0 }
+    let flags = enabled
+    let has = fn(flag: u8) -> bool { text.index_byte(flags, flag) >= 0 }
     if command == "local" && shell.frames.len == 0 {
         shell.error("local: can only be used in a function")
         return 1
@@ -303,13 +304,13 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
             continue
         }
         let variable = shell.declared_var(name, in_function, has('g'), has('n'))
-        shell.apply_attributes(variable, enabled, disabled)
+        variable.apply_attributes(enabled, disabled)
     }
     for assignment in assigns {
         let variable = shell.declared_var(assignment.name, in_function, has('g'), has('n'))
         let readonly = variable.readonly
         variable.readonly = false
-        shell.apply_attributes(variable, text.replace(enabled, "r", ""), disabled)
+        variable.apply_attributes(text.replace(enabled, "r", ""), disabled)
         if readonly {
             shell.error("{assignment.name}: readonly variable")
             variable.readonly = true
@@ -342,7 +343,7 @@ fn declared_var(shell: *Shell, name: str, in_function: bool, global: bool, refer
     shell.var_for(name)
 }
 
-fn apply_attributes(shell: *Shell, variable: *Var, enabled: str, disabled: str) {
+fn apply_attributes(variable: *Var, enabled: str, disabled: str) {
     for flag in bytes(enabled) {
         match flag {
             'a' => {
@@ -789,7 +790,7 @@ fn set_option_defaults(shell: *Shell) {
         none => {}
     }
     if shell.get("LANG") == none {
-        let _ = shell.set("LANG", host.user_locale() + ".UTF-8")
+        let _ = shell.set("LANG", (host.user_locale() ?? "C") + ".UTF-8")
         shell.export_name("LANG")
     }
     match shell.get("SHELL") {
@@ -902,7 +903,7 @@ pub fn poll_signals(shell: *Shell) {
     }
 }
 
-pub fn signal_process(shell: *Shell, pid: i64, number: i64) -> bool {
+pub fn signal_process(pid: i64, number: i64) -> bool {
     sys.kill(pid, number) or return false
     true
 }

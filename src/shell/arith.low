@@ -240,7 +240,7 @@ fn matching_bracket(source: str, open: i64) -> i64 {
 
 fn read_place(arith: *Arith, place: Place) -> i64 ! Fault {
     let raw = arith.place_text(place)?
-    arith.number_of(raw, place.name)
+    arith.number_of(raw)
 }
 
 fn place_text(arith: *Arith, place: Place) -> str ! Fault {
@@ -273,7 +273,7 @@ fn place_text(arith: *Arith, place: Place) -> str ! Fault {
     }
 }
 
-fn number_of(arith: *Arith, raw: str, name: str) -> i64 ! Fault {
+fn number_of(arith: *Arith, raw: str) -> i64 ! Fault {
     let trimmed = text.trim(raw)
     if trimmed.len == 0 {
         return 0

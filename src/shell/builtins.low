@@ -2189,7 +2189,7 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
         if found {
             continue
         }
-        if !shell.signal_process(pid, signal_number(sig)) {
+        if !signal_process(pid, signal_number(sig)) {
             shell.error("kill: ({pid}) - No such process")
             status = 1
         }

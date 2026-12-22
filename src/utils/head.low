@@ -63,7 +63,7 @@ struct Framing {
     delim: u8
 }
 
-fn framing(utility: *Tool, parsed: Opts, files: str[]) -> Framing {
+fn framing(parsed: Opts, files: str[]) -> Framing {
     var quiet = false
     var verbose = false
     var delim: u8 = '\n'
@@ -120,7 +120,7 @@ fn head_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
-    let frame = framing(utility, parsed, files)
+    let frame = framing(parsed, files)
     for index, path in files {
         let src = open_source(utility, path) ?? continue
         put_header(utility, frame, path, index == 0)
@@ -240,7 +240,7 @@ fn tail_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
-    let frame = framing(utility, parsed, files)
+    let frame = framing(parsed, files)
     for index, path in files {
         let src = open_source(utility, path) ?? continue
         put_header(utility, frame, path, index == 0)

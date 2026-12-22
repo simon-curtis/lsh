@@ -57,10 +57,6 @@ pub fn quote(subject: str) -> str {
     str(out)
 }
 
-fn lower(byte: u8) -> u8 {
-    byte + 32 when byte >= 'A' && byte <= 'Z' else byte
-}
-
 fn char_len(subject: str, index: i64) -> i64 {
     let byte = subject[index]
     var length = 1
@@ -132,7 +128,7 @@ fn glob_at(pattern: str, pattern_start: i64, subject: str, subject_start: i64, e
             want = pattern[pattern_index]
         }
         let got = subject[subject_index]
-        if want != got && !(nocase && lower(want) == lower(got)) {
+        if want != got && !(nocase && text.lower_byte(want) == text.lower_byte(got)) {
             return false
         }
         pattern_index += 1
@@ -269,7 +265,7 @@ fn bracket(pattern: str, open: i64, byte: u8, nocase: bool) -> Bracket {
             let close = text.index(pattern[index + 2..], ":]")
             if close >= 0 {
                 let name = pattern[index + 2..index + 2 + close]
-                if in_class(name, byte) || (nocase && (in_class(name, lower(byte)) || in_class(name, byte - 32 when byte >= 'a' && byte <= 'z' else byte))) {
+                if in_class(name, byte) || (nocase && (in_class(name, text.lower_byte(byte)) || in_class(name, byte - 32 when byte >= 'a' && byte <= 'z' else byte))) {
                     hit = true
                 }
                 index += close + 4
@@ -287,13 +283,13 @@ fn bracket(pattern: str, open: i64, byte: u8, nocase: bool) -> Bracket {
                 high = pattern[index + 3]
                 skip = 4
             }
-            if (byte >= current && byte <= high) || (nocase && lower(byte) >= lower(current) && lower(byte) <= lower(high)) {
+            if (byte >= current && byte <= high) || (nocase && text.lower_byte(byte) >= text.lower_byte(current) && text.lower_byte(byte) <= text.lower_byte(high)) {
                 hit = true
             }
             index += skip
             continue
         }
-        if current == byte || (nocase && lower(current) == lower(byte)) {
+        if current == byte || (nocase && text.lower_byte(current) == text.lower_byte(byte)) {
             hit = true
         }
         index += 1

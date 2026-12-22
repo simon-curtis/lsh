@@ -1,4 +1,5 @@
 import host
+import std/math
 import std/regex
 import std/slices
 import std/sys
@@ -227,8 +228,8 @@ fn ak_convert(awk: *Awk, piece: AwkPiece, cell: AwkCell) -> str {
     let wide = integral && (number >= 18446744073709551615.0 || number < -9223372036854775808.0)
     let verb: u8 = 'g' when wide else piece.verb
     match verb {
-        'd' => return awk.ak_decimal(piece, number)
-        'i' => return awk.ak_decimal(piece, number)
+        'd' => return awk_decimal(piece, number)
+        'i' => return awk_decimal(piece, number)
         'o' => return awk_unsigned(piece, number, 8)
         'u' => return awk_unsigned(piece, number, 10)
         'x' => return awk_unsigned(piece, number, 16)
@@ -276,7 +277,7 @@ fn awk_hex_float(number: f64, piece: AwkPiece) -> str {
     sign + (text.upper(body) when piece.verb == 'A' else body)
 }
 
-fn ak_decimal(awk: *Awk, piece: AwkPiece, number: f64) -> str {
+fn awk_decimal(piece: AwkPiece, number: f64) -> str {
     let whole = awk_trunc(number)
     let negative = whole < 0.0
     var digits = awk_integer_text(-whole when negative else whole)
@@ -897,7 +898,7 @@ fn ak_split_builtin(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     }
     let splitter = chosen ?? return awk_num(0.0)
     var pieces: str[] = []
-    awk.ak_split_text(content, mut pieces, splitter)
+    awk_split_text(content, mut pieces, splitter)
     arr.m = [:]
     for index, piece in pieces {
         arr.m["{index + 1}"] = awk_strnum(piece)
@@ -1126,14 +1127,6 @@ fn ak_value_less(awk: *Awk, left: AwkCell, right: AwkCell) -> i64 {
     -1 when left_text < right_text else (1 when left_text > right_text else 0)
 }
 
-fn awk_text_order(left: str, right: str) -> i64 {
-    -1 when left < right else (1 when left > right else 0)
-}
-
-fn awk_number_order(left: f64, right: f64) -> i64 {
-    -1 when left < right else (1 when left > right else 0)
-}
-
 /// Sorts array keys for `PROCINFO["sorted_in"]` or `asort`'s third argument: `@ind_str`, `@ind_num`, `@val_str`, `@val_num` or `@val_type`, each `_asc` or `_desc`.
 fn ak_sort_keys(awk: *Awk, mut keys: str[], array: *AwkArray, how: str) {
     let desc = text.ends_with(how, "_desc")
@@ -1141,16 +1134,16 @@ fn ak_sort_keys(awk: *Awk, mut keys: str[], array: *AwkArray, how: str) {
     let order = fn(left: str, right: str) -> i64 {
         var comparison = 0
         if kind == "@ind_num" {
-            comparison = awk_number_order(awk_str_num(left), awk_str_num(right))
+            comparison = math.compare(awk_str_num(left), awk_str_num(right))
         } else if kind == "@val_str" {
-            comparison = awk_text_order(awk.ak_text(array.m[left] ?? AwkCell {}), awk.ak_text(array.m[right] ?? AwkCell {}))
+            comparison = math.compare(awk.ak_text(array.m[left] ?? AwkCell {}), awk.ak_text(array.m[right] ?? AwkCell {}))
         } else if kind == "@val_num" {
-            comparison = awk_number_order(awk_num_of(array.m[left] ?? AwkCell {}), awk_num_of(array.m[right] ?? AwkCell {}))
+            comparison = math.compare(awk_num_of(array.m[left] ?? AwkCell {}), awk_num_of(array.m[right] ?? AwkCell {}))
         } else if kind == "@val_type" {
             comparison = awk.ak_value_less(array.m[left] ?? AwkCell {}, array.m[right] ?? AwkCell {})
         }
         if comparison == 0 {
-            comparison = awk_text_order(left, right)
+            comparison = math.compare(left, right)
         }
         -comparison when desc else comparison
     }

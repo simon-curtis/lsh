@@ -100,9 +100,7 @@ fn watch_suspend_key(control: *Control) {
     for {
         match control.front {
             some(group) => {
-                if host.take_suspend_key() {
-                    group.pause(signals.Signal.TerminalStop)
-                }
+                host.on_suspend_key(fn() { group.pause(signals.Signal.TerminalStop) })
                 time.sleep_for(duration.milliseconds(20))
             }
             none => time.sleep_for(duration.milliseconds(100))

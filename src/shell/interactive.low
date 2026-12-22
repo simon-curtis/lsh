@@ -150,7 +150,7 @@ pub fn interactive(shell: *Shell) {
                     }
                 }
                 buffer += line + "\n"
-                if shell.incomplete(buffer) {
+                if incomplete(buffer) {
                     continue
                 }
                 shell.add_history(history_entry(buffer))
@@ -217,7 +217,7 @@ fn joins_next(line: str) -> bool {
     false
 }
 
-fn incomplete(shell: *Shell, src: str) -> bool {
+fn incomplete(src: str) -> bool {
     let _ = syntax.parse(src) catch {
         Incomplete(_, _) => return true
         _ => return false

@@ -992,14 +992,14 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
         Here => {
             let heredoc = redir.here ?? fail fault("missing here-document")
             let body = shell.expand_heredoc(heredoc)?
-            let descriptor = shell.feed(body)?
+            let descriptor = feed(body)?
             saved.opened.push(descriptor)
             remember(mut saved, shell, slot)
             shell.fds[slot] = descriptor
         }
         String => {
             let body = shell.expand_one(redir.target)? + "\n"
-            let descriptor = shell.feed(body)?
+            let descriptor = feed(body)?
             saved.opened.push(descriptor)
             remember(mut saved, shell, slot)
             shell.fds[slot] = descriptor
@@ -1111,7 +1111,7 @@ fn expand_heredoc(shell: *Shell, heredoc: *syntax.Heredoc) -> str ! Fault {
 }
 
 /// Returns a descriptor that reads `body`. A green thread writes it into a pipe.
-fn feed(shell: *Shell, body: str) -> i64 ! Fault {
+fn feed(body: str) -> i64 ! Fault {
     let pair = sys.pipe(false) catch {
         failure => fail fault("pipe: {host.reason(failure)}")
     }
@@ -1512,7 +1512,7 @@ fn run_windows_program(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
             some(utility) => return shell.run_util(utility, argv, extra)
             none => {}
         }
-        match shell.program_builtin(tool) {
+        match program_builtin(tool) {
             some(handler) => return shell.run_builtin(handler, argv)
             none => {}
         }
@@ -1524,7 +1524,7 @@ fn run_windows_program(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
 }
 
 /// The builtin that stands in on Windows for the program `name`, which a POSIX system has in `/usr/bin` beside the builtin, as `echo` and `printf` are.
-fn program_builtin(shell: *Shell, name: str) -> (fn(*Shell, str[]) -> i64)? {
+fn program_builtin(name: str) -> (fn(*Shell, str[]) -> i64)? {
     if !slices.contains(utils.builtin_programs(), name) {
         return none
     }
@@ -1539,7 +1539,7 @@ fn is_tool_dir(dir: str) -> bool {
 
 /// Whether lsh has a tool, a builtin standing in for a program, or a shell it stands in for, called `name` in its tool directories on Windows.
 fn has_tool(shell: *Shell, name: str) -> bool {
-    shell.utils_enabled() && text.index_byte(name, '/') < 0 && (utils.find(name) != none || shell.program_builtin(name) != none || slices.contains(utils.posix_shells(), name))
+    shell.utils_enabled() && text.index_byte(name, '/') < 0 && (utils.find(name) != none || program_builtin(name) != none || slices.contains(utils.posix_shells(), name))
 }
 
 /// Whether `path` names one of lsh's tools in its tool directories on Windows, such as `/usr/bin/ls`.

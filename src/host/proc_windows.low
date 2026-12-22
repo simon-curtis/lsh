@@ -419,8 +419,8 @@ fn account_name(sid: u8[]) -> str {
 }
 
 /// The installed physical memory, in bytes.
-pub fn physical_memory() -> i64 {
-    i64(memory()[0])
+pub fn physical_memory() -> i64? {
+    some(i64(memory()[0]))
 }
 
 /// The Windows path that holds the generated file or directory for the shell path `path`, which is `/proc` or below it. With `listing`, a directory also gets its entries, as a directory listing needs; without it only the entry itself is written.

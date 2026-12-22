@@ -56,7 +56,7 @@ pub fn parser(src: str) -> *Parser {
 /// Parses all of `src` as one list.
 pub fn parse(src: str) -> *List ! Problem {
     let reader = parser(src)
-    let list = reader.list_until("")?
+    let list = reader.list()?
     reader.skip_space()
     if !reader.at_end() {
         reader.unexpected()?
@@ -176,7 +176,7 @@ fn unexpected(parser: *Parser) ! Problem {
 }
 
 /// Fails on a quote or bracket opened on `line` that the input never closes.
-fn unclosed(parser: *Parser, close: str, line: i64) ! Problem {
+fn unclosed(close: str, line: i64) ! Problem {
     fail Incomplete("unexpected EOF while looking for matching `{close}'", line)
 }
 
@@ -395,7 +395,7 @@ fn expect_word(parser: *Parser, keyword: str) ! Problem {
     parser.pos += keyword.len
 }
 
-fn ends_list(parser: *Parser, stop: str) -> bool {
+fn ends_list(parser: *Parser) -> bool {
     if parser.at_end() {
         return true
     }
@@ -417,11 +417,11 @@ fn ends_list(parser: *Parser, stop: str) -> bool {
 }
 
 /// Parses a list of and-or lists separated by `;`, `&` and newlines, up to a terminator.
-fn list_until(parser: *Parser, stop: str) -> *List ! Problem {
+fn list(parser: *Parser) -> *List ! Problem {
     var items: Item[] = []
     for {
         parser.skip_lines()?
-        if parser.ends_list(stop) {
+        if parser.ends_list() {
             break
         }
         let body = parser.and_or()?
@@ -551,7 +551,7 @@ fn command_body(parser: *Parser) -> Command ! Problem {
             }
         }
         parser.pos += 1
-        let body = parser.filled(parser.list_until(")")?)?
+        let body = parser.filled(parser.list()?)?
         parser.skip_lines()?
         if parser.peek() != ')' {
             parser.unexpected()?
@@ -562,7 +562,7 @@ fn command_body(parser: *Parser) -> Command ! Problem {
     match parser.reserved() {
         "{{" => {
             parser.pos += 1
-            let body = parser.filled(parser.list_until("}}")?)?
+            let body = parser.filled(parser.list()?)?
             parser.expect_word("}}")?
             return parser.compound(Compound.Brace(body))
         }
@@ -619,9 +619,9 @@ fn if_clause(parser: *Parser) -> Command ! Problem {
     var clauses: Clause[] = []
     var otherwise: *List? = none
     for {
-        let cond = parser.filled(parser.list_until("then")?)?
+        let cond = parser.filled(parser.list()?)?
         parser.expect_word("then")?
-        let body = parser.filled(parser.list_until("fi")?)?
+        let body = parser.filled(parser.list()?)?
         clauses.push(Clause { cond, body })
         parser.skip_lines()?
         let keyword = parser.reserved()
@@ -631,7 +631,7 @@ fn if_clause(parser: *Parser) -> Command ! Problem {
         }
         if keyword == "else" {
             parser.pos += 4
-            otherwise = parser.filled(parser.list_until("fi")?)?
+            otherwise = parser.filled(parser.list()?)?
         }
         parser.expect_word("fi")?
         break
@@ -641,7 +641,7 @@ fn if_clause(parser: *Parser) -> Command ! Problem {
 
 fn while_clause(parser: *Parser, until: bool) -> Command ! Problem {
     parser.pos += 5
-    let cond = parser.filled(parser.list_until("do")?)?
+    let cond = parser.filled(parser.list()?)?
     let body = parser.do_group()?
     parser.compound(Compound.While(cond, body, until))
 }
@@ -650,12 +650,12 @@ fn do_group(parser: *Parser) -> *List ! Problem {
     parser.skip_lines()?
     if parser.reserved() == "{{" {
         parser.pos += 1
-        let body = parser.filled(parser.list_until("}}")?)?
+        let body = parser.filled(parser.list()?)?
         parser.expect_word("}}")?
         return body
     }
     parser.expect_word("do")?
-    let body = parser.filled(parser.list_until("done")?)?
+    let body = parser.filled(parser.list()?)?
     parser.expect_word("done")?
     body
 }
@@ -777,7 +777,7 @@ fn case_clause(parser: *Parser) -> Command ! Problem {
             parser.unexpected()?
         }
         parser.pos += 1
-        let body = parser.list_until("esac")?
+        let body = parser.list()?
         parser.skip_lines()?
         var next = 0
         if parser.looking_at(";;&") {
@@ -1086,7 +1086,7 @@ fn array_elements(parser: *Parser) -> Element[] ! Problem {
             return out
         }
         if parser.at_end() {
-            parser.unclosed(")", opened)?
+            unclosed(")", opened)?
         }
         var key: Word? = none
         if parser.peek() == '[' {
@@ -1424,7 +1424,7 @@ fn extglob(parser: *Parser, mut lit: u8[]) ! Problem {
 fn process_substitution(parser: *Parser) -> Part ! Problem {
     let output = parser.peek() == '>'
     parser.pos += 2
-    let body = parser.list_until(")")?
+    let body = parser.list()?
     parser.skip_lines()?
     parser.close_paren()?
     Part.Process(body, output)
@@ -1438,7 +1438,7 @@ fn single_quoted(parser: *Parser) -> Part ! Problem {
         parser.pos += 1
     }
     if parser.at_end() {
-        parser.unclosed("'", opened)?
+        unclosed("'", opened)?
     }
     let content = parser.src[start..parser.pos]
     parser.pos += 1
@@ -1451,7 +1451,7 @@ fn ansi_quoted(parser: *Parser) -> Part ! Problem {
     var out: u8[] = []
     for {
         if parser.at_end() {
-            parser.unclosed("'", opened)?
+            unclosed("'", opened)?
         }
         let byte = parser.peek()
         if byte == '\'' {
@@ -1590,7 +1590,7 @@ fn double_quoted(parser: *Parser) -> Part ! Problem {
     var lit: u8[] = []
     for {
         if parser.at_end() {
-            parser.unclosed("\"", opened)?
+            unclosed("\"", opened)?
         }
         let byte = parser.peek()
         if byte == '"' {
@@ -1676,7 +1676,7 @@ fn dollar_or_backquote(parser: *Parser, quoted: bool) -> Part ! Problem {
 
 fn command_substitution(parser: *Parser) -> Part ! Problem {
     parser.pos += 2
-    let body = parser.list_until(")")?
+    let body = parser.list()?
     parser.skip_lines()?
     parser.close_paren()?
     Part.Command(body)
@@ -1685,7 +1685,7 @@ fn command_substitution(parser: *Parser) -> Part ! Problem {
 /// Takes the `)` that closes `$(` or `<(`.
 fn close_paren(parser: *Parser) ! Problem {
     if parser.at_end() {
-        parser.unclosed(")", parser.end_line())?
+        unclosed(")", parser.end_line())?
     }
     if parser.peek() != ')' {
         parser.unexpected()?
@@ -1699,7 +1699,7 @@ fn backquote(reader: *Parser) -> Part ! Problem {
     var inner: u8[] = []
     for {
         if reader.at_end() {
-            reader.unclosed("`", opened)?
+            unclosed("`", opened)?
         }
         let byte = reader.peek()
         if byte == '`' {
@@ -1718,7 +1718,7 @@ fn backquote(reader: *Parser) -> Part ! Problem {
     sub.aliases = reader.aliases
     sub.expand_aliases = reader.expand_aliases
     sub.base_line = reader.line()
-    Part.Command(sub.list_until("")?)
+    Part.Command(sub.list()?)
 }
 
 fn special_param(byte: u8) -> bool {

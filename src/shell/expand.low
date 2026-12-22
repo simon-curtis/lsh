@@ -393,12 +393,12 @@ fn part_into(shell: *Shell, builder: *Builder, part: syntax.Part, quoted: bool) 
         Param(param) => shell.param_into(builder, param, quoted)?
         Command(body) => {
             let out = shell.capture(body)?
-            shell.emit(builder, trim_newlines(out), quoted)
+            builder.emit(trim_newlines(out), quoted)
         }
         Arith(word) => {
             let expr = shell.expand_one(word)?
             let value = shell.expansion_arith(expr)?
-            shell.emit(builder, "{value}", quoted)
+            builder.emit("{value}", quoted)
         }
         Process(body, output) => {
             let path = shell.process_substitution(body, output)?
@@ -407,7 +407,7 @@ fn part_into(shell: *Shell, builder: *Builder, part: syntax.Part, quoted: bool) 
     }
 }
 
-fn emit(shell: *Shell, builder: *Builder, content: str, quoted: bool) {
+fn emit(builder: *Builder, content: str, quoted: bool) {
     if quoted {
         builder.add_quoted(content)
     } else {
@@ -607,24 +607,24 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             if !got.isset && shell.opts.nounset && !got.multi {
                 fail Fault.Error("{label}: unbound variable", 1, true)
             }
-            shell.emit_list(builder, got, quoted)
+            builder.emit_list(got, quoted)
         }
         Length => {
             if got.multi {
-                shell.emit(builder, "{got.vals.len}", quoted)
+                builder.emit("{got.vals.len}", quoted)
             } else {
                 if !got.isset && shell.opts.nounset {
                     fail Fault.Error("{label}: unbound variable", 1, true)
                 }
                 let value = got.vals[0] when got.vals.len > 0 else ""
-                shell.emit(builder, "{char_count(value)}", quoted)
+                builder.emit("{char_count(value)}", quoted)
             }
         }
         Default(colon, word) => {
             if is_missing(got, colon) {
                 shell.op_word_into(builder, tilde(shell, word.parts, false), quoted)?
             } else {
-                shell.emit_list(builder, got, quoted)
+                builder.emit_list(got, quoted)
             }
         }
         Alternative(colon, word) => {
@@ -646,9 +646,9 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                         }
                     }
                 }
-                shell.emit(builder, value, quoted)
+                builder.emit(value, quoted)
             } else {
-                shell.emit_list(builder, got, quoted)
+                builder.emit_list(got, quoted)
             }
         }
         Error(colon, word) => {
@@ -657,27 +657,27 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                 let shown = message when message.len > 0 else "parameter null or not set"
                 fail Fault.Error("{label}: {shown}", 1, true)
             }
-            shell.emit_list(builder, got, quoted)
+            builder.emit_list(got, quoted)
         }
         Prefix(longest, word) => {
             let pat = shell.expand_pattern(word)?
-            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { trim_prefix(shell, value, pat, longest) }), quoted)
+            builder.emit_list(got.map_vals(fn(value: str) -> str { trim_prefix(shell, value, pat, longest) }), quoted)
         }
         Suffix(longest, word) => {
             let pat = shell.expand_pattern(word)?
-            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { trim_suffix(shell, value, pat, longest) }), quoted)
+            builder.emit_list(got.map_vals(fn(value: str) -> str { trim_suffix(shell, value, pat, longest) }), quoted)
         }
         Replace(all, anchor, pattern_word, with_word) => {
             let pat = shell.expand_pattern(pattern_word)?
             let with = shell.expand_pattern(with_word)?
-            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { replace(shell, value, pat, with, all, anchor) }), quoted)
+            builder.emit_list(got.map_vals(fn(value: str) -> str { replace(shell, value, pat, with, all, anchor) }), quoted)
         }
         Case(mode, all, pattern_word) => {
             let pat = match pattern_word {
                 some(word) => shell.expand_pattern(word)?
                 none => "?"
             }
-            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { change_case(shell, value, pat, mode, all) }), quoted)
+            builder.emit_list(got.map_vals(fn(value: str) -> str { change_case(shell, value, pat, mode, all) }), quoted)
         }
         Slice(offset_word, length_word) => {
             if !got.isset && !got.multi && shell.opts.nounset {
@@ -685,9 +685,9 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             }
             if !got.isset || (got.multi && got.vals.len == 0) {
                 if got.multi {
-                    shell.emit_list(builder, got, quoted)
+                    builder.emit_list(got, quoted)
                 } else {
-                    shell.emit(builder, "", quoted)
+                    builder.emit("", quoted)
                 }
                 return
             }
@@ -709,22 +709,22 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                     list = with_zero
                 }
                 let picked = shell.slice_elements(param.name, offset, length)? ?? slice_list(list, offset, length)?
-                shell.emit_list(builder, Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
+                builder.emit_list(Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
             } else {
                 let value = got.vals[0] when got.vals.len > 0 else ""
-                shell.emit(builder, slice_str(value, offset, length)?, quoted)
+                builder.emit(slice_str(value, offset, length)?, quoted)
             }
         }
         Transform(operator) => {
             if operator == 'a' && !got.multi {
-                shell.emit(builder, shell.attributes(param.name), quoted)
+                builder.emit(shell.attributes(param.name), quoted)
                 return
             }
             if (operator == 'K' || operator == 'k') && got.multi {
                 shell.key_values(builder, param.name, operator == 'K', quoted)
                 return
             }
-            shell.emit_list(builder, shell.map_vals(got, fn(value: str) -> str { transform(shell, param.name, value, operator) }), quoted)
+            builder.emit_list(got.map_vals(fn(value: str) -> str { transform(shell, param.name, value, operator) }), quoted)
         }
         Names(at_sign) => {
             var names: str[] = []
@@ -741,7 +741,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                 }
             }
             sort_strs(mut names)
-            shell.emit_list(builder, Got { vals: names, multi: true, star: !at_sign, isset: true }, quoted)
+            builder.emit_list(Got { vals: names, multi: true, star: !at_sign, isset: true }, quoted)
         }
         Bad(_) => {}
         Keys(at_sign) => {
@@ -749,7 +749,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                 some(variable) => keys(variable)
                 none => []
             }
-            shell.emit_list(builder, Got { vals: key_list, multi: true, star: !at_sign, isset: true }, quoted)
+            builder.emit_list(Got { vals: key_list, multi: true, star: !at_sign, isset: true }, quoted)
         }
     }
 }
@@ -773,7 +773,7 @@ fn is_missing(got: Got, colon: bool) -> bool {
     got.vals.len == 0 || got.vals[0].len == 0
 }
 
-fn map_vals(shell: *Shell, got: Got, mapper: fn(str) -> str) -> Got {
+fn map_vals(got: Got, mapper: fn(str) -> str) -> Got {
     var vals: str[] = []
     for value in got.vals {
         vals.push(mapper(value))
@@ -781,14 +781,14 @@ fn map_vals(shell: *Shell, got: Got, mapper: fn(str) -> str) -> Got {
     Got { vals, multi: got.multi, star: got.star, isset: got.isset }
 }
 
-fn emit_list(shell: *Shell, builder: *Builder, got: Got, quoted: bool) {
+fn emit_list(builder: *Builder, got: Got, quoted: bool) {
     if got.multi && got.vals.len == 0 && !(got.star && quoted) {
         builder.vanished = true
         return
     }
     if !got.multi {
         if got.vals.len > 0 {
-            shell.emit(builder, got.vals[0], quoted)
+            builder.emit(got.vals[0], quoted)
         } else if quoted {
             builder.started = true
         }
@@ -797,7 +797,7 @@ fn emit_list(shell: *Shell, builder: *Builder, got: Got, quoted: bool) {
     if got.star && (quoted || !builder.split) {
         let sep = builder.ifs[..1] when builder.ifs.len > 0 else ""
         let joined = text.join(got.vals, sep)
-        shell.emit(builder, joined, quoted)
+        builder.emit(joined, quoted)
         return
     }
     for index, element in got.vals {
@@ -811,7 +811,7 @@ fn emit_list(shell: *Shell, builder: *Builder, got: Got, quoted: bool) {
                 builder.add_raw(" ")
             }
         }
-        shell.emit(builder, element, quoted)
+        builder.emit(element, quoted)
     }
 }
 
@@ -1092,14 +1092,14 @@ fn key_values(shell: *Shell, builder: *Builder, name: str, one_word: bool, quote
         pairs.push("{key} \"{double_quote_escape(element_values[index])}\"")
     }
     if !one_word {
-        shell.emit_list(builder, Got { vals: words, multi: true, star: false, isset: true }, quoted)
+        builder.emit_list(Got { vals: words, multi: true, star: false, isset: true }, quoted)
         return
     }
     let assoc = match variable.value {
         Assoc(_) => true
         _ => false
     }
-    shell.emit(builder, text.join(pairs, " ") + (" " when assoc && pairs.len > 0 else ""), quoted)
+    builder.emit(text.join(pairs, " ") + (" " when assoc && pairs.len > 0 else ""), quoted)
 }
 
 fn double_quote_escape(content: str) -> str {

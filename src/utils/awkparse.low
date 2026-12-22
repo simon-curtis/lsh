@@ -411,10 +411,9 @@ fn awk_lex(src: str) -> AwkLexed {
             continue
         }
         let start = index
-        var tok = AwkToken { kind: 'o', text: "", at: start }
-        if current == '\n' {
-            tok = AwkToken { kind: 'N', text: "\n", at: start }
+        let tok = if current == '\n' {
             index += 1
+            AwkToken { kind: 'N', text: "\n", at: start }
         } else if awk_is_digit(current) || current == '.' && index + 1 < src.len && awk_is_digit(src[index + 1]) {
             if current == '0' && index + 1 < src.len && (src[index + 1] == 'x' || src[index + 1] == 'X') && index + 2 < src.len && text.hex_digit(src[index + 2]) >= 0 {
                 index += 2
@@ -446,7 +445,7 @@ fn awk_lex(src: str) -> AwkLexed {
             }
             let number_text = src[start..index]
             let has_point = text.index_byte(number_text, '.') >= 0 || text.index_byte(text.lower(number_text), 'e') >= 0 && !(number_text.len > 1 && (number_text[1] == 'x' || number_text[1] == 'X'))
-            tok = AwkToken { kind: 'n', text: number_text, num: text.parse_float(number_text) or 0.0 when has_point else awk_source_number(number_text), at: start }
+            AwkToken { kind: 'n', text: number_text, num: text.parse_float(number_text) or 0.0 when has_point else awk_source_number(number_text), at: start }
         } else if awk_is_word_start(current) {
             for index < src.len && (awk_is_word_start(src[index]) || awk_is_digit(src[index])) {
                 index += 1
@@ -460,7 +459,7 @@ fn awk_lex(src: str) -> AwkLexed {
             } else if index < src.len && src[index] == '(' {
                 kind = 'f'
             }
-            tok = AwkToken { kind, text: word, at: start }
+            AwkToken { kind, text: word, at: start }
         } else if current == '"' {
             index += 1
             var out: u8[] = []
@@ -493,7 +492,7 @@ fn awk_lex(src: str) -> AwkLexed {
             if !closed {
                 return AwkLexed { toks, problem: "unterminated string", at: start }
             }
-            tok = AwkToken { kind: 's', text: str(out), at: start }
+            AwkToken { kind: 's', text: str(out), at: start }
         } else if current == '/' && !awk_divides_after(last) {
             index += 1
             var in_bracket = false
@@ -537,8 +536,8 @@ fn awk_lex(src: str) -> AwkLexed {
             if !closed {
                 return AwkLexed { toks, problem: "unterminated regexp", at: start }
             }
-            tok = AwkToken { kind: 'r', text: src[start + 1..index], at: start }
             index += 1
+            AwkToken { kind: 'r', text: src[start + 1..index - 1], at: start }
         } else {
             var found = ""
             for operator in ops {
@@ -556,7 +555,7 @@ fn awk_lex(src: str) -> AwkLexed {
             } else if found == "**=" {
                 found = "^="
             }
-            tok = AwkToken { kind: 'o', text: found, at: start }
+            AwkToken { kind: 'o', text: found, at: start }
         }
         toks.push(tok)
         last = tok
