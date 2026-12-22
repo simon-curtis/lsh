@@ -366,11 +366,36 @@ fn run_untimed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
 }
 
 fn set_pipestatus(shell: *Shell, statuses: i64[]) {
+    let variable = shell.global_var("PIPESTATUS")
+    if statuses.len == 1 && variable.replace_only(statuses[0]) {
+        return
+    }
     let items: [i64: str] = [:]
     for position, status in statuses {
         items[position] = "{status}"
     }
-    shell.global_var("PIPESTATUS").set_array(items)
+    variable.set_array(items)
+}
+
+/// Sets the only element of `variable` to `status`, or returns false when it is not an array of one.
+fn replace_only(variable: *Var, status: i64) -> bool {
+    if variable.unset {
+        return false
+    }
+    match variable.value {
+        Indexed(items) => {
+            let held = items[0] ?? return false
+            if items.len != 1 {
+                return false
+            }
+            let shown = "0" when status == 0 else "{status}"
+            if held != shown {
+                items[0] = shown
+            }
+            true
+        }
+        _ => false
+    }
 }
 
 struct Stage {
