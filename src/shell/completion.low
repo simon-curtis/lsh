@@ -476,7 +476,7 @@ fn action_names(shell: *Shell, action: str, word: str) -> str[] {
             out.push(name)
         }
     }
-    sort_strs(mut out)
+    out.sort_strs()
     out
 }
 
@@ -532,7 +532,7 @@ fn file_names(shell: *Shell, word: str, directories: bool) -> str[] {
         }
         names.push(path)
     }
-    sort_strs(mut names)
+    names.sort_strs()
     names
 }
 

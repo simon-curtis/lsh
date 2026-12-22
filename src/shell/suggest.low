@@ -214,7 +214,7 @@ fn cd_hint(shell: *Shell, typed: str) -> str? {
         return none
     }
     let home = shell.get_or("HOME", "")
-    let view = path_view(shell)
+    let view = shell.path_view()
     let target = (view.resolve(cd_operand(typed) ?? "") ?? return none) when words.len == 2 else home
     if target.len == 0 || !view.is_dir(target) {
         return none

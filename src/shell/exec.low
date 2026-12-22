@@ -47,7 +47,7 @@ fn background(shell: *Shell, body: syntax.AndOr) {
     job.state = some(child)
     child.held = child.hold_fds()
     child.last_in_job = lone_command(body)
-    spawn run_background(child, body, job.done)
+    spawn child.run_background(body, job.done)
     shell.await_start(job)
     if shell.runs_jobs {
         sys.write_all(shell.fd(2), bytes("[{job.number}] {job.id}\n")) or {}
@@ -415,7 +415,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         }
         let done = chan[i64](1)
         dones.push(done)
-        spawn run_stage(Stage { sh: child, command: command, ends }, done)
+        spawn (Stage { sh: child, command: command, ends }).run_stage(done)
     }
     var last = 0
     if last_here {
@@ -716,7 +716,7 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     child.fds[1] = output.second
     let job = shell.add_job("coproc {name}", none)
     let identifier = job.id
-    spawn run_coproc(child, *body, job.done)
+    spawn child.run_coproc(*body, job.done)
     let read_end = shell.free_fd(60)
     shell.fds[read_end] = output.first
     let write_end = shell.free_fd(read_end - 1)
@@ -994,14 +994,14 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
             let body = shell.expand_heredoc(heredoc)?
             let descriptor = feed(body)?
             saved.opened.push(descriptor)
-            remember(mut saved, shell, slot)
+            saved.remember(shell, slot)
             shell.fds[slot] = descriptor
         }
         String => {
             let body = shell.expand_one(redir.target)? + "\n"
             let descriptor = feed(body)?
             saved.opened.push(descriptor)
-            remember(mut saved, shell, slot)
+            saved.remember(shell, slot)
             shell.fds[slot] = descriptor
         }
         DupIn => shell.duplicate(redir, slot, mut saved)?
@@ -1028,12 +1028,12 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
             }
             let descriptor = shell.open_redirect(target, how, mut saved)?
             if redir.op == syntax.RedirOp.Both || redir.op == syntax.RedirOp.BothAppend {
-                remember(mut saved, shell, 1)
-                remember(mut saved, shell, 2)
+                saved.remember(shell, 1)
+                saved.remember(shell, 2)
                 shell.fds[1] = descriptor
                 shell.fds[2] = descriptor
             } else {
-                remember(mut saved, shell, slot)
+                saved.remember(shell, slot)
                 shell.fds[slot] = descriptor
             }
         }
@@ -1069,7 +1069,7 @@ fn redirect_target(shell: *Shell, word: syntax.Word) -> str ! Fault {
 fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! Fault {
     let target = shell.expand_one(redir.target)?
     if target == "-" {
-        remember(mut saved, shell, slot)
+        saved.remember(shell, slot)
         shell.fds.delete(slot)
         return
     }
@@ -1083,10 +1083,10 @@ fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! 
     match number {
         some(from) => {
             let descriptor = shell.fds[from] ?? fail fault("{from}: Bad file descriptor")
-            remember(mut saved, shell, slot)
+            saved.remember(shell, slot)
             shell.fds[slot] = descriptor
             if move {
-                remember(mut saved, shell, from)
+                saved.remember(shell, from)
                 shell.fds.delete(from)
             }
         }
@@ -1095,8 +1095,8 @@ fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! 
                 fail fault("{target}: ambiguous redirect")
             }
             let descriptor = shell.open_redirect(target, sys.Open.Truncate, mut saved)?
-            remember(mut saved, shell, 1)
-            remember(mut saved, shell, 2)
+            saved.remember(shell, 1)
+            saved.remember(shell, 2)
             shell.fds[1] = descriptor
             shell.fds[2] = descriptor
         }
@@ -1170,7 +1170,7 @@ pub fn capture(shell: *Shell, body: *syntax.List) -> str ! Fault {
     child.opts.errexit = shell.opts.errexit && shell.opts.inherit_errexit
     child.fds[1] = pair.second
     let done = chan[i64](1)
-    spawn run_capture(child, body, pair.second, done)
+    spawn child.run_capture(body, pair.second, done)
     let data = host.read_all(pair.first) or []
     sys.close_on(sys.wrap(pair.first))
     shell.status = (<-done) ?? 1
@@ -1202,7 +1202,7 @@ pub fn process_substitution(shell: *Shell, body: *syntax.List, output: bool) -> 
     let theirs = pair.second when !output else pair.first
     child.fds[1 when !output else 0] = theirs
     let done = chan[i64](1)
-    spawn run_capture(child, body, theirs, done)
+    spawn child.run_capture(body, theirs, done)
     shell.substituted.push(mine)
     "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
 }
@@ -1249,7 +1249,7 @@ fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i6
     let child = shell.fork_state()
     child.fds[slot] = descriptor
     let done = chan[i64](1)
-    run_capture(child, body, descriptor, done)
+    child.run_capture(body, descriptor, done)
     let _ = <-done
 }
 
@@ -1673,7 +1673,7 @@ pub fn find_program(shell: *Shell, name: str) -> str? {
         }
         none => {}
     }
-    let found = search_path(shell, name) ?? return none
+    let found = shell.search_path(name) ?? return none
     shell.hash[name] = new(Hashed { path: found, hits: 1 })
     found
 }
@@ -1702,7 +1702,7 @@ pub fn search_paths(shell: *Shell, name: str, all: bool) -> str[] {
         }
         let directory = dir when dir.len > 0 else "."
         let base = host.native(shell.io_quick(), directory) + "/" + name
-        let hit = program_at(shell, base) ?? continue
+        let hit = shell.program_at(base) ?? continue
         found.push(hit)
         if !all {
             return found

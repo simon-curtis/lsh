@@ -352,14 +352,14 @@ fn heredoc_parts(parser: *Parser) -> Part[] ! Problem {
             lit.push(byte)
             parser.pos += 1
         } else if byte == '$' || byte == '`' {
-            flush_quoted(mut parts, mut lit)
+            parts.flush_quoted(mut lit)
             parts.push(parser.dollar_or_backquote(true)?)
         } else {
             lit.push(byte)
             parser.pos += 1
         }
     }
-    flush_quoted(mut parts, mut lit)
+    parts.flush_quoted(mut lit)
     parts
 }
 
@@ -1348,35 +1348,35 @@ fn parts(parser: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
                 parser.pos += 1
                 continue
             }
-            flush_lit(mut out, mut lit)
+            out.flush_lit(mut lit)
             out.push(Part.Quoted(parser.src[parser.pos + 1..parser.pos + 2]))
             parser.pos += 2
             continue
         }
         if byte == '\'' && !quoted_mode {
-            flush_lit(mut out, mut lit)
+            out.flush_lit(mut lit)
             out.push(parser.single_quoted()?)
             continue
         }
         if byte == '"' {
-            flush_lit(mut out, mut lit)
+            out.flush_lit(mut lit)
             out.push(parser.double_quoted()?)
             continue
         }
         if byte == '$' || byte == '`' {
             if byte == '$' && parser.peek_at(1) == '\'' && mode != Mode.ReplaceQuoted {
-                flush_lit(mut out, mut lit)
+                out.flush_lit(mut lit)
                 parser.pos += 1
                 out.push(parser.ansi_quoted()?)
                 continue
             }
             if byte == '$' && parser.peek_at(1) == '"' && !quoted_mode {
-                flush_lit(mut out, mut lit)
+                out.flush_lit(mut lit)
                 parser.pos += 1
                 out.push(parser.double_quoted()?)
                 continue
             }
-            flush_lit(mut out, mut lit)
+            out.flush_lit(mut lit)
             out.push(parser.dollar_or_backquote(quoted_mode)?)
             continue
         }
@@ -1393,9 +1393,9 @@ fn parts(parser: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
         parser.pos += 1
     }
     if mode == Mode.BraceQuoted {
-        flush_quoted(mut out, mut lit)
+        out.flush_quoted(mut lit)
     } else {
-        flush_lit(mut out, mut lit)
+        out.flush_lit(mut lit)
     }
     out
 }
@@ -1613,14 +1613,14 @@ fn double_quoted(parser: *Parser) -> Part ! Problem {
             continue
         }
         if byte == '$' || byte == '`' {
-            flush_quoted(mut out, mut lit)
+            out.flush_quoted(mut lit)
             out.push(parser.dollar_or_backquote(true)?)
             continue
         }
         lit.push(byte)
         parser.pos += 1
     }
-    flush_quoted(mut out, mut lit)
+    out.flush_quoted(mut lit)
     Part.Double(out)
 }
 

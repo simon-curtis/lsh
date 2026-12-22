@@ -7,7 +7,7 @@ import std/time
 fn mkdir_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "mkdir")
     let spec = Spec { shorts: "m:pvZ", longs: ["mode=/m", "parents/p", "verbose/v", "context?"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var parents = false
     var verbose = false
     var mode = -1
@@ -30,13 +30,13 @@ fn mkdir_main(context: host.Io, args: str[]) -> i64 {
     }
     if parsed.operands.len == 0 {
         utility.warn("missing operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     for path in parsed.operands {
         if parents {
-            make_parents(utility, path, mode, verbose)
+            utility.make_parents(path, mode, verbose)
         } else {
-            make_dir(utility, path, mode, verbose)
+            utility.make_dir(path, mode, verbose)
         }
     }
     utility.finish()
@@ -74,7 +74,7 @@ fn make_parents(utility: *Tool, path: str, mode: i64, verbose: bool) {
             utility.warn("cannot create directory {shell_quote_always(prefix)}: Not a directory")
             return
         }
-        if !make_dir(utility, prefix, mode when last_part(parts, index) else -1, verbose) {
+        if !utility.make_dir(prefix, mode when last_part(parts, index) else -1, verbose) {
             return
         }
     }
@@ -93,7 +93,7 @@ fn shell_quote_always(name: str) -> str {
 fn rmdir_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "rmdir")
     let spec = Spec { shorts: "pv", longs: ["parents/p", "verbose/v", "ignore-fail-on-non-empty"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var parents = false
     var verbose = false
     var ignore = false
@@ -112,7 +112,7 @@ fn rmdir_main(context: host.Io, args: str[]) -> i64 {
     }
     if parsed.operands.len == 0 {
         utility.warn("missing operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     for path in parsed.operands {
         var directory = path
@@ -152,7 +152,7 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
         shorts: "dfiIrRv"
         longs: ["dir/d", "force/f", "interactive?", "recursive/r", "verbose/v", "one-file-system", "no-preserve-root", "preserve-root?"]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var force = false
     var recursive = false
     var dirs = false
@@ -174,11 +174,11 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
             "v" => {
                 verbose = true
             }
-            "i" => return unsupported(utility, opt.key, 1)
-            "I" => return unsupported(utility, opt.key, 1)
+            "i" => return utility.unsupported(opt.key, 1)
+            "I" => return utility.unsupported(opt.key, 1)
             "interactive" => {
                 if opt.value != "never" {
-                    return unsupported(utility, opt.key, 1)
+                    return utility.unsupported(opt.key, 1)
                 }
             }
             _ => {}
@@ -186,7 +186,7 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
     }
     if parsed.operands.len == 0 && !force {
         utility.warn("missing operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     for path in parsed.operands {
         let base = base_name(path)
@@ -208,7 +208,7 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
         }
         if stat.kind == sys.Kind.Dir {
             if recursive {
-                let _ = remove_tree(utility, path, verbose)
+                let _ = utility.remove_tree(path, verbose)
                 continue
             }
             if !dirs {
@@ -239,7 +239,7 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
         shorts: "acd:fhmr:t:"
         longs: ["no-create/c", "date=/d", "no-dereference/h", "reference=/r", "time="]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var create = true
     var access = true
     var modify = true
@@ -292,7 +292,7 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
     }
     if parsed.operands.len == 0 {
         utility.warn("missing file operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     for path in parsed.operands {
         let native = host.native(context, path)

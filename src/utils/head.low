@@ -113,23 +113,23 @@ fn head_main(context: host.Io, args: str[]) -> i64 {
         shorts: "c:n:qvz"
         longs: ["bytes=/c", "lines=/n", "quiet/q", "silent/q", "verbose/v", "zero-terminated/z"]
     }
-    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(rest, spec) ?? return utility.bad_usage(1)
     for opt in parsed.list {
         if opt.key == "c" || opt.key == "n" {
-            span = span_value(utility, opt.value, opt.key == "c") ?? return utility.finish()
+            span = utility.span_value(opt.value, opt.key == "c") ?? return utility.finish()
         }
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     let frame = framing(parsed, files)
     for index, path in files {
-        let src = open_source(utility, path) ?? continue
-        put_header(utility, frame, path, index == 0)
+        let src = utility.open_source(path) ?? continue
+        utility.put_header(frame, path, index == 0)
         if span.all_but {
-            head_all_but(utility, span, frame, path, src.fd)
+            utility.head_all_but(span, frame, path, src.fd)
         } else if span.bytes {
-            head_bytes(utility, span.count, path, src.fd)
+            utility.head_bytes(span.count, path, src.fd)
         } else {
-            head_lines(utility, span.count, frame.delim, path, src.fd)
+            utility.head_lines(span.count, frame.delim, path, src.fd)
         }
         close_source(src)
     }
@@ -141,7 +141,7 @@ fn head_lines(utility: *Tool, count: i64, delim: u8, path: str, descriptor: i64)
     let buf = io.buffer(65536)
     var left = count
     for left > 0 && !utility.o.failed {
-        let length = read_chunk(utility, path, descriptor, buf)
+        let length = utility.read_chunk(path, descriptor, buf)
         if length == 0 {
             return
         }
@@ -167,7 +167,7 @@ fn head_bytes(utility: *Tool, count: i64, path: str, descriptor: i64) {
     var left = count
     for left > 0 && !utility.o.failed {
         let want = left when left < buf.len else buf.len
-        let length = read_chunk(utility, path, descriptor, buf[..want])
+        let length = utility.read_chunk(path, descriptor, buf[..want])
         if length == 0 {
             return
         }
@@ -177,7 +177,7 @@ fn head_bytes(utility: *Tool, count: i64, path: str, descriptor: i64) {
 }
 
 fn head_all_but(utility: *Tool, span: Span, frame: Framing, path: str, descriptor: i64) {
-    let data = whole(utility, path, descriptor) ?? return
+    let data = utility.whole(path, descriptor) ?? return
     if span.bytes {
         utility.o.put(data[..(data.len - span.count) when data.len > span.count else 0])
         return
@@ -233,18 +233,18 @@ fn tail_main(context: host.Io, args: str[]) -> i64 {
         shorts: "c:n:qvz"
         longs: ["bytes=/c", "lines=/n", "quiet/q", "silent/q", "verbose/v", "zero-terminated/z"]
     }
-    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(rest, spec) ?? return utility.bad_usage(1)
     for opt in parsed.list {
         if opt.key == "c" || opt.key == "n" {
-            span = span_value(utility, opt.value, opt.key == "c") ?? return utility.finish()
+            span = utility.span_value(opt.value, opt.key == "c") ?? return utility.finish()
         }
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     let frame = framing(parsed, files)
     for index, path in files {
-        let src = open_source(utility, path) ?? continue
-        put_header(utility, frame, path, index == 0)
-        let data = whole(utility, path, src.fd)
+        let src = utility.open_source(path) ?? continue
+        utility.put_header(frame, path, index == 0)
+        let data = utility.whole(path, src.fd)
         close_source(src)
         let content = data ?? continue
         utility.o.put(tail_part(span, frame.delim, content))

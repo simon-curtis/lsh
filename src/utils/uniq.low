@@ -22,7 +22,7 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
         shorts: "cdDuif:s:w:z"
         longs: ["count/c", "repeated/d", "all-repeated?/D", "unique/u", "ignore-case/i", "skip-fields=/f", "skip-chars=/s", "check-chars=/w", "zero-terminated/z", "group?"]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var config = UniqConfig {}
     for opt in parsed.list {
         match opt.key {
@@ -34,10 +34,10 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
             }
             "D" => {
                 config.all_repeated = true
-                config.all_method = uniq_method(utility, opt.value, "none", ["none", "prepend", "separate"], "--all-repeated") ?? return bad_usage(utility, 1)
+                config.all_method = utility.uniq_method(opt.value, "none", ["none", "prepend", "separate"], "--all-repeated") ?? return utility.bad_usage(1)
             }
             "group" => {
-                config.grouping = uniq_method(utility, opt.value, "separate", ["separate", "prepend", "append", "both"], "--group") ?? return bad_usage(utility, 1)
+                config.grouping = utility.uniq_method(opt.value, "separate", ["separate", "prepend", "append", "both"], "--group") ?? return utility.bad_usage(1)
             }
             "u" => {
                 config.unique = true
@@ -69,15 +69,15 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
     }
     if config.grouping.len > 0 && (config.count || config.repeated || config.all_repeated || config.unique) {
         utility.warn("--group is mutually exclusive with -c/-d/-D/-u")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     let ops = parsed.operands
     if ops.len > 2 {
         utility.warn("extra operand '{ops[2]}'")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     let input = ops[0] when ops.len > 0 else "-"
-    let src = open_source(utility, input) ?? return utility.finish()
+    let src = utility.open_source(input) ?? return utility.finish()
     if ops.len == 2 {
         let handle = sys.open(host.native(context, ops[1]), sys.Open.Truncate, 0o666) catch {
             failure => {
@@ -86,11 +86,11 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
             }
         }
         utility.o = host.out(handle.fd)
-        uniq_run(utility, config, input, src.fd)
+        utility.uniq_run(config, input, src.fd)
         utility.o.flush()
         sys.close_on(handle)
     } else {
-        uniq_run(utility, config, input, src.fd)
+        utility.uniq_run(config, input, src.fd)
     }
     close_source(src)
     utility.finish()
@@ -142,15 +142,15 @@ fn uniq_run(utility: *Tool, config: UniqConfig, path: str, descriptor: i64) {
             group.push(line.text)
             continue
         }
-        shown += uniq_group(utility, config, group, shown)
+        shown += utility.uniq_group(config, group, shown)
         group = [line.text]
         key = candidate
     }
-    shown += uniq_group(utility, config, group, shown)
+    shown += utility.uniq_group(config, group, shown)
     if shown > 0 && (config.grouping == "append" || config.grouping == "both") {
         utility.o.put(str([config.delim]))
     }
-    report_failure(utility, path, line_reader)
+    utility.report_failure(path, line_reader)
 }
 
 /// Prints one group of equal lines as the options ask and returns how many groups it printed, 0 or 1. `shown` counts the groups printed before it.

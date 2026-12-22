@@ -46,7 +46,7 @@ fn ls_main(context: host.Io, args: str[]) -> i64 {
             "hide=", "ignore=/I", "dereference-command-line/H", "file-type", "si", "block-size="
         ]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 2)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(2)
     if context.may_pass && utility.wants_color(parsed, "always") {
         return host.passed_on
     }
@@ -191,14 +191,14 @@ fn ls_main(context: host.Io, args: str[]) -> i64 {
     ls_sort(settings, mut files)
     ls_sort(settings, mut dirs)
     if files.len > 0 {
-        ls_print(utility, settings, files)
+        utility.ls_print(settings, files)
     }
     let headers = files.len > 0 || dirs.len > 1 || settings.recursive || utility.status != 0
     for index, directory in dirs {
         if files.len > 0 || index > 0 {
             utility.o.put("\n")
         }
-        ls_dir(utility, settings, directory.path, headers, ignores)
+        utility.ls_dir(settings, directory.path, headers, ignores)
     }
     utility.finish()
 }
@@ -253,14 +253,14 @@ fn ls_dir(utility: *Tool, settings: LsOptions, path: str, header: bool, ignores:
         }
         utility.o.put("total {ls_size_text(settings, blocks * 1024) when settings.human else "{blocks}"}\n")
     }
-    ls_print(utility, settings, entries)
+    utility.ls_print(settings, entries)
     if !settings.recursive {
         return
     }
     for entry in entries {
         if entry.st.kind == sys.Kind.Dir && entry.name != "." && entry.name != ".." {
             utility.o.put("\n")
-            ls_dir(utility, settings, entry.path, true, ignores)
+            utility.ls_dir(settings, entry.path, true, ignores)
         }
     }
 }
@@ -340,7 +340,7 @@ fn ls_display(settings: LsOptions, entry: LsEntry) -> str {
 
 fn ls_print(utility: *Tool, settings: LsOptions, entries: LsEntry[]) {
     if settings.long {
-        ls_long(utility, settings, entries)
+        utility.ls_long(settings, entries)
         return
     }
     var cells: str[] = []
@@ -354,7 +354,7 @@ fn ls_print(utility: *Tool, settings: LsOptions, entries: LsEntry[]) {
         }
         return
     }
-    ls_columns(utility, cells, settings.width)
+    utility.ls_columns(cells, settings.width)
 }
 
 fn ls_columns(utility: *Tool, cells: str[], width: i64) {

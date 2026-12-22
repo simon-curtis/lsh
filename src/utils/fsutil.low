@@ -111,7 +111,7 @@ fn child_names(utility: *Tool, path: str) -> str[] ! io.Error {
             names.push(entry.name)
         }
     }
-    sort_names(mut names)
+    names.sort_names()
     names
 }
 
@@ -151,7 +151,7 @@ fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
     }
     var succeeded = true
     for name in names {
-        if !remove_tree(utility, join_path(path, name), verbose) {
+        if !utility.remove_tree(join_path(path, name), verbose) {
             succeeded = false
         }
     }

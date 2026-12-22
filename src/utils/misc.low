@@ -21,10 +21,10 @@ fn uname_main(context: host.Io, args: str[]) -> i64 {
         shorts: "asnrvmpio"
         longs: ["all/a", "kernel-name/s", "nodename/n", "kernel-release/r", "kernel-version/v", "machine/m", "processor/p", "hardware-platform/i", "operating-system/o"]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     if parsed.operands.len > 0 {
         utility.warn("extra operand {shell_quote_always(parsed.operands[0])}")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     var wanted = ""
     for opt in parsed.list {
@@ -69,7 +69,7 @@ fn env_main(context: host.Io, args: str[]) -> i64 {
     for argument in args[1..] {
         rest.push("-i" when argument == "-" && rest.len == 0 else argument)
     }
-    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 125)
+    let parsed = utility.options(rest, spec) ?? return utility.bad_usage(125)
     var env: [str: str] = [:]
     var clear = false
     var unset: str[] = []
@@ -134,7 +134,7 @@ fn env_main(context: host.Io, args: str[]) -> i64 {
 
 fn printenv_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "printenv")
-    let parsed = options(utility, args[1..], Spec { shorts: "0", longs: ["null/0"] }) ?? return bad_usage(utility, 2)
+    let parsed = utility.options(args[1..], Spec { shorts: "0", longs: ["null/0"] }) ?? return utility.bad_usage(2)
     let end = "\0" when parsed.list.len > 0 else "\n"
     if parsed.operands.len == 0 {
         for key, value in context.env {
@@ -160,16 +160,16 @@ fn printenv_main(context: host.Io, args: str[]) -> i64 {
 
 fn sleep_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "sleep")
-    let parsed = options(utility, args[1..], Spec { numeric: true }) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], Spec { numeric: true }) ?? return utility.bad_usage(1)
     if parsed.operands.len == 0 {
         utility.warn("missing operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     var total = 0.0
     for operand in parsed.operands {
         let seconds = duration_seconds(operand) ?? {
             utility.warn("invalid time interval {shell_quote_always(operand)}")
-            return bad_usage(utility, 1)
+            return utility.bad_usage(1)
         }
         total += seconds
     }
@@ -253,7 +253,7 @@ fn executables(context: host.Io, name: str, all: bool) -> str[] {
 
 fn which_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "which")
-    let parsed = options(utility, args[1..], Spec { shorts: "a", longs: ["all/a", "skip-alias", "skip-functions", "skip-dot", "skip-tilde", "show-dot", "show-tilde", "tty-only", "read-alias", "read-functions"] }) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], Spec { shorts: "a", longs: ["all/a", "skip-alias", "skip-functions", "skip-dot", "skip-tilde", "show-dot", "show-tilde", "tty-only", "read-alias", "read-functions"] }) ?? return utility.bad_usage(1)
     if parsed.operands.len == 0 {
         host.complain(context, "Usage", "which [options] [--] COMMAND [...]")
         return utility.give_up(255)
@@ -298,7 +298,7 @@ struct DigestCheck {
 fn digest_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, args[0])
     let spec = Spec { shorts: "bctwz", longs: ["binary/b", "check/c", "text/t", "warn/w", "zero/z", "quiet", "status", "strict", "ignore-missing", "tag"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     let algorithm = sum_algorithm(args[0])
     var check = false
     var binary = false
@@ -338,10 +338,10 @@ fn digest_main(context: host.Io, args: str[]) -> i64 {
     let label = text.upper(text.trim_suffix(args[0], "sum"))
     for path in files {
         if check {
-            digest_check(utility, algorithm, label, path, how)
+            utility.digest_check(algorithm, label, path, how)
             continue
         }
-        let sum = file_digest(utility, algorithm, path) ?? continue
+        let sum = utility.file_digest(algorithm, path) ?? continue
         let escaped = end == "\n" && (text.contains(path, "\\") || text.contains(path, "\n"))
         let name = text.replace(text.replace(path, "\\", "\\\\"), "\n", "\\n") when escaped else path
         let mark = "\\" when escaped else ""
@@ -355,7 +355,7 @@ fn digest_main(context: host.Io, args: str[]) -> i64 {
 }
 
 fn file_digest(utility: *Tool, algorithm: hash.Algorithm, path: str) -> str? {
-    let src = open_source(utility, path) ?? return none
+    let src = utility.open_source(path) ?? return none
     let digest = algorithm.digest()
     let buf = io.buffer(65536)
     var succeeded = true
@@ -402,7 +402,7 @@ fn digest_line(algorithm: hash.Algorithm, label: str, line: str) -> DigestLine? 
 }
 
 fn digest_check(utility: *Tool, algorithm: hash.Algorithm, label: str, list: str, how: DigestCheck) {
-    let data = slurp(utility, list) ?? return
+    let data = utility.slurp(list) ?? return
     var bad = 0
     var unreadable = 0
     var malformed = 0
@@ -417,7 +417,7 @@ fn digest_check(utility: *Tool, algorithm: hash.Algorithm, label: str, list: str
             continue
         }
         let saved = utility.status
-        let sum = file_digest(utility, algorithm, entry.name) ?? {
+        let sum = utility.file_digest(algorithm, entry.name) ?? {
             unreadable += 1
             if !how.status_only {
                 utility.o.line("{entry.name}: FAILED open or read")
@@ -457,7 +457,7 @@ fn digest_check(utility: *Tool, algorithm: hash.Algorithm, label: str, list: str
 fn cmp_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "cmp")
     let spec = Spec { shorts: "bi:ln:s", longs: ["print-bytes/b", "ignore-initial=/i", "verbose/l", "bytes=/n", "quiet/s", "silent/s"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 2)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(2)
     var list = false
     var silent = false
     var show_bytes = false
@@ -488,14 +488,14 @@ fn cmp_main(context: host.Io, args: str[]) -> i64 {
     let ops = parsed.operands
     if ops.len == 0 || ops.len > 4 {
         utility.warn("missing operand" when ops.len == 0 else "extra operand {shell_quote_always(ops[4])}")
-        return bad_usage(utility, 2)
+        return utility.bad_usage(2)
     }
     let names = [ops[0], ops[1] when ops.len > 1 else "-"]
     for skip_index in 2..ops.len {
         skips[skip_index - 2] = size_value(ops[skip_index]) ?? 0
     }
-    let first = slurp(utility, names[0]) ?? return 2
-    let second = slurp(utility, names[1]) ?? return 2
+    let first = utility.slurp(names[0]) ?? return 2
+    let second = utility.slurp(names[1]) ?? return 2
     let left = first[skips[0]..] when skips[0] < first.len else ""
     let right = second[skips[1]..] when skips[1] < second.len else ""
     var count = left.len when left.len < right.len else right.len

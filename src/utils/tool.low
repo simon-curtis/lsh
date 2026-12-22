@@ -183,7 +183,7 @@ fn options(utility: *Tool, args: str[], spec: Spec) -> Opts? {
             let body = argument[2..]
             let equals = text.index_byte(body, '=')
             let name = body[..equals] when equals >= 0 else body
-            let long = match_long(utility, spec, name) ?? return none
+            let long = utility.match_long(spec, name) ?? return none
             if equals >= 0 {
                 if long.arg == ' ' {
                     utility.refuse("option '--{long.name}' doesn't allow an argument")
@@ -266,7 +266,7 @@ fn open_source(utility: *Tool, path: str) -> Source? {
     if path == "-" {
         return Source { fd: utility.x.stdin, handle: none }
     }
-    open_file(utility, path)
+    utility.open_file(path)
 }
 
 /// Opens the file `path`, taking `-` as a file name too.

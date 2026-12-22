@@ -9,7 +9,7 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
         shorts: "bfinrsS:t:Tv"
         longs: ["backup?", "force/f", "interactive/i", "no-dereference/n", "relative/r", "symbolic/s", "suffix=/S", "target-directory=/t", "no-target-directory/T", "verbose/v", "logical", "physical"]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var symbolic = false
     var force = false
     var verbose = false
@@ -24,11 +24,11 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
             "r" => {
                 relative = true
             }
-            "b" => return unsupported(utility, opt.key, 1)
-            "backup" => return unsupported(utility, opt.key, 1)
-            "S" => return unsupported(utility, opt.key, 1)
-            "i" => return unsupported(utility, opt.key, 1)
-            "logical" => return unsupported(utility, opt.key, 1)
+            "b" => return utility.unsupported(opt.key, 1)
+            "backup" => return utility.unsupported(opt.key, 1)
+            "S" => return utility.unsupported(opt.key, 1)
+            "i" => return utility.unsupported(opt.key, 1)
+            "logical" => return utility.unsupported(opt.key, 1)
             "f" => {
                 force = true
             }
@@ -58,7 +58,7 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
     if no_deref && operands.len == 2 && is_link(utility, operands[1]) {
         settings.no_target_dir = true
     }
-    let pairs = destinations(utility, settings, operands) ?? return bad_usage(utility, 1)
+    let pairs = utility.destinations(settings, operands) ?? return utility.bad_usage(1)
     for pair in pairs {
         let target = pair[0]
         let link = pair[1]
@@ -74,7 +74,7 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
             sys.unlink(host.native(context, link)) or {}
         }
         if symbolic {
-            make_symlink(utility, ln_relative(utility, target, link) when relative else target, link)
+            utility.make_symlink(ln_relative(utility, target, link) when relative else target, link)
         } else {
             sys.link(host.native(context, target), host.native(context, link)) catch {
                 failure => utility.warn("failed to create hard link {shell_quote_always(link)} => {shell_quote_always(target)}: {host.reason(failure)}")
@@ -110,7 +110,7 @@ fn make_symlink(utility: *Tool, target: str, link: str) {
             }
             let parent = dir_name(link)
             let source = target when host.is_absolute(target) else join_path(parent, target)
-            copy_entry(utility, CopyOptions { recursive: true, preserve: true }, source, link, true)
+            utility.copy_entry(CopyOptions { recursive: true, preserve: true }, source, link, true)
         }
     }
 }
@@ -127,7 +127,7 @@ fn chmod_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     let spec = Spec { shorts: "cfvR", longs: ["changes/c", "silent/f", "quiet/f", "verbose/v", "recursive/R", "reference=", "preserve-root", "no-preserve-root"] }
-    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(rest, spec) ?? return utility.bad_usage(1)
     var recursive = false
     var quiet = false
     var verbose = false
@@ -164,21 +164,21 @@ fn chmod_main(context: host.Io, args: str[]) -> i64 {
     } else if mode_text.len == 0 {
         if files.len == 0 {
             utility.warn("missing operand")
-            return bad_usage(utility, 1)
+            return utility.bad_usage(1)
         }
         mode_text = files[0]
         files = files[1..]
     }
     if files.len == 0 {
         utility.warn("missing operand after {shell_quote_always(mode_text)}")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     if mode_value(mode_text, 0, false) == none {
         utility.warn("invalid mode: {shell_quote_always(mode_text)}")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     for path in files {
-        chmod_path(utility, mode_text, path, recursive, quiet, verbose, true)
+        utility.chmod_path(mode_text, path, recursive, quiet, verbose, true)
     }
     utility.finish()
 }
@@ -220,7 +220,7 @@ fn chmod_path(utility: *Tool, mode_text: str, path: str, recursive: bool, quiet:
     }
     if recursive && dir {
         for name in child_names(utility, path) or [] {
-            chmod_path(utility, mode_text, join_path(path, name), recursive, quiet, verbose, false)
+            utility.chmod_path(mode_text, join_path(path, name), recursive, quiet, verbose, false)
         }
     }
 }
@@ -316,7 +316,7 @@ fn all_empty(parts: str[]) -> bool {
 fn readlink_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "readlink")
     let spec = Spec { shorts: "efmnqsvz", longs: ["canonicalize/f", "canonicalize-existing/e", "canonicalize-missing/m", "no-newline/n", "quiet/q", "silent/s", "verbose/v", "zero/z"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var need: Canon? = none
     var newline = "\n"
     var verbose = false
@@ -351,7 +351,7 @@ fn readlink_main(context: host.Io, args: str[]) -> i64 {
     }
     if parsed.operands.len == 0 {
         utility.warn("missing operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     if parsed.operands.len > 1 && newline == "" {
         newline = "\n"
@@ -386,7 +386,7 @@ fn readlink_text(utility: *Tool, path: str) -> str ! io.Error {
 fn realpath_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "realpath")
     let spec = Spec { shorts: "eEmLPqsz", longs: ["canonicalize-existing/e", "canonicalize-missing/m", "logical/L", "physical/P", "quiet/q", "strip/s", "no-symlinks/s", "zero/z", "relative-to=", "relative-base="] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var need = Canon.Parents
     var resolve = true
     var quiet = false
@@ -421,10 +421,10 @@ fn realpath_main(context: host.Io, args: str[]) -> i64 {
     }
     if parsed.operands.len == 0 {
         utility.warn("missing operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
-    let base = realpath_dir(utility, relative when relative.len > 0 else limit, need, resolve) ?? return utility.finish()
-    let bound = realpath_dir(utility, limit, need, resolve) ?? return utility.finish()
+    let base = utility.realpath_dir(relative when relative.len > 0 else limit, need, resolve) ?? return utility.finish()
+    let bound = utility.realpath_dir(limit, need, resolve) ?? return utility.finish()
     let relate = base.len > 0 && (bound.len == 0 || under(base, bound))
     for path in parsed.operands {
         let full = canonical(utility, path, need, resolve) catch {
@@ -483,7 +483,7 @@ fn relative_path(path: str, base: str) -> str {
 fn mktemp_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "mktemp")
     let spec = Spec { shorts: "dp:qtu", longs: ["directory/d", "tmpdir?/p", "quiet/q", "dry-run/u", "suffix="] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var dir = false
     var quiet = false
     var dry = false
@@ -516,7 +516,7 @@ fn mktemp_main(context: host.Io, args: str[]) -> i64 {
     }
     if parsed.operands.len > 1 {
         utility.warn("too many templates")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     var template = parsed.operands[0] when parsed.operands.len > 0 else "tmp.XXXXXXXXXX"
     if parsed.operands.len == 0 {

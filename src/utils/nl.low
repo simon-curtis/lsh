@@ -48,7 +48,7 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
             "join-blank-lines=/l", "number-format=/n", "no-renumber/p", "number-separator=/s", "starting-line-number=/v", "number-width=/w"
         ]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     let styles = [NlStyle { kind: 'n', re: none }, NlStyle { kind: 't', re: none }, NlStyle { kind: 'n', re: none }]
     var format = "rn"
     var width = 6
@@ -61,13 +61,13 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
     for opt in parsed.list {
         match opt.key {
             "b" => {
-                styles[1] = nl_style(utility, opt.value, "body") ?? return bad_usage(utility, 1)
+                styles[1] = utility.nl_style(opt.value, "body") ?? return utility.bad_usage(1)
             }
             "h" => {
-                styles[0] = nl_style(utility, opt.value, "header") ?? return bad_usage(utility, 1)
+                styles[0] = utility.nl_style(opt.value, "header") ?? return utility.bad_usage(1)
             }
             "f" => {
-                styles[2] = nl_style(utility, opt.value, "footer") ?? return bad_usage(utility, 1)
+                styles[2] = utility.nl_style(opt.value, "footer") ?? return utility.bad_usage(1)
             }
             "n" => {
                 format = opt.value
@@ -102,7 +102,7 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
     let blank = text.repeat(" ", width + separator.len)
     var empties = 0
     for path in files {
-        let src = open_source(utility, path) ?? continue
+        let src = utility.open_source(path) ?? continue
         let line_reader = reader(context, src.fd, '\n')
         for !utility.o.failed {
             let line = line_reader.next_line() ?? break
@@ -130,7 +130,7 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
                 utility.o.put(blank + line.text + "\n")
             }
         }
-        report_failure(utility, path, line_reader)
+        utility.report_failure(path, line_reader)
         close_source(src)
     }
     utility.finish()

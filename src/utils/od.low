@@ -21,7 +21,7 @@ struct OdOptions {
 fn od_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "od")
     let spec = Spec { shorts: "A:t:w::j:N:vbcdilosx", longs: ["address-radix=/A", "format=/t", "width?/w", "skip-bytes=/j", "read-bytes=/N", "output-duplicates/v"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     let settings = utility.od_options(parsed) ?? return utility.finish()
     var data: u8[] = []
     var read_any = false

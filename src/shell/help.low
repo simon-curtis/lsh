@@ -238,7 +238,7 @@ fn help(shell: *Shell, argv: str[]) -> i64 {
         index += 1
     }
     var names = builtin_names(shell)
-    sort_strs(mut names)
+    names.sort_strs()
     if index >= argv.len {
         var listing = "lsh, a bash-compatible shell. These shell commands are defined internally.\n\n"
         for name in names {
@@ -294,7 +294,7 @@ fn enable(shell: *Shell, argv: str[]) -> i64 {
     }
     if index >= argv.len {
         var names = builtin_names(shell)
-        sort_strs(mut names)
+        names.sort_strs()
         var listing = ""
         for name in names {
             let off = shell.disabled[name] != none
@@ -403,7 +403,7 @@ fn logout(shell: *Shell, argv: str[]) -> i64 {
         shell.error("logout: not login shell: use `exit'")
         return 1
     }
-    exit_builtin(shell, argv)
+    shell.exit_builtin(argv)
 }
 
 /// `bind`: lsh's line editor takes no readline settings, so the bindings are accepted and ignored.

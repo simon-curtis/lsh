@@ -421,7 +421,7 @@ fn declare_functions(shell: *Shell, command: str, names: str[], only_names: bool
                 all.push(name)
             }
         }
-        sort_strs(mut all)
+        all.sort_strs()
         var output = ""
         for name in all {
             let flags = "fx" when shell.exported_functions[name] != none else "f"
@@ -589,7 +589,7 @@ fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -
     for name in shell.globals {
         all.push(name)
     }
-    sort_strs(mut all)
+    all.sort_strs()
     var output = ""
     let exported_only = command == "export" || text.index_byte(enabled, 'x') >= 0
     let readonly_only = command == "readonly" || text.index_byte(enabled, 'r') >= 0

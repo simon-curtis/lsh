@@ -80,7 +80,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
             "initial-tab/T", "directories=", "devices=/D", "binary/U"
         ]
     }
-    let parsed = options(utility, rest, spec) ?? return bad_usage(utility, 2)
+    let parsed = utility.options(rest, spec) ?? return utility.bad_usage(2)
     if context.may_pass && utility.wants_color(parsed, "auto") {
         return host.passed_on
     }
@@ -109,7 +109,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
             }
             "f" => {
                 given = true
-                let data = slurp(utility, opt.value) ?? return utility.give_up(2)
+                let data = utility.slurp(opt.value) ?? return utility.give_up(2)
                 for pattern in records(data, '\n') {
                     config.patterns.push(pattern)
                 }
@@ -187,7 +187,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
             "binary-files" => {
                 if opt.value != "binary" && opt.value != "text" && opt.value != "without-match" {
                     utility.warn("invalid argument {shell_quote_always(opt.value)} for '--binary-files'")
-                    return bad_usage(utility, 2)
+                    return utility.bad_usage(2)
                 }
                 config.binary_files = opt.value
             }
@@ -229,14 +229,14 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     if !given {
         if operands.len == 0 {
             host.complain(context, "Usage", "grep [OPTION]... PATTERNS [FILE]...")
-            return bad_usage(utility, 2)
+            return utility.bad_usage(2)
         }
         for pattern in text.split(operands[0], '\n') {
             config.patterns.push(pattern)
         }
         operands = operands[1..]
     }
-    let matcher = grep_matcher(utility, config) ?? return utility.give_up(2)
+    let matcher = utility.grep_matcher(config) ?? return utility.give_up(2)
     if operands.len == 0 {
         operands = ["."] when config.recursive else ["-"]
     }
@@ -248,9 +248,9 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     let run = new(GrepRun { t: utility, c: config, m: matcher, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
     for path in operands {
         if config.recursive && path != "-" {
-            grep_tree(run, path, implicit, true)
+            run.grep_tree(path, implicit, true)
         } else {
-            grep_file(run, path, path)
+            run.grep_file(path, path)
         }
         if run.matched && config.quiet || utility.o.failed {
             break
@@ -347,7 +347,7 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     }
     let stat = host.stat(run.t.x, path, top || run.c.follow) catch {
         failure => {
-            grep_problem(run, "{path}: {host.reason(failure)}")
+            run.grep_problem("{path}: {host.reason(failure)}")
             return
         }
     }
@@ -357,7 +357,7 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     if stat.kind != sys.Kind.Dir {
         let shown = path[2..] when implicit && text.starts_with(path, "./") else path
         if top || grep_included(run.c, base_name(path)) {
-            grep_file(run, path, shown)
+            run.grep_file(path, shown)
         }
         return
     }
@@ -366,7 +366,7 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     }
     let entries = sys.list_dir(host.native_dir(run.t.x, path)) catch {
         failure => {
-            grep_problem(run, "{path}: {host.reason(failure)}")
+            run.grep_problem("{path}: {host.reason(failure)}")
             return
         }
     }
@@ -376,9 +376,9 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
             children.push(entry.name)
         }
     }
-    sort_names(mut children)
+    children.sort_names()
     for name in children {
-        grep_tree(run, join_path(path, name), implicit, false)
+        run.grep_tree(join_path(path, name), implicit, false)
         if run.matched && run.c.quiet {
             return
         }
@@ -425,12 +425,12 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
     if path != "-" {
         let stat = host.stat(utility.x, path, true) catch {
             failure => {
-                grep_problem(run, "{path}: {host.reason(failure)}")
+                run.grep_problem("{path}: {host.reason(failure)}")
                 return
             }
         }
         if stat.kind == sys.Kind.Dir {
-            grep_problem(run, "{path}: Is a directory")
+            run.grep_problem("{path}: Is a directory")
             return
         }
     }
@@ -438,7 +438,7 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
     if path != "-" {
         let handle = sys.open(host.native(utility.x, path), sys.Open.Read, 0) catch {
             failure => {
-                grep_problem(run, "{path}: {host.reason(failure)}")
+                run.grep_problem("{path}: {host.reason(failure)}")
                 return
             }
         }
@@ -483,8 +483,8 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
             if binary {
                 continue
             }
-            grep_flush_before(run, file_state)
-            grep_line(run, file_state, line.text, number, line_offset, ':')
+            run.grep_flush_before(file_state)
+            run.grep_line(file_state, line.text, number, line_offset, ':')
             file_state.after_left = config.after
             continue
         }
@@ -493,7 +493,7 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
         }
         if file_state.after_left > 0 {
             file_state.after_left -= 1
-            grep_line(run, file_state, line.text, number, line_offset, '-')
+            run.grep_line(file_state, line.text, number, line_offset, '-')
             continue
         }
         if config.before > 0 {
@@ -506,7 +506,7 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
             file_state.pending_start = number - file_state.pending.len + 1
         }
     }
-    report_failure(utility, path, line_reader)
+    utility.report_failure(path, line_reader)
     close_source(src)
     grep_finish_file(run, file_state, binary)
 }
@@ -540,7 +540,7 @@ fn grep_finish_file(run: *GrepRun, file_state: *GrepFile, binary: bool) {
 
 fn grep_flush_before(run: *GrepRun, file_state: *GrepFile) {
     for index, line in file_state.pending {
-        grep_line(run, file_state, line, file_state.pending_start + index, file_state.pending_offsets[index], '-')
+        run.grep_line(file_state, line, file_state.pending_start + index, file_state.pending_offsets[index], '-')
     }
     file_state.pending = []
     file_state.pending_offsets = []

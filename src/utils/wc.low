@@ -37,7 +37,7 @@ fn wc_main(context: host.Io, args: str[]) -> i64 {
         shorts: "clLmw"
         longs: ["bytes/c", "chars/m", "lines/l", "max-line-length/L", "words/w", "total="]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var show = WcShow { lines: false, words: false, chars: false, bytes: false, longest: false }
     var total_mode = "auto"
     for opt in parsed.list {
@@ -71,8 +71,8 @@ fn wc_main(context: host.Io, args: str[]) -> i64 {
     let utf8 = utf8_locale(context)
     var total = Counts {}
     for path in files {
-        let src = open_source(utility, path) ?? continue
-        let counts = wc_count(utility, path, src.fd, utf8)
+        let src = utility.open_source(path) ?? continue
+        let counts = utility.wc_count(path, src.fd, utf8)
         close_source(src)
         total.lines += counts.lines
         total.words += counts.words
@@ -82,12 +82,12 @@ fn wc_main(context: host.Io, args: str[]) -> i64 {
             total.longest = counts.longest
         }
         if total_mode != "only" {
-            wc_put(utility, show, width, counts, path when parsed.operands.len > 0 else "")
+            utility.wc_put(show, width, counts, path when parsed.operands.len > 0 else "")
         }
     }
     let wanted = total_mode == "always" || total_mode == "only" || total_mode == "auto" && files.len > 1
     if wanted {
-        wc_put(utility, show, width, total, "" when total_mode == "only" else "total")
+        utility.wc_put(show, width, total, "" when total_mode == "only" else "total")
     }
     utility.finish()
 }
@@ -132,11 +132,11 @@ fn wc_count(utility: *Tool, path: str, descriptor: i64, utf8: bool) -> Counts {
     var scan = WcScan { counts: Counts {}, in_word: false, column: 0 }
     let buf = io.buffer(65536)
     for {
-        let count = read_chunk(utility, path, descriptor, buf)
+        let count = utility.read_chunk(path, descriptor, buf)
         if count == 0 {
             break
         }
-        wc_chunk(mut scan, buf[..count], utf8)
+        scan.wc_chunk(buf[..count], utf8)
     }
     scan.counts
 }

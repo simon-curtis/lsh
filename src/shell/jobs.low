@@ -83,7 +83,7 @@ pub fn start_control() -> *Control? {
     let modes = sys.termios(tty) or return none
     let children = signals.notify_handle([signals.Signal.Child]) or return none
     let control = new(Control { tty, group, original, modes, lock: sync.mutex(), procs: [] })
-    spawn dispatch_children(control, children)
+    spawn control.dispatch_children(children)
     some(control)
 }
 
@@ -206,7 +206,7 @@ fn launch_in(control: *Control, group: *Group, cmd: process.Command) -> *Proc ! 
         command.foreground = control.tty
     }
     sync.lock(group.spawning)
-    let handle = start_in(group, command) catch {
+    let handle = group.start_in(command) catch {
         failure => {
             sync.unlock(group.spawning)
             fail failure
@@ -216,7 +216,7 @@ fn launch_in(control: *Control, group: *Group, cmd: process.Command) -> *Proc ! 
     group.procs.push(program)
     sync.unlock(group.spawning)
     if host.windows {
-        spawn await_end(program)
+        spawn program.await_end()
         return program
     }
     sync.lock(control.lock)
@@ -546,7 +546,7 @@ fn mark(shell: *Shell, job: *Job) -> str {
 
 /// The line `jobs` prints for a job, with its process group id when `pid` is set.
 pub fn job_line(shell: *Shell, job: *Job, pid: bool) -> str {
-    settle(job)
+    job.settle()
     let state = job.state_text()
     let suffix = " &" when state == "Running" else ""
     let lead = "[{job.number}]{shell.mark(job)}"
@@ -630,7 +630,7 @@ pub fn report_jobs(shell: *Shell) {
     var lines = ""
     var kept: *Job[] = []
     for job in shell.jobs {
-        settle(job)
+        job.settle()
         if job.status == none {
             kept.push(job)
         } else {
@@ -707,7 +707,7 @@ pub fn fg(shell: *Shell, argv: str[]) -> i64 {
         return 1
     }
     let job = shell.job_or_error("fg", argv) ?? return 1
-    settle(job)
+    job.settle()
     sys.write_all(shell.fd(1), bytes(job.command + "\n")) or {}
     match job.group {
         some(group) => {
@@ -740,7 +740,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
     control.front = job.group
     var status = 0
     for {
-        settle(job)
+        job.settle()
         match job.status {
             some(result) => {
                 status = result
@@ -802,7 +802,7 @@ pub fn bg(shell: *Shell, argv: str[]) -> i64 {
             status = 1
             continue
         }
-        settle(job)
+        job.settle()
         if job.status != none {
             shell.error("bg: job has terminated")
             status = 1
@@ -868,7 +868,7 @@ pub fn jobs(shell: *Shell, argv: str[]) -> i64 {
     }
     var out = ""
     for job in chosen {
-        settle(job)
+        job.settle()
         let is_stopped = g_stopped(job)
         if (running && (is_stopped || job.status != none)) || (stopped && !is_stopped) {
             continue
@@ -933,7 +933,7 @@ pub fn end_stopped_jobs(shell: *Shell) {
         return
     }
     for job in shell.jobs {
-        settle(job)
+        job.settle()
         let group = job.group ?? continue
         if g_stopped(job) {
             let _ = job.signal_members(group, 1)
@@ -995,7 +995,7 @@ pub fn disown(shell: *Shell, argv: str[]) -> i64 {
         return status
     }
     for job in chosen {
-        settle(job)
+        job.settle()
         if running && (job.status != none || g_stopped(job)) {
             continue
         }
@@ -1058,7 +1058,7 @@ pub fn keeps_stopped_jobs(shell: *Shell) -> bool {
     }
     var stopped = false
     for job in shell.jobs {
-        settle(job)
+        job.settle()
         if g_stopped(job) {
             stopped = true
         }

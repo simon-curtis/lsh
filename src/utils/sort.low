@@ -119,7 +119,7 @@ fn parse_key(spec: str) -> SortKey? {
     let comma = text.index_byte(spec[position..], ',')
     let first_letters = spec[position..position + comma] when comma >= 0 else spec[position..]
     var blank = false
-    if !key_letters(mut key, first_letters, mut blank) {
+    if !key.key_letters(first_letters, mut blank) {
         return none
     }
     key.skip_start_blanks = blank
@@ -140,7 +140,7 @@ fn parse_key(spec: str) -> SortKey? {
         position = end_char_end
     }
     var end_blank = false
-    if !key_letters(mut key, spec[position..], mut end_blank) {
+    if !key.key_letters(spec[position..], mut end_blank) {
         return none
     }
     key.skip_end_blanks = end_blank
@@ -159,7 +159,7 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
             "files0-from=", "debug", "batch-size=", "compress-program=", "random-source="
         ]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 2)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(2)
     var global = SortKey {}
     var global_blank = false
     var keys: SortKey[] = []
@@ -173,7 +173,7 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
             "k" => {
                 let key = parse_key(opt.value) ?? {
                     utility.warn("invalid number at field start: invalid count at start of '{opt.value}'")
-                    return bad_usage(utility, 2)
+                    return utility.bad_usage(2)
                 }
                 keys.push(key)
             }
@@ -202,8 +202,8 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
             "u" => {
                 config.unique = true
             }
-            "R" => return unsupported(utility, opt.key, 2)
-            "files0-from" => return unsupported(utility, opt.key, 2)
+            "R" => return utility.unsupported(opt.key, 2)
+            "files0-from" => return utility.unsupported(opt.key, 2)
             "z" => {
                 config.delim = 0
             }
@@ -216,11 +216,11 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
                     "version" => "V"
                     _ => ""
                 }
-                let _ = key_letters(mut global, letter, mut global_blank)
+                let _ = global.key_letters(letter, mut global_blank)
             }
             _ => {
                 if opt.key.len == 1 && text.contains("bdfghiMnrV", opt.key) {
-                    let _ = key_letters(mut global, opt.key, mut global_blank)
+                    let _ = global.key_letters(opt.key, mut global_blank)
                 }
             }
         }
@@ -245,11 +245,11 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
     config.keys = keys
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     if check.len > 0 {
-        return sort_check(utility, config, files, check == "quiet")
+        return utility.sort_check(config, files, check == "quiet")
     }
     var inputs: SortEntry[][] = []
     for path in files {
-        let data = slurp(utility, path) ?? return utility.give_up(2)
+        let data = utility.slurp(path) ?? return utility.give_up(2)
         var entries: SortEntry[] = []
         for line in records(data, config.delim) {
             entries.push(sort_entry(config, line))
@@ -269,10 +269,10 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
         slices.sort_stable_by(mut entries, fn(left: SortEntry, right: SortEntry) -> bool { sort_compare(cfg, left, right) < 0 })
     }
     if output.len > 0 {
-        sort_to_file(utility, cfg, entries, output)
+        utility.sort_to_file(cfg, entries, output)
         return utility.finish()
     }
-    sort_emit(utility, cfg, entries)
+    utility.sort_emit(cfg, entries)
     utility.finish()
 }
 
@@ -316,7 +316,7 @@ fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output
     }
     let saved = utility.o
     utility.o = host.out(handle.fd)
-    sort_emit(utility, config, entries)
+    utility.sort_emit(config, entries)
     utility.o.flush()
     sys.close_on(handle)
     utility.o = saved
@@ -325,9 +325,9 @@ fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output
 fn sort_check(utility: *Tool, config: SortConfig, files: str[], quiet: bool) -> i64 {
     if files.len > 1 {
         utility.warn("extra operand '{files[1]}' not allowed with -c")
-        return bad_usage(utility, 2)
+        return utility.bad_usage(2)
     }
-    let data = slurp(utility, files[0]) ?? return 2
+    let data = utility.slurp(files[0]) ?? return 2
     let lines = records(data, config.delim)
     for index in 1..lines.len {
         let comparison = sort_compare(config, sort_entry(config, lines[index - 1]), sort_entry(config, lines[index]))

@@ -107,7 +107,7 @@ fn cut_main(context: host.Io, args: str[]) -> i64 {
         shorts: "b:c:d:f:nsz"
         longs: ["bytes=/b", "characters=/c", "delimiter=/d", "fields=/f", "only-delimited/s", "complement", "output-delimiter=", "zero-terminated/z"]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var config = CutConfig {}
     for opt in parsed.list {
         let mode = match opt.key {
@@ -117,13 +117,13 @@ fn cut_main(context: host.Io, args: str[]) -> i64 {
             _ => CutMode.Unset
         }
         if mode != Unset && !config.cut_select(utility, mode, opt.value) {
-            return bad_usage(utility, 1)
+            return utility.bad_usage(1)
         }
         match opt.key {
             "d" => {
                 if opt.value.len > 1 {
                     utility.warn("the delimiter must be a single character")
-                    return bad_usage(utility, 1)
+                    return utility.bad_usage(1)
                 }
                 config.delim = opt.value[0] when opt.value.len == 1 else 0
             }
@@ -144,24 +144,24 @@ fn cut_main(context: host.Io, args: str[]) -> i64 {
     }
     if config.mode == Unset {
         utility.warn("you must specify a list of bytes, characters, or fields")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     if config.complement {
         config.ranges = complement_ranges(config.ranges)
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     for path in files {
-        let src = open_source(utility, path) ?? continue
+        let src = utility.open_source(path) ?? continue
         let line_reader = reader(context, src.fd, config.end)
         for !utility.o.failed {
             let line = line_reader.next_line() ?? break
             if config.mode == Bytes {
-                cut_bytes(utility, config, line.text)
+                utility.cut_bytes(config, line.text)
             } else {
-                cut_fields(utility, config, line.text)
+                utility.cut_fields(config, line.text)
             }
         }
-        report_failure(utility, path, line_reader)
+        utility.report_failure(path, line_reader)
         close_source(src)
     }
     utility.finish()

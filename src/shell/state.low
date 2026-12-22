@@ -610,7 +610,7 @@ pub fn indices(items: [i64: str]) -> i64[] {
         keys.push(key)
     }
     if !sorted {
-        sort_ints(mut keys)
+        keys.sort_ints()
     }
     keys
 }
@@ -623,7 +623,7 @@ pub fn sort_ints(mut numbers: i64[]) {
     for number in numbers {
         tmp.push(number)
     }
-    merge_ints(mut numbers, mut tmp, 0, numbers.len)
+    numbers.merge_ints(mut tmp, 0, numbers.len)
 }
 
 fn merge_ints(mut numbers: i64[], mut tmp: i64[], low: i64, high: i64) {
@@ -631,8 +631,8 @@ fn merge_ints(mut numbers: i64[], mut tmp: i64[], low: i64, high: i64) {
         return
     }
     let mid = (low + high) / 2
-    merge_ints(mut numbers, mut tmp, low, mid)
-    merge_ints(mut numbers, mut tmp, mid, high)
+    numbers.merge_ints(mut tmp, low, mid)
+    numbers.merge_ints(mut tmp, mid, high)
     var left = low
     var right = mid
     var target = low
@@ -679,7 +679,7 @@ pub fn sort_strs(mut strings: str[]) {
     for item in strings {
         tmp.push(item)
     }
-    merge_strs(mut strings, mut tmp, 0, strings.len)
+    strings.merge_strs(mut tmp, 0, strings.len)
 }
 
 fn merge_strs(mut strings: str[], mut tmp: str[], low: i64, high: i64) {
@@ -687,8 +687,8 @@ fn merge_strs(mut strings: str[], mut tmp: str[], low: i64, high: i64) {
         return
     }
     let mid = (low + high) / 2
-    merge_strs(mut strings, mut tmp, low, mid)
-    merge_strs(mut strings, mut tmp, mid, high)
+    strings.merge_strs(mut tmp, low, mid)
+    strings.merge_strs(mut tmp, mid, high)
     var left = low
     var right = mid
     var target = low

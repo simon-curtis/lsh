@@ -47,7 +47,7 @@ fn diff_main(context: host.Io, args: str[]) -> i64 {
             "speed-large-files", "horizon-lines="
         ]
     }
-    let parsed = options(utility, args[1..], spec) ?? return diff_usage(utility)
+    let parsed = utility.options(args[1..], spec) ?? return utility.diff_usage()
     var settings = DiffOptions {}
     for opt in parsed.list {
         match opt.key {
@@ -63,10 +63,10 @@ fn diff_main(context: host.Io, args: str[]) -> i64 {
             "Z" => {
                 settings.trailing_space = true
             }
-            "B" => return unsupported(utility, opt.key, 2)
-            "E" => return unsupported(utility, opt.key, 2)
-            "t" => return unsupported(utility, opt.key, 2)
-            "T" => return unsupported(utility, opt.key, 2)
+            "B" => return utility.unsupported(opt.key, 2)
+            "E" => return utility.unsupported(opt.key, 2)
+            "t" => return utility.unsupported(opt.key, 2)
+            "T" => return utility.unsupported(opt.key, 2)
             "i" => {
                 settings.ignore_case = true
             }
@@ -97,35 +97,35 @@ fn diff_main(context: host.Io, args: str[]) -> i64 {
             "label" => settings.labels.push(opt.value)
             "u" => {
                 settings.format = Unified
-                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
+                settings.context = utility.diff_context_value(opt.value) ?? return utility.give_up(2)
             }
             "U" => {
                 settings.format = Unified
-                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
+                settings.context = utility.diff_context_value(opt.value) ?? return utility.give_up(2)
             }
             "c" => {
                 settings.format = Context
-                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
+                settings.context = utility.diff_context_value(opt.value) ?? return utility.give_up(2)
             }
             "C" => {
                 settings.format = Context
-                settings.context = diff_context_value(utility, opt.value) ?? return utility.give_up(2)
+                settings.context = utility.diff_context_value(opt.value) ?? return utility.give_up(2)
             }
-            "y" => return unsupported(utility, opt.key, 2)
+            "y" => return utility.unsupported(opt.key, 2)
             _ => {}
         }
     }
     let ops = parsed.operands
     if ops.len < 2 {
         utility.warn("missing operand after {shell_quote_always(ops[0])}" when ops.len == 1 else "missing operand")
-        return diff_usage(utility)
+        return utility.diff_usage()
     }
     if ops.len > 2 {
         utility.warn("extra operand {shell_quote_always(ops[2])}")
-        return diff_usage(utility)
+        return utility.diff_usage()
     }
     settings.switches = diff_switches(args[1..], ops)
-    utility.give_up(diff_paths(utility, settings, ops[0], ops[1]))
+    utility.give_up(utility.diff_paths(settings, ops[0], ops[1]))
 }
 
 fn diff_usage(utility: *Tool) -> i64 {
@@ -182,7 +182,7 @@ fn diff_paths(utility: *Tool, settings: DiffOptions, first: str, second: str) ->
     let second_kind = diff_kind(utility, second)
     if first_kind == none || second_kind == none {
         if first_kind != second_kind && settings.new_file {
-            return diff_files(utility, settings, first, second, false)
+            return utility.diff_files(settings, first, second, false)
         }
         if first_kind == none {
             utility.warn("{first}: No such file or directory")
@@ -195,15 +195,15 @@ fn diff_paths(utility: *Tool, settings: DiffOptions, first: str, second: str) ->
     let a_dir = first_kind == sys.Kind.Dir
     let b_dir = second_kind == sys.Kind.Dir
     if a_dir && b_dir {
-        return diff_dirs(utility, settings, first, second)
+        return utility.diff_dirs(settings, first, second)
     }
     if a_dir {
-        return diff_files(utility, settings, join_path(first, base_name(second)), second, false)
+        return utility.diff_files(settings, join_path(first, base_name(second)), second, false)
     }
     if b_dir {
-        return diff_files(utility, settings, first, join_path(second, base_name(first)), false)
+        return utility.diff_files(settings, first, join_path(second, base_name(first)), false)
     }
-    diff_files(utility, settings, first, second, false)
+    utility.diff_files(settings, first, second, false)
 }
 
 fn diff_children(utility: *Tool, settings: DiffOptions, path: str) -> str[]? {
@@ -219,8 +219,8 @@ fn diff_children(utility: *Tool, settings: DiffOptions, path: str) -> str[]? {
 }
 
 fn diff_dirs(utility: *Tool, settings: DiffOptions, first: str, second: str) -> i64 {
-    let left = diff_children(utility, settings, first) ?? return 2
-    let right = diff_children(utility, settings, second) ?? return 2
+    let left = utility.diff_children(settings, first) ?? return 2
+    let right = utility.diff_children(settings, second) ?? return 2
     let seen: [str: bool] = [:]
     var names: str[] = []
     for name in left {
@@ -234,10 +234,10 @@ fn diff_dirs(utility: *Tool, settings: DiffOptions, first: str, second: str) -> 
             names.push(name)
         }
     }
-    sort_names(mut names)
+    names.sort_names()
     var status = 0
     for name in names {
-        status = diff_worse(status, diff_entry(utility, settings, first, second, name, seen[name] != none, in_right[name] != none))
+        status = diff_worse(status, utility.diff_entry(settings, first, second, name, seen[name] != none, in_right[name] != none))
     }
     status
 }
@@ -258,10 +258,10 @@ fn diff_entry(utility: *Tool, settings: DiffOptions, first: str, second: str, na
         return 1
     }
     if !(first_directory || second_directory) {
-        return diff_files(utility, settings, first_path, second_path, true)
+        return utility.diff_files(settings, first_path, second_path, true)
     }
     if settings.recursive {
-        return diff_dirs(utility, settings, first_path, second_path)
+        return utility.diff_dirs(settings, first_path, second_path)
     }
     if in_a && in_b {
         utility.o.line("Common subdirectories: {first_path} and {second_path}")
@@ -275,7 +275,7 @@ fn diff_read(utility: *Tool, settings: DiffOptions, path: str) -> str? {
     if settings.new_file && path != "-" && !exists(utility, path) {
         return ""
     }
-    let data = slurp(utility, path) ?? return none
+    let data = utility.slurp(path) ?? return none
     text.replace(data, "\r\n", "\n") when settings.strip_cr else data
 }
 
@@ -292,8 +292,8 @@ fn diff_title(utility: *Tool, path: str) -> str {
 }
 
 fn diff_files(utility: *Tool, settings: DiffOptions, first: str, second: str, nested: bool) -> i64 {
-    let first_data = diff_read(utility, settings, first) ?? return 2
-    let second_data = diff_read(utility, settings, second) ?? return 2
+    let first_data = utility.diff_read(settings, first) ?? return 2
+    let second_data = utility.diff_read(settings, second) ?? return 2
     if first_data == second_data {
         if settings.report_same {
             utility.o.line("Files {first} and {second} are identical")
@@ -320,9 +320,9 @@ fn diff_files(utility: *Tool, settings: DiffOptions, first: str, second: str, ne
     let left = DiffSide { title: settings.labels[0] when settings.labels.len > 0 else diff_title(utility, first), lines: before }
     let right = DiffSide { title: settings.labels[1] when settings.labels.len > 1 else diff_title(utility, second), lines: after }
     match settings.format {
-        Unified => diff_unified(utility, settings, left, right, edits)
-        Context => diff_context(utility, settings, left, right, edits)
-        _ => diff_normal(utility, left, right, edits)
+        Unified => utility.diff_unified(settings, left, right, edits)
+        Context => utility.diff_context(settings, left, right, edits)
+        _ => utility.diff_normal(left, right, edits)
     }
     1
 }
@@ -390,8 +390,8 @@ fn diff_edits(settings: DiffOptions, before: str[], after: str[]) -> diff.Edit[]
             _ => {}
         }
     }
-    diff_shift(mut removed, added, before_ids)
-    diff_shift(mut added, removed, after_ids)
+    removed.diff_shift(added, before_ids)
+    added.diff_shift(removed, after_ids)
     diff_script(removed, added)
 }
 
@@ -528,7 +528,7 @@ fn diff_normal(utility: *Tool, left: DiffSide, right: DiffSide, edits: diff.Edit
         utility.o.line("{old}{operator}{new_range}")
         for edit in hunk.edits {
             if edit.op == diff.Op.Delete {
-                diff_put(utility, "< ", left.lines[edit.old_at])
+                utility.diff_put("< ", left.lines[edit.old_at])
             }
         }
         if hunk.old_count > 0 && hunk.new_count > 0 {
@@ -536,7 +536,7 @@ fn diff_normal(utility: *Tool, left: DiffSide, right: DiffSide, edits: diff.Edit
         }
         for edit in hunk.edits {
             if edit.op == diff.Op.Insert {
-                diff_put(utility, "> ", right.lines[edit.new_at])
+                utility.diff_put("> ", right.lines[edit.new_at])
             }
         }
     }
@@ -549,9 +549,9 @@ fn diff_unified(utility: *Tool, settings: DiffOptions, left: DiffSide, right: Di
         utility.o.line(diff.hunk_header(hunk) + function_before(settings, left, hunk.old_start))
         for edit in hunk.edits {
             match edit.op {
-                Equal => diff_put(utility, " ", left.lines[edit.old_at])
-                Delete => diff_put(utility, "-", left.lines[edit.old_at])
-                Insert => diff_put(utility, "+", right.lines[edit.new_at])
+                Equal => utility.diff_put(" ", left.lines[edit.old_at])
+                Delete => utility.diff_put("-", left.lines[edit.old_at])
+                Insert => utility.diff_put("+", right.lines[edit.new_at])
             }
         }
     }
@@ -567,7 +567,7 @@ fn diff_context(utility: *Tool, settings: DiffOptions, left: DiffSide, right: Di
         if hunk.old_count > 0 && diff_has(hunk.edits, diff.Op.Delete) {
             for index, edit in hunk.edits {
                 if edit.op != diff.Op.Insert {
-                    diff_put(utility, marks[index], left.lines[edit.old_at])
+                    utility.diff_put(marks[index], left.lines[edit.old_at])
                 }
             }
         }
@@ -575,7 +575,7 @@ fn diff_context(utility: *Tool, settings: DiffOptions, left: DiffSide, right: Di
         if hunk.new_count > 0 && diff_has(hunk.edits, diff.Op.Insert) {
             for index, edit in hunk.edits {
                 if edit.op != diff.Op.Delete {
-                    diff_put(utility, marks[index], right.lines[edit.new_at])
+                    utility.diff_put(marks[index], right.lines[edit.new_at])
                 }
             }
         }

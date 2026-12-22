@@ -41,7 +41,7 @@ fn locale_of(context: host.Io, category: str) -> str {
 
 fn locale_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "locale")
-    let _ = options(utility, args[1..], Spec { shorts: "aAmv", longs: ["all-locales/a"] }) ?? return bad_usage(utility, 1)
+    let _ = utility.options(args[1..], Spec { shorts: "aAmv", longs: ["all-locales/a"] }) ?? return utility.bad_usage(1)
     let lang = context.env["LANG"] ?? ""
     utility.o.line("LANG={lang}")
     for category in ["LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES"] {
@@ -59,10 +59,10 @@ fn clear_text(scrollback: bool) -> str {
 /// Clears the screen, and its scrollback unless `-x` is given, as `clear` does for `xterm-256color`.
 fn clear_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "clear")
-    let parsed = options(utility, args[1..], Spec { shorts: "T:Vx" }) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], Spec { shorts: "T:Vx" }) ?? return utility.bad_usage(1)
     if parsed.operands.len > 0 {
         utility.warn("extra operand {shell_quote_always(parsed.operands[0])}")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     var scrollback = true
     for opt in parsed.list {
@@ -91,7 +91,7 @@ fn reset_main(context: host.Io, args: str[]) -> i64 {
 /// Prints terminal capabilities as `tput` does for `xterm-256color`, the terminal Windows Terminal and the Windows console emulate. Each capability takes the numbers after it as its parameters, and `-S` reads one capability per line from standard input.
 fn tput_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "tput")
-    let parsed = options(utility, args[1..], Spec { shorts: "T:SVx", in_order: true }) ?? return bad_usage(utility, 2)
+    let parsed = utility.options(args[1..], Spec { shorts: "T:SVx", in_order: true }) ?? return utility.bad_usage(2)
     var from_input = false
     var scrollback = true
     for opt in parsed.list {
@@ -294,7 +294,7 @@ fn false_flags() -> str[] {
 fn timeout_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "timeout")
     let spec = Spec { shorts: "s:k:v", longs: ["signal=/s", "kill-after=/k", "verbose/v", "preserve-status", "foreground"], in_order: true }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 125)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(125)
     var signal = 15
     var preserve = false
     var verbose = false
@@ -303,13 +303,13 @@ fn timeout_main(context: host.Io, args: str[]) -> i64 {
             "s" => {
                 signal = signal_number(opt.value) ?? {
                     utility.warn("{shell_quote_always(opt.value)}: invalid signal")
-                    return bad_usage(utility, 125)
+                    return utility.bad_usage(125)
                 }
             }
             "k" => {
                 if duration_seconds(opt.value) == none {
                     utility.warn("invalid time interval {shell_quote_always(opt.value)}")
-                    return bad_usage(utility, 125)
+                    return utility.bad_usage(125)
                 }
             }
             "v" => {
@@ -322,15 +322,15 @@ fn timeout_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     if parsed.operands.len < 2 {
-        return bad_usage(utility, 125)
+        return utility.bad_usage(125)
     }
     let seconds = duration_seconds(parsed.operands[0]) ?? {
         utility.warn("invalid time interval {shell_quote_always(parsed.operands[0])}")
-        return bad_usage(utility, 125)
+        return utility.bad_usage(125)
     }
     let child = utility.start_command(parsed.operands[1..]) ?? return 125
     let done = chan[i64](1)
-    spawn report_exit(child, done)
+    spawn child.report_exit(done)
     let deadline = time.now_nanos() + i64(seconds * 1e9)
     for {
         select {

@@ -1079,7 +1079,7 @@ fn ak_argument(awk: *Awk, expression: AwkExpr) -> AwkCell {
 fn ak_call(awk: *Awk, slot: i64, args: AwkExpr[]) -> AwkCell {
     if awk.depth > 0 && awk.depth % awk_thread_depth == 0 {
         let done = chan[AwkCell](1)
-        spawn awk_call_thread(awk, slot, args, done)
+        spawn awk.awk_call_thread(slot, args, done)
         return (<-done) ?? AwkCell {}
     }
     awk.ak_invoke(slot, args)

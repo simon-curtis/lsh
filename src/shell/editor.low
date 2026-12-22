@@ -400,9 +400,9 @@ fn update_hints(editor: *Editor) {
     let typed = str(editor.line)
     editor.picked = -1
     editor.hint_first = 0
-    editor.hints = suggestions(editor.sh.history, typed, path_view(editor.sh))
+    editor.hints = suggestions(editor.sh.history, typed, editor.sh.path_view())
     editor.arrow = ""
-    match cd_hint(editor.sh, typed) {
+    match editor.sh.cd_hint(typed) {
         some(directory) => {
             editor.arrow = " -> " + directory
         }
@@ -992,7 +992,7 @@ fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: boo
         editor.accept(word, unique[0], nospace, filenames)
         return
     }
-    sort_strs(mut unique)
+    unique.sort_strs()
     let common = common_prefix(unique)
     if common.len > dequote(word).len {
         editor.replace_word(word, quote_name(common) when filenames else common)
@@ -1054,10 +1054,10 @@ fn comp_tokens(input: str, breaks: str) -> str[] {
             word.push(byte)
             index += 1
         } else if byte == ' ' || byte == '\t' || byte == '\n' {
-            flush_word(mut out, mut word)
+            out.flush_word(mut word)
             index += 1
         } else if text.index_byte(breaks, byte) >= 0 {
-            flush_word(mut out, mut word)
+            out.flush_word(mut word)
             var run_end = index
             for run_end < input.len && text.index_byte(breaks, input[run_end]) >= 0 && input[run_end] != '"' && input[run_end] != '\'' {
                 run_end += 1
@@ -1168,7 +1168,7 @@ fn command_names(shell: *Shell, prefix: str) -> str[] {
             add(program_name(entry))
         }
     }
-    sort_strs(mut names)
+    names.sort_strs()
     names
 }
 

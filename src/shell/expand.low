@@ -146,8 +146,8 @@ pub fn expand_words(shell: *Shell, words: syntax.Word[]) -> str[] ! Fault {
 }
 
 fn expand_into(shell: *Shell, word: syntax.Word, mut out: str[]) ! Fault {
-    let assembly = builder(shell, true)
-    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
+    let assembly = shell.builder(true)
+    shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     for field in assembly.finish() {
         if shell.opts.noglob || !has_glob(field.pat) {
             out.push(field.text)
@@ -214,15 +214,15 @@ pub fn expand_one(shell: *Shell, word: syntax.Word) -> str ! Fault {
         some(content) => return content
         none => {}
     }
-    let assembly = builder(shell, false)
-    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
+    let assembly = shell.builder(false)
+    shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     join_fields(assembly.finish())
 }
 
 /// Expands `word` as bash expands the words of `compgen -W`: tildes, parameters, commands and arithmetic, then splitting and quote removal, with no globbing.
 pub fn expand_unglobbed(shell: *Shell, word: syntax.Word) -> str[] ! Fault {
-    let assembly = builder(shell, true)
-    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
+    let assembly = shell.builder(true)
+    shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     var out: str[] = []
     for field in assembly.finish() {
         out.push(field.text)
@@ -236,8 +236,8 @@ pub fn expand_value(shell: *Shell, word: syntax.Word) -> str ! Fault {
         some(content) => return content
         none => {}
     }
-    let assembly = builder(shell, false)
-    shell.parts_into(assembly, tilde(shell, word.parts, true), false)?
+    let assembly = shell.builder(false)
+    shell.parts_into(assembly, shell.tilde(word.parts, true), false)?
     join_fields(assembly.finish())
 }
 
@@ -254,8 +254,8 @@ fn join_fields(fields: Field[]) -> str {
 
 /// Expands `word` to a glob pattern in which quoted characters are escaped.
 pub fn expand_pattern(shell: *Shell, word: syntax.Word) -> str ! Fault {
-    let assembly = builder(shell, false)
-    shell.parts_into(assembly, tilde(shell, word.parts, false), false)?
+    let assembly = shell.builder(false)
+    shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     let fields = assembly.finish()
     var parts: str[] = []
     for field in fields {
@@ -266,7 +266,7 @@ pub fn expand_pattern(shell: *Shell, word: syntax.Word) -> str ! Fault {
 
 /// Expands the right side of `=~` to a regular expression in which quoted characters are escaped.
 pub fn expand_regex(shell: *Shell, word: syntax.Word) -> str ! Fault {
-    let assembly = builder(shell, false)
+    let assembly = shell.builder(false)
     assembly.regex = true
     shell.parts_into(assembly, word.parts, false)?
     let fields = assembly.finish()
@@ -303,14 +303,14 @@ fn tilde(shell: *Shell, parts: syntax.Part[], assignment: bool) -> syntax.Part[]
                     match shell.tilde_home(literal[1..end]) {
                         some(home) => {
                             out.push(syntax.Part.Quoted(home))
-                            out.push(syntax.Part.Lit(assignment_tildes(shell, literal[end..]) when assignment else literal[end..]))
+                            out.push(syntax.Part.Lit(shell.assignment_tildes(literal[end..]) when assignment else literal[end..]))
                             continue
                         }
                         none => {}
                     }
                 }
                 if assignment && text.index(literal, ":~") >= 0 {
-                    out.push(syntax.Part.Lit(assignment_tildes(shell, literal)))
+                    out.push(syntax.Part.Lit(shell.assignment_tildes(literal)))
                     continue
                 }
                 out.push(part)
@@ -622,14 +622,14 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         }
         Default(colon, word) => {
             if is_missing(got, colon) {
-                shell.op_word_into(builder, tilde(shell, word.parts, false), quoted)?
+                shell.op_word_into(builder, shell.tilde(word.parts, false), quoted)?
             } else {
                 builder.emit_list(got, quoted)
             }
         }
         Alternative(colon, word) => {
             if !is_missing(got, colon) {
-                shell.op_word_into(builder, tilde(shell, word.parts, false), quoted)?
+                shell.op_word_into(builder, shell.tilde(word.parts, false), quoted)?
             }
         }
         Assign(colon, word) => {
@@ -724,7 +724,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                 shell.key_values(builder, param.name, operator == 'K', quoted)
                 return
             }
-            builder.emit_list(got.map_vals(fn(value: str) -> str { transform(shell, param.name, value, operator) }), quoted)
+            builder.emit_list(got.map_vals(fn(value: str) -> str { shell.transform(param.name, value, operator) }), quoted)
         }
         Names(at_sign) => {
             var names: str[] = []
@@ -740,7 +740,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                     }
                 }
             }
-            sort_strs(mut names)
+            names.sort_strs()
             builder.emit_list(Got { vals: names, multi: true, star: !at_sign, isset: true }, quoted)
         }
         Bad(_) => {}
@@ -1230,7 +1230,7 @@ fn regroup(atoms: Atom[]) -> syntax.Part[] {
                 out.push(part)
             }
             none => {
-                if lit.len > 0 || !syntax.is_name_char(atom.c) || !extend_bare(mut out, atom.c) {
+                if lit.len > 0 || !syntax.is_name_char(atom.c) || !out.extend_bare(atom.c) {
                     lit.push(atom.c)
                 }
             }

@@ -89,7 +89,7 @@ fn xargs_next(feed: *XargsInput) -> XargsItem? {
         }
         let whole = feed.o.replace.len > 0
         let body = text.trim_start(line.text) when whole else line.text
-        let items = xargs_split(feed, body, whole)
+        let items = feed.xargs_split(body, whole)
         let continued = !whole && body.len > 0 && (body[body.len - 1] == ' ' || body[body.len - 1] == '\t')
         for index in 0..items.len {
             feed.pending.push(XargsItem { text: items[index], line_end: index == items.len - 1 && !continued })
@@ -135,7 +135,7 @@ fn xargs_main(context: host.Io, args: str[]) -> i64 {
         ]
         in_order: true
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var settings = XargsOptions {}
     var file = "-"
     for opt in parsed.list {
@@ -147,7 +147,7 @@ fn xargs_main(context: host.Io, args: str[]) -> i64 {
                 file = opt.value
             }
             "d" => {
-                settings.delim = xargs_delimiter(utility, opt.value) ?? return utility.give_up(1)
+                settings.delim = utility.xargs_delimiter(opt.value) ?? return utility.give_up(1)
             }
             "E" => {
                 settings.eof = opt.value
@@ -166,17 +166,17 @@ fn xargs_main(context: host.Io, args: str[]) -> i64 {
                 settings.max_args = 0
             }
             "L" => {
-                settings.max_lines = xargs_count(utility, opt.value, "-L") ?? return bad_usage(utility, 1)
+                settings.max_lines = utility.xargs_count(opt.value, "-L") ?? return utility.bad_usage(1)
                 settings.max_args = 0
                 settings.replace = ""
             }
             "l" => {
-                settings.max_lines = 1 when opt.value.len == 0 else xargs_count(utility, opt.value, "-l") ?? return bad_usage(utility, 1)
+                settings.max_lines = 1 when opt.value.len == 0 else utility.xargs_count(opt.value, "-l") ?? return utility.bad_usage(1)
                 settings.max_args = 0
                 settings.replace = ""
             }
             "n" => {
-                settings.max_args = xargs_count(utility, opt.value, "-n") ?? return bad_usage(utility, 1)
+                settings.max_args = utility.xargs_count(opt.value, "-n") ?? return utility.bad_usage(1)
                 settings.max_lines = 0
                 settings.replace = ""
             }
@@ -184,17 +184,17 @@ fn xargs_main(context: host.Io, args: str[]) -> i64 {
                 settings.skip_empty = true
             }
             "s" => {
-                settings.max_chars = xargs_count(utility, opt.value, "-s") ?? return bad_usage(utility, 1)
+                settings.max_chars = utility.xargs_count(opt.value, "-s") ?? return utility.bad_usage(1)
             }
             "t" => {
                 settings.trace = true
             }
-            "p" => return unsupported(utility, opt.key, 1)
+            "p" => return utility.unsupported(opt.key, 1)
             _ => {}
         }
     }
     let command = parsed.operands when parsed.operands.len > 0 else ["echo"]
-    let src = open_source(utility, file) ?? return utility.give_up(1)
+    let src = utility.open_source(file) ?? return utility.give_up(1)
     defer close_source(src)
     let feed = new(XargsInput { r: reader(context, src.fd, settings.delim ?? '\n'), o: settings, pending: [], done: false, problem: "" })
     let null_path = "NUL" when host.windows else "/dev/null"
@@ -208,7 +208,7 @@ fn xargs_main(context: host.Io, args: str[]) -> i64 {
     var child = context
     child.stdin = null_input.fd when file == "-" else context.stdin
     utility.o.flush()
-    let status = xargs_batches(utility, feed, settings, command, child)
+    let status = utility.xargs_batches(feed, settings, command, child)
     if feed.problem.len > 0 {
         utility.warn(feed.problem)
         return utility.give_up(1)
@@ -251,7 +251,7 @@ fn xargs_batches(utility: *Tool, feed: *XargsInput, settings: XargsOptions, comm
         var lines = 0
         var size = base
         for {
-            let item = carry ?? xargs_next(feed) ?? break
+            let item = carry ?? feed.xargs_next() ?? break
             carry = none
             if batch.len > 0 && size + item.text.len + 1 > settings.max_chars {
                 carry = item

@@ -160,7 +160,7 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
         shorts: "d:f:I?r:Ru"
         longs: ["date=/d", "file=/f", "iso-8601?/I", "reference=/r", "rfc-email/R", "rfc-2822/R", "rfc-3339=", "utc/u", "universal/u", "uct/u", "debug", "set="]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var utc = false
     var when_given: str? = none
     var reference = ""
@@ -176,8 +176,8 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
             "r" => {
                 reference = opt.value
             }
-            "f" => return unsupported(utility, opt.key, 1)
-            "set" => return unsupported(utility, opt.key, 1)
+            "f" => return utility.unsupported(opt.key, 1)
+            "set" => return utility.unsupported(opt.key, 1)
             "R" => {
                 format = "%a, %d %b %Y %H:%M:%S %z"
             }

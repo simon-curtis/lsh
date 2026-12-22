@@ -7,10 +7,10 @@ import std/text
 fn stat_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "stat")
     let spec = Spec { shorts: "Lc:", longs: ["dereference/L", "format=/c", "printf="] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     if parsed.operands.len == 0 {
         utility.warn("missing operand")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
     var follow = false
     var format = "  File: %N\n  Size: %-10s\tBlocks: %-10b IO Block: %-6o %F\nDevice: %Hd,%Ld\tInode: %-11i Links: %h\nAccess: (%04a/%10.10A)  Uid: (%5u/%8U)   Gid: (%5g/%8G)\nAccess: %x\nModify: %y\nChange: %z\n Birth: %w\n"

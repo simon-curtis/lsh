@@ -122,12 +122,12 @@ fn sp_regex(parser: *SedParser, source: str, flags: str) -> i64 {
     }
     let translated = translate(source, Dialect { extended: parser.extended, sed: true, multiline: text.contains(flags, "M") })
     if translated.problem.len > 0 {
-        sp_fail(parser, translated.problem)
+        parser.sp_fail(translated.problem)
         return -1
     }
     let compiled = compile_pattern(translated.pattern, text.contains(flags, "I"), true) catch {
         Invalid(_, message) => {
-            sp_fail(parser, message)
+            parser.sp_fail(message)
             return -1
         }
     }
@@ -138,10 +138,10 @@ fn sp_regex(parser: *SedParser, source: str, flags: str) -> i64 {
 fn sp_address(parser: *SedParser, second: bool) -> SedAddr? {
     let byte = sp_peek(parser)
     if byte >= '0' && byte <= '9' {
-        let number = sp_number(parser)
+        let number = parser.sp_number()
         if sp_peek(parser) == '~' && !second {
             parser.i += 1
-            let step = sp_number(parser)
+            let step = parser.sp_number()
             return SedAddr.Step(number, step)
         }
         if number == 0 && !second {
@@ -155,7 +155,7 @@ fn sp_address(parser: *SedParser, second: bool) -> SedAddr? {
     }
     if second && (byte == '+' || byte == '~') {
         parser.i += 1
-        let number = sp_number(parser)
+        let number = parser.sp_number()
         return SedAddr.Plus(number) when byte == '+' else SedAddr.Multiple(number)
     }
     if byte == '/' || byte == '\\' {
@@ -164,8 +164,8 @@ fn sp_address(parser: *SedParser, second: bool) -> SedAddr? {
         }
         let delimiter = sp_peek(parser)
         parser.i += 1
-        let source = sp_delimited(parser, delimiter, true) ?? {
-            sp_fail(parser, "unterminated address regex")
+        let source = parser.sp_delimited(delimiter, true) ?? {
+            parser.sp_fail("unterminated address regex")
             return none
         }
         var flags = ""
@@ -173,13 +173,13 @@ fn sp_address(parser: *SedParser, second: bool) -> SedAddr? {
             flags += str([sp_peek(parser)])
             parser.i += 1
         }
-        return SedAddr.Pattern(sp_regex(parser, source, flags))
+        return SedAddr.Pattern(parser.sp_regex(source, flags))
     }
     none
 }
 
 fn sp_label(parser: *SedParser, stops: str) -> str {
-    sp_spaces(parser)
+    parser.sp_spaces()
     let start = parser.i
     for parser.i < parser.s.len && parser.s[parser.i] != '\n' && !text.contains(stops, parser.s[parser.i..parser.i + 1]) {
         parser.i += 1
@@ -188,7 +188,7 @@ fn sp_label(parser: *SedParser, stops: str) -> str {
 }
 
 fn sp_rest_of_line(parser: *SedParser) -> str {
-    sp_spaces(parser)
+    parser.sp_spaces()
     let start = parser.i
     for parser.i < parser.s.len && parser.s[parser.i] != '\n' {
         parser.i += 1
@@ -198,7 +198,7 @@ fn sp_rest_of_line(parser: *SedParser) -> str {
 
 /// Reads the text of `a`, `i` or `c`: GNU's one-line form or the classic `a\` form, with backslash-newline joining lines.
 fn sp_text(parser: *SedParser) -> str {
-    sp_spaces(parser)
+    parser.sp_spaces()
     if sp_peek(parser) == '\\' {
         parser.i += 1
         if sp_peek(parser) == '\n' {
@@ -281,16 +281,16 @@ fn sp_unescape(content: str) -> u8[] {
 fn sp_substitute(parser: *SedParser, mut cmd: SedCmd) {
     let delimiter = sp_peek(parser)
     if delimiter == 0 || delimiter == '\n' || delimiter == '\\' {
-        sp_fail(parser, "unterminated `s' command")
+        parser.sp_fail("unterminated `s' command")
         return
     }
     parser.i += 1
-    let pattern = sp_delimited(parser, delimiter, true) ?? {
-        sp_fail(parser, "unterminated `s' command")
+    let pattern = parser.sp_delimited(delimiter, true) ?? {
+        parser.sp_fail("unterminated `s' command")
         return
     }
-    let replacement = sp_delimited(parser, delimiter, false) ?? {
-        sp_fail(parser, "unterminated `s' command")
+    let replacement = parser.sp_delimited(delimiter, false) ?? {
+        parser.sp_fail("unterminated `s' command")
         return
     }
     var flags = ""
@@ -298,12 +298,12 @@ fn sp_substitute(parser: *SedParser, mut cmd: SedCmd) {
     for !sp_eof(parser) {
         let flag = sp_peek(parser)
         if flag >= '0' && flag <= '9' {
-            occurrence = sp_number(parser)
+            occurrence = parser.sp_number()
             continue
         }
         if flag == 'w' {
             parser.i += 1
-            cmd.write = sp_rest_of_line(parser)
+            cmd.write = parser.sp_rest_of_line()
             break
         }
         if flag == 'g' {
@@ -315,7 +315,7 @@ fn sp_substitute(parser: *SedParser, mut cmd: SedCmd) {
         } else if flag == 'm' || flag == 'M' {
             flags += "M"
         } else if flag == 'e' {
-            sp_fail(parser, "the e flag is not supported")
+            parser.sp_fail("the e flag is not supported")
             return
         } else {
             break
@@ -323,17 +323,17 @@ fn sp_substitute(parser: *SedParser, mut cmd: SedCmd) {
         parser.i += 1
     }
     cmd.occurrence = occurrence when occurrence > 0 else 1
-    cmd.re = sp_regex(parser, pattern, flags)
+    cmd.re = parser.sp_regex(pattern, flags)
     cmd.pieces = sp_replacement(replacement)
 }
 
 fn sp_transliterate(parser: *SedParser, mut cmd: SedCmd) {
     let delimiter = sp_peek(parser)
     parser.i += 1
-    let from = sp_unescape(sp_delimited(parser, delimiter, false) ?? "")
-    let target = sp_unescape(sp_delimited(parser, delimiter, false) ?? "")
+    let from = sp_unescape(parser.sp_delimited(delimiter, false) ?? "")
+    let target = sp_unescape(parser.sp_delimited(delimiter, false) ?? "")
     if from.len != target.len {
-        sp_fail(parser, "strings for `y' command are different lengths")
+        parser.sp_fail("strings for `y' command are different lengths")
         return
     }
     for byte in 0..256 {
@@ -347,26 +347,26 @@ fn sp_transliterate(parser: *SedParser, mut cmd: SedCmd) {
 /// Parses one command at the parser's position and appends it.
 fn sp_command(parser: *SedParser) {
     var cmd = SedCmd {}
-    cmd.first = sp_address(parser, false)
+    cmd.first = parser.sp_address(false)
     if cmd.first != none {
-        sp_spaces(parser)
+        parser.sp_spaces()
         if sp_peek(parser) == ',' {
             parser.i += 1
-            sp_spaces(parser)
-            cmd.second = sp_address(parser, true) ?? {
-                sp_fail(parser, "unexpected `,'")
+            parser.sp_spaces()
+            cmd.second = parser.sp_address(true) ?? {
+                parser.sp_fail("unexpected `,'")
                 return
             }
         }
     }
-    sp_spaces(parser)
+    parser.sp_spaces()
     for sp_peek(parser) == '!' {
         cmd.negate = true
         parser.i += 1
-        sp_spaces(parser)
+        parser.sp_spaces()
     }
     if sp_eof(parser) {
-        sp_fail(parser, "missing command")
+        parser.sp_fail("missing command")
         return
     }
     let name = sp_peek(parser)
@@ -380,82 +380,82 @@ fn sp_command(parser: *SedParser) {
         }
         '}' => {
             let open = parser.blocks.pop() ?? {
-                sp_fail(parser, "unexpected `}}'")
+                parser.sp_fail("unexpected `}}'")
                 return
             }
             parser.sed.cmds[open].number = parser.sed.cmds.len
         }
         ':' => {
-            cmd.text = sp_label(parser, ";")
+            cmd.text = parser.sp_label(";")
             if cmd.text.len == 0 {
-                sp_fail(parser, "\":\" lacks a label")
+                parser.sp_fail("\":\" lacks a label")
             }
         }
         'b' => {
-            cmd.text = sp_label(parser, ";}}")
+            cmd.text = parser.sp_label(";}}")
         }
         't' => {
-            cmd.text = sp_label(parser, ";}}")
+            cmd.text = parser.sp_label(";}}")
         }
         'T' => {
-            cmd.text = sp_label(parser, ";}}")
+            cmd.text = parser.sp_label(";}}")
         }
         'a' => {
-            cmd.text = sp_text(parser)
+            cmd.text = parser.sp_text()
         }
         'i' => {
-            cmd.text = sp_text(parser)
+            cmd.text = parser.sp_text()
         }
         'c' => {
-            cmd.text = sp_text(parser)
+            cmd.text = parser.sp_text()
         }
         'r' => {
-            cmd.text = sp_rest_of_line(parser)
+            cmd.text = parser.sp_rest_of_line()
         }
         'R' => {
-            cmd.text = sp_rest_of_line(parser)
+            cmd.text = parser.sp_rest_of_line()
         }
         'w' => {
-            cmd.text = sp_rest_of_line(parser)
+            cmd.text = parser.sp_rest_of_line()
         }
         'W' => {
-            cmd.text = sp_rest_of_line(parser)
+            cmd.text = parser.sp_rest_of_line()
         }
-        's' => sp_substitute(parser, mut cmd)
-        'y' => sp_transliterate(parser, mut cmd)
+        's' => parser.sp_substitute(mut cmd)
+        'y' => parser.sp_transliterate(mut cmd)
         'q' => {
-            sp_spaces(parser)
-            cmd.number = sp_number(parser)
+            parser.sp_spaces()
+            cmd.number = parser.sp_number()
         }
         'Q' => {
-            sp_spaces(parser)
-            cmd.number = sp_number(parser)
+            parser.sp_spaces()
+            cmd.number = parser.sp_number()
         }
         'l' => {
-            sp_spaces(parser)
-            cmd.number = sp_number(parser) when sp_peek(parser) >= '0' && sp_peek(parser) <= '9' else -1
+            parser.sp_spaces()
+            cmd.number = parser.sp_number() when sp_peek(parser) >= '0' && sp_peek(parser) <= '9' else -1
         }
         'L' => {
-            sp_spaces(parser)
+            parser.sp_spaces()
             cmd.number = -1
         }
         _ => {
             if !text.contains("=dDgGhHnNpPxzF", str([name])) {
-                sp_fail(parser, "unknown command: `{str([name])}'")
+                parser.sp_fail("unknown command: `{str([name])}'")
                 return
             }
         }
     }
     parser.sed.cmds.push(cmd)
-    sp_spaces(parser)
+    parser.sp_spaces()
     if sp_peek(parser) == '#' {
-        let _ = sp_rest_of_line(parser)
+        let _ = parser.sp_rest_of_line()
     }
     let next = sp_peek(parser)
     if next == ';' || next == '\n' {
         parser.i += 1
     } else if next != '}' && next != 0 {
-        sp_fail(parser, "extra characters after command")
+        parser.sp_fail("extra characters after command")
     }
 }
 
@@ -468,13 +468,13 @@ fn sed_parse(script: str, extended: bool) -> SedProgram {
             continue
         }
         if byte == '#' {
-            let _ = sp_rest_of_line(parser)
+            let _ = parser.sp_rest_of_line()
             continue
         }
-        sp_command(parser)
+        parser.sp_command()
     }
     if parser.blocks.len > 0 && parser.sed.problem.len == 0 {
-        sp_fail(parser, "unmatched `{{'")
+        parser.sp_fail("unmatched `{{'")
     }
     parser.sed
 }
@@ -509,7 +509,7 @@ fn si_fill(src_in: *SedInput) {
                 }
                 let path = src_in.files[src_in.next_file]
                 src_in.next_file += 1
-                let src = open_source(src_in.t, path) ?? {
+                let src = src_in.t.open_source(path) ?? {
                     src_in.failed = true
                     continue
                 }
@@ -521,14 +521,14 @@ fn si_fill(src_in: *SedInput) {
 }
 
 fn si_next(src_in: *SedInput) -> Line? {
-    si_fill(src_in)
+    src_in.si_fill()
     let line = src_in.ahead
     src_in.ahead = none
     line
 }
 
 fn si_last(src_in: *SedInput) -> bool {
-    si_fill(src_in)
+    src_in.si_fill()
     src_in.ahead == none
 }
 
@@ -561,7 +561,7 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
             "separate/s", "unbuffered/u", "null-data/z", "posix", "debug", "follow-symlinks", "sandbox"
         ]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var pieces: str[] = []
     var quiet = false
     var extended = false
@@ -574,7 +574,7 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         match opt.key {
             "e" => pieces.push(opt.value)
             "f" => {
-                let data = slurp(utility, opt.value) ?? return utility.give_up(1)
+                let data = utility.slurp(opt.value) ?? return utility.give_up(1)
                 pieces.push(text.trim_suffix(data, "\n"))
             }
             "i" => {
@@ -629,12 +629,12 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         t: utility, prog, input: sed_input(utility, [], delim), out: utility.o, ps: "", held: [""], line: 0, chomped: true, appends: [],
         replaced: false, last_re: -1, quit: false, exit: 0, missing: false, writers: [:], line_width: width
     })
-    if !sed_open_writers(sed) {
+    if !sed.sed_open_writers() {
         return utility.give_up(4)
     }
     if in_place {
         for path in files {
-            sed_in_place(sed, path, suffix, delim)
+            sed.sed_in_place(path, suffix, delim)
             if sed.quit {
                 break
             }
@@ -643,14 +643,14 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         for path in files {
             sed.input = sed_input(utility, [path], delim)
             sed.line = 0
-            sed_run(sed)
+            sed.sed_run()
             if sed.quit {
                 break
             }
         }
     } else {
         sed.input = sed_input(utility, files, delim)
-        sed_run(sed)
+        sed.sed_run()
     }
     for _, writer in sed.writers {
         writer.flush()
@@ -718,7 +718,7 @@ fn sed_in_place(sed: *Sed, path: str, suffix: str, delim: u8) {
     sed.input = sed_input(utility, [path], delim)
     sed.line = 0
     sed.out = host.out(handle.fd)
-    sed_run(sed)
+    sed.sed_run()
     sed.out.flush()
     sys.close_on(handle)
     sys.chmod(temp, info.mode) or {}
@@ -757,7 +757,7 @@ fn sed_flush_appends(sed: *Sed) {
 }
 
 fn sed_read(sed: *Sed) -> bool {
-    let line = si_next(sed.input) ?? return false
+    let line = sed.input.si_next() ?? return false
     sed.ps = line.text
     sed.chomped = line.ended
     sed.line += 1
@@ -767,21 +767,21 @@ fn sed_read(sed: *Sed) -> bool {
 fn sed_run(sed: *Sed) {
     var skip_read = false
     for !sed.quit && !sed.t.o.failed {
-        if !skip_read && !sed_read(sed) {
+        if !skip_read && !sed.sed_read() {
             return
         }
         skip_read = false
         sed.replaced = false
-        let action = sed_cycle(sed)
+        let action = sed.sed_cycle()
         if action == 'D' {
             skip_read = true
-            sed_flush_appends(sed)
+            sed.sed_flush_appends()
             continue
         }
         if action != 'd' && action != 'Q' && !sed.prog.quiet {
-            sed_emit(sed, sed.out, sed.ps, sed.chomped)
+            sed.sed_emit(sed.out, sed.ps, sed.chomped)
         }
-        sed_flush_appends(sed)
+        sed.sed_flush_appends()
         if action == 'Q' || action == 'q' {
             sed.quit = true
         }
@@ -803,9 +803,9 @@ fn sed_regex(sed: *Sed, index: i64) -> regex.Regex? {
 fn sed_addr_matches(sed: *Sed, address: SedAddr) -> bool {
     match address {
         Line(number) => sed.line == number
-        Last => si_last(sed.input)
+        Last => sed.input.si_last()
         Pattern(pattern_index) => {
-            let compiled = sed_regex(sed, pattern_index) ?? return false
+            let compiled = sed.sed_regex(pattern_index) ?? return false
             regex.is_match(compiled, sed.ps)
         }
         Step(first, step) => {
@@ -823,7 +823,7 @@ fn sed_addr_matches(sed: *Sed, address: SedAddr) -> bool {
 fn sed_selected(sed: *Sed, command_index: i64) -> bool {
     let cmd = sed.prog.cmds[command_index]
     let first = cmd.first ?? return !cmd.negate
-    let second = cmd.second ?? return sed_addr_matches(sed, first) != cmd.negate
+    let second = cmd.second ?? return sed.sed_addr_matches(first) != cmd.negate
     var hit = false
     if !cmd.active && first == SedAddr.Zero && !cmd.zero_done {
         sed.prog.cmds[command_index].zero_done = true
@@ -833,9 +833,9 @@ fn sed_selected(sed: *Sed, command_index: i64) -> bool {
         hit = true
         let ends = match second {
             Line(number) => sed.line >= number
-            Last => si_last(sed.input)
+            Last => sed.input.si_last()
             Pattern(pattern_index) => {
-                let compiled = sed_regex(sed, pattern_index) ?? return false
+                let compiled = sed.sed_regex(pattern_index) ?? return false
                 regex.is_match(compiled, sed.ps)
             }
             Plus(_) => sed.line >= cmd.end_line
@@ -845,11 +845,11 @@ fn sed_selected(sed: *Sed, command_index: i64) -> bool {
         if ends {
             sed.prog.cmds[command_index].active = false
         }
-    } else if first != SedAddr.Zero && sed_addr_matches(sed, first) {
+    } else if first != SedAddr.Zero && sed.sed_addr_matches(first) {
         hit = true
         let open = match second {
             Line(number) => number > sed.line
-            Last => !si_last(sed.input)
+            Last => !sed.input.si_last()
             Pattern(_) => true
             Plus(number) => number > 0
             Multiple(number) => number > 0 && sed.line % number != 0
@@ -895,7 +895,7 @@ fn sed_cycle(sed: *Sed) -> u8 {
         if cmd.name == '}' || cmd.name == ':' {
             continue
         }
-        if !sed_selected(sed, command_index) {
+        if !sed.sed_selected(command_index) {
             if cmd.name == '{' {
                 program_counter = cmd.number + 1
             }
@@ -903,12 +903,12 @@ fn sed_cycle(sed: *Sed) -> u8 {
         }
         match cmd.name {
             '{' => {}
-            '=' => sed_emit(sed, sed.out, "{sed.line}", true)
+            '=' => sed.sed_emit(sed.out, "{sed.line}", true)
             'a' => sed.appends.push(cmd.text + "\n")
-            'i' => sed_emit(sed, sed.out, cmd.text, true)
+            'i' => sed.sed_emit(sed.out, cmd.text, true)
             'c' => {
                 if cmd.second == none || !sed.prog.cmds[command_index].active || cmd.negate {
-                    sed_emit(sed, sed.out, cmd.text, true)
+                    sed.sed_emit(sed.out, cmd.text, true)
                 }
                 return 'd'
             }
@@ -958,37 +958,37 @@ fn sed_cycle(sed: *Sed) -> u8 {
             'z' => {
                 sed.ps = ""
             }
-            'l' => sed_list(sed, cmd.number when cmd.number >= 0 else sed.line_width)
+            'l' => sed.sed_list(cmd.number when cmd.number >= 0 else sed.line_width)
             'n' => {
-                if si_last(sed.input) {
+                if sed.input.si_last() {
                     if !sed.prog.quiet {
-                        sed_emit(sed, sed.out, sed.ps, sed.chomped)
+                        sed.sed_emit(sed.out, sed.ps, sed.chomped)
                     }
-                    sed_flush_appends(sed)
+                    sed.sed_flush_appends()
                     sed.quit = true
                     return 'Q'
                 }
                 if !sed.prog.quiet {
-                    sed_emit(sed, sed.out, sed.ps, sed.chomped)
+                    sed.sed_emit(sed.out, sed.ps, sed.chomped)
                 }
-                sed_flush_appends(sed)
-                let _ = sed_read(sed)
+                sed.sed_flush_appends()
+                let _ = sed.sed_read()
             }
             'N' => {
-                if si_last(sed.input) {
-                    sed_flush_appends(sed)
+                if sed.input.si_last() {
+                    sed.sed_flush_appends()
                     sed.quit = true
                     return 'q'
                 }
-                sed_flush_appends(sed)
+                sed.sed_flush_appends()
                 let before = sed.ps
-                let _ = sed_read(sed)
+                let _ = sed.sed_read()
                 sed.ps = before + "\n" + sed.ps
             }
-            'p' => sed_emit(sed, sed.out, sed.ps, sed.chomped)
+            'p' => sed.sed_emit(sed.out, sed.ps, sed.chomped)
             'P' => {
                 let newline = text.index_byte(sed.ps, '\n')
-                sed_emit(sed, sed.out, sed.ps[..newline] when newline >= 0 else sed.ps, newline >= 0 || sed.chomped)
+                sed.sed_emit(sed.out, sed.ps[..newline] when newline >= 0 else sed.ps, newline >= 0 || sed.chomped)
             }
             'q' => {
                 sed.exit = cmd.number
@@ -1006,14 +1006,14 @@ fn sed_cycle(sed: *Sed) -> u8 {
             }
             'w' => {
                 let writer = sed.writers[cmd.text] ?? continue
-                sed_emit(sed, writer, sed.ps, sed.chomped)
+                sed.sed_emit(writer, sed.ps, sed.chomped)
             }
             'W' => {
                 let writer = sed.writers[cmd.text] ?? continue
                 let newline = text.index_byte(sed.ps, '\n')
-                sed_emit(sed, writer, sed.ps[..newline] when newline >= 0 else sed.ps, true)
+                sed.sed_emit(writer, sed.ps[..newline] when newline >= 0 else sed.ps, true)
             }
-            'F' => sed_emit(sed, sed.out, "-" when sed.input.next_file == 0 else sed.input.files[sed.input.next_file - 1], true)
+            'F' => sed.sed_emit(sed.out, "-" when sed.input.next_file == 0 else sed.input.files[sed.input.next_file - 1], true)
             'y' => {
                 let out = bytes(sed.ps)
                 for index in 0..out.len {
@@ -1021,7 +1021,7 @@ fn sed_cycle(sed: *Sed) -> u8 {
                 }
                 sed.ps = str(out)
             }
-            's' => sed_substitute(sed, cmd)
+            's' => sed.sed_substitute(cmd)
             _ => {}
         }
         if sed.quit {
@@ -1032,7 +1032,7 @@ fn sed_cycle(sed: *Sed) -> u8 {
 }
 
 fn sed_substitute(sed: *Sed, cmd: SedCmd) {
-    let compiled = sed_regex(sed, cmd.re) ?? return
+    let compiled = sed.sed_regex(cmd.re) ?? return
     var all: regex.Match[] = []
     var last_end = -1
     for matched in regex.find_all(compiled, sed.ps) {
@@ -1059,11 +1059,11 @@ fn sed_substitute(sed: *Sed, cmd: SedCmd) {
     sed.replaced = true
     sed.ps = out + sed.ps[position..]
     if cmd.print {
-        sed_emit(sed, sed.out, sed.ps, sed.chomped)
+        sed.sed_emit(sed.out, sed.ps, sed.chomped)
     }
     if cmd.write.len > 0 {
         let writer = sed.writers[cmd.write] ?? return
-        sed_emit(sed, writer, sed.ps, sed.chomped)
+        sed.sed_emit(writer, sed.ps, sed.chomped)
     }
 }
 
@@ -1127,7 +1127,7 @@ fn sed_list(sed: *Sed, width: i64) {
         out += piece
         column += piece.len
     }
-    sed_emit(sed, sed.out, out + "$", true)
+    sed.sed_emit(sed.out, out + "$", true)
 }
 
 fn octal3(byte: u8) -> str {

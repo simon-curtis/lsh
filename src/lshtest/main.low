@@ -79,7 +79,7 @@ fn options() -> Options {
 fn collect(dir: str, mut out: str[]) {
     let names = file.list(dir) or return
     var sorted = names
-    sort(mut sorted)
+    sorted.sort()
     for name in sorted {
         let path = file.child_path(dir, name)
         let stat = sys.stat(path, true) or continue

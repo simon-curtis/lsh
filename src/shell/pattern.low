@@ -398,7 +398,7 @@ pub fn expand_paths(context: host.Io, pattern: str, options: GlobOptions) -> str
     if options.collate {
         host.sort_collated(mut bases)
     } else {
-        sort_strs(mut bases)
+        bases.sort_strs()
     }
     bases
 }

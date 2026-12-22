@@ -1146,7 +1146,7 @@ fn print_variables(shell: *Shell) -> i64 {
     for name in shell.globals {
         names.push(name)
     }
-    sort_strs(mut names)
+    names.sort_strs()
     var listing = ""
     for name in names {
         let variable = shell.globals[name] ?? continue
@@ -1601,7 +1601,7 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
     let chars = line.chars
     let escaped = line.escaped
     if options.array.len > 0 {
-        let fields = split_read(shell, str(chars), escaped, -1)
+        let fields = shell.split_read(str(chars), escaped, -1)
         let variable = shell.var_for(options.array)
         if variable.readonly {
             shell.error("{options.array}: readonly variable")
@@ -1614,7 +1614,7 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
         let _ = shell.set("REPLY", str(chars))
         return 0 when line.complete else 1
     }
-    let fields = split_read(shell, str(chars), escaped, names.len)
+    let fields = shell.split_read(str(chars), escaped, names.len)
     for field_index, name in names {
         let value = fields[field_index] when field_index < fields.len else ""
         if !shell.assign_target(name, value) {
@@ -2064,7 +2064,7 @@ fn wait(shell: *Shell, argv: str[]) -> i64 {
     if argv.len < 2 {
         for job in shell.jobs {
             if !job.inherited {
-                let _ = await_job(job)
+                let _ = job.await_job()
             }
         }
         shell.jobs = []
@@ -2085,7 +2085,7 @@ fn wait(shell: *Shell, argv: str[]) -> i64 {
                     shell.error("wait: {argument}: no such job")
                     status = 127
                 } else {
-                    status = await_job(job)
+                    status = job.await_job()
                     shell.drop_job(job)
                 }
             }
@@ -2109,7 +2109,7 @@ fn wait_next(shell: *Shell) -> i64 {
                 continue
             }
             pending = true
-            settle(job)
+            job.settle()
             match job.status {
                 some(status) => {
                     shell.drop_job(job)
@@ -2162,7 +2162,7 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
                 status = 1
                 continue
             }
-            if !signal_job(job, signal_number(sig)) && sig != "0" {
+            if !job.signal_job(signal_number(sig)) && sig != "0" {
                 shell.error("kill: {argument}: cannot signal a job that runs inside the shell")
                 status = 1
             }
@@ -2183,7 +2183,7 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
         for job in shell.jobs {
             if job.id == pid {
                 found = true
-                let _ = signal_job(job, signal_number(sig))
+                let _ = job.signal_job(signal_number(sig))
             }
         }
         if found {
@@ -2509,7 +2509,7 @@ fn hash_one(shell: *Shell, name: str, flags: str, many: bool) -> bool {
     if shell.builtin_for(name) != none || shell.functions[name] != none {
         return true
     }
-    let path = search_path(shell, name) ?? return false
+    let path = shell.search_path(name) ?? return false
     shell.hash[name] = new(Hashed { path, hits: 0 })
     true
 }
@@ -2567,7 +2567,7 @@ fn alias(shell: *Shell, argv: str[]) -> i64 {
         for name in shell.aliases {
             names.push(name)
         }
-        sort_strs(mut names)
+        names.sort_strs()
         var listing = ""
         for name in names {
             let value = shell.aliases[name] ?? ""
@@ -2657,7 +2657,7 @@ fn pushd(shell: *Shell, argv: str[]) -> i64 {
         return shell.out(shell.dirs_text())
     }
     let old = shell.cwd
-    let status = cd(shell, ["cd", argv[1]])
+    let status = shell.cd(["cd", argv[1]])
     if status != 0 {
         return status
     }

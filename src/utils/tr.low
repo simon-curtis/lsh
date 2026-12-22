@@ -154,7 +154,7 @@ fn tr_set(utility: *Tool, input: str, translating: bool) -> TrSet? {
 fn tr_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "tr")
     let spec = Spec { shorts: "cCdst", longs: ["complement/c", "delete/d", "squeeze-repeats/s", "truncate-set1/t"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var complement = false
     var delete = false
     var squeeze = false
@@ -184,9 +184,9 @@ fn tr_main(context: host.Io, args: str[]) -> i64 {
     let allowed = 2 when squeeze else wanted
     if ops.len < wanted || ops.len > allowed {
         utility.warn("missing operand" when ops.len < wanted else "extra operand '{ops[allowed]}'")
-        return bad_usage(utility, 1)
+        return utility.bad_usage(1)
     }
-    let first = tr_set(utility, ops[0], false) ?? return utility.finish()
+    let first = utility.tr_set(ops[0], false) ?? return utility.finish()
     var set1 = first.chars
     if complement {
         var inside: bool[] = []
@@ -212,7 +212,7 @@ fn tr_main(context: host.Io, args: str[]) -> i64 {
         squeezable.push(false)
     }
     if ops.len == 2 {
-        let second = tr_set(utility, ops[1], !delete) ?? return utility.finish()
+        let second = utility.tr_set(ops[1], !delete) ?? return utility.finish()
         let set2 = tr_expand(second, set1.len)
         if delete {
             for byte in set2 {
@@ -243,7 +243,7 @@ fn tr_main(context: host.Io, args: str[]) -> i64 {
             deleted[byte] = true
         }
     }
-    tr_stream(utility, map, deleted, squeezable, squeeze)
+    utility.tr_stream(map, deleted, squeezable, squeeze)
     utility.finish()
 }
 
@@ -269,7 +269,7 @@ fn tr_stream(utility: *Tool, map: u8[], deleted: bool[], squeezable: bool[], squ
     let buf = io.buffer(65536)
     var last = -1
     for !utility.o.failed {
-        let length = read_chunk(utility, "standard input", utility.x.stdin, buf)
+        let length = utility.read_chunk("standard input", utility.x.stdin, buf)
         if length == 0 {
             return
         }

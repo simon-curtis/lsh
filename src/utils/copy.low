@@ -55,7 +55,7 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
             "verbose/v", "parents", "remove-destination", "sparse=", "reflink?", "attributes-only", "one-file-system", "strip-trailing-slashes"
         ]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var settings = CopyOptions {}
     var deref_set = false
     for opt in parsed.list {
@@ -120,18 +120,18 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
             "remove-destination" => {
                 settings.remove_first = true
             }
-            "i" => return unsupported(utility, opt.key, 1)
-            "parents" => return unsupported(utility, opt.key, 1)
-            "attributes-only" => return unsupported(utility, opt.key, 1)
+            "i" => return utility.unsupported(opt.key, 1)
+            "parents" => return utility.unsupported(opt.key, 1)
+            "attributes-only" => return utility.unsupported(opt.key, 1)
             _ => {}
         }
     }
     if !deref_set {
         settings.keep_links = settings.recursive
     }
-    let pairs = destinations(utility, settings, parsed.operands) ?? return bad_usage(utility, 1)
+    let pairs = utility.destinations(settings, parsed.operands) ?? return utility.bad_usage(1)
     for pair in pairs {
-        copy_entry(utility, settings, pair[0], pair[1], true)
+        utility.copy_entry(settings, pair[0], pair[1], true)
     }
     utility.finish()
 }
@@ -151,7 +151,7 @@ fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bo
     }
     let existing: sys.Stat? = stat_of(utility, dst) or none
     if stat.kind == sys.Kind.Dir {
-        copy_directory(utility, settings, src, dst, stat, existing, top)
+        utility.copy_directory(settings, src, dst, stat, existing, top)
         return
     }
     match existing {
@@ -186,10 +186,10 @@ fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bo
                 return
             }
         }
-        copy_report(utility, settings, src, dst)
+        utility.copy_report(settings, src, dst)
         return
     }
-    copy_file(utility, settings, src, dst, stat)
+    utility.copy_file(settings, src, dst, stat)
 }
 
 fn copy_report(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
@@ -203,7 +203,7 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
         sys.unlink(host.native(utility.x, dst)) or {}
     }
     if settings.hard_link || settings.symbolic {
-        copy_link(utility, settings, src, dst)
+        utility.copy_link(settings, src, dst)
         return
     }
     copy_bytes(utility, src, dst, stat.mode) catch {
@@ -224,7 +224,7 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
     if settings.preserve {
         copy_attributes(utility, dst, stat)
     }
-    copy_report(utility, settings, src, dst)
+    utility.copy_report(settings, src, dst)
 }
 
 fn copy_link_made(utility: *Tool, settings: CopyOptions, src: str, dst: str) ! io.Error {
@@ -243,7 +243,7 @@ fn copy_link(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
             return
         }
     }
-    copy_report(utility, settings, src, dst)
+    utility.copy_report(settings, src, dst)
 }
 
 fn copy_attributes(utility: *Tool, dst: str, stat: sys.Stat) {
@@ -275,7 +275,7 @@ fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, sta
                     return
                 }
             }
-            copy_report(utility, settings, src, dst)
+            utility.copy_report(settings, src, dst)
         }
     }
     let names = child_names(utility, src) catch {
@@ -285,7 +285,7 @@ fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, sta
         }
     }
     for name in names {
-        copy_entry(utility, settings, join_path(src, name), join_path(dst, name), false)
+        utility.copy_entry(settings, join_path(src, name), join_path(dst, name), false)
     }
     if settings.preserve {
         copy_attributes(utility, dst, stat)
@@ -300,7 +300,7 @@ fn mv_main(context: host.Io, args: str[]) -> i64 {
         shorts: "bfinS:t:Tuv"
         longs: ["backup?", "force/f", "interactive/i", "no-clobber/n", "suffix=/S", "target-directory=/t", "no-target-directory/T", "update?/u", "verbose/v", "strip-trailing-slashes", "exchange", "no-copy"]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var settings = CopyOptions { recursive: true, preserve: true, keep_links: true }
     for opt in parsed.list {
         match opt.key {
@@ -325,17 +325,17 @@ fn mv_main(context: host.Io, args: str[]) -> i64 {
             "no-copy" => {
                 settings.no_copy = true
             }
-            "i" => return unsupported(utility, opt.key, 1)
-            "b" => return unsupported(utility, opt.key, 1)
-            "backup" => return unsupported(utility, opt.key, 1)
-            "S" => return unsupported(utility, opt.key, 1)
-            "exchange" => return unsupported(utility, opt.key, 1)
+            "i" => return utility.unsupported(opt.key, 1)
+            "b" => return utility.unsupported(opt.key, 1)
+            "backup" => return utility.unsupported(opt.key, 1)
+            "S" => return utility.unsupported(opt.key, 1)
+            "exchange" => return utility.unsupported(opt.key, 1)
             _ => {}
         }
     }
-    let pairs = destinations(utility, settings, parsed.operands) ?? return bad_usage(utility, 1)
+    let pairs = utility.destinations(settings, parsed.operands) ?? return utility.bad_usage(1)
     for pair in pairs {
-        move_entry(utility, settings, pair[0], pair[1])
+        utility.move_entry(settings, pair[0], pair[1])
     }
     utility.finish()
 }
@@ -387,9 +387,9 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
                 return
             }
             let quiet = CopyOptions { recursive: true, preserve: true, keep_links: true }
-            copy_entry(utility, quiet, src, dst, true)
+            utility.copy_entry(quiet, src, dst, true)
             if utility.status == 0 {
-                let _ = remove_tree(utility, src, false)
+                let _ = utility.remove_tree(src, false)
             }
         }
     }

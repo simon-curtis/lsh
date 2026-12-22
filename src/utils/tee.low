@@ -5,7 +5,7 @@ import std/text
 
 fn yes_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "yes")
-    let parsed = options(utility, args[1..], Spec {}) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], Spec {}) ?? return utility.bad_usage(1)
     let word = text.join(parsed.operands, " ") when parsed.operands.len > 0 else "y"
     var block = ""
     for block.len < 8192 {
@@ -27,7 +27,7 @@ struct TeeTarget {
 fn tee_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "tee")
     let spec = Spec { shorts: "aip", longs: ["append/a", "ignore-interrupts/i", "output-error?"] }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var append = false
     for opt in parsed.list {
         if opt.key == "a" {
@@ -48,7 +48,7 @@ fn tee_main(context: host.Io, args: str[]) -> i64 {
     let buf = io.buffer(65536)
     var stdout_ok = true
     for {
-        let count = read_chunk(utility, "standard input", context.stdin, buf)
+        let count = utility.read_chunk("standard input", context.stdin, buf)
         if count == 0 {
             break
         }

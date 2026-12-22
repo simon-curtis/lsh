@@ -22,7 +22,7 @@ fn cat_main(context: host.Io, args: str[]) -> i64 {
         shorts: "AbeEnstTuv"
         longs: ["show-all/A", "number-nonblank/b", "show-ends/E", "number/n", "squeeze-blank/s", "show-tabs/T", "show-nonprinting/v"]
     }
-    let parsed = options(utility, args[1..], spec) ?? return bad_usage(utility, 1)
+    let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var settings = CatOptions {}
     for opt in parsed.list {
         match opt.key {
@@ -64,11 +64,11 @@ fn cat_main(context: host.Io, args: str[]) -> i64 {
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     let state = new(CatState { line: 0, blanks: 0, fresh: true })
     for path in files {
-        let src = open_source(utility, path) ?? continue
+        let src = utility.open_source(path) ?? continue
         if plain {
-            cat_copy(utility, path, src.fd)
+            utility.cat_copy(path, src.fd)
         } else {
-            cat_lines(utility, settings, state, path, src.fd)
+            utility.cat_lines(settings, state, path, src.fd)
         }
         close_source(src)
         if utility.o.failed {
@@ -82,7 +82,7 @@ fn cat_copy(utility: *Tool, path: str, descriptor: i64) {
     utility.o.flush()
     let buf = io.buffer(65536)
     for !utility.o.failed {
-        let count = read_chunk(utility, path, descriptor, buf)
+        let count = utility.read_chunk(path, descriptor, buf)
         if count == 0 {
             return
         }
@@ -117,7 +117,7 @@ fn cat_lines(utility: *Tool, settings: CatOptions, state: *CatState, path: str, 
         }
         state.fresh = line.ended
     }
-    report_failure(utility, path, line_reader)
+    utility.report_failure(path, line_reader)
 }
 
 fn cat_visible(settings: CatOptions, content: str) -> str {

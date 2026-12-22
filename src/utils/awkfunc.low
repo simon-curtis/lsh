@@ -1190,7 +1190,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
         ]
         in_order: true
     }
-    let parsed = options(utility, args[1..], spec) ?? return awk_usage(utility)
+    let parsed = utility.options(args[1..], spec) ?? return utility.awk_usage()
     var operands = parsed.operands
     var texts: str[] = []
     var sources: AwkSource[] = []
@@ -1201,7 +1201,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
             "F" => assigns.push("FS=" + opt.value)
             "v" => assigns.push(opt.value)
             "f" => {
-                let data = slurp(utility, awk_stdin_alias(opt.value)) ?? {
+                let data = utility.slurp(awk_stdin_alias(opt.value)) ?? {
                     utility.o.flush()
                     return 2
                 }
@@ -1209,7 +1209,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
                 texts.push(data)
             }
             "E" => {
-                let data = slurp(utility, awk_stdin_alias(opt.value)) ?? return 2
+                let data = utility.slurp(awk_stdin_alias(opt.value)) ?? return 2
                 sources.push(AwkSource { name: opt.value, start: awk_joined_len(texts) })
                 texts.push(data)
             }
@@ -1217,7 +1217,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
                 sources.push(AwkSource { name: "cmd. line", start: awk_joined_len(texts) })
                 texts.push(opt.value)
             }
-            "h" => return awk_usage_to(utility, context.stdout, 0)
+            "h" => return utility.awk_usage_to(context.stdout, 0)
             "V" => {
                 utility.o.line("GNU Awk 5.4.1 (lsh in-process awk)")
                 return utility.finish()
@@ -1237,7 +1237,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
     }
     if texts.len == 0 {
         if operands.len == 0 {
-            return awk_usage(utility)
+            return utility.awk_usage()
         }
         sources.push(AwkSource { name: "cmd. line", start: 0 })
         texts.push(operands[0])
@@ -1279,7 +1279,7 @@ fn awk_joined_len(texts: str[]) -> i64 {
 }
 
 fn awk_usage(utility: *Tool) -> i64 {
-    awk_usage_to(utility, utility.x.stderr, 1)
+    utility.awk_usage_to(utility.x.stderr, 1)
 }
 
 fn awk_usage_to(utility: *Tool, descriptor: i64, status: i64) -> i64 {
