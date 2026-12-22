@@ -1008,6 +1008,13 @@ fn replace_text(shell: *Shell, value: str, wanted: str, with: str, all: bool) ->
 }
 
 fn change_case(shell: *Shell, value: str, pat: str, mode: syntax.CaseMode, all: bool) -> str {
+    if pat == "?" && all {
+        var changed: u8[] = []
+        for byte in bytes(value) {
+            changed.push(case_byte(byte, mode))
+        }
+        return str(changed)
+    }
     var out: u8[] = []
     for index in 0..value.len {
         let byte = value[index]

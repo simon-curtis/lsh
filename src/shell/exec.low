@@ -354,7 +354,7 @@ fn run_untimed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         if pipeline.negate {
             shell.quiet_errexit -= 1
         }
-        shell.set_pipestatus([status])
+        shell.set_lone_pipestatus(status)
     } else {
         status = shell.run_stages(pipeline)
     }
@@ -365,16 +365,18 @@ fn run_untimed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
     status
 }
 
-fn set_pipestatus(shell: *Shell, statuses: i64[]) {
-    let variable = shell.global_var("PIPESTATUS")
-    if statuses.len == 1 && variable.replace_only(statuses[0]) {
-        return
+fn set_lone_pipestatus(shell: *Shell, status: i64) {
+    if !shell.global_var("PIPESTATUS").replace_only(status) {
+        shell.set_pipestatus([status])
     }
+}
+
+fn set_pipestatus(shell: *Shell, statuses: i64[]) {
     let items: [i64: str] = [:]
     for position, status in statuses {
         items[position] = "{status}"
     }
-    variable.set_array(items)
+    shell.global_var("PIPESTATUS").set_array(items)
 }
 
 /// Sets the only element of `variable` to `status`, or returns false when it is not an array of one.
@@ -1308,7 +1310,7 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
     }
     if argv.len == 0 {
         for assignment in simple.assigns {
-            let before = shell.get(assignment.name) ?? ""
+            let before = shell.get(assignment.name) ?? "" when shell.opts.xtrace else ""
             shell.assign(assignment, false) catch {
                 failure => return shell.fault_status(failure)
             }
