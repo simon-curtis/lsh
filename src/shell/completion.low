@@ -489,8 +489,9 @@ fn variable_names(shell: *Shell, exported: bool, arrays: bool) -> str[] {
         }
         if arrays {
             match variable.value {
-                Scalar(_) => return
-                _ => {}
+                Indexed(_) => {}
+                Assoc(_) => {}
+                _ => return
             }
         }
         seen[name] = true

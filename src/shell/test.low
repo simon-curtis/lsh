@@ -168,7 +168,7 @@ fn is_set(shell: *Shell, name: str) -> bool {
                 let index = shell.arith(key) or return false
                 return items[index] != none
             }
-            Scalar(_) => return key == "0"
+            _ => return key == "0"
         }
     }
     if name.len > 0 && name[0] >= '0' && name[0] <= '9' {
@@ -182,7 +182,7 @@ fn is_set(shell: *Shell, name: str) -> bool {
     match variable.value {
         Indexed(items) => items[0] != none
         Assoc(items) => items["0"] != none
-        Scalar(_) => true
+        _ => true
     }
 }
 

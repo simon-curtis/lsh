@@ -513,13 +513,13 @@ fn lookup_element(shell: *Shell, name: str, subscript: syntax.Word) -> Got ! Fau
                 if positions.len == 0 {
                     fail Fault.Error("{name}: bad array subscript", 1, false)
                 }
-                position = positions[positions.len - 1] + 1 + position
+                position = positions[positions.len - 1] +% 1 +% position
             }
             single(items[position])
         }
-        Scalar(content) => {
+        _ => {
             let position = shell.expansion_arith(shell.expand_one(subscript)?)?
-            single(content when position == 0 || position == -1)
+            single(target.first() when position == 0 || position == -1)
         }
     }
 }
@@ -556,11 +556,7 @@ fn lookup_name(shell: *Shell, name: str) -> Got ! Fault {
             if variable.unset {
                 return single(none)
             }
-            match variable.value {
-                Scalar(content) => single(some(content))
-                Indexed(items) => single(items[0])
-                Assoc(items) => single(items["0"])
-            }
+            single(variable.first())
         }
         none => single(none)
     }
@@ -992,7 +988,7 @@ fn slice_str(value: str, offset: i64, length: i64?) -> str ! Fault {
                 if end < start {
                     fail Fault.Error("{amount}: substring expression < 0", 1, false)
                 }
-            } else if start + amount < value.len {
+            } else if amount < value.len - start {
                 end = start + amount
             }
         }
@@ -1014,7 +1010,7 @@ fn slice_elements(shell: *Shell, name: str, offset: i64, length: i64?) -> str[]?
     let positions = indices(items)
     var start = offset
     if start < 0 {
-        start = (positions[positions.len - 1] + 1 when positions.len > 0 else 0) + start
+        start = (positions[positions.len - 1] +% 1 when positions.len > 0 else 0) +% start
         if start < 0 {
             return some([])
         }
@@ -1049,7 +1045,7 @@ fn slice_list(vals: str[], offset: i64, length: i64?) -> str[] ! Fault {
             if amount < 0 {
                 fail Fault.Error("{amount}: substring expression < 0", 1, false)
             }
-            if start + amount < vals.len {
+            if amount < vals.len - start {
                 end = start + amount
             }
         }
@@ -1154,7 +1150,7 @@ fn attributes(shell: *Shell, name: str) -> str {
         Assoc(_) => {
             out += "A"
         }
-        Scalar(_) => {}
+        _ => {}
     }
     if variable.integer {
         out += "i"

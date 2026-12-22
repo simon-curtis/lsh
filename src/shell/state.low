@@ -5,6 +5,8 @@ import syntax
 
 pub enum Value {
     Scalar(s: str)
+    /// A scalar that arithmetic wrote, which becomes text where it is read as text.
+    Number(number: i64)
     Indexed(items: [i64: str])
     Assoc(items: [str: str])
 }
@@ -20,15 +22,50 @@ pub struct Var {
     pub unset: bool = false
     /// Declared with `-n`: the value names the variable it stands for.
     pub nameref: bool = false
-    /// One past the highest index of an indexed array, or -1 until it is counted. Writes that replace or remove elements set it back to -1.
+    /// One past the highest index of an indexed array, or negative until it is counted, as it stays when it would pass the largest number. Writes that replace or remove elements set it back to -1.
     pub end: i64 = -1
+}
+
+/// The value of a scalar or of element 0 of an array, whether or not `variable` is set.
+pub fn first(variable: *Var) -> str? {
+    match variable.value {
+        Scalar(value) => value
+        Number(number) => "{number}"
+        Indexed(items) => items[0]
+        Assoc(items) => items["0"]
+    }
+}
+
+/// The elements a scalar `variable` starts with when it becomes an indexed array.
+pub fn as_elements(variable: *Var) -> [i64: str] {
+    let items: [i64: str] = [:]
+    if !variable.unset {
+        items[0] = variable.first() ?? ""
+    }
+    items
+}
+
+/// Gives a set `variable` the value `number`, in element 0 when it is an array.
+pub fn hold(variable: *Var, number: i64) {
+    match variable.value {
+        Indexed(items) => {
+            items[0] = "{number}"
+            variable.grow(0)
+        }
+        Assoc(items) => {
+            items["0"] = "{number}"
+        }
+        _ => {
+            variable.value = Value.Number(number)
+        }
+    }
 }
 
 /// One past the highest index of `items`, the indexed value of `variable`, counted once and then kept as elements are added.
 pub fn array_end(variable: *Var, items: [i64: str]) -> i64 {
     if variable.end < 0 {
         let indexes = indices(items)
-        variable.end = indexes[indexes.len - 1] + 1 when indexes.len > 0 else 0
+        variable.end = indexes[indexes.len - 1] +% 1 when indexes.len > 0 else 0
     }
     variable.end
 }
@@ -36,7 +73,7 @@ pub fn array_end(variable: *Var, items: [i64: str]) -> i64 {
 /// Notes that index `index` of `variable` holds a value now.
 pub fn grow(variable: *Var, index: i64) {
     if variable.end >= 0 && index >= variable.end {
-        variable.end = index + 1
+        variable.end = index +% 1
     }
 }
 
@@ -413,13 +450,17 @@ fn copy_var(variable: *Var) -> *Var {
             }
             duplicate.value = Value.Assoc(copied)
         }
-        Scalar(_) => {}
+        _ => {}
     }
     duplicate
 }
 
 /// Finds the variable `name` in the innermost scope that has it.
 pub fn lookup(shell: *Shell, name: str) -> *Var? {
+    let variable = shell.find_var(name) ?? return none
+    if !variable.nameref || variable.unset {
+        return variable
+    }
     shell.find_var(shell.resolve(name))
 }
 
@@ -463,11 +504,7 @@ pub fn get(shell: *Shell, name: str) -> str? {
     if variable.unset {
         return none
     }
-    match variable.value {
-        Scalar(value) => value
-        Indexed(items) => items[0]
-        Assoc(items) => items["0"]
-    }
+    variable.first()
 }
 
 pub fn get_or(shell: *Shell, name: str, fallback: str) -> str {
@@ -492,7 +529,7 @@ pub fn set(shell: *Shell, name: str, value: str) -> bool {
                 Assoc(items) => {
                     items["0"] = shaped
                 }
-                Scalar(_) => {
+                _ => {
                     variable.value = Value.Scalar(shaped)
                 }
             }
@@ -555,8 +592,7 @@ pub fn global_var(shell: *Shell, name: str) -> *Var {
 
 /// Finds `name` where it lives, or makes it global.
 pub fn var_for(shell: *Shell, name: str) -> *Var {
-    let target = shell.resolve(name)
-    shell.find_var(target) ?? shell.global_var(target)
+    shell.lookup(name) ?? shell.global_var(shell.resolve(name))
 }
 
 /// Forgets the remembered program paths when `name` is `PATH`, as bash does whenever it is assigned or unset.
@@ -628,7 +664,7 @@ pub fn from_end(items: [i64: str], index: i64) -> i64 {
             top = key
         }
     }
-    top + 1 + index
+    top +% 1 +% index
 }
 
 pub fn indices(items: [i64: str]) -> i64[] {
@@ -744,7 +780,6 @@ pub fn values(variable: *Var) -> str[] {
         return []
     }
     match variable.value {
-        Scalar(value) => [value]
         Indexed(items) => {
             var out: str[] = []
             for index in indices(items) {
@@ -759,6 +794,7 @@ pub fn values(variable: *Var) -> str[] {
             }
             out
         }
+        _ => [variable.first() ?? ""]
     }
 }
 
@@ -767,7 +803,6 @@ pub fn keys(variable: *Var) -> str[] {
         return []
     }
     match variable.value {
-        Scalar(_) => ["0"]
         Indexed(items) => {
             var out: str[] = []
             for index in indices(items) {
@@ -782,6 +817,7 @@ pub fn keys(variable: *Var) -> str[] {
             }
             out
         }
+        _ => ["0"]
     }
 }
 

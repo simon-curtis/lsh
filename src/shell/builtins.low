@@ -1154,11 +1154,14 @@ fn print_variables(shell: *Shell) -> i64 {
             continue
         }
         match variable.value {
-            Scalar(contents) => {
-                listing += "{name}={value_quote(contents)}\n"
+            Indexed(_) => {
+                listing += "{name}={array_text(variable)}\n"
+            }
+            Assoc(_) => {
+                listing += "{name}={array_text(variable)}\n"
             }
             _ => {
-                listing += "{name}={array_text(variable)}\n"
+                listing += "{name}={value_quote(variable.first() ?? "")}\n"
             }
         }
     }
@@ -1442,13 +1445,13 @@ fn unset_element(shell: *Shell, name: str, key: str) {
                 if subscripts.len == 0 {
                     return
                 }
-                subscript = subscripts[subscripts.len - 1] + 1 + subscript
+                subscript = subscripts[subscripts.len - 1] +% 1 +% subscript
             }
             var table = items
             table.delete(subscript)
             variable.end = -1
         }
-        Scalar(_) => {
+        _ => {
             if key == "0" {
                 shell.unset(name)
             }

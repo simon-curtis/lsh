@@ -33,18 +33,38 @@ struct Compiled {
     trailing: i64
 }
 
+enum Operator {
+    Assign
+    Equal
+    Unequal
+    Less
+    AtMost
+    Greater
+    AtLeast
+    Add
+    Subtract
+    Multiply
+    Divide
+    Modulo
+    ShiftLeft
+    ShiftRight
+    BitAnd
+    BitXor
+    BitOr
+}
+
 enum Node {
     Number(v: i64)
     Read(p: Place)
-    /// `p = rhs`, or `p op= rhs` with `op` the operator before `=`.
-    Store(p: Place, op: str, rhs: *Node, from: i64)
+    /// `p = rhs` with `op` as `Assign`, or `p op= rhs`.
+    Store(p: Place, op: Operator, rhs: *Node, from: i64)
     /// `++p` and `--p`, or with `post` `p++` and `p--`.
     Step(p: Place, delta: i64, post: bool)
     Negate(x: *Node)
     Not(x: *Node)
     Complement(x: *Node)
     /// `from` is where the right operand starts, which a division by 0 quotes.
-    Binary(op: str, l: *Node, r: *Node, from: i64)
+    Binary(op: Operator, l: *Node, r: *Node, from: i64)
     Both(l: *Node, r: *Node)
     Either(l: *Node, r: *Node)
     Choose(c: *Node, yes: *Node, no: *Node)
@@ -97,24 +117,23 @@ fn evaluate(arith: *Arith, node: *Node) -> i64 ! Fault {
         Number(value) => value
         Read(place) => arith.read_place(place)?
         Store(place, operator, rhs, from) => {
-            var value = arith.evaluate(rhs)?
-            if operator.len > 0 {
-                value = arith.apply(operator, arith.read_place(place)?, value, from)?
-            }
+            let old = arith.read_place(place)? when operator != Operator.Assign else 0
+            let value = arith.apply(operator, old, arith.evaluate(rhs)?, from)?
             arith.write_place(place, value)?
             value
         }
         Step(place, delta, post) => {
             let old = arith.read_place(place)?
-            arith.write_place(place, old + delta)?
-            old when post else old + delta
+            let stepped = old +% delta
+            arith.write_place(place, stepped)?
+            old when post else stepped
         }
-        Negate(operand) => -arith.evaluate(operand)?
+        Negate(operand) => -%arith.evaluate(operand)?
         Not(operand) => 1 when arith.evaluate(operand)? == 0 else 0
         Complement(operand) => ~arith.evaluate(operand)?
         Binary(operator, left, right, from) => {
             let first = arith.evaluate(left)?
-            arith.combine(operator, first, arith.evaluate(right)?, from)?
+            arith.apply(operator, first, arith.evaluate(right)?, from)?
         }
         Both(left, right) => 1 when arith.evaluate(left)? != 0 && arith.evaluate(right)? != 0 else 0
         Either(left, right) => 1 when arith.evaluate(left)? != 0 || arith.evaluate(right)? != 0 else 0
@@ -129,14 +148,18 @@ fn evaluate(arith: *Arith, node: *Node) -> i64 ! Fault {
             arith.evaluate(right)?
         }
         Power(base, exponent, position) => {
-            let factor = arith.evaluate(base)?
-            let count = arith.evaluate(exponent)?
+            var factor = arith.evaluate(base)?
+            var count = arith.evaluate(exponent)?
             if count < 0 {
                 fail arith.fault_at("exponent less than 0", position)
             }
             var result: i64 = 1
-            for _ in 0..count {
-                result = result * factor
+            for count > 0 {
+                if count & 1 == 1 {
+                    result = result *% factor
+                }
+                factor = factor *% factor
+                count = count >> 1
             }
             result
         }
@@ -238,7 +261,26 @@ fn matching_bracket(source: str, open: i64) -> i64 {
     -1
 }
 
+/// The variable `place` names when it is a set one, not an element and not a name reference.
+fn plain_variable(arith: *Arith, place: Place) -> *Var? {
+    if place.index != none {
+        return none
+    }
+    let variable = arith.sh.find_var(place.name) ?? return none
+    none when variable.nameref || variable.unset else variable
+}
+
 fn read_place(arith: *Arith, place: Place) -> i64 ! Fault {
+    match arith.plain_variable(place) {
+        some(variable) => {
+            match variable.value {
+                Number(number) => return number
+                Scalar(scalar) => return arith.number_of(scalar)
+                _ => {}
+            }
+        }
+        none => {}
+    }
     let raw = arith.place_text(place)?
     arith.number_of(raw)
 }
@@ -253,9 +295,9 @@ fn place_text(arith: *Arith, place: Place) -> str ! Fault {
                     let index = from_end(items, arith_depth(arith.sh, subscript, arith.depth + 1)?)
                     items[index] ?? ""
                 }
-                Scalar(scalar) => {
+                _ => {
                     let index = arith_depth(arith.sh, subscript, arith.depth + 1)?
-                    scalar when index == 0 else ""
+                    variable.first() ?? "" when index == 0 else ""
                 }
             }
         }
@@ -273,7 +315,26 @@ fn place_text(arith: *Arith, place: Place) -> str ! Fault {
     }
 }
 
+/// The value of `raw` when it is a decimal with no sign, padding or base, too short to overflow.
+fn plain_decimal(raw: str) -> i64? {
+    if raw.len == 0 || raw.len > 18 || (raw[0] == '0' && raw.len > 1) {
+        return none
+    }
+    var value: i64 = 0
+    for index in 0..raw.len {
+        if raw[index] < '0' || raw[index] > '9' {
+            return none
+        }
+        value = value * 10 + i64(raw[index] - '0')
+    }
+    value
+}
+
 fn number_of(arith: *Arith, raw: str) -> i64 ! Fault {
+    match plain_decimal(raw) {
+        some(number) => return number
+        none => {}
+    }
     let trimmed = text.trim(raw)
     if trimmed.len == 0 {
         return 0
@@ -285,6 +346,20 @@ fn number_of(arith: *Arith, raw: str) -> i64 ! Fault {
 }
 
 fn write_place(arith: *Arith, place: Place, number: i64) ! Fault {
+    match arith.plain_variable(place) {
+        some(variable) => {
+            if variable.readonly {
+                fail Fault.Error("{place.name}: readonly variable", 1, false)
+            }
+            arith.sh.forget_paths_on(place.name)
+            variable.hold(number)
+            if arith.sh.opts.allexport {
+                variable.exported = true
+            }
+            return
+        }
+        none => {}
+    }
     let value = "{number}"
     match place.index {
         some(subscript) => {
@@ -301,11 +376,8 @@ fn write_place(arith: *Arith, place: Place, number: i64) ! Fault {
                     items[index] = value
                     target.grow(index)
                 }
-                Scalar(scalar) => {
-                    let items: [i64: str] = [:]
-                    if !target.unset {
-                        items[0] = scalar
-                    }
+                _ => {
+                    let items = target.as_elements()
                     items[arith_depth(arith.sh, subscript, arith.depth + 1)?] = value
                     target.value = Value.Indexed(items)
                     target.end = -1
@@ -334,7 +406,7 @@ fn assign_level(arith: *Arith) -> *Node ! Fault {
                     arith.skip()
                     let from = arith.pos
                     let rhs = arith.assign_level()?
-                    return new(Node.Store(found, operator[..operator.len - 1], rhs, from))
+                    return new(Node.Store(found, operator_named(operator[..operator.len - 1]), rhs, from))
                 }
             }
             arith.pos = start
@@ -377,7 +449,7 @@ fn binary_level(arith: *Arith, min: i64) -> *Node ! Fault {
         node = match operator {
             "||" => new(Node.Either(node, right))
             "&&" => new(Node.Both(node, right))
-            _ => new(Node.Binary(operator, node, right, from))
+            _ => new(Node.Binary(operator_named(operator), node, right, from))
         }
     }
 }
@@ -433,15 +505,26 @@ fn precedence(operator: str) -> i64 {
     }
 }
 
-fn combine(arith: *Arith, operator: str, left: i64, right: i64, from: i64) -> i64 ! Fault {
+/// The operator written `operator`, where the empty string is plain assignment.
+fn operator_named(operator: str) -> Operator {
     match operator {
-        "==" => 1 when left == right else 0
-        "!=" => 1 when left != right else 0
-        "<" => 1 when left < right else 0
-        "<=" => 1 when left <= right else 0
-        ">" => 1 when left > right else 0
-        ">=" => 1 when left >= right else 0
-        _ => arith.apply(operator, left, right, from)?
+        "" => Operator.Assign
+        "==" => Operator.Equal
+        "!=" => Operator.Unequal
+        "<" => Operator.Less
+        "<=" => Operator.AtMost
+        ">" => Operator.Greater
+        ">=" => Operator.AtLeast
+        "+" => Operator.Add
+        "-" => Operator.Subtract
+        "*" => Operator.Multiply
+        "/" => Operator.Divide
+        "%" => Operator.Modulo
+        "<<" => Operator.ShiftLeft
+        ">>" => Operator.ShiftRight
+        "&" => Operator.BitAnd
+        "^" => Operator.BitXor
+        _ => Operator.BitOr
     }
 }
 
@@ -450,7 +533,7 @@ fn divide(arith: *Arith, dividend: i64, divisor: i64, from: i64) -> i64 ! Fault 
         fail arith.fault_at("division by 0", from)
     }
     if divisor == -1 {
-        return -dividend
+        return -%dividend
     }
     dividend / divisor
 }
@@ -534,18 +617,25 @@ fn postfix(arith: *Arith) -> *Node ! Fault {
     new(Node.Number(number))
 }
 
-fn apply(arith: *Arith, operator: str, left: i64, right: i64, from: i64) -> i64 ! Fault {
+fn apply(arith: *Arith, operator: Operator, left: i64, right: i64, from: i64) -> i64 ! Fault {
     match operator {
-        "+" => left + right
-        "-" => left - right
-        "*" => left * right
-        "/" => arith.divide(left, right, from)?
-        "%" => arith.modulo(left, right, from)?
-        "<<" => left << (right & 63)
-        ">>" => left >> (right & 63)
-        "&" => left & right
-        "^" => left ^ right
-        _ => left | right
+        Assign => right
+        Equal => 1 when left == right else 0
+        Unequal => 1 when left != right else 0
+        Less => 1 when left < right else 0
+        AtMost => 1 when left <= right else 0
+        Greater => 1 when left > right else 0
+        AtLeast => 1 when left >= right else 0
+        Add => left +% right
+        Subtract => left -% right
+        Multiply => left *% right
+        Divide => arith.divide(left, right, from)?
+        Modulo => arith.modulo(left, right, from)?
+        ShiftLeft => left << (right & 63)
+        ShiftRight => left >> (right & 63)
+        BitAnd => left & right
+        BitXor => left ^ right
+        BitOr => left | right
     }
 }
 
@@ -599,7 +689,7 @@ pub fn parse_number(input: str) -> i64? {
         if digit >= base {
             return none
         }
-        value = value * base + digit
+        value = value *% base +% digit
     }
     value
 }

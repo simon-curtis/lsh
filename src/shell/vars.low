@@ -24,7 +24,7 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
     }
     match assignment.array {
         some(elements) => {
-            shell.assign_array(target, elements, assignment.append)?
+            shell.assign_array(assignment.name, target, elements, assignment.append)?
             return
         }
         none => {}
@@ -43,7 +43,7 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
         let evaluated = shell.arith(raw)?
         if assignment.append {
             let old = shell.arith(scalar_of(target))?
-            value = "{old + evaluated}"
+            value = "{old +% evaluated}"
         } else {
             value = "{evaluated}"
         }
@@ -59,7 +59,7 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
         Assoc(items) => {
             items["0"] = value
         }
-        Scalar(_) => {
+        _ => {
             target.value = Value.Scalar(value)
         }
     }
@@ -73,14 +73,10 @@ fn scalar_of(variable: *Var) -> str {
     if variable.unset {
         return ""
     }
-    match variable.value {
-        Scalar(value) => value
-        Indexed(items) => items[0] ?? ""
-        Assoc(items) => items["0"] ?? ""
-    }
+    variable.first() ?? ""
 }
 
-fn assign_array(shell: *Shell, target: *Var, elements: syntax.Element[], append: bool) ! Fault {
+fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element[], append: bool) ! Fault {
     var assoc = false
     match target.value {
         Assoc(_) => {
@@ -137,32 +133,36 @@ fn assign_array(shell: *Shell, target: *Var, elements: syntax.Element[], append:
                 items = old
                 next = target.array_end(old)
             }
-            Scalar(scalar) => {
-                items[0] = scalar
+            _ => {
+                items = target.as_elements()
                 next = 1
             }
-            _ => {}
         }
     }
     var top = next
+    var passed_largest = next < 0
     for element in elements {
         match element.key {
             some(key_word) => {
                 let index = shell.arith(shell.expand_one(key_word)?)?
                 items[index] = shell.element_value(target, shell.expand_value(element.value)?)?
-                next = index + 1
+                next = index +% 1
+                passed_largest = passed_largest || next < 0
             }
             none => {
                 for word in shell.expand_words([element.value])? {
+                    if next < 0 {
+                        fail Fault.Error("{name}[{next}]: bad array subscript", 1, false)
+                    }
                     items[next] = shell.element_value(target, word)?
-                    next += 1
+                    next = next +% 1
                 }
             }
         }
         top = next when next > top else top
     }
     target.value = Value.Indexed(items)
-    target.end = top
+    target.end = -1 when passed_largest else top
     target.unset = false
 }
 
@@ -192,7 +192,7 @@ fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word,
         Indexed(items) => {
             var index = shell.arith(shell.expand_one(subscript)?)?
             if index < 0 {
-                index = target.array_end(items) + index
+                index = target.array_end(items) +% index
                 if index < 0 {
                     fail Fault.Error("{name}[{index}]: bad array subscript", 1, false)
                 }
@@ -201,12 +201,9 @@ fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word,
             items[index] = shell.element_value(target, old + value when append else value)?
             target.grow(index)
         }
-        Scalar(scalar) => {
+        _ => {
             let index = shell.arith(shell.expand_one(subscript)?)?
-            let items: [i64: str] = [:]
-            if !target.unset {
-                items[0] = scalar
-            }
+            let items = target.as_elements()
             let old = items[index] ?? ""
             items[index] = shell.element_value(target, old + value when append else value)?
             target.value = Value.Indexed(items)
@@ -348,15 +345,12 @@ fn apply_attributes(variable: *Var, enabled: str, disabled: str) {
         match flag {
             'a' => {
                 match variable.value {
-                    Scalar(scalar) => {
-                        let items: [i64: str] = [:]
-                        if !variable.unset {
-                            items[0] = scalar
-                        }
-                        variable.value = Value.Indexed(items)
+                    Indexed(_) => {}
+                    Assoc(_) => {}
+                    _ => {
+                        variable.value = Value.Indexed(variable.as_elements())
                         variable.end = -1
                     }
-                    _ => {}
                 }
             }
             'A' => {
@@ -490,7 +484,7 @@ fn flag_text(variable: *Var) -> str {
         Assoc(_) => {
             flags += "A"
         }
-        Scalar(_) => {}
+        _ => {}
     }
     if variable.integer {
         flags += "i"
@@ -547,7 +541,7 @@ pub fn array_text(variable: *Var) -> str {
             }
             output + ")"
         }
-        Scalar(value) => declare_quote(value)
+        _ => declare_quote(variable.first() ?? "")
     }
 }
 
