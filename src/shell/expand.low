@@ -11,6 +11,8 @@ struct Builder {
     fields: Field[]
     text: u8[]
     pat: u8[]
+    /// Whether `finish` gives each field its glob pattern beside its text.
+    patterned: bool
     started: bool
     /// 0 inside a field, 1 after a field ended at IFS white space, 2 after it ended at another IFS character.
     state: i64
@@ -22,11 +24,18 @@ struct Builder {
 }
 
 fn builder(shell: *Shell, split: bool) -> *Builder {
-    new(Builder { fields: [], text: [], pat: [], started: false, state: 0, ifs: shell.ifs(), split, regex: false, vanished: false })
+    new(Builder { fields: [], text: [], pat: [], patterned: true, started: false, state: 0, ifs: shell.ifs(), split, regex: false, vanished: false })
 }
 
 pub fn ifs(shell: *Shell) -> str {
     shell.get("IFS") ?? " \t\n"
+}
+
+/// A builder for a word whose text alone is used.
+fn text_builder(shell: *Shell, split: bool) -> *Builder {
+    let builder = shell.builder(split)
+    builder.patterned = false
+    builder
 }
 
 fn push_field(builder: *Builder) {
@@ -46,12 +55,9 @@ fn finish(builder: *Builder) -> Field[] {
 fn add_quoted(builder: *Builder, content: str) {
     builder.started = true
     builder.state = 0
-    for byte in bytes(content) {
-        builder.text.push(byte)
-    }
-    let escaped = regex_quote(content) when builder.regex else pattern_quote(content)
-    for byte in bytes(escaped) {
-        builder.pat.push(byte)
+    builder.text.append(content)
+    if builder.patterned {
+        builder.pat.append(regex_quote(content) when builder.regex else pattern_quote(content))
     }
 }
 
@@ -61,9 +67,9 @@ fn add_raw(builder: *Builder, content: str) {
     }
     builder.started = true
     builder.state = 0
-    for byte in bytes(content) {
-        builder.text.push(byte)
-        builder.pat.push(byte)
+    builder.text.append(content)
+    if builder.patterned {
+        builder.pat.append(content)
     }
 }
 
@@ -83,7 +89,9 @@ fn add_split(builder: *Builder, content: str) {
             builder.started = true
             builder.state = 0
             builder.text.push(byte)
-            builder.pat.push(byte)
+            if builder.patterned {
+                builder.pat.push(byte)
+            }
             continue
         }
         if is_ifs_space(byte) {
@@ -214,14 +222,14 @@ pub fn expand_one(shell: *Shell, word: syntax.Word) -> str ! Fault {
         some(content) => return content
         none => {}
     }
-    let assembly = shell.builder(false)
+    let assembly = shell.text_builder(false)
     shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     join_fields(assembly.finish())
 }
 
 /// Expands `word` as bash expands the words of `compgen -W`: tildes, parameters, commands and arithmetic, then splitting and quote removal, with no globbing.
 pub fn expand_unglobbed(shell: *Shell, word: syntax.Word) -> str[] ! Fault {
-    let assembly = shell.builder(true)
+    let assembly = shell.text_builder(true)
     shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     var out: str[] = []
     for field in assembly.finish() {
@@ -236,7 +244,7 @@ pub fn expand_value(shell: *Shell, word: syntax.Word) -> str ! Fault {
         some(content) => return content
         none => {}
     }
-    let assembly = shell.builder(false)
+    let assembly = shell.text_builder(false)
     shell.parts_into(assembly, shell.tilde(word.parts, true), false)?
     join_fields(assembly.finish())
 }
