@@ -1,7 +1,7 @@
 mkdir -p d/e
 touch d/f d/.h
 touch -d @1000 d/old
-printf 'xxxx' > d/big
+printf '%99999s' x > d/big
 ln -s f d/l
 chmod +x d/f
 touch -d @2000 d/f

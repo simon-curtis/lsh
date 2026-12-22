@@ -109,8 +109,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 ```
 low build src/lshtest -o out/lshtest
-out/lshtest --shell out/lsh tests/cases tests/holdout tests/lsh
-TMPDIR=/some/disk/dir out/lshtest --shell out/lsh tests/utils
+out/lshtest --shell out/lsh tests/cases tests/holdout tests/lsh tests/utils
 out/lshtest --shell /usr/bin/bash --record --filter NAME tests/cases
 ```
 
