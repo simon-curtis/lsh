@@ -477,12 +477,14 @@ fn chosen_columns(request: Request) -> Field[] {
 /// The shell and every process it started, and theirs in turn: the processes of the shell's terminal.
 fn terminal_processes(every: host.Process[]) -> i64[] {
     var out: i64[] = [sys.pid()]
+    let found: [i64: bool] = [sys.pid(): true]
     var index = 0
     for index < out.len {
         let parent = out[index]
         index += 1
         for candidate in every {
-            if candidate.parent == parent && candidate.pid != parent && !slices.contains(out, candidate.pid) {
+            if candidate.parent == parent && candidate.pid != parent && found[candidate.pid] == none {
+                found[candidate.pid] = true
                 out.push(candidate.pid)
             }
         }

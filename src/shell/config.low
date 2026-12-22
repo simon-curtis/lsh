@@ -48,7 +48,7 @@ fn tilde_argument(shell: *Shell, arg: str) -> str {
 fn directory_argument(shell: *Shell, arg: str) -> str {
     var dir = shell.tilde_argument(arg)
     if host.windows {
-        dir = host.shell_path(dir, shell.mounts)
+        dir = host.shell_path(dir, shell.invocation.mounts)
     }
     host.absolute(shell.io_quick(), dir)
 }
@@ -259,7 +259,7 @@ fn unhandoff_builtin(shell: *Shell, argv: str[]) -> i64 {
 
 /// Whether a program started now hands off: it runs in the foreground of the interactive shell itself.
 fn hands_off(shell: *Shell) -> bool {
-    shell.handoffs.len > 0 && shell.opts.interactive && shell.runs_jobs && shell.subshell == 0 && !shell.handing_off
+    shell.handoffs.len > 0 && shell.opts.interactive && shell.tasks.runs_jobs && shell.subshell == 0 && !shell.handing_off
 }
 
 /// The handoffs for the program `argv[0]` names, or for `git-sub` when it is `git sub`, which git runs as that program.
@@ -318,7 +318,7 @@ fn run_handing_off(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
             continue
         }
         if host.windows && is_drive_path(directive) {
-            directive = host.shell_path(directive, shell.mounts)
+            directive = host.shell_path(directive, shell.invocation.mounts)
         }
         var action = copy_strs(handoff.action)
         action.push(directive)

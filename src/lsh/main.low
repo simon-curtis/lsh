@@ -125,17 +125,17 @@ fn run() {
         some(given) => {
             source = given
             if index < args.len {
-                session.arg0 = args[index]
+                session.invocation.arg0 = args[index]
                 session.top_positional = args[index + 1..]
             } else {
-                session.arg0 = program_name(args[0])
+                session.invocation.arg0 = program_name(args[0])
             }
-            session.reading = 'c'
+            session.invocation.reading = 'c'
         }
         none => {
             if index < args.len && !read_stdin {
                 let script = args[index]
-                session.arg0 = script
+                session.invocation.arg0 = script
                 session.files.push(script)
                 session.top_positional = args[index + 1..]
                 let path = host.native(session.io_quick(), script)
@@ -153,13 +153,13 @@ fn run() {
                     session.opts.interactive = true
                 }
                 if session.opts.interactive {
-                    session.reading = 's'
+                    session.invocation.reading = 's'
                     session.startup(start)
                     shell.interactive(session)
                     host.clear_temp()
                     os.exit(session.status)
                 }
-                session.reading = 's'
+                session.invocation.reading = 's'
                 source = str(host.read_all(0) or [])
             }
         }

@@ -19,9 +19,9 @@ pub struct Startup {
 /// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, followed by `~/.lshrc` when it is interactive, `/etc/bash.bashrc` and `~/.lshrc`, or `~/.bashrc` where there is none, for an interactive one, as the bash of Arch and Debian is built to, and `BASH_ENV` for any other. Windows has no `/etc` that only administrators can write, so lsh reads only the user's files there.
 pub fn startup(shell: *Shell, files: *Startup) {
     if shell.opts.interactive {
-        shell.runs_jobs = true
+        shell.tasks.runs_jobs = true
         shell.opts.monitor = true
-        shell.control = start_control()
+        shell.tasks.control = start_control()
         shell.opts.expand_aliases = true
         shell.opts.histexpand = true
         shell.opts.history = true
@@ -36,7 +36,7 @@ pub fn startup(shell: *Shell, files: *Startup) {
         }
     }
     let home = shell.get_or("HOME", "")
-    shell.login = files.login
+    shell.invocation.login = files.login
     if files.login && files.profile {
         if !host.windows {
             shell.source_existing("/etc/profile")
@@ -84,7 +84,7 @@ fn source_existing(shell: *Shell, path: str) -> bool {
 
 /// Reads commands from the terminal and runs each complete one, until end of input or `exit`.
 pub fn interactive(shell: *Shell) {
-    shell.code_pages = some(host.use_utf8_console())
+    shell.session.code_pages = some(host.use_utf8_console())
     shell.load_history()
     shell.watch_signal("INT")
     var buffer = ""
@@ -112,9 +112,9 @@ pub fn interactive(shell: *Shell) {
         } else {
             prompt = shell.prompt(buffer.len == 0, number)
         }
-        shell.runs_jobs = false
+        shell.tasks.runs_jobs = false
         let read = shell.edit_line(report, prompt, refresh)
-        shell.runs_jobs = true
+        shell.tasks.runs_jobs = true
         match read {
             End => {
                 if buffer.len > 0 {
@@ -123,7 +123,7 @@ pub fn interactive(shell: *Shell) {
                 sys.write_all(shell.fd(2), bytes("exit\n")) or {}
                 if shell.keeps_stopped_jobs() {
                     buffer = ""
-                    shell.lines_run += 1
+                    shell.session.lines_run += 1
                     continue
                 }
                 break
@@ -160,7 +160,7 @@ pub fn interactive(shell: *Shell) {
                 if text.trim(buffer).len > 0 {
                     took_ms = millis() - started
                 }
-                shell.lines_run += 1
+                shell.session.lines_run += 1
                 buffer = ""
                 number += 1
                 if shell.flow == Flow.Exit {
@@ -182,11 +182,11 @@ pub fn end_interactive(shell: *Shell) {
     shell.flow = Flow.Normal
     shell.run_exit_trap()
     shell.end_stopped_jobs()
-    match shell.control {
+    match shell.tasks.control {
         some(control) => control.stop_control()
         none => {}
     }
-    match shell.code_pages {
+    match shell.session.code_pages {
         some(pages) => host.restore_code_pages(pages)
         none => {}
     }
@@ -229,7 +229,7 @@ fn incomplete(src: str) -> bool {
 fn drop_pending(shell: *Shell) {
     for {
         let more = select {
-            _ = <-shell.pending => true
+            _ = <-shell.trapping.pending => true
             else => false
         }
         if !more {
@@ -355,9 +355,9 @@ fn prompt_escape(shell: *Shell, escape: u8, number: i64) -> str? {
         '@' => some(shell.clock("%I:%M %p"))
         'A' => some(shell.clock("%H:%M"))
         'd' => some(shell.clock("%a %b %d"))
-        'j' => some("{shell.jobs.len}")
+        'j' => some("{shell.tasks.jobs.len}")
         'l' => some("tty")
-        '!' => some("{shell.history.len + 1}")
+        '!' => some("{shell.session.history.len + 1}")
         '#' => some("{number}")
         _ => none
     }

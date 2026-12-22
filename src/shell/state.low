@@ -143,66 +143,33 @@ pub struct Shell {
     arith_cache: [str: *Compiled] = [:]
     /// The functions `export -f` marks, passed to programs as `BASH_FUNC_name%%`.
     pub exported_functions: [str: bool] = [:]
-    /// Environment entries whose names are not shell names, as `ProgramFiles(x86)`, passed on to programs unchanged.
-    pub inherited: [str: str] = [:]
     pub aliases: [str: str]
-    pub opts: Options
-    pub arg0: str
+    pub opts: *Options
     pub cwd: str
     pub fds: [i64: i64]
     pub status: i64
     /// Counts command substitutions, so a command of only assignments can take the status of the last one.
     pub substitutions: i64 = 0
     pub flow: Flow
-    pub traps: [str: str]
-    /// The traps of the shell this subshell copies, which `trap -p` prints until the subshell sets its own.
-    pub parent_traps: [str: str] = [:]
-    pub own_traps: bool = true
     pub subshell: i64
-    /// The variables Windows paths map through, fixed at startup.
-    pub mounts: [str: str] = [:]
     /// The drive an absolute path naming no drive is on, as `host.Io.drive` holds it.
     pub drive: str = ""
-    /// `c` when the commands came from `-c`, `s` when they come from standard input, else 0.
-    pub reading: u8 = 0
     /// The command substitutions this shell runs inside, which `PS4` shows by repeating its first character.
     pub captures: i64 = 0
-    pub jobs: *Job[]
-    pub last_job: i64
     pub quiet_errexit: i64
     pub dirstack: str[]
     pub hash: [str: *Hashed]
     pub loops: i64
-    pub self_path: str
     pub optchar: i64
     pub exiting: bool
-    pub in_trap: bool
-    pub pid: i64
     pub sources: i64
     /// The script and the files being sourced, innermost last.
     pub files: str[] = []
     pub lineno: i64 = 0
     /// The last argument of the previous simple command, `$_`.
     pub last_arg: str = ""
-    pub owned: i64[]
-    pub holds: *Holds
-    /// The descriptors this background job holds open, as `hold_fds` gave them.
-    pub held: i64[] = []
-    /// The job runs one command and nothing after it, so a program that command starts takes over the job's descriptors, as bash's last command does by `exec`.
-    pub last_in_job: bool = false
-    /// Set while that command runs a program, for `start_program` to end the job's holds once the program has started.
-    pub release_at_start: bool = false
     /// The shell this one is a subshell or job of, the one `$$` names; none for that shell itself.
     pub root: *Shell? = none
-    /// A script running inside another shell's process, so a signal that ends it must leave the process running.
-    pub inline: bool = false
-    /// The console code pages an interactive shell found, given back as it ends.
-    pub code_pages: host.CodePages? = none
-    /// The shell's ends of process substitution pipes, closed when the command that made them ends.
-    pub substituted: i64[] = []
-    /// The temporary files of process substitutions on Windows, handled when the command that made them ends.
-    pub deferred: Deferred[] = []
-    pub next_temp: i64 = 0
     /// The builtins `enable -n` turned off.
     pub disabled: [str: bool] = [:]
     /// The directories `label` names for the session, by name in definition order.
@@ -213,8 +180,6 @@ pub struct Shell {
     pub handing_off: bool = false
     /// The `shopt` options set that lsh remembers without acting on.
     pub shopts: [str: bool] = [:]
-    /// Started as a login shell.
-    pub login: bool = false
     /// The `complete` specifications by command name, with `-D` for the default.
     pub completions: [str: *CompSpec] = [:]
     /// The completion function asked, by returning 124, for completion to start again with the specifications it loaded.
@@ -223,29 +188,89 @@ pub struct Shell {
     pub own_completions: bool = true
     /// The specification of the completion running now, which `compopt` changes.
     pub completing: *CompSpec? = none
-    /// The lines entered at the interactive prompt, oldest first.
-    pub history: str[] = []
-    /// The text the line editor last cut, which Ctrl+Y yanks.
-    pub kill_buffer: str = ""
     pub optind: i64
     pub seed: i64
-    pub started: i64
-    /// The names of signals that arrived and whose traps have not run yet.
-    pub pending: chan[str]
     /// How many times Ctrl+C has arrived, shared with every subshell, so a command running in process can tell it should stop.
     pub interrupts: atomic.Int
-    pub watched: str[]
-    /// The shell ends because a signal without a trap killed it.
-    pub killed: bool
+    pub invocation: *Invocation
+    pub tasks: *Tasks
+    pub session: *Session
+    pub trapping: *Trapping
+    pub process_subs: *ProcessSubs
+}
+
+/// How the shell was started.
+pub struct Invocation {
+    /// Environment entries whose names are not shell names, as `ProgramFiles(x86)`, passed on to programs unchanged.
+    pub inherited: [str: str] = [:]
+    pub arg0: str
+    /// The variables Windows paths map through, fixed at startup.
+    pub mounts: [str: str] = [:]
+    /// `c` when the commands came from `-c`, `s` when they come from standard input, else 0.
+    pub reading: u8 = 0
+    pub self_path: str
+    pub pid: i64
+    /// Started as a login shell.
+    pub login: bool = false
+    pub started: i64
+}
+
+/// The background jobs and what they share with the shell.
+pub struct Tasks {
+    pub jobs: *Job[]
+    pub last_job: i64
+    pub owned: i64[]
+    pub holds: *Holds
+    /// The descriptors this background job holds open, as `hold_fds` gave them.
+    pub held: i64[] = []
+    /// The job runs one command and nothing after it, so a program that command starts takes over the job's descriptors, as bash's last command does by `exec`.
+    pub last_in_job: bool = false
+    /// Set while that command runs a program, for `start_program` to end the job's holds once the program has started.
+    pub release_at_start: bool = false
+    /// A script running inside another shell's process, so a signal that ends it must leave the process running.
+    pub inline: bool = false
     /// The terminal and process groups under job control, shared with subshells.
     pub control: *Control? = none
     /// The job whose process group the programs this shell starts join.
     pub job: *Group? = none
     /// The interactive shell itself, not a copy of it, which runs each pipeline as a job and reports jobs.
     pub runs_jobs: bool = false
+}
+
+/// What the shell keeps between the lines of an interactive session.
+pub struct Session {
+    /// The console code pages an interactive shell found, given back as it ends.
+    pub code_pages: host.CodePages? = none
+    /// The lines entered at the interactive prompt, oldest first.
+    pub history: str[] = []
+    /// The text the line editor last cut, which Ctrl+Y yanks.
+    pub kill_buffer: str = ""
     /// The lines the interactive shell has run, which tell whether the last one warned of stopped jobs.
     pub lines_run: i64 = 0
     pub stop_warned_at: i64 = -1
+}
+
+/// The traps and the signals that wait for them.
+pub struct Trapping {
+    pub traps: [str: str]
+    /// The traps of the shell this subshell copies, which `trap -p` prints until the subshell sets its own.
+    pub parent_traps: [str: str] = [:]
+    pub own_traps: bool = true
+    pub in_trap: bool
+    /// The names of signals that arrived and whose traps have not run yet.
+    pub pending: chan[str]
+    pub watched: str[]
+    /// The shell ends because a signal without a trap killed it.
+    pub killed: bool
+}
+
+/// What process substitutions leave to clean up once the command that made them ends.
+pub struct ProcessSubs {
+    /// The shell's ends of process substitution pipes, closed when the command that made them ends.
+    pub substituted: i64[] = []
+    /// The temporary files of process substitutions on Windows, handled when the command that made them ends.
+    pub deferred: Deferred[] = []
+    pub next_temp: i64 = 0
 }
 
 pub fn scalar(value: str) -> *Var {
@@ -285,7 +310,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
         fds[key] = value
     }
     let traps: [str: str] = [:]
-    for key, value in shell.traps {
+    for key, value in shell.trapping.traps {
         if key != "EXIT" && value.len == 0 {
             traps[key] = value
         }
@@ -295,6 +320,12 @@ pub fn fork_state(shell: *Shell) -> *Shell {
         hash[key] = new(*value)
     }
     let child = new(*shell)
+    child.opts = new(*shell.opts)
+    child.invocation = new(*shell.invocation)
+    child.tasks = new(*shell.tasks)
+    child.session = new(*shell.session)
+    child.trapping = new(*shell.trapping)
+    child.process_subs = new(*shell.process_subs)
     child.globals = globals
     child.frames = frames
     child.functions = functions
@@ -305,26 +336,26 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.exported_functions = exported_functions
     child.aliases = aliases
     child.fds = fds
-    child.traps = traps
-    child.parent_traps = shell.traps when shell.own_traps else shell.parent_traps
-    child.own_traps = false
+    child.trapping.traps = traps
+    child.trapping.parent_traps = shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps
+    child.trapping.own_traps = false
     child.own_completions = false
     child.disabled = copy_flags(shell.disabled)
     child.labels = copy_pairs(shell.labels)
     child.handoffs = copy_handoffs(shell.handoffs)
     child.hash = hash
     child.subshell = shell.subshell + 1
-    child.runs_jobs = false
+    child.tasks.runs_jobs = false
     child.flow = Flow.Normal
-    child.jobs = inherited_jobs(shell.jobs)
+    child.tasks.jobs = inherited_jobs(shell.tasks.jobs)
     child.dirstack = copy_strs(shell.dirstack)
-    child.owned = []
-    child.held = []
-    child.last_in_job = false
-    child.release_at_start = false
+    child.tasks.owned = []
+    child.tasks.held = []
+    child.tasks.last_in_job = false
+    child.tasks.release_at_start = false
     child.root = some(shell.root ?? shell)
-    child.substituted = []
-    child.deferred = []
+    child.process_subs.substituted = []
+    child.process_subs.deferred = []
     child.exiting = false
     if !shell.opts.inherit_errexit && shell.quiet_errexit > 0 {
         child.quiet_errexit = shell.quiet_errexit
@@ -757,7 +788,7 @@ pub fn keys(variable: *Var) -> str[] {
 /// The environment exported to a child: every exported variable with a value.
 pub fn environment(shell: *Shell) -> [str: str] {
     let env: [str: str] = [:]
-    for key, value in shell.inherited {
+    for key, value in shell.invocation.inherited {
         env[key] = value
     }
     for name in shell.exported_functions {
@@ -797,13 +828,13 @@ pub fn fd(shell: *Shell, number: i64) -> i64 {
 pub fn io(shell: *Shell) -> host.Io {
     let interrupts = shell.interrupts
     let seen = atomic.load_int(interrupts)
-    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: shell.environment(), mounts: shell.mounts, drive: shell.drive, fds: shell.fds, run: fn(context: host.Io, argv: str[]) -> i64 { run_argv(shell, context, argv) }, prompt: shell.opts.interactive && shell.reading != 'c', stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
+    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: shell.environment(), mounts: shell.invocation.mounts, drive: shell.drive, fds: shell.fds, run: fn(context: host.Io, argv: str[]) -> i64 { run_argv(shell, context, argv) }, prompt: shell.opts.interactive && shell.invocation.reading != 'c', stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
 }
 
 /// Reports `message` on standard error as bash does: after the line number of the running command, except at the interactive prompt.
 pub fn error(shell: *Shell, message: str) {
     if shell.opts.interactive || shell.lineno == 0 {
-        host.complain(shell.io_quick(), shell.arg0, message)
+        host.complain(shell.io_quick(), shell.invocation.arg0, message)
         return
     }
     host.complain(shell.io_quick(), shell.error_name(), "line {shell.lineno}: {message}")
@@ -811,12 +842,12 @@ pub fn error(shell: *Shell, message: str) {
 
 /// The name errors start with: the file being sourced, or `$0`.
 pub fn error_name(shell: *Shell) -> str {
-    shell.files[shell.files.len - 1] when shell.files.len > 0 else shell.arg0
+    shell.files[shell.files.len - 1] when shell.files.len > 0 else shell.invocation.arg0
 }
 
 /// The streams and working directory without the exported environment, for opening a path.
 pub fn io_quick(shell: *Shell) -> host.Io {
-    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: [:], mounts: shell.mounts, drive: shell.drive, fds: shell.fds, run: fn(_context: host.Io, _argv: str[]) -> i64 { 127 } }
+    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: [:], mounts: shell.invocation.mounts, drive: shell.drive, fds: shell.fds, run: fn(_context: host.Io, _argv: str[]) -> i64 { 127 } }
 }
 
 pub fn export_name(shell: *Shell, name: str) {

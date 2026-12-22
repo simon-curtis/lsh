@@ -77,11 +77,11 @@ fn ak_read_record(awk: *Awk, line_reader: *AwkReader) -> str? {
 }
 
 fn ak_read_delimited(awk: *Awk, line_reader: *AwkReader) -> str? {
-    match awk.rs.len {
+    match awk.format.rs.len {
         0 => awk.ak_read_paragraph(line_reader)
-        1 => awk.ak_read_until(line_reader, awk.rs[0])
+        1 => awk.ak_read_until(line_reader, awk.format.rs[0])
         _ => {
-            match awk.rs_re {
+            match awk.format.rs_re {
                 some(pattern) => awk.ak_read_regex(line_reader, pattern)
                 none => awk.ak_read_until(line_reader, '\n')
             }

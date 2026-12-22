@@ -529,7 +529,7 @@ fn lookup_name(shell: *Shell, name: str) -> Got ! Fault {
     if byte >= '0' && byte <= '9' {
         let number = text.parse_int(name) or 0
         if number == 0 {
-            return single(some(shell.arg0))
+            return single(some(shell.invocation.arg0))
         }
         let args = shell.positional()
         return single(args[number - 1] when number <= args.len)
@@ -541,12 +541,12 @@ fn lookup_name(shell: *Shell, name: str) -> Got ! Fault {
             '#' => return single(some("{shell.positional().len}"))
             '?' => return single(some("{shell.status}"))
             '-' => return single(some(shell.flags()))
-            '$' => return single(some("{shell.pid}"))
+            '$' => return single(some("{shell.invocation.pid}"))
             '!' => {
-                if shell.last_job == 0 {
+                if shell.tasks.last_job == 0 {
                     return single(none)
                 }
-                return single(some("{shell.last_job}"))
+                return single(some("{shell.tasks.last_job}"))
             }
             _ => {}
         }
@@ -584,8 +584,8 @@ fn flags(shell: *Shell) -> str {
             out += flag.c
         }
     }
-    if shell.reading != 0 {
-        out += text.from_char(u32(shell.reading))
+    if shell.invocation.reading != 0 {
+        out += text.from_char(u32(shell.invocation.reading))
     }
     out
 }
@@ -702,7 +702,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             if got.multi {
                 var list = got.vals
                 if param.name == "@" || param.name == "*" {
-                    var with_zero: str[] = [shell.arg0]
+                    var with_zero: str[] = [shell.invocation.arg0]
                     for element in got.vals {
                         with_zero.push(element)
                     }

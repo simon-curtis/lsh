@@ -255,7 +255,7 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         var rest: str[] = []
         for name in names {
             if name == "-" {
-                shell.frames[shell.frames.len - 1].options = some(shell.opts)
+                shell.frames[shell.frames.len - 1].options = some(*shell.opts)
             } else {
                 rest.push(name)
             }
@@ -463,7 +463,7 @@ fn declare_functions(shell: *Shell, command: str, names: str[], only_names: bool
 fn import_functions(shell: *Shell, inherited: [str: str]) {
     for key, value in inherited {
         if !(text.starts_with(key, "BASH_FUNC_") && text.ends_with(key, "%%") && text.starts_with(value, "() {{")) {
-            shell.inherited[key] = value
+            shell.invocation.inherited[key] = value
             continue
         }
         let name = key[10..key.len - 2]
@@ -617,15 +617,15 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
             shell.seed = shell.seed * 1103515245 + 12345
             number("{(shell.seed >> 16) & 32767}")
         }
-        "SECONDS" => number("{time.now() - shell.started}")
+        "SECONDS" => number("{time.now() - shell.invocation.started}")
         "EPOCHSECONDS" => scalar("{time.now()}")
         "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
-        "BASHPID" => number("{shell.pid + shell.subshell}")
+        "BASHPID" => number("{shell.invocation.pid + shell.subshell}")
         "SRANDOM" => {
             shell.seed = shell.seed * 6364136223846793005 + 1442695040888963407
             number("{(shell.seed >> 32) & 0xFFFFFFFF}")
         }
-        "BASH_ARGV0" => scalar(shell.arg0)
+        "BASH_ARGV0" => scalar(shell.invocation.arg0)
         "DIRSTACK" => {
             let items: [i64: str] = [0: shell.cwd]
             var index = shell.dirstack.len - 1
@@ -724,18 +724,21 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         globals[name] = variable
     }
     let shell = new(Shell {
-        globals, frames: [], top_positional: [], functions: [:], aliases: [:], opts: Options {},
-        arg0: "lsh", cwd, fds: [0: 0, 1: 1, 2: 2], status: 0, flow: Flow.Normal, traps: [:], subshell: 0,
-        jobs: [], last_job: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, self_path,
-        optchar: 0, optind: 1, exiting: false, in_trap: false, pid: os.pid(), sources: 0, owned: [], holds: new_holds(),
-        seed: time.now_nanos(), started: time.now(), pending: chan[str](16), interrupts: atomic.int(0), watched: [], killed: false,
+        globals, frames: [], top_positional: [], functions: [:], aliases: [:], opts: new(Options {}), cwd, fds: [0: 0, 1: 1, 2: 2],
+        status: 0, flow: Flow.Normal, subshell: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, optchar: 0, optind: 1,
+        exiting: false, sources: 0, seed: time.now_nanos(), interrupts: atomic.int(0)
+        invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now() })
+        tasks: new(Tasks { jobs: [], last_job: 0, owned: [], holds: new_holds() })
+        session: new(Session {})
+        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), watched: [], killed: false })
+        process_subs: new(ProcessSubs {})
     })
     shell.import_functions(inherited)
     let _ = shell.set("PWD", cwd)
     shell.export_name("PWD")
     let _ = shell.set("OPTIND", "1")
-    shell.mounts = host.mounts_of(env)
-    shell.drive = host.drive_of(cwd, shell.mounts) ?? ""
+    shell.invocation.mounts = host.mounts_of(env)
+    shell.drive = host.drive_of(cwd, shell.invocation.mounts) ?? ""
     if shell.get("PS4") == none {
         let _ = shell.set("PS4", "+ ")
     }
@@ -784,7 +787,7 @@ fn set_option_defaults(shell: *Shell) {
     }
     match shell.get("HOME") ?? shell.get("USERPROFILE") {
         some(home) => {
-            let _ = shell.set("HOME", host.shell_path(home, shell.mounts))
+            let _ = shell.set("HOME", host.shell_path(home, shell.invocation.mounts))
             shell.export_name("HOME")
         }
         none => {}
@@ -796,7 +799,7 @@ fn set_option_defaults(shell: *Shell) {
     match shell.get("SHELL") {
         some(current_shell) => {
             if text.index_byte(current_shell, '\\') >= 0 || (current_shell.len > 1 && current_shell[1] == ':') {
-                let _ = shell.set("SHELL", host.shell_path(current_shell, shell.mounts))
+                let _ = shell.set("SHELL", host.shell_path(current_shell, shell.invocation.mounts))
             }
         }
         none => {}
@@ -807,7 +810,7 @@ fn set_option_defaults(shell: *Shell) {
                 var dirs: str[] = []
                 for directory in text.split(search_path, ';') {
                     if directory.len > 0 {
-                        dirs.push(host.shell_path(directory, shell.mounts))
+                        dirs.push(host.shell_path(directory, shell.invocation.mounts))
                     }
                 }
                 shell.set("PATH", text.join(dirs, ":"))
@@ -824,13 +827,13 @@ fn set_option_defaults(shell: *Shell) {
 /// Starts forwarding the operating system signal behind the trap `name` to the shell, once.
 pub fn watch_signal(shell: *Shell, name: str) {
     let number = signal_number(name)
-    if number == 0 || number == 9 || number == 19 || shell.subshell > 0 || shell.watched.contains(name) {
+    if number == 0 || number == 9 || number == 19 || shell.subshell > 0 || shell.trapping.watched.contains(name) {
         return
     }
     let which = signal_of(number) ?? return
     let watch = signals.notify_handle([which]) or return
-    shell.watched.push(name)
-    spawn forward(watch, name, shell.pending, shell.interrupts)
+    shell.trapping.watched.push(name)
+    spawn forward(watch, name, shell.trapping.pending, shell.interrupts)
 }
 
 fn forward(watch: signals.WatchHandle, name: str, pending: chan[str], interrupts: atomic.Int) {
@@ -857,10 +860,10 @@ fn signal_of(number: i64) -> signals.Signal? {
 
 /// Delivers a signal that `kill` sent to this shell.
 pub fn deliver(shell: *Shell, name: str) {
-    match shell.traps[name] {
+    match shell.trapping.traps[name] {
         some(action) => {
             if action.len > 0 {
-                shell.pending <- name
+                shell.trapping.pending <- name
             }
         }
         none => {
@@ -869,25 +872,25 @@ pub fn deliver(shell: *Shell, name: str) {
             }
             shell.status = 128 + signal_number(name)
             shell.flow = Flow.Exit
-            shell.killed = true
+            shell.trapping.killed = true
         }
     }
 }
 
 /// Runs the traps of signals that arrived since the last check.
 pub fn poll_signals(shell: *Shell) {
-    if shell.in_trap {
+    if shell.trapping.in_trap {
         return
     }
     for {
         let name = select {
-            arrived = <-shell.pending => arrived ?? ""
+            arrived = <-shell.trapping.pending => arrived ?? ""
             else => ""
         }
         if name.len == 0 {
             return
         }
-        match shell.traps[name] {
+        match shell.trapping.traps[name] {
             some(action) => {
                 if action.len > 0 {
                     shell.run_trap(action, "trap")

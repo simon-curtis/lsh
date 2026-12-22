@@ -50,7 +50,7 @@ struct Matcher {
 struct GrepRun {
     t: *Tool
     c: GrepConfig
-    m: Matcher
+    m: *Matcher
     matched: bool
     errors: bool
     files: i64
@@ -245,7 +245,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     if names == 0 && (operands.len > 1 || config.recursive) {
         config.names = 1
     }
-    let run = new(GrepRun { t: utility, c: config, m: matcher, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
+    let run = new(GrepRun { t: utility, c: config, m: new(matcher), matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
     for path in operands {
         if config.recursive && path != "-" {
             run.grep_tree(path, implicit, true)
@@ -573,7 +573,7 @@ fn grep_line(run: *GrepRun, file_state: *GrepFile, line: str, number: i64, offse
         utility.o.put_bytes([config.end])
         return
     }
-    for hit in grep_hits(run.m, line) {
+    for hit in grep_hits(*run.m, line) {
         if hit.end == hit.start {
             continue
         }

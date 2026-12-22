@@ -34,22 +34,22 @@ fn background(shell: *Shell, body: syntax.AndOr) {
     let child = shell.fork_state()
     child.opts.interactive = false
     child.interrupts = atomic.int(0)
-    child.pending = chan[str](16)
+    child.trapping.pending = chan[str](16)
     var group: *Group? = none
-    if shell.runs_jobs && shell.opts.monitor && shell.control != none {
+    if shell.tasks.runs_jobs && shell.opts.monitor && shell.tasks.control != none {
         group = some(new_group(false))
-        child.job = group
+        child.tasks.job = group
     }
     if group == none && shell.fds[0] == some(0) {
         child.quiet_stdin()
     }
     let job = shell.add_job(and_or_text(body), group)
     job.state = some(child)
-    child.held = child.hold_fds()
-    child.last_in_job = lone_command(body)
+    child.tasks.held = child.hold_fds()
+    child.tasks.last_in_job = lone_command(body)
     spawn child.run_background(body, job.done)
     shell.await_start(job)
-    if shell.runs_jobs {
+    if shell.tasks.runs_jobs {
         sys.write_all(shell.fd(2), bytes("[{job.number}] {job.id}\n")) or {}
     }
     shell.status = 0
@@ -72,8 +72,8 @@ fn run_background(shell: *Shell, body: syntax.AndOr, done: chan[i64]) {
         shell.flow = Flow.Normal
     }
     shell.run_exit_trap()
-    shell.release_fds(shell.held)
-    shell.held = []
+    shell.release_fds(shell.tasks.held)
+    shell.tasks.held = []
     shell.close_owned()
     done <- shell.status
 }
@@ -147,8 +147,8 @@ fn is_leaf(command: syntax.Command) -> bool {
 }
 
 fn run_err_trap(shell: *Shell) {
-    let action = shell.traps["ERR"] ?? return
-    if action.len == 0 || shell.in_trap || (shell.frames.len > 0 && !shell.opts.errtrace) {
+    let action = shell.trapping.traps["ERR"] ?? return
+    if action.len == 0 || shell.trapping.in_trap || (shell.frames.len > 0 && !shell.opts.errtrace) {
         return
     }
     shell.run_trap(action, "error trap")
@@ -157,26 +157,26 @@ fn run_err_trap(shell: *Shell) {
 /// Runs a trap's `action`; `origin` is what bash calls the trap in a syntax error.
 pub fn run_trap(shell: *Shell, action: str, origin: str) {
     let saved = shell.status
-    shell.in_trap = true
+    shell.trapping.in_trap = true
     let _ = shell.eval_text(action, origin)
-    shell.in_trap = false
+    shell.trapping.in_trap = false
     if shell.flow != Flow.Exit {
         shell.status = saved
     }
 }
 
 pub fn run_exit_trap(shell: *Shell) {
-    let action = shell.traps["EXIT"] ?? return
-    shell.traps.delete("EXIT")
+    let action = shell.trapping.traps["EXIT"] ?? return
+    shell.trapping.traps.delete("EXIT")
     if action.len == 0 {
         return
     }
     let saved = shell.status
     let flow = shell.flow
     shell.flow = Flow.Normal
-    shell.in_trap = true
+    shell.trapping.in_trap = true
     let _ = shell.eval_text(action, "exit trap")
-    shell.in_trap = false
+    shell.trapping.in_trap = false
     if shell.flow != Flow.Exit {
         shell.status = saved
     }
@@ -235,16 +235,16 @@ pub fn syntax_error(shell: *Shell, problem: syntax.Problem, origin: str) {
 
 fn parse_error(shell: *Shell, origin: str, line: i64, message: str) {
     if origin.len == 0 && shell.opts.interactive && shell.sources == 0 {
-        host.complain(shell.io_quick(), shell.arg0, message)
+        host.complain(shell.io_quick(), shell.invocation.arg0, message)
         return
     }
-    let tag = "{origin}: " when origin.len > 0 else ("-c: " when shell.reading == 'c' && shell.files.len == 0 else "")
+    let tag = "{origin}: " when origin.len > 0 else ("-c: " when shell.invocation.reading == 'c' && shell.files.len == 0 else "")
     host.complain(shell.io_quick(), shell.error_name(), "{tag}line {line}: {message}")
 }
 
 fn run_pipeline(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
-    if shell.runs_jobs && shell.opts.monitor {
-        match shell.control {
+    if shell.tasks.runs_jobs && shell.opts.monitor {
+        match shell.tasks.control {
             some(control) => return shell.run_job(control, pipeline)
             none => {}
         }
@@ -463,13 +463,13 @@ fn run_stage(stage: Stage, done: chan[i64]) {
 
 /// Runs one command in the current shell, then ends the process substitutions it made.
 pub fn run_command(shell: *Shell, command: syntax.Command) -> i64 {
-    let mark = shell.substituted.len
-    let files = shell.deferred.len
+    let mark = shell.process_subs.substituted.len
+    let files = shell.process_subs.deferred.len
     let status = shell.run_command_body(command)
-    if shell.substituted.len > mark {
+    if shell.process_subs.substituted.len > mark {
         shell.close_substituted(mark)
     }
-    if shell.deferred.len > files {
+    if shell.process_subs.deferred.len > files {
         shell.finish_deferred(files)
     }
     status
@@ -905,7 +905,7 @@ pub fn apply_permanent(shell: *Shell, redirs: syntax.Redir[]) ! Fault {
         shell.apply_redir(redir, mut saved)?
     }
     for descriptor in saved.opened {
-        shell.owned.push(descriptor)
+        shell.tasks.owned.push(descriptor)
     }
 }
 
@@ -922,19 +922,19 @@ pub fn restore(shell: *Shell, saved: Saved) {
 }
 
 pub fn close_owned(shell: *Shell) {
-    for descriptor in shell.owned {
+    for descriptor in shell.tasks.owned {
         shell.close_fd(descriptor)
     }
-    shell.owned = []
+    shell.tasks.owned = []
     shell.close_substituted(0)
 }
 
 /// Closes the process substitution descriptors opened after the first `mark`.
 fn close_substituted(shell: *Shell, mark: i64) {
-    for descriptor in shell.substituted[mark..] {
+    for descriptor in shell.process_subs.substituted[mark..] {
         shell.close_fd(descriptor)
     }
-    shell.substituted.truncate(mark)
+    shell.process_subs.substituted.truncate(mark)
 }
 
 /// The descriptor a redirection to `path` takes: the shell's own for a standard stream on Windows, or a file it opens and the redirection closes.
@@ -1203,7 +1203,7 @@ pub fn process_substitution(shell: *Shell, body: *syntax.List, output: bool) -> 
     child.fds[1 when !output else 0] = theirs
     let done = chan[i64](1)
     spawn child.run_capture(body, theirs, done)
-    shell.substituted.push(mine)
+    shell.process_subs.substituted.push(mine)
     "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
 }
 
@@ -1215,14 +1215,14 @@ fn file_substitution(shell: *Shell, body: *syntax.List, output: bool) -> str ! F
     }
     let temp = shell.fresh_temp_file(dir)?
     let handle = temp.handle
-    let path = host.shell_path(temp.path, shell.mounts)
+    let path = host.shell_path(temp.path, shell.invocation.mounts)
     if output {
         sys.close_on(handle)
-        shell.deferred.push(Deferred { path, body: some(body) })
+        shell.process_subs.deferred.push(Deferred { path, body: some(body) })
         return path
     }
     shell.run_substitution(body, 1, handle.fd)
-    shell.deferred.push(Deferred { path, body: none })
+    shell.process_subs.deferred.push(Deferred { path, body: none })
     path
 }
 
@@ -1234,8 +1234,8 @@ struct TempFile {
 /// A new empty file in `dir`, open for writing. A name another subshell of this shell has taken is passed over, since subshells count their files apart.
 fn fresh_temp_file(shell: *Shell, dir: str) -> TempFile ! Fault {
     for {
-        shell.next_temp += 1
-        let path = file.child_path(dir, "{shell.next_temp}")
+        shell.process_subs.next_temp += 1
+        let path = file.child_path(dir, "{shell.process_subs.next_temp}")
         let handle = sys.open(path, sys.Open.Fresh, 0o600) catch {
             io.Error.Exists => continue
             failure => fail fault("{path}: {host.reason(failure)}")
@@ -1254,7 +1254,7 @@ fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i6
 }
 
 fn finish_deferred(shell: *Shell, mark: i64) {
-    for deferred in shell.deferred[mark..] {
+    for deferred in shell.process_subs.deferred[mark..] {
         let native = host.native(shell.io_quick(), deferred.path)
         match deferred.body {
             some(body) => {
@@ -1268,7 +1268,7 @@ fn finish_deferred(shell: *Shell, mark: i64) {
         }
         sys.unlink(native) or {}
     }
-    shell.deferred.truncate(mark)
+    shell.process_subs.deferred.truncate(mark)
 }
 
 fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
@@ -1457,8 +1457,8 @@ pub fn dispatch(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
 
 fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[]) -> i64 {
     let name = argv[0]
-    let last = shell.last_in_job
-    shell.last_in_job = false
+    let last = shell.tasks.last_in_job
+    shell.tasks.last_in_job = false
     if last {
         shell.release_unmapped()
     }
@@ -1478,9 +1478,9 @@ fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.As
     if shell.hands_off() {
         return shell.run_handing_off(argv, extra)
     }
-    shell.release_at_start = last
+    shell.tasks.release_at_start = last
     let status = shell.run_program(argv, extra)
-    shell.release_at_start = false
+    shell.tasks.release_at_start = false
     status
 }
 
@@ -1564,7 +1564,7 @@ fn utils_enabled(shell: *Shell) -> bool {
 
 /// Runs the in-process tool `utility`, or on Linux the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it. On Windows the tool is the program, so it reports the option itself.
 fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
-    if !host.windows && shell.job != none && shell.find_program(argv[0]) != none {
+    if !host.windows && shell.tasks.job != none && shell.find_program(argv[0]) != none {
         return shell.run_external(argv, extra)
     }
     var context = shell.io()
@@ -1597,7 +1597,7 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -
     shell.loops = loops
     match shell.frames[shell.frames.len - 1].options {
         some(options) => {
-            shell.opts = options
+            shell.opts = new(options)
         }
         none => {}
     }
@@ -1605,8 +1605,8 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -
     if shell.flow == Flow.Return {
         shell.flow = Flow.Normal
     }
-    let returning = shell.traps["RETURN"] ?? ""
-    if returning.len > 0 && !shell.in_trap {
+    let returning = shell.trapping.traps["RETURN"] ?? ""
+    if returning.len > 0 && !shell.trapping.in_trap {
         shell.run_trap(returning, "return trap")
     }
     shell.status
@@ -1757,7 +1757,7 @@ fn is_file(path: str) -> bool {
 fn run_external(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
     if host.windows && is_posix_shell(name) {
-        return shell.start_program(host.native(shell.io_quick(), shell.self_path), argv, extra)
+        return shell.start_program(host.native(shell.io_quick(), shell.invocation.self_path), argv, extra)
     }
     let is_path = text.index_byte(name, '/') >= 0 || (host.windows && text.index_byte(name, '\\') >= 0)
     if is_path {
@@ -1799,12 +1799,12 @@ fn run_found(shell: *Shell, argv: str[], extra: [str: str], path: str) -> i64 {
             }
         }
         Script(interpreter) => {
-            if interpreter.inline && !host.windows && shell.job != none {
+            if interpreter.inline && !host.windows && shell.tasks.job != none {
                 var whole: str[] = [argv[0], path]
                 for argument in argv[1..] {
                     whole.push(argument)
                 }
-                return shell.start_program(shell.self_path, whole, extra)
+                return shell.start_program(shell.invocation.self_path, whole, extra)
             }
             if interpreter.inline {
                 return shell.run_script_inline(path, argv)
@@ -1918,16 +1918,16 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
         shell.error("{argv[0]}: cannot read")
         return 126
     }
-    let child = new_shell(shell.self_path, shell.environment(), shell.cwd)
+    let child = new_shell(shell.invocation.self_path, shell.environment(), shell.cwd)
     child.fds = [:]
     for slot, descriptor in shell.fds {
         child.fds[slot] = descriptor
     }
-    child.arg0 = argv[0]
+    child.invocation.arg0 = argv[0]
     child.files = [argv[0]]
     child.top_positional = argv[1..]
-    child.pid = shell.pid
-    child.inline = true
+    child.invocation.pid = shell.invocation.pid
+    child.tasks.inline = true
     let _ = child.run_source(src)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
@@ -1990,15 +1990,15 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
     let converts = host.windows && !shell.is_self(program)
     for argument in argv[1..] {
         if converts {
-            args.push(converted_argument(argument, env, shell.mounts, shell.drive))
+            args.push(converted_argument(argument, env, shell.invocation.mounts, shell.drive))
         } else {
             args.push(drive_argument(argument) when host.windows else argument)
         }
     }
     if converts {
-        env = windows_environment(env, shell.mounts, shell.drive)
+        env = windows_environment(env, shell.invocation.mounts, shell.drive)
     } else if host.windows {
-        env = native_temp_dirs(env, shell.mounts, shell.drive)
+        env = native_temp_dirs(env, shell.invocation.mounts, shell.drive)
     }
     var cmd = process.command(program, args)
     cmd.arg0 = argv[0]
@@ -2007,7 +2007,7 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
     cmd.stdin = stdio(shell.fd(0))
     cmd.stdout = stdio(shell.fd(1))
     cmd.stderr = stdio(shell.fd(2))
-    match shell.job {
+    match shell.tasks.job {
         some(group) => return shell.run_in_job(group, cmd, argv[0])
         none => {}
     }
@@ -2036,7 +2036,7 @@ fn stdio(descriptor: i64) -> process.Stdio {
 
 /// Whether `program` is lsh itself, which reads shell paths in its arguments and environment as they are.
 fn is_self(shell: *Shell, program: str) -> bool {
-    text.lower(text.replace(program, "\\", "/")) == text.lower(text.replace(host.native(shell.io_quick(), shell.self_path), "\\", "/"))
+    text.lower(text.replace(program, "\\", "/")) == text.lower(text.replace(host.native(shell.io_quick(), shell.invocation.self_path), "\\", "/"))
 }
 
 /// The argument `argument` as a Windows program reads it: `//x` loses a slash unless it holds another, `/c:` is a drive, and a shell path or a list of them separated by `:` becomes its Windows spelling, as does the path in `-I/path` and `name=/path`. `LSH_NO_PATHCONV` and the prefixes in `LSH_ARG_CONV_EXCL` keep an argument as it is.

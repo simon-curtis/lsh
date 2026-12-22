@@ -56,10 +56,23 @@ struct AwkSplitter {
     widths: i64[] = []
 }
 
+/// How records and fields are split, joined and turned into text, as the special variables set it.
+struct AwkFormat {
+    fs: str
+    rs: str
+    rs_re: regex.Regex?
+    ofs: str
+    ors: str
+    subsep: str
+    convfmt: str
+    ofmt: str
+    splitter: AwkSplitter
+}
+
 /// A running awk program.
 struct Awk {
     t: *Tool
-    prog: AwkProgram
+    prog: *AwkProgram
     globals: AwkCell[]
     slots: [str: i64]
     frame: AwkCell[]
@@ -69,15 +82,7 @@ struct Awk {
     split: bool
     nf: i64
     rebuild: bool
-    splitter: AwkSplitter
-    fs: str
-    rs: str
-    rs_re: regex.Regex?
-    ofs: str
-    ors: str
-    subsep: str
-    convfmt: str
-    ofmt: str
+    format: *AwkFormat
     ignore_case: bool
     /// Fields come from CSV under `--csv`.
     csv: bool
@@ -348,7 +353,7 @@ fn ak_num_text(awk: *Awk, number: f64, fmt: str) -> str {
 /// The string value of `cell`, converting a number through `CONVFMT`.
 fn ak_text(awk: *Awk, cell: AwkCell) -> str {
     match cell.kind {
-        1 => awk.ak_num_text(cell.n, awk.convfmt)
+        1 => awk.ak_num_text(cell.n, awk.format.convfmt)
         _ => cell.s
     }
 }
@@ -356,7 +361,7 @@ fn ak_text(awk: *Awk, cell: AwkCell) -> str {
 /// The text `print` writes for `cell`, converting a number through `OFMT`.
 fn ak_out_text(awk: *Awk, cell: AwkCell) -> str {
     match cell.kind {
-        1 => awk.ak_num_text(cell.n, awk.ofmt)
+        1 => awk.ak_num_text(cell.n, awk.format.ofmt)
         _ => cell.s
     }
 }
@@ -412,9 +417,12 @@ fn awk_new(utility: *Tool, prog: AwkProgram) -> *Awk {
     let std_out = new(AwkStream { o: utility.o, kind: 's', handle: none, temp: "", cmd: "" })
     let std_err = new(AwkStream { o: host.out(utility.x.stderr), kind: 'e', handle: none, temp: "", cmd: "" })
     let awk = new(Awk {
-        t: utility, prog, globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
-        splitter: AwkSplitter { mode: ' ', byte: ' ', re: none }, fs: " ", rs: "\n", rs_re: none, ofs: " ", ors: "\n",
-        subsep: "\x1c", convfmt: "%.6g", ofmt: "%.6g", ignore_case: false, csv: false, nr: 0.0, fnr: 0.0, arg_index: 1, used_file: false,
+        t: utility, prog: new(prog), globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
+        format: new(AwkFormat {
+            splitter: AwkSplitter { mode: ' ', byte: ' ', re: none }, fs: " ", rs: "\n", rs_re: none, ofs: " ", ors: "\n",
+            subsep: "\x1c", convfmt: "%.6g", ofmt: "%.6g"
+        })
+        ignore_case: false, csv: false, nr: 0.0, fnr: 0.0, arg_index: 1, used_file: false,
         main: none, main_name: "", flow: 0, ret: AwkCell {}, exit_code: 0, outs: [:], ins: [:], stdout_stream: std_out,
         stderr_stream: std_err, dynamic: [:], folded: [:], seed: 0.0, rand_state: 0, range_on: [], formats: [:]
     })
@@ -533,31 +541,31 @@ fn ak_special_changed(awk: *Awk, slot: i64) {
         }
         awk_fs => {
             awk.ak_ensure_split()
-            awk.fs = awk.ak_text(cell)
+            awk.format.fs = awk.ak_text(cell)
             awk.ak_update_splitter()
         }
         awk_rs => {
-            awk.rs = awk.ak_text(cell)
-            awk.rs_re = none
-            if awk.rs.len > 1 {
-                awk.rs_re = awk.ak_compile_dynamic(awk.rs)
+            awk.format.rs = awk.ak_text(cell)
+            awk.format.rs_re = none
+            if awk.format.rs.len > 1 {
+                awk.format.rs_re = awk.ak_compile_dynamic(awk.format.rs)
             }
             awk.ak_update_splitter()
         }
         awk_ofs => {
-            awk.ofs = awk.ak_text(cell)
+            awk.format.ofs = awk.ak_text(cell)
         }
         awk_ors => {
-            awk.ors = awk.ak_text(cell)
+            awk.format.ors = awk.ak_text(cell)
         }
         awk_subsep => {
-            awk.subsep = awk.ak_text(cell)
+            awk.format.subsep = awk.ak_text(cell)
         }
         awk_convfmt => {
-            awk.convfmt = awk.ak_text(cell)
+            awk.format.convfmt = awk.ak_text(cell)
         }
         awk_ofmt => {
-            awk.ofmt = awk.ak_text(cell)
+            awk.format.ofmt = awk.ak_text(cell)
         }
         awk_ignorecase => {
             awk.ignore_case = awk_true(cell)
@@ -565,12 +573,12 @@ fn ak_special_changed(awk: *Awk, slot: i64) {
         awk_fpat => {
             awk.ak_ensure_split()
             let compiled = awk.ak_compile_dynamic(awk.ak_text(cell)) ?? return
-            awk.splitter = AwkSplitter { mode: 'p', byte: 0, re: compiled }
+            awk.format.splitter = AwkSplitter { mode: 'p', byte: 0, re: compiled }
         }
         awk_fieldwidths => {
             awk.ak_ensure_split()
             let widths = awk.ak_widths(awk.ak_text(cell)) ?? return
-            awk.splitter = AwkSplitter { mode: 'w', byte: 0, re: none, widths }
+            awk.format.splitter = AwkSplitter { mode: 'w', byte: 0, re: none, widths }
         }
         _ => {}
     }
@@ -594,7 +602,7 @@ fn ak_update_splitter(awk: *Awk) {
     if awk.csv {
         return
     }
-    awk.splitter = awk.ak_splitter_for(awk.fs, awk.rs.len == 0) ?? awk.splitter
+    awk.format.splitter = awk.ak_splitter_for(awk.format.fs, awk.format.rs.len == 0) ?? awk.format.splitter
 }
 
 /// The gap and width of each field `FIELDWIDTHS` lists, as `width` or `gap:width`, with `*` last for the rest of the record.
@@ -693,7 +701,7 @@ fn ak_ensure_split(awk: *Awk) {
         return
     }
     awk.fields.truncate(0)
-    awk_split_text(awk.record, mut awk.fields, awk.splitter)
+    awk_split_text(awk.record, mut awk.fields, awk.format.splitter)
     awk.nf = awk.fields.len
     awk.split = true
 }
@@ -794,7 +802,7 @@ fn ak_record_text(awk: *Awk) -> str {
         var out: u8[] = []
         for index in 0..awk.nf {
             if index > 0 {
-                text.append(mut out, awk.ofs)
+                text.append(mut out, awk.format.ofs)
             }
             text.append(mut out, awk.fields[index])
         }
@@ -891,7 +899,7 @@ fn ak_key_of(awk: *Awk, cell: AwkCell) -> str {
             if awk_is_integral(cell.n) {
                 return awk_integer_text(cell.n)
             }
-            awk.ak_num_text(cell.n, awk.convfmt)
+            awk.ak_num_text(cell.n, awk.format.convfmt)
         }
         _ => cell.s
     }
@@ -904,7 +912,7 @@ fn ak_key(awk: *Awk, keys: AwkExpr[]) -> str {
     var out = ""
     for index, expression in keys {
         if index > 0 {
-            out += awk.subsep
+            out += awk.format.subsep
         }
         out += awk.ak_key_of(awk.ak_eval(expression))
     }
@@ -1280,21 +1288,21 @@ fn ak_switch(awk: *Awk, subject: AwkExpr, cases: AwkCase[]) {
 fn ak_print(awk: *Awk, args: AwkExpr[], out: AwkRedirect[]) {
     let stream = awk.ak_output(out) ?? return
     if args.len == 0 {
-        awk.ak_emit(stream, awk.ak_record_text() + awk.ors)
+        awk.ak_emit(stream, awk.ak_record_text() + awk.format.ors)
         return
     }
     if args.len == 1 {
-        awk.ak_emit(stream, awk.ak_out_text(awk.ak_eval(args[0])) + awk.ors)
+        awk.ak_emit(stream, awk.ak_out_text(awk.ak_eval(args[0])) + awk.format.ors)
         return
     }
     var line: u8[] = []
     for index, expression in args {
         if index > 0 {
-            text.append(mut line, awk.ofs)
+            text.append(mut line, awk.format.ofs)
         }
         text.append(mut line, awk.ak_out_text(awk.ak_eval(expression)))
     }
-    text.append(mut line, awk.ors)
+    text.append(mut line, awk.format.ors)
     awk.ak_emit(stream, str(line))
 }
 
@@ -1500,7 +1508,7 @@ fn ak_main_loop(awk: *Awk) {
             }
             if rule.printing {
                 awk.stdout_stream.o.put(awk.ak_record_text())
-                awk.stdout_stream.o.put(awk.ors)
+                awk.stdout_stream.o.put(awk.format.ors)
             } else {
                 awk.ak_exec_block(rule.body)
             }

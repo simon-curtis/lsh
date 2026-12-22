@@ -48,7 +48,7 @@ struct Editor {
     arrow: str = ""
     /// The line came from the history, so it offers no hints until it is edited.
     browsed: bool = false
-    menu: Menu = Menu {}
+    menu: *Menu = new(Menu {})
     /// Where the selection started, which runs from there to the cursor, or -1.
     anchor: i64 = -1
 }
@@ -71,7 +71,7 @@ struct Menu {
 const most_menu_rows = 10
 const most_hint_rows = 5
 
-fn open(menu: Menu) -> bool {
+fn open(menu: *Menu) -> bool {
     menu.items.len > 0
 }
 
@@ -105,7 +105,7 @@ pub fn edit_line(shell: *Shell, report: str, prompt: str, refresh: Refresh?) -> 
     let split = last_index(prompt, '\n') + 1
     let size = term.size(2) or term.Size { columns: 80, rows: 24 }
     let tail = prompt[split..]
-    let editor = new(Editor { sh: shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, rows: size.rows when size.rows > 0 else 24, row: 0, line: [], cursor: 0, shown: shell.history.len, draft: "", refresh })
+    let editor = new(Editor { sh: shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, rows: size.rows when size.rows > 0 else 24, row: 0, line: [], cursor: 0, shown: shell.session.history.len, draft: "", refresh })
     defer editor.end_refresh()
     editor.ahead = report + rows_text(editor.lead)
     editor.redraw()
@@ -327,7 +327,7 @@ fn span(editor: *Editor, anchor: i64) -> Span {
 /// Copies the text between `anchor` and the cursor to the terminal's clipboard and to the kill buffer.
 fn copy(editor: *Editor, anchor: i64) {
     let span = editor.span(anchor)
-    editor.sh.kill_buffer = str(editor.line[span.from..span.until])
+    editor.sh.session.kill_buffer = str(editor.line[span.from..span.until])
     editor.show("\x1b]52;c;" + base64.encode(editor.line[span.from..span.until]) + "\x07")
 }
 
@@ -400,7 +400,7 @@ fn update_hints(editor: *Editor) {
     let typed = str(editor.line)
     editor.picked = -1
     editor.hint_first = 0
-    editor.hints = suggestions(editor.sh.history, typed, editor.sh.path_view())
+    editor.hints = suggestions(editor.sh.session.history, typed, editor.sh.path_view())
     editor.arrow = ""
     match editor.sh.cd_hint(typed) {
         some(directory) => {
@@ -412,7 +412,7 @@ fn update_hints(editor: *Editor) {
 
 fn close_hints(editor: *Editor) {
     let shown = editor.hints.len > 0 || editor.arrow.len > 0 || editor.menu.open()
-    editor.menu = Menu {}
+    editor.menu = new(Menu {})
     editor.hints = []
     editor.picked = -1
     editor.hint_first = 0
@@ -555,7 +555,7 @@ fn control(editor: *Editor, char: u32) {
         'k' => editor.cut(editor.cursor, editor.line.len)
         'u' => editor.cut(0, editor.cursor)
         'w' => editor.cut(editor.word_start(), editor.cursor)
-        'y' => editor.insert(editor.sh.kill_buffer)
+        'y' => editor.insert(editor.sh.session.kill_buffer)
         't' => editor.transpose()
         'l' => {
             editor.show("\x1b[H\x1b[2J" + rows_text(editor.lead))
@@ -595,11 +595,11 @@ fn cut(editor: *Editor, from: i64, until: i64) {
     }
     let piece = str(editor.line[from..until])
     if !editor.after_cut {
-        editor.sh.kill_buffer = piece
+        editor.sh.session.kill_buffer = piece
     } else if from < editor.cursor {
-        editor.sh.kill_buffer = piece + editor.sh.kill_buffer
+        editor.sh.session.kill_buffer = piece + editor.sh.session.kill_buffer
     } else {
-        editor.sh.kill_buffer += piece
+        editor.sh.session.kill_buffer += piece
     }
     editor.cutting = true
     editor.set_line(str(editor.line[..from]) + str(editor.line[until..]))
@@ -677,11 +677,11 @@ fn recase_word(editor: *Editor, mode: i64) {
 /// Inserts the last word of the previous command; pressed again, it swaps in the last word of the one before.
 fn insert_last_arg(editor: *Editor) {
     let back = editor.last_arg + 1 when editor.last_arg >= 0 else 0
-    let index = editor.sh.history.len - 1 - back
+    let index = editor.sh.session.history.len - 1 - back
     if index < 0 {
         return
     }
-    let words = history_words(editor.sh.history[index])
+    let words = history_words(editor.sh.session.history[index])
     let word = words[words.len - 1] when words.len > 0 else ""
     if editor.last_arg >= 0 {
         editor.set_line(str(editor.line[..editor.cursor - editor.last_arg_len]) + str(editor.line[editor.cursor..]))
@@ -711,17 +711,17 @@ fn search(editor: *Editor) -> term.Key? {
         let from = match key {
             Char(char) => {
                 query += text.from_char(char)
-                found when found >= 0 else editor.sh.history.len - 1
+                found when found >= 0 else editor.sh.session.history.len - 1
             }
             Backspace => {
                 if query.len > 0 {
                     query = query[..query.len - 1]
                 }
-                editor.sh.history.len - 1
+                editor.sh.session.history.len - 1
             }
             Ctrl(char) => {
                 match char {
-                    'r' => found - 1 when found >= 0 else editor.sh.history.len - 1
+                    'r' => found - 1 when found >= 0 else editor.sh.session.history.len - 1
                     'g' => {
                         editor.prompt = prompt
                         editor.prompt_width = width
@@ -751,14 +751,14 @@ fn search(editor: *Editor) -> term.Key? {
             continue
         }
         var candidate = from
-        for candidate >= 0 && text.index(editor.sh.history[candidate], query) < 0 {
+        for candidate >= 0 && text.index(editor.sh.session.history[candidate], query) < 0 {
             candidate -= 1
         }
         failed = candidate < 0
         if candidate >= 0 {
             found = candidate
-            editor.set_line(editor.sh.history[candidate])
-            editor.cursor = text.index(editor.sh.history[candidate], query)
+            editor.set_line(editor.sh.session.history[candidate])
+            editor.cursor = text.index(editor.sh.session.history[candidate], query)
             editor.shown = candidate
         }
     }
@@ -918,14 +918,14 @@ fn word_start(editor: *Editor) -> i64 {
 /// Moves through the history by `step`, keeping the typed line to come back to.
 fn browse(editor: *Editor, step: i64) {
     let target = editor.shown + step
-    if target < 0 || target > editor.sh.history.len {
+    if target < 0 || target > editor.sh.session.history.len {
         return
     }
-    if editor.shown == editor.sh.history.len {
+    if editor.shown == editor.sh.session.history.len {
         editor.draft = str(editor.line)
     }
     editor.shown = target
-    editor.set_line(editor.sh.history[target] when target < editor.sh.history.len else editor.draft)
+    editor.set_line(editor.sh.session.history[target] when target < editor.sh.session.history.len else editor.draft)
     editor.cursor = editor.line.len
     editor.browsed = true
 }
@@ -1002,7 +1002,7 @@ fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: boo
     for candidate in unique {
         shown.push(candidate + "/" when filenames && !text.ends_with(candidate, "/") && editor.sh.is_directory(editor.sh.tilde_argument(candidate)) else candidate)
     }
-    editor.menu = Menu { items: unique, shown, word, label, nospace, filenames }
+    editor.menu = new(Menu { items: unique, shown, word, label, nospace, filenames })
 }
 
 /// Puts `candidate` in place of `word` before the cursor, with a `/` after a directory and otherwise a space unless `nospace`.
@@ -1021,7 +1021,7 @@ fn accept(editor: *Editor, word: str, candidate: str, nospace: bool, filenames: 
 /// Puts the chosen completion on the line and closes the list. `spaced` allows the space after it.
 fn accept_choice(editor: *Editor, spaced: bool) {
     let menu = editor.menu
-    editor.menu = Menu {}
+    editor.menu = new(Menu {})
     editor.accept(menu.word, menu.items[menu.picked], menu.nospace || !spaced, menu.filenames)
 }
 
@@ -1209,7 +1209,7 @@ pub fn load_history(shell: *Shell) {
     let data = file.read_file(host_path(shell, shell.history_file())) or return
     for line in text.split(str(data), '\n') {
         if line.len > 0 {
-            shell.history.push(line)
+            shell.session.history.push(line)
         }
     }
     shell.trim_history()
@@ -1226,19 +1226,19 @@ pub fn add_history(shell: *Shell, line: str) {
     if (both || text.index(control, "ignorespace") >= 0) && (line[0] == ' ' || line[0] == '\t') {
         return
     }
-    if (both || text.index(control, "ignoredups") >= 0) && shell.history.len > 0 && shell.history[shell.history.len - 1] == line {
+    if (both || text.index(control, "ignoredups") >= 0) && shell.session.history.len > 0 && shell.session.history[shell.session.history.len - 1] == line {
         return
     }
     if text.index(control, "erasedups") >= 0 {
         var kept: str[] = []
-        for entry in shell.history {
+        for entry in shell.session.history {
             if entry != line {
                 kept.push(entry)
             }
         }
-        shell.history = kept
+        shell.session.history = kept
     }
-    shell.history.push(line)
+    shell.session.history.push(line)
     shell.trim_history()
     let handle = sys.open(host_path(shell, shell.history_file()), sys.Open.Append, 0o600) or return
     sys.write_all(handle.fd, bytes(line + "\n")) or {}
@@ -1251,7 +1251,7 @@ fn history_file(shell: *Shell) -> str {
 
 fn trim_history(shell: *Shell) {
     let size: i64 = text.parse_int(shell.get_or("HISTSIZE", "500")) or 500
-    if shell.history.len > size {
-        shell.history = shell.history[shell.history.len - size..]
+    if shell.session.history.len > size {
+        shell.session.history = shell.session.history[shell.session.history.len - size..]
     }
 }

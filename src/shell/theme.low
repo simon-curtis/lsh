@@ -266,7 +266,7 @@ fn prompt_facts(shell: *Shell, took_ms: i64, columns: i64) -> PromptFacts {
         head,
         status: none,
         clock: shell.clock("%H:%M"),
-        jobs: shell.jobs.len,
+        jobs: shell.tasks.jobs.len,
         took_ms,
         failed: shell.status != 0,
         superuser: !host.windows && os.euid() == 0,
@@ -286,7 +286,7 @@ fn start_git_status(shell: *Shell, facts: PromptFacts) -> Refresh? {
     let program = host.native(shell.io_quick(), found) when host.windows else found
     var env = shell.environment()
     if host.windows {
-        env = windows_environment(env, shell.mounts, shell.drive)
+        env = windows_environment(env, shell.invocation.mounts, shell.drive)
     }
     let cmd = process.Command {
         program,

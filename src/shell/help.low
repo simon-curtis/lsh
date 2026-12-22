@@ -334,10 +334,10 @@ fn fc(shell: *Shell, argv: str[]) -> i64 {
         shell.error("fc: only listing with -l is supported")
         return 1
     }
-    if shell.history.len == 0 {
+    if shell.session.history.len == 0 {
         return 0
     }
-    let last = shell.history.len
+    let last = shell.session.history.len
     var from = last - 15 when last > 16 else 1
     var through = last
     if index < argv.len {
@@ -356,7 +356,7 @@ fn fc(shell: *Shell, argv: str[]) -> i64 {
     var listing = ""
     for number in order {
         if number >= 1 && number <= last {
-            listing += "{number}\t {shell.history[number - 1]}\n" when numbers else "\t {shell.history[number - 1]}\n"
+            listing += "{number}\t {shell.session.history[number - 1]}\n" when numbers else "\t {shell.session.history[number - 1]}\n"
         }
     }
     shell.out(listing)
@@ -371,7 +371,7 @@ fn history_index(shell: *Shell, spec: str, last: i64) -> i64 {
 fn history_prefix(shell: *Shell, spec: str, last: i64) -> i64 {
     var number = last
     for number >= 1 {
-        if text.starts_with(shell.history[number - 1], spec) {
+        if text.starts_with(shell.session.history[number - 1], spec) {
             return number
         }
         number -= 1
@@ -386,11 +386,11 @@ fn suspend(shell: *Shell, argv: str[]) -> i64 {
         shell.error("suspend: cannot suspend: Windows has no parent shell to resume lsh")
         return 1
     }
-    if shell.control == none && !forced {
+    if shell.tasks.control == none && !forced {
         shell.error("suspend: cannot suspend: no job control")
         return 1
     }
-    if shell.login && !forced {
+    if shell.invocation.login && !forced {
         shell.error("suspend: cannot suspend a login shell")
         return 1
     }
@@ -399,7 +399,7 @@ fn suspend(shell: *Shell, argv: str[]) -> i64 {
 }
 
 fn logout(shell: *Shell, argv: str[]) -> i64 {
-    if !shell.login {
+    if !shell.invocation.login {
         shell.error("logout: not login shell: use `exit'")
         return 1
     }

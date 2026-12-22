@@ -890,7 +890,7 @@ fn awk_separators(content: str, splitter: AwkSplitter) -> str[] {
 fn ak_split_builtin(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     let content = awk.ak_arg_text(args, 0)
     let arr = awk.ak_array_arg(args[1]) ?? return awk_num(0.0)
-    var chosen = awk.ak_splitter_for(awk.fs, false)
+    var chosen = awk.ak_splitter_for(awk.format.fs, false)
     if args.len >= 3 {
         chosen = awk.ak_splitter_of(args[2])
     } else if awk.csv {
@@ -1060,8 +1060,8 @@ fn ak_match(awk: *Awk, args: AwkExpr[]) -> AwkCell {
             for group_index in 0..regex.group_count(compiled) + 1 {
                 let span = regex.span(matched, group_index) ?? continue
                 groups.m["{group_index}"] = awk_strnum(content[span.start..span.end])
-                groups.m["{group_index}{awk.subsep}start"] = awk_num(f64(span.start + 1))
-                groups.m["{group_index}{awk.subsep}length"] = awk_num(f64(span.end - span.start))
+                groups.m["{group_index}{awk.format.subsep}start"] = awk_num(f64(span.start + 1))
+                groups.m["{group_index}{awk.format.subsep}length"] = awk_num(f64(span.end - span.start))
             }
         }
         none => {}
@@ -1254,7 +1254,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
     awk.ak_set_args(name, operands)
     if csv {
         awk.csv = true
-        awk.splitter = AwkSplitter { mode: 'v', byte: 0, re: none }
+        awk.format.splitter = AwkSplitter { mode: 'v', byte: 0, re: none }
     }
     for assignment in assigns {
         if !awk.ak_assign_operand(assignment) {

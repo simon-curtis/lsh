@@ -184,12 +184,12 @@ fn path_view(shell: *Shell) -> PathView {
 /// Removes every copy of `line` from the history and from the history file, which is written anew in one step so another session's lines survive.
 fn forget_history_line(shell: *Shell, line: str) {
     var kept: str[] = []
-    for entry in shell.history {
+    for entry in shell.session.history {
         if entry != line {
             kept.push(entry)
         }
     }
-    shell.history = kept
+    shell.session.history = kept
     let path = host_path(shell, shell.history_file())
     let data = file.read_text(path) or return
     var out = ""

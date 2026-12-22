@@ -88,11 +88,11 @@ fn builtin_names(shell: *Shell) -> str[] {
 
 fn history(shell: *Shell, argv: str[]) -> i64 {
     if argv.len > 1 && argv[1] == "-c" {
-        shell.history = []
+        shell.session.history = []
         return 0
     }
     var listing = ""
-    for index, line in shell.history {
+    for index, line in shell.session.history {
         listing += "{text.pad_left("{index + 1}", 5, ' ')}  {line}\n"
     }
     shell.out(listing)
@@ -433,7 +433,7 @@ fn time_arg(formatter: *Formatter, format: str) -> str {
     if epoch == -1 {
         epoch = time.now()
     } else if epoch == -2 {
-        epoch = formatter.sh.started
+        epoch = formatter.sh.invocation.started
     }
     utils.format_time(formatter.sh.io(), format, epoch)
 }
@@ -890,7 +890,7 @@ fn is_directory(shell: *Shell, path: str) -> bool {
 fn change_directory(shell: *Shell, target: str) {
     let _ = shell.set("OLDPWD", shell.cwd)
     shell.cwd = target
-    shell.drive = host.drive_of(target, shell.mounts) ?? shell.drive
+    shell.drive = host.drive_of(target, shell.invocation.mounts) ?? shell.drive
     shell.set("PWD", target)
 }
 
@@ -913,7 +913,7 @@ fn number_arg(shell: *Shell, argv: str[], fallback: i64) -> i64? {
 }
 
 fn exit_builtin(shell: *Shell, argv: str[]) -> i64 {
-    if shell.opts.interactive && shell.subshell == 0 && shell.reading != 'c' {
+    if shell.opts.interactive && shell.subshell == 0 && shell.invocation.reading != 'c' {
         sys.write_all(shell.fd(2), bytes("exit\n")) or {}
     }
     if shell.keeps_stopped_jobs() {
@@ -1260,7 +1260,7 @@ fn shopt_value(shell: *Shell, name: str) -> bool? {
         "xpg_echo" => shell.opts.xpg_echo
         "inherit_errexit" => shell.opts.inherit_errexit
         "patsub_replacement" => shell.opts.patsub_replacement
-        "login_shell" => shell.login
+        "login_shell" => shell.invocation.login
         _ => shell.shopts[name] ?? shopt_default(name)
     }
 }
@@ -2016,7 +2016,7 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
     if args.len == 0 || (args.len >= 1 && args[0] == "-p") {
         let only = args[1..] when args.len > 0 else []
         var listing = ""
-        for name, action in shell.traps when shell.own_traps else shell.parent_traps {
+        for name, action in shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps {
             var wanted = only.len == 0
             for requested in only {
                 if signal_name(requested) == some(name) {
@@ -2042,7 +2042,7 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
         action = "-"
     }
     var status = 0
-    shell.own_traps = true
+    shell.trapping.own_traps = true
     for given in names {
         let name = signal_name(given) ?? {
             shell.error("trap: {given}: invalid signal specification")
@@ -2050,9 +2050,9 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         if action == "-" {
-            shell.traps.delete(name)
+            shell.trapping.traps.delete(name)
         } else {
-            shell.traps[name] = action
+            shell.trapping.traps[name] = action
         }
         shell.watch_signal(name)
     }
@@ -2062,12 +2062,12 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
 fn wait(shell: *Shell, argv: str[]) -> i64 {
     var status = 0
     if argv.len < 2 {
-        for job in shell.jobs {
+        for job in shell.tasks.jobs {
             if !job.inherited {
                 let _ = job.await_job()
             }
         }
-        shell.jobs = []
+        shell.tasks.jobs = []
         return 0
     }
     if argv[1] == "-n" {
@@ -2104,7 +2104,7 @@ fn wait(shell: *Shell, argv: str[]) -> i64 {
 fn wait_next(shell: *Shell) -> i64 {
     for {
         var pending = false
-        for job in shell.jobs {
+        for job in shell.tasks.jobs {
             if job.status != none || job.inherited {
                 continue
             }
@@ -2173,14 +2173,14 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
             status = 1
             continue
         }
-        if pid == shell.pid {
+        if pid == shell.invocation.pid {
             if sig != "0" {
                 shell.signal_self(sig)
             }
             continue
         }
         var found = false
-        for job in shell.jobs {
+        for job in shell.tasks.jobs {
             if job.id == pid {
                 found = true
                 let _ = job.signal_job(signal_number(sig))
@@ -2200,7 +2200,7 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
 /// Sends `sig` to the shell `$$` names. A trapped or harmless signal goes to that shell's traps. An interactive shell ignores TERM and QUIT, and INT abandons the line it runs, unless a subshell sent it, as bash goes on when the program it waits for survives INT. Any other signal ends that shell as it would end bash, after the EXIT trap except for KILL, which no trap sees: the process at once, after an interactive shell's teardown, or only the script when the shell is a script running inside another's process.
 fn signal_self(shell: *Shell, sig: str) {
     let root = shell.root ?? shell
-    if root.traps[sig] != none || sig == "CHLD" || sig == "WINCH" || sig == "CONT" {
+    if root.trapping.traps[sig] != none || sig == "CHLD" || sig == "WINCH" || sig == "CONT" {
         root.deliver(sig)
         return
     }
@@ -2216,9 +2216,9 @@ fn signal_self(shell: *Shell, sig: str) {
     }
     let status = 128 + signal_number(sig)
     if sig == "KILL" {
-        root.traps.delete("EXIT")
+        root.trapping.traps.delete("EXIT")
     }
-    if root.inline {
+    if root.tasks.inline {
         for target in [shell, root] {
             target.status = status
             target.flow = Flow.Exit
@@ -2247,7 +2247,7 @@ fn exec(shell: *Shell, argv: str[]) -> i64 {
     if args.len == 0 {
         return 0
     }
-    shell.traps.delete("EXIT")
+    shell.trapping.traps.delete("EXIT")
     let status = shell.run_program(args, [:])
     shell.status = status
     shell.flow = Flow.Exit
@@ -2327,7 +2327,7 @@ fn shown_program(shell: *Shell, program: str) -> str {
         return program
     }
     let bare = program[..program.len - 4] when program.len > 4 && text.lower(program[program.len - 4..]) == ".exe" else program
-    host.shell_path(bare, shell.mounts)
+    host.shell_path(bare, shell.invocation.mounts)
 }
 
 fn file_line(shell: *Shell, name: str, path: str) -> str {
@@ -2729,11 +2729,11 @@ fn caller(shell: *Shell, argv: str[]) -> i64 {
     }
     let frame = shell.frames[position]
     let outer = "main" when position == 0 else shell.frames[position - 1].name
-    let file = shell.frames[position - 1].file when position > 0 else (shell.files[0] when shell.files.len > 0 else shell.arg0)
+    let file = shell.frames[position - 1].file when position > 0 else (shell.files[0] when shell.files.len > 0 else shell.invocation.arg0)
     if requested < 0 {
-        return shell.out("{frame.line} {file when file.len > 0 else shell.arg0}\n")
+        return shell.out("{frame.line} {file when file.len > 0 else shell.invocation.arg0}\n")
     }
-    shell.out("{frame.line} {outer} {file when file.len > 0 else shell.arg0}\n")
+    shell.out("{frame.line} {outer} {file when file.len > 0 else shell.invocation.arg0}\n")
 }
 
 

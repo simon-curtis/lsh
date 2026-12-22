@@ -252,7 +252,7 @@ fn start_in(group: *Group, cmd: process.Command) -> *process.ChildHandle ! io.Er
 
 /// Runs `cmd` as a program of the job `group` and waits for it. When the job runs at the prompt, a stop returns at once with the status bash gives a stopped command, and the shell keeps watching the program.
 pub fn run_in_job(shell: *Shell, group: *Group, cmd: process.Command, name: str) -> i64 {
-    let control = shell.control ?? return 1
+    let control = shell.tasks.control ?? return 1
     let program = control.launch_in(group, cmd) catch {
         failure => {
             shell.error("{name}: {host.reason(failure)}")
@@ -287,7 +287,7 @@ fn job_status(shell: *Shell, group: *Group, exit: process.Exit) -> i64 {
         Signaled(signal) => {
             if group.inline && signal == signals.Signal.Interrupt {
                 select {
-                    shell.pending <- "INT" => {}
+                    shell.trapping.pending <- "INT" => {}
                     else => {}
                 }
             }
@@ -299,12 +299,12 @@ fn job_status(shell: *Shell, group: *Group, exit: process.Exit) -> i64 {
 /// Runs the pipeline `pipeline` as a job at the prompt: its programs share a process group that holds the terminal. A job that stops joins the job table.
 pub fn run_job(shell: *Shell, control: *Control, pipeline: syntax.Pipeline) -> i64 {
     let group = new_group(true)
-    let outer = shell.job
+    let outer = shell.tasks.job
     let outer_front = control.front
-    shell.job = some(group)
+    shell.tasks.job = some(group)
     control.front = some(group)
     let status = shell.run_timed(pipeline)
-    shell.job = outer
+    shell.tasks.job = outer
     control.front = outer_front
     if group.pgid == 0 {
         return status
@@ -432,16 +432,16 @@ fn resume(group: *Group) {
 /// Adds a job to the table under the next free number, one past the highest in use as bash numbers them.
 pub fn add_job(shell: *Shell, command: str, group: *Group?) -> *Job {
     var number = 1
-    for existing in shell.jobs {
+    for existing in shell.tasks.jobs {
         if existing.number >= number {
             number = existing.number + 1
         }
     }
-    shell.last_job += 1
-    let identifier = 1000 + shell.last_job
-    shell.last_job = identifier
+    shell.tasks.last_job += 1
+    let identifier = 1000 + shell.tasks.last_job
+    shell.tasks.last_job = identifier
     let job = new(Job { id: identifier, done: chan[i64](1), status: none, command, number, group })
-    shell.jobs.push(job)
+    shell.tasks.jobs.push(job)
     match group {
         some(job_group) => {
             if !job_group.inline {
@@ -506,7 +506,7 @@ pub fn inherited_jobs(jobs: *Job[]) -> *Job[] {
 /// The jobs ordered as bash picks the current and previous job: stopped jobs, the last stopped first, then the others, the newest first.
 fn ranked(shell: *Shell) -> *Job[] {
     var all: *Job[] = []
-    for job in shell.jobs {
+    for job in shell.tasks.jobs {
         all.push(job)
     }
     slices.sort_stable_by(mut all, fn(left: *Job, right: *Job) left.rank() > right.rank())
@@ -629,7 +629,7 @@ fn signal_text(signal: signals.Signal) -> str {
 pub fn report_jobs(shell: *Shell) {
     var lines = ""
     var kept: *Job[] = []
-    for job in shell.jobs {
+    for job in shell.tasks.jobs {
         job.settle()
         if job.status == none {
             kept.push(job)
@@ -640,7 +640,7 @@ pub fn report_jobs(shell: *Shell) {
     if lines.len == 0 {
         return
     }
-    shell.jobs = kept
+    shell.tasks.jobs = kept
     sys.write_all(shell.fd(2), bytes(lines)) or {}
 }
 
@@ -654,7 +654,7 @@ pub fn find_job(shell: *Shell, spec: str) -> *Job? {
     }
     if spec[0] != '%' {
         let identifier = text.parse_int(spec) or return none
-        for job in shell.jobs {
+        for job in shell.tasks.jobs {
             if job.id == identifier || job.pid() == identifier {
                 return some(job)
             }
@@ -664,7 +664,7 @@ pub fn find_job(shell: *Shell, spec: str) -> *Job? {
     let rest = spec[1..]
     let number = text.parse_int(rest) or -1
     if number >= 0 {
-        for job in shell.jobs {
+        for job in shell.tasks.jobs {
             if job.number == number {
                 return some(job)
             }
@@ -682,12 +682,12 @@ pub fn find_job(shell: *Shell, spec: str) -> *Job? {
 
 fn drop_job(shell: *Shell, job: *Job) {
     var kept: *Job[] = []
-    for other in shell.jobs {
+    for other in shell.tasks.jobs {
         if other != job {
             kept.push(other)
         }
     }
-    shell.jobs = kept
+    shell.tasks.jobs = kept
 }
 
 fn job_or_error(shell: *Shell, name: str, argv: str[]) -> *Job? {
@@ -702,7 +702,7 @@ fn job_or_error(shell: *Shell, name: str, argv: str[]) -> *Job? {
 
 /// `fg`: continues a job with the terminal and waits for it to end or stop again.
 pub fn fg(shell: *Shell, argv: str[]) -> i64 {
-    let control = shell.control ?? {
+    let control = shell.tasks.control ?? {
         shell.error("fg: no job control")
         return 1
     }
@@ -772,7 +772,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
         some(group) => {
             if group.end_signal() == some(signals.Signal.Interrupt) {
                 select {
-                    shell.pending <- "INT" => {}
+                    shell.trapping.pending <- "INT" => {}
                     else => {}
                 }
             }
@@ -789,7 +789,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
 
 /// `bg`: continues each stopped job in the background.
 pub fn bg(shell: *Shell, argv: str[]) -> i64 {
-    if shell.control == none {
+    if shell.tasks.control == none {
         shell.error("bg: no job control")
         return 1
     }
@@ -855,7 +855,7 @@ pub fn jobs(shell: *Shell, argv: str[]) -> i64 {
     var chosen: *Job[] = []
     var status = 0
     if specs.len == 0 {
-        chosen = shell.jobs
+        chosen = shell.tasks.jobs
     }
     for spec in specs {
         match shell.find_job(spec) {
@@ -878,12 +878,12 @@ pub fn jobs(shell: *Shell, argv: str[]) -> i64 {
     let _ = shell.out(out)
     if specs.len == 0 && !ids {
         var kept: *Job[] = []
-        for job in shell.jobs {
+        for job in shell.tasks.jobs {
             if job.status == none {
                 kept.push(job)
             }
         }
-        shell.jobs = kept
+        shell.tasks.jobs = kept
     }
     status
 }
@@ -932,7 +932,7 @@ pub fn end_stopped_jobs(shell: *Shell) {
     if !host.windows {
         return
     }
-    for job in shell.jobs {
+    for job in shell.tasks.jobs {
         job.settle()
         let group = job.group ?? continue
         if g_stopped(job) {
@@ -971,7 +971,7 @@ pub fn disown(shell: *Shell, argv: str[]) -> i64 {
     var status = 0
     if specs.len == 0 {
         if all || running {
-            chosen = shell.jobs
+            chosen = shell.tasks.jobs
         } else {
             match shell.find_job("%+") {
                 some(job) => chosen.push(job)
@@ -1017,13 +1017,13 @@ pub fn await_start(shell: *Shell, job: *Job) {
     }
     if group.pgid > 0 {
         job.id = group.pgid
-        shell.last_job = group.pgid
+        shell.tasks.last_job = group.pgid
     }
 }
 
 /// Reads from `descriptor` for a command running inside the shell. When `descriptor` is the terminal and a job holds it, the shell takes it first, since only the foreground process group can read it, and `return_terminal` gives it back.
 pub fn read_input(shell: *Shell, descriptor: i64, buf: u8[]) -> i64 {
-    let control = shell.control ?? return sys.read(descriptor, buf) or 0
+    let control = shell.tasks.control ?? return sys.read(descriptor, buf) or 0
     if !sys.is_terminal(descriptor) {
         return sys.read(descriptor, buf) or 0
     }
@@ -1044,7 +1044,7 @@ pub fn read_input(shell: *Shell, descriptor: i64, buf: u8[]) -> i64 {
 
 /// Gives the terminal back to the job `read_input` took it from.
 pub fn return_terminal(shell: *Shell) {
-    let control = shell.control ?? return
+    let control = shell.tasks.control ?? return
     if control.lent > 0 {
         sys.set_foreground_group(control.tty, control.lent) or {}
         control.lent = 0
@@ -1053,11 +1053,11 @@ pub fn return_terminal(shell: *Shell) {
 
 /// Whether an exit should wait because jobs are stopped. As in bash, the first attempt warns and the shell stays, and an attempt straight after the warning exits.
 pub fn keeps_stopped_jobs(shell: *Shell) -> bool {
-    if !shell.runs_jobs || shell.stop_warned_at == shell.lines_run - 1 {
+    if !shell.tasks.runs_jobs || shell.session.stop_warned_at == shell.session.lines_run - 1 {
         return false
     }
     var stopped = false
-    for job in shell.jobs {
+    for job in shell.tasks.jobs {
         job.settle()
         if g_stopped(job) {
             stopped = true
@@ -1066,7 +1066,7 @@ pub fn keeps_stopped_jobs(shell: *Shell) -> bool {
     if !stopped {
         return false
     }
-    shell.stop_warned_at = shell.lines_run
+    shell.session.stop_warned_at = shell.session.lines_run
     sys.write_all(shell.fd(2), bytes("There are stopped jobs.\n")) or {}
     true
 }
@@ -1084,7 +1084,7 @@ fn end_inside(job: *Job, signal: i64) -> bool {
 
 /// Waits for a pipeline stage. When a job at the prompt stops, a stage that runs inside the shell may wait on the stopped programs, so the wait gives up and the stop's status stands for the stage.
 pub fn stage_status(shell: *Shell, done: chan[i64]) -> i64 {
-    let group = shell.job ?? return (<-done) ?? 1
+    let group = shell.tasks.job ?? return (<-done) ?? 1
     if !group.inline {
         return (<-done) ?? 1
     }
@@ -1120,10 +1120,12 @@ fn new_holds() -> *Holds {
 /// Marks each descriptor of the shell as used by a job that starts now, and returns them for `release_fds`.
 fn hold_fds(shell: *Shell) -> i64[] {
     var held: i64[] = []
-    let holds = shell.holds
+    let seen: [i64: bool] = [:]
+    let holds = shell.tasks.holds
     sync.lock(holds.lock)
     for _, descriptor in shell.fds {
-        if descriptor >= 0 && !slices.contains(held, descriptor) {
+        if descriptor >= 0 && seen[descriptor] == none {
+            seen[descriptor] = true
             held.push(descriptor)
             holds.users[descriptor] = (holds.users[descriptor] ?? 0) + 1
         }
@@ -1134,7 +1136,7 @@ fn hold_fds(shell: *Shell) -> i64[] {
 
 /// Ends a job's use of `held`, closing each one its owner has already closed.
 fn release_fds(shell: *Shell, held: i64[]) {
-    let holds = shell.holds
+    let holds = shell.tasks.holds
     var shut: i64[] = []
     sync.lock(holds.lock)
     for descriptor in held {
@@ -1157,7 +1159,7 @@ fn release_fds(shell: *Shell, held: i64[]) {
 
 /// Closes `descriptor` now, or once the last background job that uses it ends.
 pub fn close_fd(shell: *Shell, descriptor: i64) {
-    let holds = shell.holds
+    let holds = shell.tasks.holds
     sync.lock(holds.lock)
     let used = holds.users[descriptor] != none
     if used {
@@ -1171,19 +1173,19 @@ pub fn close_fd(shell: *Shell, descriptor: i64) {
 
 /// Ends the job's holds once the program of its last command has started, since the program has copies of its own and the job runs nothing after it.
 fn hand_over_held(shell: *Shell) {
-    if !shell.release_at_start {
+    if !shell.tasks.release_at_start {
         return
     }
-    shell.release_at_start = false
-    shell.release_fds(shell.held)
-    shell.held = []
+    shell.tasks.release_at_start = false
+    shell.release_fds(shell.tasks.held)
+    shell.tasks.held = []
 }
 
 /// Ends the job's hold on each descriptor that its last command's redirections have replaced, since nothing after that command can reach it again.
 fn release_unmapped(shell: *Shell) {
     var kept: i64[] = []
     var dropped: i64[] = []
-    for descriptor in shell.held {
+    for descriptor in shell.tasks.held {
         var mapped = false
         for _, target in shell.fds {
             mapped = mapped || target == descriptor
@@ -1194,7 +1196,7 @@ fn release_unmapped(shell: *Shell) {
             dropped.push(descriptor)
         }
     }
-    shell.held = kept
+    shell.tasks.held = kept
     shell.release_fds(dropped)
 }
 
@@ -1202,5 +1204,5 @@ fn release_unmapped(shell: *Shell) {
 fn quiet_stdin(shell: *Shell) {
     let handle = sys.open(host.native(shell.io_quick(), "/dev/null"), sys.Open.Read, 0) or return
     shell.fds[0] = handle.fd
-    shell.owned.push(handle.fd)
+    shell.tasks.owned.push(handle.fd)
 }
