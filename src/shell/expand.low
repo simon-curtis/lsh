@@ -200,13 +200,13 @@ fn glob_ignore(shell: *Shell, ignore: str, paths: str[]) -> str[] {
 }
 
 /// The text of a word that expansion leaves as it is: one literal without a tilde, or one quoted part.
-fn plain_text(word: syntax.Word) -> str? {
+fn plain_text(word: syntax.Word, assignment: bool) -> str? {
     if word.parts.len != 1 {
         return none
     }
     match word.parts[0] {
         Lit(literal) => {
-            if text.index_byte(literal, '~') >= 0 {
+            if has_tilde(word.parts, assignment) {
                 return none
             }
             some(literal)
@@ -218,7 +218,7 @@ fn plain_text(word: syntax.Word) -> str? {
 
 /// Expands `word` to one string with no splitting or globbing, as for an assignment or a redirection.
 pub fn expand_one(shell: *Shell, word: syntax.Word) -> str ! Fault {
-    match plain_text(word) {
+    match plain_text(word, false) {
         some(content) => return content
         none => {}
     }
@@ -240,7 +240,7 @@ pub fn expand_unglobbed(shell: *Shell, word: syntax.Word) -> str[] ! Fault {
 
 /// Expands the value of an assignment, where a tilde after `:` also expands.
 pub fn expand_value(shell: *Shell, word: syntax.Word) -> str ! Fault {
-    match plain_text(word) {
+    match plain_text(word, true) {
         some(content) => return content
         none => {}
     }
@@ -265,7 +265,7 @@ pub fn expand_pattern(shell: *Shell, word: syntax.Word) -> str ! Fault {
     if word.parts.len == 1 {
         match word.parts[0] {
             Lit(literal) => {
-                if text.index_byte(literal, '~') < 0 {
+                if !starts_with_tilde(literal) {
                     return literal
                 }
             }
@@ -296,22 +296,30 @@ pub fn expand_regex(shell: *Shell, word: syntax.Word) -> str ! Fault {
     text.join(parts, " ")
 }
 
-fn has_tilde(parts: syntax.Part[]) -> bool {
-    for part in parts {
+/// Whether a tilde of `parts` can expand: one that starts the word, or in an `assignment` one after a `:`.
+fn has_tilde(parts: syntax.Part[], assignment: bool) -> bool {
+    for index, part in parts {
         match part {
             Lit(literal) => {
-                if text.index_byte(literal, '~') >= 0 {
+                if index == 0 && starts_with_tilde(literal) || assignment && text.index_byte(literal, '~') >= 0 {
                     return true
                 }
             }
             _ => {}
         }
+        if !assignment {
+            return false
+        }
     }
     false
 }
 
+fn starts_with_tilde(literal: str) -> bool {
+    literal.len > 0 && literal[0] == '~'
+}
+
 fn tilde(shell: *Shell, parts: syntax.Part[], assignment: bool) -> syntax.Part[] {
-    if !has_tilde(parts) {
+    if !has_tilde(parts, assignment) {
         return parts
     }
     var out: syntax.Part[] = []
