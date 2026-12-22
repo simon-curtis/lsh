@@ -858,7 +858,15 @@ fn glob_match(shell: *Shell, pat: str, content: str) -> bool {
     matches(pat, content, shell.opts.extglob, shell.opts.nocasematch)
 }
 
+/// Whether `pat` matches only its own text under the shell's options.
+fn matches_itself(shell: *Shell, pat: str) -> bool {
+    !shell.opts.nocasematch && is_literal(pat)
+}
+
 fn trim_prefix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
+    if shell.matches_itself(pat) {
+        return value[pat.len..] when text.starts_with(value, pat) else value
+    }
     if longest {
         var cut = value.len
         for cut >= 0 {
@@ -878,6 +886,9 @@ fn trim_prefix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
 }
 
 fn trim_suffix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
+    if shell.matches_itself(pat) {
+        return value[..value.len - pat.len] when text.ends_with(value, pat) else value
+    }
     if longest {
         for cut in 0..value.len + 1 {
             if shell.glob_match(pat, value[cut..]) {
@@ -941,6 +952,9 @@ fn replace(shell: *Shell, value: str, pat: str, with: str, all: bool, anchor: u8
         }
         return value
     }
+    if shell.matches_itself(pat) {
+        return shell.replace_text(value, pat, with, all)
+    }
     var out: u8[] = []
     var index = 0
     var replaced = false
@@ -971,6 +985,25 @@ fn replace(shell: *Shell, value: str, pat: str, with: str, all: bool, anchor: u8
     for byte in bytes(value[index..]) {
         out.push(byte)
     }
+    str(out)
+}
+
+/// `value` with the first or all occurrences of `wanted` replaced by the replacement `with`.
+fn replace_text(shell: *Shell, value: str, wanted: str, with: str, all: bool) -> str {
+    var found = text.index(value, wanted)
+    if found < 0 {
+        return value
+    }
+    let inserted = shell.replacement(with, wanted)
+    var out: u8[] = []
+    var rest = value
+    for found >= 0 {
+        out.append(rest[..found])
+        out.append(inserted)
+        rest = rest[found + wanted.len..]
+        found = text.index(rest, wanted) when all else -1
+    }
+    out.append(rest)
     str(out)
 }
 

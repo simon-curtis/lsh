@@ -27,6 +27,21 @@ pub fn has_glob(pattern: str) -> bool {
     false
 }
 
+/// Whether `byte` stands for itself anywhere in a pattern, except before the `(` of an extended glob.
+fn is_ordinary(byte: u8) -> bool {
+    !(byte == '*' || byte == '?' || byte == '[' || byte == '\\' || byte == '(')
+}
+
+/// Whether `pattern` matches only its own text.
+pub fn is_literal(pattern: str) -> bool {
+    for byte in bytes(pattern) {
+        if !is_ordinary(byte) {
+            return false
+        }
+    }
+    true
+}
+
 /// `pattern` without its quoting backslashes.
 pub fn unescape(pattern: str) -> str {
     if text.index_byte(pattern, '\\') < 0 {
@@ -91,8 +106,17 @@ fn glob_at(pattern: str, pattern_start: i64, subject: str, subject_start: i64, e
             if pattern_index >= pattern.len {
                 return true
             }
+            let next = pattern[pattern_index]
+            let fixed = !nocase && is_ordinary(next) && !(extglob && pattern_index + 1 < pattern.len && pattern[pattern_index + 1] == '(')
             var offset = subject_index
             for offset <= subject.len {
+                if fixed && (offset == subject.len || subject[offset] != next) {
+                    if offset == subject.len {
+                        break
+                    }
+                    offset += char_len(subject, offset)
+                    continue
+                }
                 if glob_at(pattern, pattern_index, subject, offset, extglob, nocase) {
                     return true
                 }
