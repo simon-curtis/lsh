@@ -538,7 +538,8 @@ struct Sed {
     input: *SedInput
     out: *host.Out
     ps: str
-    hs: str
+    /// The lines of the hold space, joined when it is read.
+    held: str[]
     line: i64
     chomped: bool
     appends: str[]
@@ -625,7 +626,7 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         files = ["-"]
     }
     let sed = new(Sed {
-        t: utility, prog, input: sed_input(utility, [], delim), out: utility.o, ps: "", hs: "", line: 0, chomped: true, appends: [],
+        t: utility, prog, input: sed_input(utility, [], delim), out: utility.o, ps: "", held: [""], line: 0, chomped: true, appends: [],
         replaced: false, last_re: -1, quit: false, exit: 0, missing: false, writers: [:], line_width: width
     })
     if !sed_open_writers(sed) {
@@ -877,6 +878,13 @@ fn sed_label(sed: *Sed, label: str) -> i64 {
     sed.prog.cmds.len
 }
 
+fn hold_space(sed: *Sed) -> str {
+    if sed.held.len > 1 {
+        sed.held = [text.join(sed.held, "\n")]
+    }
+    sed.held[0]
+}
+
 /// Runs the script over the pattern space once and returns how the cycle ended: ' ' normally, or one of `d D q Q`.
 fn sed_cycle(sed: *Sed) -> u8 {
     var program_counter = 0
@@ -930,20 +938,21 @@ fn sed_cycle(sed: *Sed) -> u8 {
                 return 'D'
             }
             'g' => {
-                sed.ps = sed.hs
+                sed.ps = sed.hold_space()
             }
             'G' => {
-                sed.ps = sed.ps + "\n" + sed.hs
+                let before = sed.ps
+                sed.ps = before + "\n" + sed.hold_space()
             }
             'h' => {
-                sed.hs = sed.ps
+                sed.held = [sed.ps]
             }
             'H' => {
-                sed.hs = sed.hs + "\n" + sed.ps
+                sed.held.push(sed.ps)
             }
             'x' => {
-                let held = sed.hs
-                sed.hs = sed.ps
+                let held = sed.hold_space()
+                sed.held = [sed.ps]
                 sed.ps = held
             }
             'z' => {
