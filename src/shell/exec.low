@@ -419,11 +419,20 @@ fn run_untimed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
     } else {
         status = shell.run_stages(pipeline)
     }
-    if pipeline.negate {
+    if pipeline.negate && !shell.leaves() {
         status = 1 when status == 0 else 0
     }
     shell.status = status
     status
+}
+
+/// Whether the shell or the running function is ending, with a status that `!` does not change.
+fn leaves(shell: *Shell) -> bool {
+    match shell.flow {
+        Exit => true
+        Return => true
+        _ => false
+    }
 }
 
 fn pipestatus_var(shell: *Shell) -> *Var {

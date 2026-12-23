@@ -43,3 +43,5 @@ nope: parameter not set
 [1] [[ -n ${nope?} ]]; echo no
 nope: parameter not set
 [1] (( ${nope?} )); echo no
+nope: parameter not set
+[1] ! echo ${nope?}; echo no
