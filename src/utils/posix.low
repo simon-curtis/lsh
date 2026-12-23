@@ -12,6 +12,8 @@ struct Dialect {
     extended: bool = false
     sed: bool = false
     multiline: bool = false
+    /// Read as `[[ =~ ]]` reads it, by the rules of C's `regcomp`: a repeat needs something to repeat, and only the escapes of `regcomp` are special.
+    strict: bool = false
 }
 
 fn literal_text(byte: u8) -> str {
@@ -66,6 +68,8 @@ fn bracket(src: str, position: i64, dialect: Dialect) -> Bracket {
             return Bracket { text: out + "]", next: index + 1, problem: "" }
         }
         first = false
+        var low = byte
+        var step = 1
         if byte == '[' && index + 1 < src.len && (src[index + 1] == ':' || src[index + 1] == '=' || src[index + 1] == '.') {
             let kind = src[index + 1]
             let close = text.index(src[index + 2..], str([kind, ']']))
@@ -73,19 +77,17 @@ fn bracket(src: str, position: i64, dialect: Dialect) -> Bracket {
                 return Bracket { text: "", next: index, problem: "unterminated [" }
             }
             let inner = src[index + 2..index + 2 + close]
-            index += close + 4
+            step = close + 4
             if kind == ':' {
                 out += class_text(inner) ?? return Bracket { text: "", next: index, problem: "invalid character class" }
-            } else {
-                for offset in 0..inner.len {
-                    out += literal_text(inner[offset])
-                }
+                index += step
+                continue
             }
-            continue
-        }
-        var low = byte
-        var step = 1
-        if dialect.sed && byte == '\\' && index + 1 < src.len && (src[index + 1] == 'n' || src[index + 1] == 't' || src[index + 1] == '\\' || src[index + 1] == ']') {
+            if inner.len != 1 {
+                return Bracket { text: "", next: index, problem: "invalid collation character" }
+            }
+            low = inner[0]
+        } else if dialect.sed && byte == '\\' && index + 1 < src.len && (src[index + 1] == 'n' || src[index + 1] == 't' || src[index + 1] == '\\' || src[index + 1] == ']') {
             low = match src[index + 1] {
                 'n' => '\n'
                 't' => '\t'
@@ -139,6 +141,8 @@ fn translate(src: str, dialect: Dialect) -> Translation {
     var at_start = true
     var quantified = false
     var index = 0
+    var opened: i64[] = []
+    var atom = 0
     let start_anchor = "(?m:^)" when dialect.multiline else "^"
     let end_anchor = "(?m:$)" when dialect.multiline else "\\z"
     for index < src.len {
@@ -185,13 +189,13 @@ fn translate(src: str, dialect: Dialect) -> Translation {
                         '>' => "\\b"
                         'b' => "\\b"
                         'B' => "\\B"
-                        'w' => "[A-Za-z0-9_]"
-                        'W' => "[^A-Za-z0-9_]"
+                        'w' => "\\w" when dialect.strict else "[A-Za-z0-9_]"
+                        'W' => "\\W" when dialect.strict else "[^A-Za-z0-9_]"
                         's' => "\\s"
                         'S' => "\\S"
                         '`' => "\\A"
                         '\'' => "\\z"
-                        'n' => "\\n"
+                        'n' => "n" when dialect.strict else "\\n"
                         't' => "\\t" when dialect.sed else "t"
                         _ => literal_text(letter)
                     }
@@ -207,6 +211,9 @@ fn translate(src: str, dialect: Dialect) -> Translation {
             }
             _ => {
                 index += 1
+                if dialect.strict && at_start && (byte == '*' || byte == '+' || byte == '?' || byte == '{') {
+                    return Translation { pattern: "", problem: "nothing to repeat" }
+                }
                 if byte == '*' || dialect.extended && (byte == '+' || byte == '?') {
                     emitted = literal_text(byte) when at_start else str([byte])
                     quantifier = !at_start
@@ -218,6 +225,9 @@ fn translate(src: str, dialect: Dialect) -> Translation {
                             quantifier = !at_start
                         }
                         none => {
+                            if dialect.strict {
+                                return Translation { pattern: "", problem: "unmatched \\{{" when text.index_byte(src[index..], '}') < 0 else "invalid interval" }
+                            }
                             emitted = "\\{{"
                         }
                     }
@@ -225,12 +235,13 @@ fn translate(src: str, dialect: Dialect) -> Translation {
                     emitted = str([byte])
                     opens = true
                 } else if dialect.extended && byte == ')' {
-                    emitted = ")"
+                    emitted = "\\)" when dialect.strict && opened.len == 0 else ")"
                 } else if byte == '^' && (dialect.extended || at_start) {
-                    out += start_anchor
-                    continue
+                    emitted = start_anchor
+                    opens = at_start || dialect.strict
                 } else if byte == '$' && (dialect.extended || index == src.len || text.starts_with(src[index..], "\\)") || text.starts_with(src[index..], "\\|")) {
                     emitted = end_anchor
+                    opens = dialect.strict
                 } else if byte == '.' {
                     emitted = "."
                 } else {
@@ -239,13 +250,60 @@ fn translate(src: str, dialect: Dialect) -> Translation {
             }
         }
         if quantifier && quantified {
-            continue
+            out = out[..atom] + "(?:" + out[atom..] + ")"
+        }
+        if emitted == "(" {
+            opened.push(out.len)
+        }
+        if !quantifier {
+            atom = out.len
+        }
+        if emitted == ")" && opened.len > 0 {
+            atom = opened[opened.len - 1]
+            opened.truncate(opened.len - 1)
         }
         out += emitted
         quantified = quantifier
         at_start = opens
     }
+    if dialect.strict && opened.len > 0 {
+        return Translation { pattern: "", problem: "unmatched (" }
+    }
     Translation { pattern: out, problem: "" }
+}
+
+/// Why `[[ =~ ]]` cannot use a pattern, in the words of C's `regerror`.
+pub enum PatternError {
+    Invalid(str)
+}
+
+/// Compiles the right side of `[[ =~ ]]`.
+pub fn shell_pattern(source: str, ignore_case: bool) -> regex.Regex ! PatternError {
+    let translated = translate(source, Dialect { extended: true, strict: true })
+    if translated.problem.len > 0 {
+        fail PatternError.Invalid(regerror(translated.problem))
+    }
+    compile_pattern(translated.pattern, ignore_case, true) catch {
+        Invalid(_, message) => fail PatternError.Invalid(regerror(message))
+    }
+}
+
+const invalid_interval = "Invalid content of \\{{\\}}"
+
+fn regerror(problem: str) -> str {
+    match problem {
+        "nothing to repeat" => "Invalid preceding regular expression"
+        "unmatched \\{{" => "Unmatched \\{{"
+        "invalid interval" => invalid_interval
+        "min repeat greater than max repeat" => invalid_interval
+        "unmatched (" => "Unmatched ( or \\("
+        "unterminated [" => "Unmatched [, [^, [:, [., or [="
+        "invalid character class" => "Invalid character class name"
+        "invalid collation character" => "Invalid collation character"
+        "trailing backslash (\\)" => "Trailing backslash"
+        "repeat count too large" => "Regular expression too big"
+        _ => "Invalid range end" when text.contains(problem, "range") else problem
+    }
 }
 
 /// `input` as a pattern that matches it literally.

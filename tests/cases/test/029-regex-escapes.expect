@@ -1,0 +1,15 @@
+status 0
+1d =~ \d: 0 d
+n =~ \n: 0 n
+t =~ \t: 0 t
+Ax41 =~ \x41: 0 x41
+az =~ a\z: 0 az
+two words =~ \<w: 0 w
+two words =~ o\>: 0 o
+two words =~ \`two: 0 two
+two words =~ s\': 0 s
+a b =~ a\sb: 0 a b
+a)b =~ a)b: 0 a)b
+b- =~ [[.-.]]: 0 -
+xb =~ [[.a.]-c]: 0 b
+xb =~ [[=b=]]: 0 b

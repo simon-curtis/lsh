@@ -3,6 +3,7 @@ import std/regex
 import std/sys
 import std/text
 import syntax
+import utils
 
 /// Evaluates a `[[ ... ]]` expression.
 pub fn cond(shell: *Shell, condition: *syntax.Cond) -> bool ! Fault {
@@ -25,10 +26,8 @@ fn binary_cond(shell: *Shell, operator: str, left_word: syntax.Word, right_word:
     }
     if operator == "=~" {
         let source = shell.expand_regex(right_word)?
-        let translated = posix_brackets(source)
-        let pattern = "(?i)" + translated when shell.opts.nocasematch else translated
-        let compiled = regex.compile(pattern) catch {
-            _ => fail Fault.Error("invalid regular expression `{source}'", 2, false)
+        let compiled = utils.shell_pattern(source, shell.opts.nocasematch) catch {
+            Invalid(reason) => fail Fault.Error("invalid regular expression `{source}': {reason}", 2, false)
         }
         let found = regex.find(compiled, left)
         let items: [i64: str] = [:]
@@ -363,73 +362,5 @@ fn binary(tester: *Tester, left: str, operator: str, right: str) -> bool ! Fault
         "-gt" => integer(left)? > integer(right)?
         "-ge" => integer(left)? >= integer(right)?
         _ => tester.sh.file_compare(operator, left, right)
-    }
-}
-
-/// Rewrites the bracket expressions of a POSIX regular expression for `std/regex`: classes such as `[:space:]` become ranges, and a backslash or a leading `]` is literal.
-fn posix_brackets(expression: str) -> str {
-    var out = ""
-    var index = 0
-    for index < expression.len {
-        let byte = expression[index]
-        if byte == '\\' && index + 1 < expression.len {
-            out += expression[index..index + 2]
-            index += 2
-            continue
-        }
-        if byte != '[' {
-            out += expression[index..index + 1]
-            index += 1
-            continue
-        }
-        out += "["
-        index += 1
-        if index < expression.len && expression[index] == '^' {
-            out += "^"
-            index += 1
-        }
-        if index < expression.len && expression[index] == ']' {
-            out += "\\]"
-            index += 1
-        }
-        for index < expression.len && expression[index] != ']' {
-            if expression[index] == '[' && index + 1 < expression.len && expression[index + 1] == ':' {
-                let close = text.index(expression[index + 2..], ":]")
-                if close >= 0 {
-                    out += class_ranges(expression[index + 2..index + 2 + close])
-                    index += close + 4
-                    continue
-                }
-            }
-            if expression[index] == '\\' || expression[index] == '[' {
-                out += "\\"
-            }
-            out += expression[index..index + 1]
-            index += 1
-        }
-        if index < expression.len {
-            out += "]"
-            index += 1
-        }
-    }
-    out
-}
-
-fn class_ranges(name: str) -> str {
-    match name {
-        "alpha" => "a-zA-Z"
-        "digit" => "0-9"
-        "alnum" => "a-zA-Z0-9"
-        "upper" => "A-Z"
-        "lower" => "a-z"
-        "space" => " \\t\\n\\r\\f\\v"
-        "blank" => " \\t"
-        "punct" => "!-/:-@\\[-`{{-~"
-        "xdigit" => "0-9A-Fa-f"
-        "cntrl" => "\\x00-\\x1f\\x7f"
-        "print" => " -~"
-        "graph" => "!-~"
-        "word" => "a-zA-Z0-9_"
-        _ => ""
     }
 }

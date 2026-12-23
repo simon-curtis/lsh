@@ -1,0 +1,37 @@
+status 0
+a{2}{2}: 0 aaaa
+a+?b: 0 aaab
+(ab)+?c: 0 ababc ab
+a**: 0 aaa
+a{,2}: 0 aa
+^()*a: 0 a 
+invalid regular expression `*a': Invalid preceding regular expression
+2 ke e
+invalid regular expression `+': Invalid preceding regular expression
+2 ke e
+invalid regular expression `a|*b': Invalid preceding regular expression
+2 ke e
+invalid regular expression `(?:a)': Invalid preceding regular expression
+2 ke e
+invalid regular expression `^*': Invalid preceding regular expression
+2 ke e
+invalid regular expression `a{': Unmatched \{
+2 ke e
+invalid regular expression `a{x}': Invalid content of \{\}
+2 ke e
+invalid regular expression `a{2,1}': Invalid content of \{\}
+2 ke e
+invalid regular expression `(': Unmatched ( or \(
+2 ke e
+invalid regular expression `[a': Unmatched [, [^, [:, [., or [=
+2 ke e
+invalid regular expression `[[:none:]]': Invalid character class name
+2 ke e
+invalid regular expression `[z-a]': Invalid range end
+2 ke e
+invalid regular expression `[[.xx.]]': Invalid collation character
+2 ke e
+invalid regular expression `a\': Trailing backslash
+2 ke e
+invalid regular expression `a{99999}': Regular expression too big
+2 ke e
