@@ -53,7 +53,7 @@ fn expand_history(shell: *Shell, line: str) -> Expanded? {
 }
 
 fn starts_reference(line: str, position: i64, double: bool) -> bool {
-    if position + 1 >= line.len {
+    if position + 1 >= line.len || (position > 0 && line[position - 1] == '$') {
         return false
     }
     let next = line[position + 1]
