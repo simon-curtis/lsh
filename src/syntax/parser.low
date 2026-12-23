@@ -1839,6 +1839,7 @@ fn subscript(parser: *Parser) -> Word ! Problem {
     Word { parts }
 }
 
+/// The word of an operator such as `:-`. One in double quotes keeps their rules, except after `?`, where a message has quotes of its own.
 fn op_word(parser: *Parser, quoted: bool, stops: str) -> Word ! Problem {
     Word { parts: parser.parts(Mode.BraceQuoted when quoted else Mode.Brace, stops)? }
 }
@@ -1862,7 +1863,7 @@ fn param_op(parser: *Parser, quoted: bool, indirect: bool, index: Word?) -> Op !
         let next_byte = parser.peek_at(1)
         if next_byte == '-' || next_byte == '=' || next_byte == '?' || next_byte == '+' {
             parser.pos += 2
-            let operand = parser.op_word(quoted, "}}")?
+            let operand = parser.op_word(quoted && next_byte != '?', "}}")?
             return colon_op(next_byte, true, operand)
         }
         parser.pos += 1
@@ -1876,7 +1877,7 @@ fn param_op(parser: *Parser, quoted: bool, indirect: bool, index: Word?) -> Op !
     }
     if byte == '-' || byte == '=' || byte == '?' || byte == '+' {
         parser.pos += 1
-        let operand = parser.op_word(quoted, "}}")?
+        let operand = parser.op_word(quoted && byte != '?', "}}")?
         return colon_op(byte, false, operand)
     }
     if byte == '#' || byte == '%' {

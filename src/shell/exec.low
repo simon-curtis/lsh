@@ -81,6 +81,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     child.tasks.held = child.hold_fds()
     let lone = lone_command(body)
     child.tasks.last_in_job = lone
+    child.tasks.runs_simple = lone_command(command)
     spawn child.run_background(body, job.done)
     if group != none || lone {
         shell.await_start(job)
@@ -96,7 +97,11 @@ fn lone_command(body: syntax.AndOr) -> bool {
     if body.rest.len != 0 || body.first.commands.len != 1 {
         return false
     }
-    match body.first.commands[0] {
+    body.first.commands[0].is_simple()
+}
+
+fn is_simple(command: syntax.Command) -> bool {
+    match command {
         Simple(_) => true
         _ => false
     }
@@ -227,7 +232,9 @@ pub fn run_exit_trap(shell: *Shell) {
     let flow = shell.flow
     shell.flow = Flow.Normal
     shell.trapping.in_trap = true
+    shell.trapping.leaving = some(saved)
     let _ = shell.eval_text(action, "exit trap")
+    shell.trapping.leaving = none
     shell.trapping.in_trap = false
     if shell.flow != Flow.Exit {
         shell.status = saved
@@ -496,6 +503,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
             break
         }
         let child = shell.fork_state()
+        child.tasks.runs_simple = command.is_simple()
         var ends: i64[] = []
         if index > 0 {
             child.fds[0] = reads[index - 1]
@@ -591,8 +599,9 @@ fn fault_status(shell: *Shell, failure: Fault) -> i64 {
             shell.status = status
             if fatal && !shell.opts.interactive {
                 shell.flow = Flow.Exit
+                shell.status = shell.fatal_status()
             }
-            status
+            shell.status
         }
         Arithmetic(message) => {
             shell.error(message)
@@ -602,14 +611,31 @@ fn fault_status(shell: *Shell, failure: Fault) -> i64 {
     }
 }
 
+/// The status of a shell that an expansion error ends: the one it was ending with when its EXIT trap fails, and otherwise 127 under `-c` unless `set -e` is on or a compound command runs in the subshell.
+fn fatal_status(shell: *Shell) -> i64 {
+    match shell.trapping.leaving {
+        some(status) => return status
+        none => {}
+    }
+    127 when shell.invocation.reading == 'c' && !shell.opts.errexit && (shell.subshell == 0 || shell.tasks.runs_simple) else 1
+}
+
+/// Reports the failure of a redirection of a program, which bash meets in the child process, so this shell goes on.
+fn child_fault(shell: *Shell, failure: Fault) -> i64 {
+    let status = shell.fault_status(failure)
+    shell.flow = Flow.Normal
+    status
+}
+
 fn run_compound(shell: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -> i64 {
     if redirs.len == 0 {
         let status = shell.run_compound_body(body)
         shell.status = status
         return status
     }
-    let saved = shell.redirect_command(redirs, body.forks()) catch {
-        failure => return shell.fault_status(failure)
+    let forks = body.forks()
+    let saved = shell.redirect_command(redirs, forks) catch {
+        failure => return shell.child_fault(failure) when forks else shell.fault_status(failure)
     }
     let status = shell.run_compound_body(body)
     shell.restore(saved)
@@ -666,8 +692,10 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
             let succeeded = shell.cond(condition) catch {
                 failure => {
                     let _ = shell.fault_status(failure when shell.flow != Flow.Normal else failure.within("[["))
-                    shell.status = 2
-                    return 2
+                    if shell.flow != Flow.Exit {
+                        shell.status = 2
+                    }
+                    return shell.status
                 }
             }
             shell.status = 0 when succeeded else 1
@@ -1471,7 +1499,7 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
     let saved = shell.redirect_command(simple.redirs, forks) catch {
         failure => {
             shell.drop_temporaries(temps)
-            return shell.fault_status(failure)
+            return shell.child_fault(failure) when forks else shell.fault_status(failure)
         }
     }
     if forks {

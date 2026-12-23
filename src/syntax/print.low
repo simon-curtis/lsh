@@ -937,7 +937,7 @@ fn op_text(operator: Op, quoted: bool) -> str {
         Length => ""
         Default(colon, operand) => (":" when colon else "") + "-" + parts_text(operand.parts, word_q)
         Assign(colon, operand) => (":" when colon else "") + "=" + parts_text(operand.parts, word_q)
-        Error(colon, operand) => (":" when colon else "") + "?" + parts_text(operand.parts, word_q)
+        Error(colon, operand) => (":" when colon else "") + "?" + parts_text(operand.parts, Quoting.Bare)
         Alternative(colon, operand) => (":" when colon else "") + "+" + parts_text(operand.parts, word_q)
         Prefix(longest, pattern) => ("##" when longest else "#") + pattern_text(pattern)
         Suffix(longest, pattern) => ("%%" when longest else "%") + pattern_text(pattern)

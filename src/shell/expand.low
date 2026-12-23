@@ -689,6 +689,15 @@ struct Flag {
     letter: str
 }
 
+/// The parameter as errors name it, such as `a[1]` or `!name`.
+fn label(param: *syntax.Param) -> str {
+    let name = "!{param.name}" when param.indirect else param.name
+    match param.index {
+        some(subscript) => "{name}[{syntax.word_text(subscript)}]"
+        none => name
+    }
+}
+
 fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bool) ! Fault {
     match shell.scalar_text(param)? {
         some(value) => {
@@ -702,11 +711,10 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         _ => {}
     }
     let got = shell.lookup_param(param)?
-    let label = param.name
     match param.operator {
         Plain => {
             if !got.isset && shell.opts.nounset && !got.multi {
-                fail Fault.Error("{label}: unbound variable", 1, true)
+                fail Fault.Error("{param.label()}: unbound variable", 1, true)
             }
             builder.emit_list(got, quoted)
         }
@@ -715,7 +723,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                 builder.emit("{got.vals.len}", quoted)
             } else {
                 if !got.isset && shell.opts.nounset {
-                    fail Fault.Error("{label}: unbound variable", 1, true)
+                    fail Fault.Error("{param.label()}: unbound variable", 1, true)
                 }
                 let value = got.vals[0] when got.vals.len > 0 else ""
                 builder.emit("{shell.encoding_of_text(value).count(value)}", quoted)
@@ -742,7 +750,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                     }
                     none => {
                         if !syntax.is_name(param.name) {
-                            fail Fault.Error("${param.name}: cannot assign in this way", 1, true)
+                            fail shell.abandoning(fault("${param.name}: cannot assign in this way"))
                         }
                         if !shell.set(param.name, value) {
                             fail Fault.Error("{param.name}: readonly variable", 1, false)
@@ -757,8 +765,8 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         Error(colon, word) => {
             if is_missing(got, colon) {
                 let message = shell.expand_one(word)?
-                let shown = message when message.len > 0 else "parameter null or not set"
-                fail Fault.Error("{label}: {shown}", 1, true)
+                let shown = message when word.parts.len > 0 else ("parameter null or not set" when colon else "parameter not set")
+                fail Fault.Error("{param.label()}: {shown}", 1, true)
             }
             builder.emit_list(got, quoted)
         }
@@ -768,7 +776,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         Case(_, _, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
         Slice(offset_word, length_word) => {
             if !got.isset && !got.multi && shell.opts.nounset {
-                fail Fault.Error("{param.name}: unbound variable", 1, true)
+                fail Fault.Error("{param.label()}: unbound variable", 1, true)
             }
             if !got.isset || (got.multi && got.vals.len == 0) {
                 if got.multi {

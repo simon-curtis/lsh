@@ -412,6 +412,8 @@ pub struct Tasks {
     pub inside: *Inside? = none
     /// The job runs one command and nothing after it, so a program that command starts takes over the job's descriptors and signals, as bash's last command does by `exec`.
     pub last_in_job: bool = false
+    /// The subshell runs one simple command, as a stage of a pipeline or a background job.
+    pub runs_simple: bool = false
     /// Set while the command that a program takes over from runs, for `start_program` to hand the job to the program once it has started.
     pub becomes_program: bool = false
     /// A script running inside another shell's process, so a signal that ends it must leave the process running.
@@ -444,6 +446,8 @@ pub struct Trapping {
     pub parent_traps: [str: str] = [:]
     pub own_traps: bool = true
     pub in_trap: bool
+    /// The status the shell ends with while its EXIT trap runs.
+    pub leaving: i64? = none
     /// The names of signals that arrived and whose traps have not run yet.
     pub pending: chan[str]
     /// Set after each signal joins `pending`, so a shell with none waiting need not lock the channel to know.
@@ -553,6 +557,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.trapping.traps = traps
     child.trapping.parent_traps = shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps
     child.trapping.own_traps = false
+    child.trapping.leaving = none
     child.own_completions = false
     child.disabled = copy_flags(shell.disabled)
     child.labels = copy_pairs(shell.labels)
@@ -568,6 +573,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.tasks.owned = []
     child.tasks.held = []
     child.tasks.last_in_job = false
+    child.tasks.runs_simple = false
     child.tasks.becomes_program = false
     child.root = some(shell.root ?? shell)
     child.process_subs.substituted = []

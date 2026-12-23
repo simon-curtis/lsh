@@ -1,0 +1,52 @@
+status 0
+sh: line 1: nope: parameter not set
+[127] echo "${nope?}"; echo no
+sh: line 1: nope: bad
+[127] echo "${nope:?bad}"; echo no
+sh: line 1: nope: parameter not set
+[127] f() { echo "${nope?}"; }; f; echo no
+sh: line 1: nope: parameter not set
+[127] eval "echo \${nope?}"; echo no
+sh: line 1: nope: unbound variable
+[127] set -u; echo $nope; echo no
+sh: line 1: nope: unbound variable
+[127] set -u; echo $((nope + 1)); echo no
+sh: line 1: nope: unbound variable
+[127] set -u; ((nope)); echo no
+sh: line 1: nope: unbound variable
+[127] set -u; [[ $nope ]]; echo no
+sh: line 1: nope: parameter not set
+[1] set -e; echo ${nope?}; echo no
+sh: line 1: nope: parameter not set
+1
+[0] (echo ${nope?}; echo no); echo $?
+sh: line 1: nope: parameter not set
+1
+[0] value=$(echo ${nope?}); echo $?
+sh: line 1: nope: parameter not set
+127 0
+[0] echo ${nope?} | cat; echo ${PIPESTATUS[@]}
+sh: line 1: nope: parameter not set
+1 0
+[0] { echo ${nope?}; } | cat; echo ${PIPESTATUS[@]}
+sh: line 1: nope: parameter not set
+127
+[0] echo ${nope?} & wait $!; echo $?
+sh: line 1: nope: parameter not set
+1
+[0] (echo ${nope?}) & wait $!; echo $?
+sh: line 1: nope: parameter not set
+trap 127
+[127] trap "echo trap \$?" EXIT; echo ${nope?}
+sh: line 1: nope: parameter not set
+[3] trap "echo \${nope?}; echo no" EXIT; exit 3
+sh: line 1: nope: parameter not set
+[127] echo > ${nope?}; echo no
+sh: line 1: nope: parameter not set
+127
+[0] cat > ${nope?}; echo $?
+[1] script: echo "${nope?}"; echo no
+[1] script: f() { echo "${nope?}"; }; f; echo no
+[1] script: [[ ${nope?} ]]; echo no
+1
+[0] script: cat > ${nope?}; echo $?

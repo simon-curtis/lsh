@@ -1,0 +1,10 @@
+status 0
+nope: a b
+nope: a}b
+nope: $value
+nope: two  spaces $value ab
+'a b'
+show () 
+{ 
+    echo "${1?'a b' "c d"}"
+}

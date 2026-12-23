@@ -1,0 +1,45 @@
+status 0
+nope: parameter not set
+[1] echo "${nope?}"
+nope: parameter null or not set
+[1] echo "${nope:?}"
+
+[0] echo "${empty?}"
+empty: parameter null or not set
+[1] echo "${empty:?}"
+nope: 
+[1] echo "${nope?""}"
+nope: 
+[1] echo "${nope:?$empty}"
+nope: no 2
+[1] echo "${nope?no $((1 + 1))}"
+1: parameter not set
+[1] echo "${1?}"
+1: parameter null or not set
+[1] echo "${1:?}"
+@: parameter not set
+[1] echo "${@?}"
+*: parameter null or not set
+[1] echo "${*:?}"
+
+1: parameter null or not set
+[1] set -- ""; echo "${1?}"; echo "${1:?}"
+list[7]: parameter not set
+[1] echo "${list[7]?}"
+
+list[1]: parameter null or not set
+[1] echo "${list[1]?}"; echo "${list[1]:?}"
+none[@]: parameter not set
+[1] echo "${none[@]?}"
+map[other]: parameter not set
+[1] echo "${map[other]?}"
+map[key]: bad
+[1] echo "${map[key]:?bad}"
+!ref: parameter not set
+[1] echo "${!ref?}"
+inner: parameter not set
+[1] f() { local inner; echo "${inner?}"; echo no; }; f; echo no
+nope: parameter not set
+[1] [[ -n ${nope?} ]]; echo no
+nope: parameter not set
+[1] (( ${nope?} )); echo no
