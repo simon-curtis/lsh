@@ -95,7 +95,7 @@ fn stands_apart(variable: *Var) -> bool {
 fn assign_apart(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
     match target.computed {
         Element(place) => {
-            if assignment.array != none {
+            if assignment.array != none || assignment.index != none {
                 fail shell.abandoning(fault("`{shell.resolve(assignment.name)}': not a valid identifier"))
             }
             let value = shell.expand_value(assignment.value)?
@@ -253,7 +253,7 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
                     if key.len == 0 {
                         target.value = Value.Assoc(items)
                         target.unset = false
-                        fail element.bad_key()
+                        fail element.bad_key("")
                     }
                     let value = shell.expand_value(element.value)?
                     items[key] = shell.element_value(target, held[key] ?? "" when element.append else "", value)?
@@ -331,22 +331,22 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
 
 /// The index that the key `key_word` of `element` names in an array that ends at `top`.
 fn element_place(shell: *Shell, element: syntax.Element, key_word: syntax.Word, top: i64) -> i64 ! Fault {
-    if key_word.parts.len == 0 {
-        fail element.bad_key()
+    let key = shell.expand_one(key_word)?
+    if key.len == 0 {
+        fail element.bad_key(key)
     }
-    let index = shell.expansion_arith(shell.expand_one(key_word)?)?
+    let index = shell.expansion_arith(key)?
     if index >= 0 {
         return index
     }
     let counted = top +% index
     if counted < 0 {
-        fail element.bad_key()
+        fail element.bad_key(key)
     }
     counted
 }
 
-fn bad_key(element: syntax.Element) -> Fault {
-    let key = syntax.word_text(element.key ?? syntax.lit(""))
+fn bad_key(element: syntax.Element, key: str) -> Fault {
     fault("[{key}]{"+=" when element.append else "="}{syntax.word_text(element.value)}: bad array subscript")
 }
 
@@ -579,7 +579,8 @@ fn expanded(shell: *Shell, assignment: syntax.Assign) -> syntax.Assign ! Fault {
     match assignment.index {
         some(subscript) => {
             if syntax.plain(subscript).len == 0 && subscript.parts.len > 0 {
-                done.index = some(quoted_word(shell.expand_one(subscript)?))
+                let key = shell.expand_one(subscript)?
+                done.index = some(quoted_word(key) when key.len > 0 else syntax.Word { parts: [] })
             }
         }
         none => {}
@@ -610,10 +611,13 @@ fn assignment_word(word: str) -> syntax.Assign? {
     }
     let append = word[equals - 1] == '+'
     let target = word[..equals - 1] when append else word[..equals]
+    let value = quoted_word(word[equals + 1..])
+    if text.ends_with(target, "[]") && syntax.is_name(target[..target.len - 2]) {
+        return some(syntax.Assign { name: target[..target.len - 2], index: some(syntax.Word { parts: [] }), append, value, array: none })
+    }
     if !is_target(target) {
         return none
     }
-    let value = quoted_word(word[equals + 1..])
     match element_named(target) {
         some(element) => some(syntax.Assign { name: element.name, index: some(element.subscript), append, value, array: none })
         none => some(syntax.Assign { name: target, index: none, append, value, array: none })
@@ -763,7 +767,13 @@ fn declare_value(shell: *Shell, declaring: Declaring, given_assignment: syntax.A
         variable.unset = true
     }
     match variable.conversion_error(declaring) {
-        some(reason) => fail shell.abandoning(fault("{name}: {reason}"))
+        some(reason) => {
+            if assignment.array != none {
+                fail shell.abandoning(fault("{name}: {reason}"))
+            }
+            shell.error("{command}: {name}: {reason}")
+            return 1
+        }
         none => {}
     }
     if declaring.destroys(variable) {
@@ -777,7 +787,13 @@ fn declare_value(shell: *Shell, declaring: Declaring, given_assignment: syntax.A
     variable.apply_attributes(letters_without(declaring.enabled, "r"), declaring.disabled)
     shell.assign_into(variable, ready) catch {
         Arithmetic(message) => fail shell.abandoning(Fault.Arithmetic("{command}: {message}"))
-        failure => fail shell.abandoning(failure)
+        Error(message, status, fatal) => {
+            if assignment.index == none {
+                fail shell.abandoning(Fault.Error(message, status, fatal))
+            }
+            shell.error(message)
+            return 1
+        }
     }
     if !declaring.enables('n') {
         shell.note_change(name when declaring.in_function else shell.resolve(name))

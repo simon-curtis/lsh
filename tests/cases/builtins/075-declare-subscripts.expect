@@ -1,0 +1,13 @@
+status 0
+items[-1]: bad array subscript
+status 1
+map[]: bad array subscript
+status 1
+map[]: bad array subscript
+fresh[]: bad array subscript
+status 1
+declare: map: cannot convert associative to indexed array
+status 1
+[]=4: bad array subscript
+status 1
+`map[key]': not a valid identifier
