@@ -1,0 +1,17 @@
+status 0
+handled
+bye
+kill from another shell: 1
+handled
+bye
+pkill: 1
+handled
+alive
+bye
+goes on after the trap: 0
+alive
+bye
+ignored: 0
+KILL: 137
+bye
+no trap for it: 143

@@ -1,3 +1,5 @@
+import signals = std/os/signal
+
 pub const windows = false
 
 pub fn bad_format(code: i64) -> bool {
@@ -31,6 +33,21 @@ fn is_running(pid: i64) -> bool {
 /// The running processes, which this system does not list, so there are none.
 pub fn processes() -> Process[] {
     []
+}
+
+/// Those of `wanted` that the system can deliver, which are all of them.
+pub fn system_signals(wanted: signals.Signal[]) -> signals.Signal[] {
+    wanted
+}
+
+/// The channels on which other shells send `wanted`. There are none, since the kernel delivers signals.
+pub fn shell_signals(wanted: signals.Signal[]) -> chan[signals.Signal][] {
+    []
+}
+
+/// Sends nothing, since the kernel delivers signals to every process.
+pub fn signal_listener(pid: i64, number: i64) -> bool {
+    false
 }
 
 /// Calls nothing, since this system's terminals send `SIGTSTP` for Ctrl+Z.

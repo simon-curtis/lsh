@@ -143,6 +143,9 @@ fn become_program(inside: *Inside, child: *process.ChildHandle) {
 /// Sends `signal` to the program `child`. The caller holds the lock, so the exit is read only after the signal is noted.
 fn pass_on(inside: *Inside, child: *process.ChildHandle, signal: i64) {
     let which = signals.from_number(signal) ?? return
+    if host.signal_listener(child.pid, signal) {
+        return
+    }
     process.kill_on(child, which) or return
     if signal < 18 || signal > 22 {
         inside.sent = signal

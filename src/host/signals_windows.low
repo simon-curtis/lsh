@@ -1,0 +1,81 @@
+import signals = std/os/signal
+import std/sys
+
+extern "kernel32" {
+    fn CreateEventW(security: ptr, manual: i32, set: i32, name: ptr) -> i64
+    fn OpenEventW(access: u32, inherit: i32, name: ptr) -> i64
+    fn SetEvent(event: i64) -> i32
+    fn ResetEvent(event: i64) -> i32
+}
+
+const modify_event: u32 = 2
+
+/// Those of `wanted` that the system can deliver, which are the ones a console event stands for.
+pub fn system_signals(wanted: signals.Signal[]) -> signals.Signal[] {
+    var out: signals.Signal[] = []
+    for which in wanted {
+        if comes_from_console(which) {
+            out.push(which)
+        }
+    }
+    out
+}
+
+/// The channels on which other shells send `wanted`, through one named event for each signal.
+pub fn shell_signals(wanted: signals.Signal[]) -> chan[signals.Signal][] {
+    var out: chan[signals.Signal][] = []
+    for which in wanted {
+        match shared_arrivals(which) {
+            some(arrivals) => out.push(arrivals)
+            none => {}
+        }
+    }
+    out
+}
+
+/// Sends the signal `number` to the shell `pid` when that shell listens for it. Returns false for any other process, which has no way to receive one.
+pub fn signal_listener(pid: i64, number: i64) -> bool {
+    let name = pin(wide(event_name(pid, number)))
+    let event = OpenEventW(modify_event, 0, name)
+    unpin(name)
+    if event == 0 {
+        return false
+    }
+    let sent = SetEvent(event) != 0
+    let _ = CloseHandle(event)
+    sent
+}
+
+fn comes_from_console(which: signals.Signal) -> bool {
+    match which {
+        Hangup => true
+        Interrupt => true
+        Quit => true
+        Terminate => true
+        _ => false
+    }
+}
+
+fn event_name(pid: i64, number: i64) -> str {
+    "Local\\lsh-signal-{pid}-{number}"
+}
+
+fn shared_arrivals(which: signals.Signal) -> chan[signals.Signal]? {
+    let name = pin(wide(event_name(sys.pid(), signals.number(which))))
+    let event = CreateEventW(null, 1, 0, name)
+    unpin(name)
+    if event == 0 {
+        return none
+    }
+    let arrivals = chan[signals.Signal](1)
+    spawn relay(event, which, arrivals)
+    some(arrivals)
+}
+
+fn relay(event: i64, which: signals.Signal, arrivals: chan[signals.Signal]) {
+    for {
+        wait_readable(event)
+        let _ = ResetEvent(event)
+        arrivals <- which
+    }
+}

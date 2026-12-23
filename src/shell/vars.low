@@ -1031,21 +1031,28 @@ pub fn watch_signals(shell: *Shell, names: str[]) {
             chosen.push(which)
         }
     }
-    let watch = signals.notify_handle(chosen) or return
+    for arrivals in host.shell_signals(chosen) {
+        spawn shell.forward(arrivals)
+    }
     for which in chosen {
         shell.trapping.watched.push(trap_name(which))
     }
-    spawn shell.forward(watch)
+    let watch = signals.notify_handle(host.system_signals(chosen)) or return
+    spawn shell.forward_system(watch)
 }
 
 fn trap_name(which: signals.Signal) -> str {
     text.trim_prefix(signals.name(which), "SIG")
 }
 
+fn forward_system(shell: *Shell, watch: signals.WatchHandle) {
+    shell.forward(watch.signals)
+}
+
 /// Hands each signal to the shell that runs its trap, or ends the shell when nothing handles it. A signal that finds the shell ending already kills the process, except for the hang-up that follows a closed terminal.
-fn forward(shell: *Shell, watch: signals.WatchHandle) {
+fn forward(shell: *Shell, arrivals: chan[signals.Signal]) {
     var ending = false
-    for which in watch.signals {
+    for which in arrivals {
         let number = signals.number(which)
         if which == signals.Signal.Interrupt {
             let _ = atomic.add_int(shell.interrupts, 1)
@@ -1109,8 +1116,11 @@ fn end_by_signal(shell: *Shell, number: i64) {
     die_of(number)
 }
 
-/// Ends the process by the signal `number`, so its parent sees what ended it.
+/// Ends the process by the signal `number`, so its parent sees what ended it. Windows ends a process for any signal with status 1, so there the process exits with the status that names the signal.
 fn die_of(number: i64) {
+    if host.windows {
+        os.exit(128 + number)
+    }
     match signal_of(number) {
         some(which) => signals.reset([which]) or {}
         none => {}
@@ -1247,6 +1257,9 @@ pub fn poll_signals(shell: *Shell) {
 }
 
 pub fn signal_process(pid: i64, number: i64) -> bool {
+    if host.signal_listener(pid, number) {
+        return true
+    }
     sys.kill(pid, number) or return false
     true
 }

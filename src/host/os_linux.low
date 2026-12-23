@@ -1,5 +1,6 @@
 import std/file
 import std/os
+import signals = std/os/signal
 import std/sys
 import std/text
 
@@ -111,6 +112,21 @@ fn process(pid: i64) -> Process? {
         effective_user: users[1]
         started: text.parse_int(fields[19]) or 0
     })
+}
+
+/// Those of `wanted` that the system can deliver, which are all of them.
+pub fn system_signals(wanted: signals.Signal[]) -> signals.Signal[] {
+    wanted
+}
+
+/// The channels on which other shells send `wanted`. There are none, since the kernel delivers signals.
+pub fn shell_signals(wanted: signals.Signal[]) -> chan[signals.Signal][] {
+    []
+}
+
+/// Sends nothing, since the kernel delivers signals to every process.
+pub fn signal_listener(pid: i64, number: i64) -> bool {
+    false
 }
 
 /// Calls nothing, since this system's terminals send `SIGTSTP` for Ctrl+Z.

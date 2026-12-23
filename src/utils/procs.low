@@ -213,6 +213,9 @@ fn chosen_processes(utility: *Tool, parsed: Opts) -> host.Process[]? {
 
 /// Sends `signal` to `target`, reporting a failure other than the process having gone.
 fn signal_target(utility: *Tool, target: host.Process, signal: i64) -> bool {
+    if host.signal_listener(target.pid, signal) {
+        return true
+    }
     sys.kill(target.pid, signal) catch {
         failure => {
             if failure != io.Error.NotFound {
