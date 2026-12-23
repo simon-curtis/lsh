@@ -385,6 +385,9 @@ pub fn list(context: Io, path: str) -> sys.DirEntry[] ! io.Error {
 
 /// The status of the file `path` names for `context`, following a final symbolic link with `follow`. On Windows `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` give the status of the command's own descriptors, and `/dev/zero`, `/dev/random` and `/dev/urandom` that of `NUL`.
 pub fn stat(context: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
+    if path.len == 0 {
+        fail io.Error.NotFound
+    }
     match shared_stream(context, path) {
         some(descriptor) => {
             if descriptor < 0 {
