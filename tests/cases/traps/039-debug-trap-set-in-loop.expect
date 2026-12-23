@@ -1,0 +1,9 @@
+status 0
+0
+[((index++))]
+[((index < 2))]
+[echo "$index"]
+1
+[trap 'echo "[$BASH_COMMAND]"' DEBUG]
+[((index++))]
+[((index < 2))]

@@ -1043,8 +1043,7 @@ fn set_loop(shell: *Shell, name: str, item: str) -> bool {
 
 fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.Word, body: *syntax.List) -> i64 {
     let line = shell.lineno
-    let tracing = shell.trapping.debugging
-    if tracing && !shell.starts(Running.Expression(new(init)), line) {
+    if shell.trapping.debugging && !shell.starts(Running.Expression(new(init)), line) {
         return shell.status
     }
     let first = shell.expand_one(init) catch {
@@ -1056,7 +1055,7 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
     var status = 0
     shell.loops += 1
     for {
-        if tracing && !shell.starts(Running.Expression(new(test)), line) {
+        if shell.trapping.debugging && !shell.starts(Running.Expression(new(test)), line) {
             status = shell.status
             break
         }
@@ -1081,7 +1080,7 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
         if shell.flow != Flow.Normal && shell.loop_flow() {
             break
         }
-        if tracing && !shell.starts(Running.Expression(new(step)), line) {
+        if shell.trapping.debugging && !shell.starts(Running.Expression(new(step)), line) {
             status = shell.status
             break
         }
