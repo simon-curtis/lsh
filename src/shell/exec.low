@@ -1511,12 +1511,13 @@ struct Temp {
 
 fn set_temporary(shell: *Shell, name: str, value: str) -> Temp {
     shell.forget_paths_on(name)
-    let old = shell.lookup(name)
+    let computed = shell.is_computed(name)
+    let old: *Var? = none when computed else shell.lookup(name)
     let saved: *Var? = match old {
         some(variable) => new(*variable)
         none => none
     }
-    let variable = shell.var_for(name)
+    let variable = shell.global_var(name) when computed && !syntax.one_of(name, ["GROUPS", "FUNCNAME"]) else shell.var_for(name)
     variable.value = Value.Scalar(value)
     variable.unset = false
     variable.exported = true

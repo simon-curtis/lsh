@@ -1,0 +1,109 @@
+status 0
+== RANDOM
+local 
+declare -- RANDOM="abc"
+unset-local 
+after-local set
+in-subshell 
+after-subshell set
+after-substitution set
+after-job set
+not-a-reference set
+inner set
+outer set
+after-inner set
+unset 
+subshell 
+substitution 
+pipe 
+in-function 
+7
+after-function 
+== SECONDS
+local 
+declare -- SECONDS="abc"
+unset-local 
+after-local set
+in-subshell 
+after-subshell set
+after-substitution set
+after-job set
+not-a-reference set
+inner set
+outer set
+after-inner set
+unset 
+subshell 
+substitution 
+pipe 
+in-function 
+7
+after-function 
+== LINENO
+local 
+declare -- LINENO="abc"
+unset-local 
+after-local set
+in-subshell 
+after-subshell set
+after-substitution set
+after-job set
+not-a-reference set
+inner set
+outer set
+after-inner set
+unset 
+subshell 
+substitution 
+pipe 
+in-function 
+7
+after-function 
+== EPOCHSECONDS
+local 
+declare -- EPOCHSECONDS="abc"
+unset-local 
+after-local set
+in-subshell 
+after-subshell set
+after-substitution set
+after-job set
+not-a-reference set
+inner set
+outer set
+after-inner set
+unset 
+subshell 
+substitution 
+pipe 
+in-function 
+7
+after-function 
+== BASHPID
+local 
+declare -- BASHPID="abc"
+unset-local 
+after-local set
+in-subshell 
+after-subshell set
+after-substitution set
+after-job set
+not-a-reference set
+inner set
+outer set
+after-inner set
+unset 
+subshell 
+substitution 
+pipe 
+in-function 
+7
+after-function 
+[set]
+[]
+[]
+77 abc
+set 0
+set
+[]
+declare -- number="2+3"

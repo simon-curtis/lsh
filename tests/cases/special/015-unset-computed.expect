@@ -1,0 +1,90 @@
+status 0
+RANDOM: 0 [unset] (unset)
+undeclared
+declare -- RANDOM="abc"
+unset inner
+abc
+declare -ix RANDOM="5"
+RANDOM=5
+SRANDOM: 0 [unset] (unset)
+undeclared
+declare -- SRANDOM="abc"
+unset inner
+abc
+declare -ix SRANDOM="5"
+SRANDOM=5
+SECONDS: 0 [unset] (unset)
+undeclared
+declare -- SECONDS="abc"
+unset inner
+abc
+declare -ix SECONDS="5"
+SECONDS=5
+LINENO: 0 [unset] (unset)
+undeclared
+declare -- LINENO="abc"
+unset inner
+abc
+declare -ix LINENO="5"
+LINENO=5
+EPOCHSECONDS: 0 [unset] (unset)
+undeclared
+declare -- EPOCHSECONDS="abc"
+unset inner
+abc
+declare -ix EPOCHSECONDS="5"
+EPOCHSECONDS=5
+EPOCHREALTIME: 0 [unset] (unset)
+undeclared
+declare -- EPOCHREALTIME="abc"
+unset inner
+abc
+declare -ix EPOCHREALTIME="5"
+EPOCHREALTIME=5
+BASHPID: 0 [unset] (unset)
+undeclared
+declare -- BASHPID="abc"
+unset inner
+abc
+declare -ix BASHPID="5"
+BASHPID=5
+BASH_SUBSHELL: 0 [unset] (unset)
+undeclared
+declare -- BASH_SUBSHELL="abc"
+unset inner
+abc
+declare -ix BASH_SUBSHELL="5"
+BASH_SUBSHELL=5
+BASH_ARGV0: 0 [unset] (unset)
+undeclared
+declare -- BASH_ARGV0="abc"
+unset inner
+abc
+declare -ix BASH_ARGV0="5"
+BASH_ARGV0=5
+DIRSTACK: 0 [unset] (unset)
+undeclared
+declare -- DIRSTACK="abc"
+unset inner
+abc
+declare -ix DIRSTACK="5"
+DIRSTACK=5
+GROUPS: 0 [unset] (unset)
+undeclared
+declare -- GROUPS="abc"
+unset inner
+abc
+declare -ix GROUPS="5"
+GROUPS=5
+FUNCNAME: 0 [unset] (unset)
+undeclared
+declare -- FUNCNAME="abc"
+unset inner
+abc
+declare -ix FUNCNAME="5"
+FUNCNAME=5
+1 4 4 5
+declare -a RANDOM=([0]="3" [1]="4")
+abc
+5
+1

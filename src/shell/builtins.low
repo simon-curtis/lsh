@@ -1500,17 +1500,32 @@ fn unset_builtin(shell: *Shell, argv: str[]) -> i64 {
             shell.functions.delete(name)
             continue
         }
+        if mode == 'n' && !shell.is_nameref(name) {
+            continue
+        }
         let target = name when mode == 'n' else shell.resolve(name)
-        if !shell.unset(target) {
-            shell.error("unset: {target}: cannot unset: readonly variable")
-            status = 1
+        match shell.unset_reason(target) {
+            some(reason) => {
+                shell.error("unset: {target}: {reason}")
+                status = 1
+            }
+            none => {}
         }
     }
     status
 }
 
+fn is_nameref(shell: *Shell, name: str) -> bool {
+    let variable = shell.find_var(name) ?? return false
+    variable.nameref
+}
+
 /// Removes element `key` of the array `name`, and returns whether the subscript was a valid one.
 fn unset_element(shell: *Shell, name: str, key: str) -> bool {
+    if is_permanent(name) {
+        shell.error("unset: {name}: cannot unset")
+        return false
+    }
     let variable = shell.lookup(name) ?? return true
     if key == "@" || key == "*" {
         let _ = shell.unset(name)
@@ -1544,7 +1559,7 @@ fn unset_element(shell: *Shell, name: str, key: str) -> bool {
                 shell.error("unset: {name}: not an array variable")
                 return false
             }
-            shell.unset(name)
+            shell.unset_reason(name) == none
         }
     }
 }

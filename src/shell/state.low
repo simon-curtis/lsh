@@ -282,6 +282,8 @@ pub struct Shell {
     recalled: Recent[*Var] = recent()
     /// The global `PIPESTATUS`, kept from its first use until it is unset.
     pub pipestatus: *Var? = none
+    /// The names `dynamic` computes that `unset` made ordinary variables, in a map that subshells share and that is replaced rather than changed.
+    ordinary: [str: bool] = [:]
     pub frames: Frame[]
     pub top_positional: str[]
     pub functions: [str: *syntax.Function]
@@ -731,8 +733,6 @@ pub fn local(shell: *Shell, name: str) -> *Var {
     match outer {
         some(enclosing) => {
             variable.exported = enclosing.exported
-            variable.integer = enclosing.integer
-            variable.case = enclosing.case
         }
         none => {}
     }
@@ -775,7 +775,7 @@ pub fn forget_paths_on(shell: *Shell, name: str) {
     }
 }
 
-/// Unsets `name`. A local of the running function stays local, with no value.
+/// Removes `name`, and leaves it computed when the shell computes it. A local of the running function stays local, with no value.
 pub fn unset(shell: *Shell, name: str) -> bool {
     shell.forget_paths_on(name)
     var index = shell.frames.len - 1

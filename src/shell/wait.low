@@ -92,11 +92,13 @@ fn clear_target(shell: *Shell, target: str) -> bool {
         return shell.unset_element(name, target[open + 1..target.len - 1])
     }
     let resolved = shell.resolve(name)
-    if !shell.unset(resolved) {
-        shell.error("wait: {resolved}: cannot unset: readonly variable")
-        return false
+    match shell.unset_reason(resolved) {
+        some(reason) => {
+            shell.error("wait: {resolved}: {reason}")
+            false
+        }
+        none => true
     }
-    true
 }
 
 fn wait_as(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
