@@ -244,6 +244,9 @@ fn bad_choice(utility: *Tool, value: str, flag: str, choices: str[]) {
 fn unsupported(utility: *Tool, key: str, status: i64) -> i64 {
     let flag = "-" + key when key.len == 1 else "--" + key
     utility.refuse("option '{flag}' is not supported")
+    if utility.passed {
+        return host.passed_on
+    }
     utility.give_up(status)
 }
 
