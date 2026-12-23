@@ -182,53 +182,59 @@ fn link_reason(failure: io.Error) -> str {
 
 /// Makes `link` a symbolic link to the shell path `target`, in place of a file already there when `replace` is set.
 fn make_symlink(utility: *Tool, target: str, link: str, replace: bool) ! io.Error {
-    let stored = host.native(utility.context, target) when host.windows && host.is_absolute(target) else target
-    utility.store_symlink(stored, link, replace)?
-}
-
-/// Makes `link` a symbolic link holding the text `stored`, in place of a file already there when `replace` is set.
-fn store_symlink(utility: *Tool, stored: str, link: str, replace: bool) ! io.Error {
-    let path = host.native(utility.context, link)
-    sys.symlink(stored, path) catch {
+    let context = utility.context
+    let stored = host.native(context, target) when host.windows && host.is_absolute(target) else target
+    let directory = host.windows && host.leads_to_directory(context, canonical(utility, dir_name(link), Canon.Missing, true) or dir_name(link), target)
+    host.symlink(context, stored, link, directory) catch {
         failure => {
             if !replace || failure != Exists {
                 fail failure
             }
-            let fresh = host.fresh_beside(path)
-            sys.symlink(stored, fresh)?
-            put_in_place(fresh, path)?
+            let fresh = host.fresh_beside(link)
+            host.symlink(context, stored, fresh, directory)?
+            utility.put_in_place(fresh, link)?
+        }
+    }
+}
+
+/// Makes `link` a symbolic link like `origin`, in place of a file already there.
+fn copy_symlink(utility: *Tool, origin: str, link: str) ! io.Error {
+    host.copy_symlink(utility.context, origin, link) catch {
+        failure => {
+            if failure != Exists {
+                fail failure
+            }
+            let fresh = host.fresh_beside(link)
+            host.copy_symlink(utility.context, origin, fresh)?
+            utility.put_in_place(fresh, link)?
         }
     }
 }
 
 /// Makes `link` a hard link to `target`, in place of a file already there when `replace` is set.
 fn make_hard_link(utility: *Tool, target: str, link: str, replace: bool) ! io.Error {
-    let source = host.native(utility.context, target)
-    let path = host.native(utility.context, link)
-    sys.link(source, path) catch {
+    let context = utility.context
+    host.link(context, target, link) catch {
         failure => {
             if !replace || failure != Exists {
                 fail failure
             }
-            let fresh = host.fresh_beside(path)
-            sys.link(source, fresh)?
-            put_in_place(fresh, path)?
+            let fresh = host.fresh_beside(link)
+            host.link(context, target, fresh)?
+            utility.put_in_place(fresh, link)?
         }
     }
 }
 
 /// Moves the new link `fresh` over `path`, and removes it when that fails.
-fn put_in_place(fresh: str, path: str) ! io.Error {
-    if host.windows {
-        sys.unlink(path) or {}
-    }
-    sys.rename(fresh, path) catch {
+fn put_in_place(utility: *Tool, fresh: str, path: str) ! io.Error {
+    host.rename(utility.context, fresh, path) catch {
         failure => {
-            sys.unlink(fresh) or {}
+            host.unlink(utility.context, fresh) or {}
             fail failure
         }
     }
-    sys.unlink(fresh) or {}
+    host.unlink(utility.context, fresh) or {}
 }
 
 enum ChmodReport {

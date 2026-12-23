@@ -438,6 +438,66 @@ pub fn stat(context: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
     info
 }
 
+/// The path the system opens for the existing file `path`. On Windows, whose calls take no slash after a name, one asks for a directory, as on POSIX.
+fn existing(context: Io, path: str) -> str ! io.Error {
+    if windows && ends_in_slash(path) {
+        let _ = stat(context, path, true)?
+    }
+    native(context, path)
+}
+
+/// The path the system makes a link at for `path`. On Windows a name with a slash after it can only be a directory, as on POSIX.
+fn vacant(context: Io, path: str) -> str ! io.Error {
+    let full = native(context, path)
+    if !windows {
+        return full
+    }
+    if (sys.stat(filepath.dir(full), true)?).kind != Dir {
+        fail NotDir
+    }
+    if ends_in_slash(path) {
+        let _ = sys.stat(full, false)?
+        fail Exists
+    }
+    full
+}
+
+/// Removes the file or link `path`.
+pub fn unlink(context: Io, path: str) ! io.Error {
+    sys.unlink(existing(context, path)?)?
+}
+
+/// Makes `path` a hard link to the file `origin`.
+pub fn link(context: Io, origin: str, path: str) ! io.Error {
+    sys.link(existing(context, origin)?, vacant(context, path)?)?
+}
+
+/// Makes `path` a symbolic link that holds `target` as it is. Windows keeps links to directories apart from links to files, and `directory` asks for the former.
+pub fn symlink(context: Io, target: str, path: str, directory: bool) ! io.Error {
+    make_symlink(target, vacant(context, path)?, directory)?
+}
+
+/// Whether a symbolic link of the text `target` in the directory `parent`, whose own links are resolved, leads to a directory on Windows, which records that in the link. A target that does not exist leads to one when its text ends in a slash, `.` or `..`.
+pub fn leads_to_directory(context: Io, parent: str, target: str) -> bool {
+    let last = last_name(target)
+    if ends_in_slash(target) || last == "." || last == ".." {
+        return true
+    }
+    let place = target_from(context, parent, target)
+    is_directory_entry(native(context, place when is_absolute(place) else "{parent}/{place}"))
+}
+
+/// Whether the entry at the Windows path `path` is a directory or a link made for one.
+fn is_directory_entry(path: str) -> bool {
+    file_attributes(path) & 0x10 != 0
+}
+
+/// Makes `path` a symbolic link of the same text and kind as the link `origin`.
+pub fn copy_symlink(context: Io, origin: str, path: str) ! io.Error {
+    let source = existing(context, origin)?
+    symlink(context, link_text(source)?, path, windows && is_directory_entry(source))?
+}
+
 /// The target of the symbolic link `path`, spelled on Windows as `shell_path` spells a path.
 pub fn readlink(context: Io, path: str) -> str ! io.Error {
     if windows && ends_in_slash(path) {

@@ -209,13 +209,7 @@ fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bo
         none => {}
     }
     if stat.kind == sys.Kind.Symlink {
-        let target = sys.readlink(host.native(utility.context, src)) catch {
-            failure => {
-                utility.warn("cannot read symbolic link {shell_quote_always(src)}: {host.reason(failure)}")
-                return
-            }
-        }
-        utility.store_symlink(target, dst, true) catch {
+        utility.copy_symlink(src, dst) catch {
             failure => {
                 utility.warn("cannot create symbolic link {shell_quote_always(dst)}: {link_reason(failure)}")
                 return

@@ -1,4 +1,6 @@
 import signals = std/os/signal
+import std/io
+import std/sys
 
 pub const windows = false
 
@@ -107,4 +109,9 @@ pub fn physical_memory() -> i64? {
 /// Whether `descriptor` reads from a position that a seek moves.
 pub fn seekable(descriptor: i64) -> bool {
     false
+}
+
+/// Makes `path` a symbolic link to `target`. This system's links are of one kind, whatever they lead to.
+fn make_symlink(target: str, path: str, directory: bool) ! io.Error {
+    sys.symlink(target, path)?
 }

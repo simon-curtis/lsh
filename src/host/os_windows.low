@@ -5,6 +5,8 @@ import std/text
 extern "kernel32" {
     fn GetUserDefaultLocaleName(name: ptr, size: i32) -> i32
     fn GetSystemWindowsDirectoryW(path: ptr, size: u32) -> u32
+    fn CreateSymbolicLinkW(path: ptr, target: ptr, flags: u32) -> u8
+    fn GetLastError() -> u32
 }
 
 pub const windows = true
@@ -65,4 +67,32 @@ pub fn user_locale() -> str? {
 pub fn seekable(descriptor: i64) -> bool {
     let stat = sys.fstat(descriptor) or return false
     stat.kind == sys.Kind.Regular
+}
+
+const directory_link: u32 = 1
+const unprivileged_create: u32 = 2
+
+/// Makes `path` a symbolic link to `target`, of the kind for a directory when `directory` is set. Developer mode lets an account make one without the right to.
+fn make_symlink(target: str, path: str, directory: bool) ! io.Error {
+    let name = wide(path)
+    let content = wide(text.replace(target, "/", "\\"))
+    let flags = unprivileged_create | directory_link when directory else unprivileged_create
+    let name_pointer = pin(name)
+    let content_pointer = pin(content)
+    let made = CreateSymbolicLinkW(name_pointer, content_pointer, flags)
+    let code = i64(GetLastError())
+    unpin(content_pointer)
+    unpin(name_pointer)
+    if made != 0 {
+        return
+    }
+    match code {
+        2 => fail NotFound
+        3 => fail NotFound
+        5 => fail Denied
+        80 => fail Exists
+        183 => fail Exists
+        267 => fail NotDir
+        _ => fail Os(code)
+    }
 }
