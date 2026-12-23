@@ -17,7 +17,7 @@ pub fn assign(shell: *Shell, assignment: syntax.Assign, local: bool) ! Fault {
     }
     if local && shell.frames.len == 0 {
         shell.globals[assignment.name] = target
-        shell.recalled = []
+        shell.recalled = recent()
     }
 }
 

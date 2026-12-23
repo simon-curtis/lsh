@@ -171,18 +171,51 @@ pub struct Frame {
     pub options: Options? = none
 }
 
-/// A global found by name.
-struct Recalled {
-    name: str
-    variable: *Var?
+/// The value found last for each of a few names, by a slot of the name, which spares hashing it in a loop.
+struct Recent[T] {
+    names: str[]
+    found: T?[]
+    /// The values offered so far. The slots are made once these are many, which most subshells never reach.
+    offered: i64
 }
 
-const recalled_slots = 64
+const recent_slots = 64
+
+fn recent[T]() -> Recent[T] {
+    Recent[T] { names: [], found: [], offered: 0 }
+}
+
+fn slot_of(name: str) -> i64 {
+    (name.len * 5 + i64(name[0]) * 3 + i64(name[name.len - 1])) % recent_slots
+}
+
+/// The value kept for `name`, which is not empty.
+fn recall[T](held: Recent[T], name: str) -> T? {
+    if held.names.len == 0 {
+        return none
+    }
+    let slot = slot_of(name)
+    held.found[slot] when held.names[slot] == name else none
+}
+
+fn keep[T](mut held: Recent[T], name: str, value: T) {
+    held.offered += 1
+    if held.offered < recent_slots {
+        return
+    }
+    for held.names.len < recent_slots {
+        held.names.push("")
+        held.found.push(none)
+    }
+    let slot = slot_of(name)
+    held.names[slot] = name
+    held.found[slot] = some(value)
+}
 
 pub struct Shell {
     pub globals: [str: *Var]
-    /// Globals found lately, by a slot of their name, which spares hashing it. Empty until the first is found.
-    recalled: Recalled[] = []
+    /// Globals found lately, emptied when one is removed.
+    recalled: Recent[*Var] = recent()
     /// The global `PIPESTATUS`, kept from its first use until it is unset.
     pub pipestatus: *Var? = none
     pub frames: Frame[]
@@ -190,6 +223,7 @@ pub struct Shell {
     pub functions: [str: *syntax.Function]
     /// Parsed arithmetic expressions by their text.
     arith_cache: [str: *Compiled] = [:]
+    recent_arith: Recent[*Compiled] = recent()
     /// The functions `export -f` marks, passed to programs as `BASH_FUNC_name%%`.
     pub exported_functions: [str: bool] = [:]
     pub aliases: [str: str]
@@ -379,7 +413,9 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.process_subs = new(*shell.process_subs)
     child.globals = globals
     child.pipestatus = none
-    child.recalled = []
+    child.recalled = recent()
+    child.arith_cache = [:]
+    child.recent_arith = recent()
     child.frames = frames
     child.functions = functions
     let exported_functions: [str: bool] = [:]
@@ -600,20 +636,12 @@ fn find_global(shell: *Shell, name: str) -> *Var? {
     if name.len == 0 {
         return shell.globals[name]
     }
-    let slot = (name.len * 5 + i64(name[0]) * 3 + i64(name[name.len - 1])) % recalled_slots
-    if shell.recalled.len > 0 {
-        let entry = shell.recalled[slot]
-        if entry.name == name && entry.variable != none {
-            return entry.variable
-        }
+    match recall(shell.recalled, name) {
+        some(variable) => return some(variable)
+        none => {}
     }
     let variable = shell.globals[name] ?? return none
-    if shell.recalled.len == 0 {
-        for _ in 0..recalled_slots {
-            shell.recalled.push(Recalled { name: "", variable: none })
-        }
-    }
-    shell.recalled[slot] = Recalled { name, variable: some(variable) }
+    shell.recalled.keep(name, variable)
     some(variable)
 }
 
@@ -668,7 +696,7 @@ pub fn unset(shell: *Shell, name: str) -> bool {
                 return false
             }
             shell.globals.delete(name)
-            shell.recalled = []
+            shell.recalled = recent()
             if name == "PIPESTATUS" {
                 shell.pipestatus = none
             }

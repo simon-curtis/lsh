@@ -83,13 +83,27 @@ fn arith_depth(shell: *Shell, expr: str, depth: i64) -> i64 ! Fault {
         fail Fault.Error("{expr}: expression recursion level exceeded", 1, false)
     }
     let arith = new(Arith { sh: shell, s: expr, pos: 0, depth, last: 0 })
-    let compiled = shell.arith_cache[expr] ?? arith.compile()?
+    let compiled = shell.compiled(expr) ?? arith.compile()?
     let value = arith.evaluate(compiled.node)?
     if compiled.trailing >= 0 {
         arith.pos = compiled.trailing
         fail arith.syntax_fault()
     }
     value
+}
+
+/// The expression `expr` as parsed before, or `none`.
+fn compiled(shell: *Shell, expr: str) -> *Compiled? {
+    if expr.len == 0 {
+        return none
+    }
+    match recall(shell.recent_arith, expr) {
+        some(known) => return some(known)
+        none => {}
+    }
+    let known = shell.arith_cache[expr] ?? return none
+    shell.recent_arith.keep(expr, known)
+    some(known)
 }
 
 /// Parses the whole expression, keeping it in the shell's cache.
