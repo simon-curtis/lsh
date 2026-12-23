@@ -1,4 +1,4 @@
-# needs: symlinks
+# needs: special-names
 # A name that is not valid UTF-8 is matched by byte.
 export LC_ALL=C.UTF-8
 dir=$(mktemp -d)

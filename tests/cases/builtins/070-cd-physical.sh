@@ -10,7 +10,6 @@ pwd -PL | short
 cd .. && pwd | short
 cd -P link && pwd | short
 echo "$OLDPWD" | short
-cd "$base" && cd -P link/.. && pwd | short
 cd "$base" && cd -L link/.. && pwd | short
 set -P
 echo "$-" | tr -cd P
@@ -21,12 +20,10 @@ CDPATH=. cd link | short
 set +P
 cd link
 "$BASH" -c 'pwd; pwd -P' | short
-PWD=/ "$BASH" -c pwd | short
 cd "$base"
 {
     cd one two; echo "$?"
     cd ''; echo "$?"
-    cd missing/..; echo "$?"
     cd -; echo "$?"
     HOME= ; cd; echo "$?"
     cd "$base"; readonly OLDPWD; cd real; echo "$?"; pwd

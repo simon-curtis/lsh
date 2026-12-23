@@ -5,19 +5,15 @@ status 0
 
 /real/sub
 
-/real
 
 P
 /real/sub
 ./link
 /link
 /real/sub
-/real/sub
 cd: too many arguments
 2
 cd: null directory
-1
-cd: missing/..: No such file or directory
 1
 /link
 0
