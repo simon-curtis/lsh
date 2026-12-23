@@ -1,0 +1,72 @@
+status 0
+line 3: fixed: readonly variable
+1 1
+line 5: fixed: readonly variable
+2 x 1 []
+line 7: fixed: readonly variable
+1
+line 10: kept: readonly variable
+1 1 2
+line 13: read: named: not an indexed array
+1 value
+line 15: read: `1bad': not a valid identifier
+1
+line 17: read: `1bad': not a valid identifier
+one
+line 18: read: `1bad': not a valid identifier
+one two
+line 19: read: `list[]': not a valid identifier
+1
+line 21: none[-1]: bad array subscript
+2
+line 24: read: abc: invalid number
+1
+line 26: read: abc: invalid file descriptor specification
+1
+line 24: read: -1: invalid number
+1
+line 26: read: -1: invalid file descriptor specification
+1
+line 24: read: : invalid number
+1
+line 26: read: : invalid file descriptor specification
+1
+line 24: read: 1.5: invalid number
+1
+line 26: read: 1.5: invalid file descriptor specification
+1
+line 24: read: 0x3: invalid hex number
+1
+line 26: read: 0x3: invalid file descriptor specification
+1
+line 24: read: 2147483648: invalid number
+1
+line 26: read: 2147483648: invalid file descriptor specification
+1
+line 30: read: abc: invalid timeout specification
+1
+line 30: read: -1: invalid timeout specification
+1
+line 30: read: -0.5: invalid timeout specification
+1
+line 30: read:  1: invalid timeout specification
+1
+line 30: read: 1e1: invalid timeout specification
+1
+line 30: read: 1.5.5: invalid timeout specification
+1
+line 30: read: 1.x: invalid timeout specification
+1
+0 +1
+0 1.
+0 .5
+0 1.2345678
+0 99999999999999999999
+line 37: read: 9: invalid file descriptor: Bad file descriptor
+1
+line 40: read: 0: read error: Bad file descriptor
+1 old
+1 []
+0 x
+1 abc
+0 a

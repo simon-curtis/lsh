@@ -188,3 +188,13 @@ pub fn physical_memory() -> i64? {
 pub fn seekable(descriptor: i64) -> bool {
     (sys.seek(descriptor, 0, sys.Seek.FromCurrent) or -1) >= 0
 }
+
+/// Whether a read from `descriptor` returns without waiting, with input or at its end.
+pub fn input_ready(descriptor: i64) -> bool {
+    sys.readable_now(descriptor)
+}
+
+/// Whether `descriptor` hands out a line whose first byte has been read without another key press. This system's terminals say themselves when a line is ready.
+pub fn reads_whole_lines(descriptor: i64) -> bool {
+    false
+}

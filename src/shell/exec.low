@@ -790,7 +790,7 @@ fn read_menu_line(shell: *Shell) -> str? {
     let one: u8[] = [0]
     var line: u8[] = []
     for {
-        let count = shell.read_input(shell.fd(0), one)
+        let count = shell.read_input(shell.fd(0), one, none) or 0
         if count == 0 {
             if line.len == 0 {
                 return none

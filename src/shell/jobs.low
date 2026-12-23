@@ -1095,25 +1095,50 @@ pub fn await_start(shell: *Shell, job: *Job) {
     }
 }
 
-/// Reads from `descriptor` for a command running inside the shell. When `descriptor` is the terminal and a job holds it, the shell takes it first, since only the foreground process group can read it, and `return_terminal` gives it back.
-pub fn read_input(shell: *Shell, descriptor: i64, buf: u8[]) -> i64 {
-    let control = shell.tasks.control ?? return sys.read(descriptor, buf) or 0
-    if !sys.is_terminal(descriptor) {
-        return sys.read(descriptor, buf) or 0
-    }
-    let seen = atomic.load_int(shell.interrupts)
-    for !sys.readable_now(descriptor) {
-        if atomic.load_int(shell.interrupts) != seen {
+/// Reads from `descriptor` for a command running inside the shell, and fails with `TimedOut` when `deadline` on the monotonic clock passes first. When `descriptor` is the terminal and a job holds it, the shell takes it first, since only the foreground process group can read it, and `return_terminal` gives it back.
+pub fn read_input(shell: *Shell, descriptor: i64, buf: u8[], deadline: i64?) -> i64 ! io.Error {
+    let control = shell.tasks.control ?? {
+        if deadline != none && !shell.await_input(descriptor, deadline)? {
             return 0
         }
-        time.sleep_for(duration.milliseconds(20))
+        return sys.read(descriptor, buf)
     }
-    let holder = sys.foreground_group(control.tty) or control.group
-    if holder != control.group {
-        sys.set_foreground_group(control.tty, control.group) or {}
-        control.lent = holder
+    let terminal = sys.is_terminal(descriptor)
+    if (terminal || deadline != none) && !shell.await_input(descriptor, deadline)? {
+        return 0
     }
-    sys.read(descriptor, buf) or 0
+    if terminal {
+        let holder = sys.foreground_group(control.tty) or control.group
+        if holder != control.group {
+            sys.set_foreground_group(control.tty, control.group) or {}
+            control.lent = holder
+        }
+    }
+    sys.read(descriptor, buf)
+}
+
+/// The longest pause between two looks at whether input has arrived, in nanoseconds.
+const longest_pause = 20000000
+
+/// Waits until `descriptor` has input and returns true, or returns false when Ctrl+C arrives. Fails with `TimedOut` once `deadline` has passed.
+fn await_input(shell: *Shell, descriptor: i64, deadline: i64?) -> bool ! io.Error {
+    let seen = atomic.load_int(shell.interrupts)
+    var pause = longest_pause when deadline == none else 1000000
+    for {
+        let ready = sys.readable_now(descriptor) when deadline == none else host.input_ready(descriptor)
+        let left = (deadline ?? time.monotonic() + longest_pause) - time.monotonic()
+        if ready && left > 0 {
+            return true
+        }
+        if atomic.load_int(shell.interrupts) != seen {
+            return false
+        }
+        if left <= 0 {
+            fail io.Error.TimedOut
+        }
+        time.sleep_for(duration.nanoseconds(pause when pause < left else left))
+        pause = pause * 2 when pause * 2 < longest_pause else longest_pause
+    }
 }
 
 /// Gives the terminal back to the job `read_input` took it from.

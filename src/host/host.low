@@ -265,7 +265,7 @@ pub fn reason(failure: io.Error) -> str {
             if long_name(code) {
                 return "File name too long"
             }
-            exec_format_error when bad_format(code) else "{failure}"
+            exec_format_error when bad_format(code) else os.error_message(code)
         }
         _ => "{failure}"
     }

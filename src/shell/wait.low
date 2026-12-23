@@ -44,7 +44,7 @@ fn wait(shell: *Shell, argv: str[]) -> i64 {
     if interrupted || shell.flow != Flow.Normal {
         return shell.status
     }
-    if options.variable.len > 0 && waited.process_id > 0 && !shell.assign_target(options.variable, "{waited.process_id}") {
+    if options.variable.len > 0 && waited.process_id > 0 && !shell.assign_target("wait", options.variable, "{waited.process_id}") {
         return 1
     }
     waited.status

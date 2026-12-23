@@ -78,8 +78,9 @@ fn add_raw(builder: *Builder, content: str) {
     }
 }
 
+/// Whether `byte` in IFS counts as white space, which bash takes to be what C's `isspace` does.
 fn is_ifs_space(byte: u8) -> bool {
-    byte == ' ' || byte == '\t' || byte == '\n'
+    byte == ' ' || (byte >= '\t' && byte <= '\r')
 }
 
 /// Appends the result of an unquoted expansion, splitting it into fields at IFS characters.

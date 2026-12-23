@@ -263,7 +263,7 @@ fn printf(shell: *Shell, argv: str[]) -> i64 {
     }
     let result = str(formatter.out)
     if target.len > 0 {
-        if !shell.assign_target(target, result) {
+        if !shell.assign_target("printf", target, result) {
             return 1
         }
         return formatter.status
@@ -904,27 +904,50 @@ fn octal(value: i64) -> str {
     out
 }
 
-/// Assigns `value` to `target`, which may be `name` or `name[index]`.
-fn assign_target(shell: *Shell, target: str, value: str) -> bool {
-    let open = text.index_byte(target, '[')
-    if open > 0 && open < target.len - 2 && target[target.len - 1] == ']' && syntax.is_name(target[..open]) {
-        shell.assign_element(target[..open], syntax.lit(target[open + 1..target.len - 1]), value) catch {
-            failure => {
-                let _ = shell.fault_status(failure)
-                return false
-            }
+/// Assigns `value` to `target`, which may be `name` or `name[index]`, for the builtin `command`, and reports why when it cannot.
+fn assign_target(shell: *Shell, command: str, target: str, value: str) -> bool {
+    shell.store_target(command, target, value) catch {
+        failure => {
+            let _ = shell.fault_status(failure)
+            return false
         }
-        return true
-    }
-    if !syntax.is_name(target) {
-        shell.error("`{target}': not a valid identifier")
-        return false
-    }
-    if !shell.set(target, value) {
-        shell.error("{target}: readonly variable")
-        return false
     }
     true
+}
+
+fn store_target(shell: *Shell, command: str, target: str, value: str) ! Fault {
+    if !is_target(target) {
+        fail fault("{command}: `{target}': not a valid identifier")
+    }
+    let open = text.index_byte(target, '[')
+    if open > 0 {
+        let name = target[..open]
+        let subscript = target[open + 1..target.len - 1]
+        shell.assign_element(name, syntax.whole_word(subscript) or syntax.lit(subscript), shell.evaluated(command, name, value)?)?
+        return
+    }
+    if !shell.set(target, shell.evaluated(command, target, value)?) {
+        fail fault("{target}: readonly variable")
+    }
+}
+
+/// Whether `target` is spelled as `name` or `name[index]`.
+fn is_target(target: str) -> bool {
+    let open = text.index_byte(target, '[')
+    let subscripted = open > 0 && open < target.len - 2 && target[target.len - 1] == ']'
+    syntax.is_name(target[..open] when subscripted else target)
+}
+
+/// What the variable `name` holds once `value` is assigned to it: the result of `value` as arithmetic when it is an integer variable.
+fn evaluated(shell: *Shell, command: str, name: str, value: str) -> str ! Fault {
+    let variable = shell.lookup(name) ?? return value
+    if !variable.integer || variable.readonly {
+        return value
+    }
+    let number = shell.arith(value) catch {
+        failure => fail shell.abandoning(failure.within(command))
+    }
+    "{number}"
 }
 
 fn cd(shell: *Shell, argv: str[]) -> i64 {
@@ -1689,108 +1712,211 @@ fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
 }
 
 struct ReadOptions {
-    raw: bool
-    array: str
-    delim: i64
-    count: i64
-    exact: bool
-    prompt: str
-    descriptor: i64
-    timeout: f64
+    raw: bool = false
+    array: str? = none
+    delim: i64 = '\n'
+    count: i64 = -1
+    exact: bool = false
+    prompt: str = ""
+    descriptor: i64 = 0
+    /// Microseconds to wait for the whole line, or `none` without a limit.
+    timeout: i64? = none
 }
 
+/// The status of a `read` that ran out of time, which names `SIGALRM`.
+const timed_out = 128 + 14
+
 fn read(shell: *Shell, argv: str[]) -> i64 {
-    var options = ReadOptions { raw: false, array: "", delim: '\n', count: -1, exact: false, prompt: "", descriptor: 0, timeout: -1.0 }
+    var options = ReadOptions {}
     var index = 1
     for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
         let argument = argv[index]
+        index += 1
         if argument == "--" {
-            index += 1
             break
         }
         var offset = 1
         for offset < argument.len {
             let letter = argument[offset]
             offset += 1
-            if letter == 'r' || letter == 's' || letter == 'e' {
-                if letter == 'r' {
-                    options.raw = true
-                }
+            if text.index_byte("rseE", letter) >= 0 {
+                options.raw = options.raw || letter == 'r'
                 continue
             }
             var value = argument[offset..]
             if value.len == 0 {
+                value = argv[index]
                 index += 1
-                value = argv[index] when index < argv.len else ""
             }
-            offset = argument.len
-            match letter {
-                'a' => {
-                    options.array = value
+            match shell.read_option_problem(mut options, letter, value) {
+                some(problem) => {
+                    shell.error("read: {problem}")
+                    return 1
                 }
-                'd' => {
-                    options.delim = i64(value[0]) when value.len > 0 else 0
-                }
-                'n' => {
-                    options.count = text.parse_int(value) or -1
-                }
-                'N' => {
-                    options.count = text.parse_int(value) or -1
-                    options.exact = true
-                }
-                'p' => {
-                    options.prompt = value
-                }
-                'u' => {
-                    options.descriptor = text.parse_int(value) or 0
-                }
-                't' => {
-                    options.timeout = text.parse_float(value) or 0.0
-                }
-                _ => {
-                    shell.error("read: -{text.from_char(u32(letter))}: invalid option")
-                    return 2
-                }
+                none => {}
             }
+            break
         }
-        index += 1
     }
     let names = argv[index..]
     let descriptor = shell.fd(options.descriptor)
-    if descriptor < 0 {
-        shell.error("read: {options.descriptor}: invalid file descriptor: Bad file descriptor")
+    if options.timeout == some(0) {
+        return 0 when descriptor >= 0 && host.input_ready(descriptor) else 1
+    }
+    if options.array == none && names.len > 0 && !is_target(names[0]) {
+        shell.error("read: `{names[0]}': not a valid identifier")
         return 1
     }
-    if options.prompt.len > 0 && sys.is_terminal(shell.fd(0)) {
+    if options.timeout == none {
+        options.timeout = parse_timeout(shell.get_or("TMOUT", ""))
+        if options.timeout == some(0) {
+            options.timeout = none
+        }
+    }
+    if options.prompt.len > 0 && sys.is_terminal(descriptor) {
         sys.write_all(shell.fd(2), bytes(options.prompt)) or {}
     }
-    let line = shell.read_line(descriptor, options)
-    shell.return_terminal()
-    let data = str(line.data)
-    let escaped = line.escaped
-    let whole = [data] when data.len > 0 else []
-    if options.array.len > 0 {
-        let fields = whole when options.exact else shell.split_read(data, escaped, -1)
-        let variable = shell.var_for(options.array)
-        if variable.readonly {
-            shell.error("{options.array}: readonly variable")
+    let line = shell.read_line(descriptor, options) catch {
+        failure => {
+            shell.return_terminal()
+            shell.error("read: {options.descriptor}: read error: {"Bad file descriptor" when descriptor < 0 else host.reason(failure)}")
             return 1
         }
-        variable.set_array(fields.indexed())
-        return 0 when line.complete else 1
+    }
+    shell.return_terminal()
+    let cutter = shell.cutter(line, options.exact)
+    match options.array {
+        some(array) => return line.status when shell.fill_array(array, cutter.words()) else 1
+        none => {}
     }
     if names.len == 0 {
-        let _ = shell.set("REPLY", data)
-        return 0 when line.complete else 1
+        return line.status when shell.assign_target("read", "REPLY", cutter.line) else 2
     }
-    let fields = whole when options.exact else shell.split_read(data, escaped, names.len)
-    for field_index, name in names {
-        let value = fields[field_index] when field_index < fields.len else ""
-        if !shell.assign_target(name, value) {
-            return 1
+    let fields = cutter.fields(names.len)
+    for position, name in names {
+        if !shell.assign_target("read", name, fields[position]) {
+            return 2 when is_target(name) && position < names.len - 1 && shell.flow == Flow.Normal else 1
         }
     }
-    0 when line.complete else 1
+    line.status
+}
+
+/// Sets the option `letter` of `read` to `value`, and returns what is wrong with the value, or `none`.
+fn read_option_problem(shell: *Shell, mut options: ReadOptions, letter: u8, value: str) -> str? {
+    match letter {
+        'a' => {
+            options.array = some(value)
+        }
+        'd' => {
+            options.delim = i64(value[0]) when value.len > 0 else 0
+        }
+        'n' => {
+            options.count = parse_count(value) ?? return some("{value}: invalid {number_kind(value)}")
+        }
+        'N' => {
+            options.count = parse_count(value) ?? return some("{value}: invalid {number_kind(value)}")
+            options.exact = true
+        }
+        'p' => {
+            options.prompt = value
+        }
+        'u' => {
+            options.descriptor = parse_count(value) ?? return some("{value}: invalid file descriptor specification")
+            if shell.fd(options.descriptor) < 0 {
+                return some("{options.descriptor}: invalid file descriptor: Bad file descriptor")
+            }
+        }
+        't' => {
+            options.timeout = some(parse_timeout(value) ?? return some("{value}: invalid timeout specification"))
+        }
+        _ => {}
+    }
+    none
+}
+
+/// `value` as a decimal number that fits a C `int` and is not negative, with white space around it allowed.
+fn parse_count(value: str) -> i64? {
+    let number = text.parse_int(text.trim(value)) or return none
+    some(number) when number >= 0 && number <= 0x7FFFFFFF else none
+}
+
+/// What bash's errors call the malformed number `value`.
+fn number_kind(value: str) -> str {
+    if value.len < 2 || value[0] != '0' {
+        return "number"
+    }
+    if value[1] == 'x' {
+        return "hex number"
+    }
+    "octal number" when is_digit(value[1]) else "number"
+}
+
+/// Longer waits, in seconds, count as this long.
+const longest_timeout = 1000000000
+
+/// The seconds that `value` gives, such as `2` or `0.25`, in microseconds, or `none` when it is no such number. Digits after the sixth decimal are not looked at.
+fn parse_timeout(value: str) -> i64? {
+    if value.len == 0 {
+        return some(0)
+    }
+    let negative = value[0] == '-'
+    var index = 1 when negative || value[0] == '+' else 0
+    var total = 0
+    for index < value.len && is_digit(value[index]) {
+        total = total * 10 + i64(value[index] - '0')
+        total = longest_timeout when total > longest_timeout else total
+        index += 1
+    }
+    total *= 1000000
+    if index < value.len {
+        if value[index] != '.' {
+            return none
+        }
+        var unit = 100000
+        for digit in bytes(value[index + 1..]) {
+            if unit == 0 {
+                break
+            }
+            if !is_digit(digit) {
+                return none
+            }
+            total += i64(digit - '0') * unit
+            unit = unit / 10
+        }
+    }
+    none when negative && total > 0 else some(total)
+}
+
+/// Makes `name` the indexed array of `words`, and returns whether it could.
+fn fill_array(shell: *Shell, name: str, words: str[]) -> bool {
+    shell.fill_elements(name, words) catch {
+        failure => {
+            let _ = shell.fault_status(failure)
+            return false
+        }
+    }
+    true
+}
+
+fn fill_elements(shell: *Shell, name: str, words: str[]) ! Fault {
+    if !syntax.is_name(name) {
+        fail fault("read: `{name}': not a valid identifier")
+    }
+    let variable = shell.var_for(name)
+    if variable.readonly {
+        fail fault("{name}: readonly variable")
+    }
+    match variable.value {
+        Assoc(_) => fail fault("read: {name}: not an indexed array")
+        _ => {}
+    }
+    variable.set_array([:])
+    for position, word in words {
+        let value = shell.element_value(variable, word) catch {
+            failure => fail shell.abandoning(failure.within("read"))
+        }
+        variable.put_element(position, value)
+    }
 }
 
 /// The bytes of a descriptor that other commands go on reading: a file is read in blocks and sought back to the first byte not used, anything else is read a byte at a time.
@@ -1798,20 +1924,30 @@ struct Input {
     shell: *Shell
     descriptor: i64
     block: u8[]
-    filled: i64
-    used: i64
+    filled: i64 = 0
+    used: i64 = 0
+    /// When to give up waiting, on the monotonic clock, or `none` to wait without limit. A file never makes its reader wait.
+    deadline: i64? = none
 }
 
-fn input(shell: *Shell, descriptor: i64) -> *Input {
-    new(Input { shell, descriptor, block: io.buffer(512 when host.seekable(descriptor) else 1), filled: 0, used: 0 })
+fn input(shell: *Shell, descriptor: i64, timeout: i64?) -> *Input {
+    if host.seekable(descriptor) {
+        return new(Input { shell, descriptor, block: io.buffer(512) })
+    }
+    let limit = timeout ?? return new(Input { shell, descriptor, block: io.buffer(1) })
+    new(Input { shell, descriptor, block: io.buffer(1), deadline: some(time.monotonic() + limit * 1000) })
 }
 
-fn next_input(input: *Input) -> u8? {
+/// The next byte, or `none` at the end. Fails with `TimedOut` once the deadline has passed.
+fn next_input(input: *Input) -> u8? ! io.Error {
     if input.used == input.filled {
-        input.filled = input.shell.read_input(input.descriptor, input.block)
+        input.filled = input.shell.read_input(input.descriptor, input.block, input.deadline)?
         input.used = 0
         if input.filled == 0 {
             return none
+        }
+        if input.deadline != none && host.reads_whole_lines(input.descriptor) {
+            input.deadline = none
         }
     }
     let byte = input.block[input.used]
@@ -1827,12 +1963,13 @@ fn give_back(input: *Input) {
 
 /// The next `count` lines of `descriptor`, each up to and with its `delim`.
 fn read_lines(shell: *Shell, descriptor: i64, count: i64, delim: u8) -> u8[] {
-    let input = shell.input(descriptor)
+    let input = shell.input(descriptor, none)
     defer input.give_back()
     var data: u8[] = []
     var left = count
     for left > 0 {
-        let byte = input.next_input() ?? return data
+        let next = input.next_input() or none
+        let byte = next ?? return data
         data.push(byte)
         if byte == delim {
             left -= 1
@@ -1843,96 +1980,161 @@ fn read_lines(shell: *Shell, descriptor: i64, count: i64, delim: u8) -> u8[] {
 
 struct Line {
     data: u8[]
+    /// Which bytes of `data` a backslash protects from splitting.
     escaped: bool[]
-    complete: bool
+    /// 0 when the line is complete, 1 when the input ended first, or `timed_out`.
+    status: i64
 }
 
-fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line {
-    var data: u8[] = []
-    var escaped: bool[] = []
-    let input = shell.input(descriptor)
+fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line ! io.Error {
+    var line = Line { data: [], escaped: [], status: 0 }
+    if options.count == 0 {
+        line.status = 1 when descriptor < 0 else 0
+        return line
+    }
+    let input = shell.input(descriptor, options.timeout)
     defer input.give_back()
     var pending_escape = false
     let encoding = shell.encoding() when options.count > 0 else chars.Encoding.Bytes
     var taken = 0
     var missing = 0
-    for {
-        if options.count >= 0 && taken >= options.count && missing == 0 {
-            return Line { data, escaped, complete: true }
+    for options.count < 0 || taken < options.count || missing > 0 {
+        let next = input.next_input() catch {
+            TimedOut => {
+                line.status = timed_out
+                return line
+            }
+            failure => fail failure
         }
-        let byte = input.next_input() ?? return Line { data, escaped, complete: options.count > 0 && taken >= options.count }
+        let byte = next ?? {
+            line.status = 0 when options.count > 0 && taken >= options.count else 1
+            return line
+        }
         if missing > 0 && byte != 0 {
-            data.push(byte)
-            escaped.push(false)
+            line.data.push(byte)
+            line.escaped.push(false)
             missing = missing - 1 when byte & 0xC0 == 0x80 else 0
             continue
         }
         let literal = pending_escape
-        pending_escape = false
-        if literal && byte == '\n' {
+        pending_escape = !literal && !options.raw && byte == '\\'
+        if pending_escape || literal && byte == '\n' {
             continue
         }
         if !literal && !options.exact && i64(byte) == options.delim {
-            return Line { data, escaped, complete: true }
+            return line
         }
         if byte == 0 {
             continue
         }
-        if !literal && !options.raw && byte == '\\' {
-            pending_escape = true
-            continue
-        }
-        data.push(byte)
-        escaped.push(literal)
+        line.data.push(byte)
+        line.escaped.push(literal)
         taken += 1
         missing = encoding.trailing(byte)
     }
+    line
 }
 
-/// Splits a line that `read` took into at most `max` fields at IFS characters. The last field keeps the rest of the line.
-fn split_read(shell: *Shell, line: str, escaped: bool[], max: i64) -> str[] {
-    let ifs = shell.ifs()
-    var out: str[] = []
-    var index = 0
-    let length = line.len
-    let encoding = shell.encoding_of_text(ifs)
-    let is_sep = fn(position: i64) -> bool { !escaped[position] && encoding.is_among(line, position, ifs) }
-    let is_white = fn(position: i64) -> bool { is_sep(position) && is_ifs_space(line[position]) }
-    for index < length && is_white(index) {
-        index += 1
+/// Splits a line that `read` took into fields at IFS characters.
+struct Cutter {
+    line: str
+    escaped: bool[]
+    ifs: str
+    encoding: chars.Encoding
+}
+
+/// A cutter for `line`, which keeps it in one piece when `exact` is set.
+fn cutter(shell: *Shell, line: Line, exact: bool) -> *Cutter {
+    let ifs = "" when exact else shell.ifs()
+    new(Cutter { line: str(line.data), escaped: line.escaped, ifs, encoding: shell.encoding_of_text(ifs) })
+}
+
+fn is_separator(cutter: *Cutter, position: i64) -> bool {
+    position < cutter.line.len && !cutter.escaped[position] && cutter.encoding.is_among(cutter.line, position, cutter.ifs)
+}
+
+fn is_space(cutter: *Cutter, position: i64) -> bool {
+    cutter.is_separator(position) && is_ifs_space(cutter.line[position])
+}
+
+/// Whether a space, tab or newline that separates fields is at `position`. Between the fields of several names bash skips only these, and not the other white space in IFS.
+fn is_blank_separator(cutter: *Cutter, position: i64) -> bool {
+    cutter.is_space(position) && text.index_byte(" \t\n", cutter.line[position]) >= 0
+}
+
+fn skip_space(cutter: *Cutter, from: i64) -> i64 {
+    var position = from
+    for cutter.is_space(position) {
+        position += 1
     }
-    for index < length {
-        if max > 0 && out.len == max - 1 {
-            var end = length
-            for end > index && is_white(end - 1) {
-                end -= 1
-            }
-            var first = index
-            for first < end && !is_sep(first) {
-                first += encoding.width_at(line, first)
-            }
-            if first < end && first + encoding.width_at(line, first) == end && !is_white(first) {
-                end = first
-            }
-            out.push(line[index..end])
-            return out
-        }
-        let start = index
-        for index < length && !is_sep(index) {
-            index += encoding.width_at(line, index)
-        }
-        out.push(line[start..index])
-        for index < length && is_white(index) {
-            index += 1
-        }
-        if index < length && is_sep(index) && !is_white(index) {
-            index += encoding.width_at(line, index)
-            for index < length && is_white(index) {
-                index += 1
-            }
-        }
+    position
+}
+
+fn skip_blanks(cutter: *Cutter, from: i64) -> i64 {
+    var position = from
+    for cutter.is_blank_separator(position) {
+        position += 1
+    }
+    position
+}
+
+fn word_end(cutter: *Cutter, from: i64) -> i64 {
+    var position = from
+    for position < cutter.line.len && !cutter.is_separator(position) {
+        position += cutter.encoding.width_at(cutter.line, position)
+    }
+    position
+}
+
+/// Where the text after the separator at `end` starts. The separator takes along what `skip` passes over, and when it is white space also a separator of another kind that follows, with the white space after that.
+fn after_separator(cutter: *Cutter, end: i64, skip: fn(*Cutter, i64) -> i64) -> i64 {
+    if end >= cutter.line.len {
+        return end
+    }
+    let next = skip(cutter, end + cutter.encoding.width_at(cutter.line, end))
+    if !cutter.is_space(end) || cutter.is_space(next) || !cutter.is_separator(next) {
+        return next
+    }
+    cutter.skip_space(next + cutter.encoding.width_at(cutter.line, next))
+}
+
+/// Every field of the line.
+fn words(cutter: *Cutter) -> str[] {
+    var out: str[] = []
+    var start = cutter.skip_space(0)
+    for start < cutter.line.len {
+        let end = cutter.word_end(start)
+        out.push(cutter.line[start..end])
+        start = cutter.after_separator(end, skip_space)
     }
     out
+}
+
+/// The line as `count` fields, empty where it has fewer. The last holds the rest of the line, without the separator that ends it when only one field is left.
+fn fields(cutter: *Cutter, count: i64) -> str[] {
+    var out: str[] = []
+    var rest = cutter.skip_blanks(0)
+    for out.len < count {
+        let start = cutter.skip_space(rest)
+        let end = cutter.word_end(start)
+        let next = cutter.after_separator(end, skip_blanks)
+        if out.len == count - 1 && next < cutter.line.len {
+            out.push(cutter.line[rest..cutter.trimmed_end(rest)])
+            break
+        }
+        out.push(cutter.line[start..end])
+        rest = next
+    }
+    out
+}
+
+/// Where the line ends without the white space in IFS after it, no earlier than `start`. As in bash, a backslash does not keep that white space.
+fn trimmed_end(cutter: *Cutter, start: i64) -> i64 {
+    var end = cutter.line.len
+    for end > start && is_ifs_space(cutter.line[end - 1]) && text.index_byte(cutter.ifs, cutter.line[end - 1]) >= 0 {
+        end -= 1
+    }
+    end
 }
 
 fn mapfile(shell: *Shell, argv: str[]) -> i64 {

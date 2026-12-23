@@ -94,6 +94,20 @@ pub fn key_waiting() -> bool {
     }
 }
 
+/// Whether a read from `descriptor` returns without waiting, with input or at its end. A console counts as ready once a key is pressed, though the read then waits for Enter. `NUL` is always ready, and Windows says of a pipe only through a look inside it whether it holds anything.
+pub fn input_ready(descriptor: i64) -> bool {
+    if sys.is_terminal(descriptor) {
+        return key_waiting()
+    }
+    let stat = sys.fstat(descriptor) or return true
+    stat.kind == sys.Kind.CharDevice || sys.readable_now(descriptor)
+}
+
+/// Whether `descriptor` hands out a line whose first byte has been read without another key press, as a console does.
+pub fn reads_whole_lines(descriptor: i64) -> bool {
+    sys.is_terminal(descriptor)
+}
+
 fn is_key_press(record: u8[]) -> bool {
     if io.le16(record, 0) != key_event || io.le32(record, 4) == 0 {
         return false

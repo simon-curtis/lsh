@@ -1,0 +1,22 @@
+status 0
+0 5
+1+1 6 1+1
+0
+1 0
+declare -ai sums=([0]="2" [1]="4")
+declare -ai sums=([0]="2" [1]="4" [3]="6")
+8
+ONE two
+declare -au upper=([0]="ONE" [1]="TWO")
+one two
+9
+0
+1 0
+1
+declare -ai sums=([0]="7")
+line 34: read: 1/0: division by 0 (error token is "0")
+line 35: read: 1+: arithmetic syntax error: operand expected (error token is "+")
+9
+1 9
+declare -a sums=([2]="1" [3]="2")
+1 2
