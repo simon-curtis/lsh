@@ -203,13 +203,29 @@ fn child_entries(utility: *Tool, path: str) -> sys.DirEntry[] ! io.Error {
     entries
 }
 
-/// Removes `path` and everything under it, reporting each failure as rm does. It follows no link, not even one named with a slash after it.
-fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
+/// Whether `path`, a file with the attributes `status`, is `root`, the root directory, by whatever name. On Windows the top of any drive counts too.
+fn is_root_directory(utility: *Tool, path: str, status: sys.Stat, root: sys.Stat) -> bool {
+    if status.device == root.device && status.inode == root.inode {
+        return true
+    }
+    host.windows && is_root(host.clean(host.shell_path(host.absolute(utility.context, path), utility.context.mounts)))
+}
+
+fn root_refusal(path: str) -> str {
+    "it is dangerous to operate recursively on {shell_quote_always(path)}" + ("" when path == "/" else " (same as '/')")
+}
+
+/// Removes `path` and everything under it, reporting each failure as rm does. It follows no link, not even one named with a slash after it, and leaves what is not on `device` when that is given.
+fn remove_tree(utility: *Tool, path: str, verbose: bool, device: i64?) -> bool {
     let info = lstat_of(utility, path) catch {
         failure => {
             utility.warn("cannot remove '{path}': {host.reason(failure)}")
             return false
         }
+    }
+    if info.device != device ?? info.device {
+        utility.warn("skipping {shell_quote_always(path)}, since it's on a different device")
+        return false
     }
     if info.kind != sys.Kind.Dir {
         sys.unlink(host.native(utility.context, path)) catch {
@@ -236,7 +252,7 @@ fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
     }
     var succeeded = true
     for name in names {
-        if !utility.remove_tree(join_path(path, name), verbose) {
+        if !utility.remove_tree(join_path(path, name), verbose, device) {
             succeeded = false
         }
     }

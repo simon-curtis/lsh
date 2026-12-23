@@ -211,6 +211,8 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
     var recursive = false
     var dirs = false
     var verbose = false
+    var one_device = false
+    var keep_mounts = false
     for opt in parsed.list {
         match opt.key {
             "f" => {
@@ -227,6 +229,16 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
             }
             "v" => {
                 verbose = true
+            }
+            "one-file-system" => {
+                one_device = true
+            }
+            "preserve-root" => {
+                if opt.value.len > 0 && opt.value != "all" {
+                    utility.warn("unrecognized --preserve-root argument: {shell_quote_always(opt.value)}")
+                    return utility.finish()
+                }
+                keep_mounts = opt.value == "all"
             }
             "i" => return utility.unsupported(opt.key, 1)
             "I" => return utility.unsupported(opt.key, 1)
@@ -248,10 +260,6 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
             utility.warn("refusing to remove '.' or '..' directory: skipping '{path}'")
             continue
         }
-        if host.clean(host.absolute(context, path)) == "/" {
-            utility.warn("it is dangerous to operate recursively on '/'")
-            continue
-        }
         let stat = lstat_of(utility, path) catch {
             failure => {
                 if !(force && (failure == NotFound || failure == NotDir)) {
@@ -262,7 +270,9 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
         }
         if stat.kind == sys.Kind.Dir {
             if recursive {
-                let _ = utility.remove_tree(path, verbose)
+                if utility.may_remove(path, stat, keep_mounts) {
+                    let _ = utility.remove_tree(path, verbose, some(stat.device) when one_device else none)
+                }
                 continue
             }
             if !dirs {
@@ -285,6 +295,35 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     utility.finish()
+}
+
+/// Whether `rm -r` may remove the directory `path`, reporting why not. It never removes the root directory and, with `keep_mounts`, nothing mounted on a directory of another device.
+fn may_remove(utility: *Tool, path: str, status: sys.Stat, keep_mounts: bool) -> bool {
+    let root = stat_of(utility, "/") catch {
+        failure => {
+            utility.warn("failed to get attributes of '/': {host.reason(failure)}")
+            return false
+        }
+    }
+    if is_root_directory(utility, path, status, root) {
+        utility.warn(root_refusal(path))
+        return false
+    }
+    if !keep_mounts {
+        return true
+    }
+    let parent = stat_of(utility, join_path(path, "..")) catch {
+        failure => {
+            utility.warn("cannot remove {shell_quote_always(path)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    if parent.device != status.device {
+        utility.warn("skipping {shell_quote_always(path)}, since it's on a different device")
+        utility.warn("and --preserve-root=all is in effect")
+        return false
+    }
+    true
 }
 
 fn touch_main(context: host.Io, args: str[]) -> i64 {

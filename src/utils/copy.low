@@ -1,7 +1,10 @@
 import host
 import std/io
+import std/os
 import std/sys
-import std/text
+
+/// The Linux error `EXDEV`.
+const across_devices = 18
 
 struct CopyOptions {
     recursive: bool = false
@@ -136,10 +139,11 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
     utility.finish()
 }
 
+/// Whether `child` is the directory `parent` or would be under it, with the links in both resolved.
 fn inside(utility: *Tool, child: str, parent: str) -> bool {
-    let absolute_child = host.absolute(utility.context, child)
-    let absolute_parent = host.absolute(utility.context, parent)
-    absolute_child == absolute_parent || text.starts_with(absolute_child, absolute_parent + "/")
+    let full_child = canonical(utility, child, Canon.Missing, true) or host.absolute(utility.context, child)
+    let full_parent = canonical(utility, parent, Canon.Missing, true) or host.absolute(utility.context, parent)
+    under(full_child, full_parent)
 }
 
 fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bool) {
@@ -399,7 +403,7 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
             let quiet = CopyOptions { recursive: true, preserve: true, keep_links: true }
             utility.copy_entry(quiet, src, dst, true)
             if utility.status == 0 {
-                let _ = utility.remove_tree(src, false)
+                let _ = utility.remove_tree(src, false, none)
             }
         }
     }
@@ -408,7 +412,11 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
     }
 }
 
+/// Whether a rename failed since the two names are on different devices, where a move has to copy.
 fn move_across(failure: io.Error) -> bool {
+    if !host.windows {
+        return os.error_code(failure) == some(across_devices)
+    }
     match failure {
         Os(_) => true
         _ => false

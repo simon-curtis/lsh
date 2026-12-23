@@ -1,0 +1,96 @@
+import host
+import std/file
+import std/sys
+import std/testing
+
+fn quiet_tool(name: str, cwd: str) -> *Tool {
+    tool(host.Io { stdin: -1, stdout: -1, stderr: -1, cwd, env: [:], mounts: [:], run: fn(_context: host.Io, _argv: str[]) -> i64 { 127 } }, name)
+}
+
+fn fresh_dir(test: *testing.T, prefix: str) -> str {
+    file.temp_dir(prefix) catch {
+        failure => test.must(failure, "")
+    }
+}
+
+/// The attributes of `path`, which must exist.
+fn known(test: *testing.T, path: str, follow: bool) -> sys.Stat {
+    sys.stat(path, follow) catch {
+        failure => test.must(failure, sys.Stat { kind: sys.Kind.Regular, size: 0, mode: 0, uid: 0, gid: 0, device: 0, inode: 0, accessed: 0, modified: 0 })
+    }
+}
+
+fn test_every_name_of_the_root_directory_is_refused(test: *testing.T) {
+    if host.windows {
+        test.skip("the names are those of Linux")
+    }
+    let dir = fresh_dir(test, "lsh-root-")
+    let link = dir + "/link"
+    defer {
+        sys.unlink(link) or {}
+        sys.rmdir(dir) or {}
+    }
+    sys.symlink("/", link) or test.fatal("no link")
+    let root = known(test, "/", true)
+    let removal = quiet_tool("rm", "/")
+    for name in ["/", "//", "/.", "/..", "/tmp/..", link, link + "/"] {
+        let status = known(test, name, true)
+        let _ = test.error_if(!is_root_directory(removal, name, status, root), "{name} is the root")
+        let _ = test.error_if(removal.may_remove(name, status, false), "{name} must stay")
+    }
+    for name in ["/tmp", dir, dir + "/."] {
+        let _ = test.error_if(is_root_directory(removal, name, known(test, name, true), root), "{name} is not the root")
+    }
+    test.is_false(is_root_directory(removal, link, known(test, link, false), root))
+}
+
+fn test_a_refusal_names_the_root_when_the_operand_does_not(test: *testing.T) {
+    test.equal(root_refusal("/"), "it is dangerous to operate recursively on '/'")
+    test.equal(root_refusal("//"), "it is dangerous to operate recursively on '//' (same as '/')")
+}
+
+fn test_a_recursive_chmod_leaves_the_protected_directory_alone(test: *testing.T) {
+    if host.windows {
+        test.skip("the modes are those of Linux")
+    }
+    let dir = fresh_dir(test, "lsh-chmod-")
+    let kept = dir + "/kept"
+    let below = kept + "/below"
+    let open = dir + "/open"
+    defer {
+        for name in [below, kept, open, dir] {
+            sys.rmdir(name) or {}
+        }
+    }
+    for name in [kept, below, open] {
+        sys.mkdir(name, 0o700) or test.fatal(name)
+    }
+    let utility = quiet_tool("chmod", dir)
+    let run = new(ChmodRun { utility, changes: mode_changes("755") ?? [], mask: 0, recursive: true, protected: some(known(test, kept, true)) })
+    run.chmod_visit(".", true)
+    test.equal(utility.status, 1)
+    test.equal(known(test, kept, true).mode & 0o777, 0o700)
+    test.equal(known(test, below, true).mode & 0o777, 0o700)
+    test.equal(known(test, open, true).mode & 0o777, 0o755)
+}
+
+fn test_a_directory_is_inside_the_root_and_inside_what_a_link_leads_to(test: *testing.T) {
+    if host.windows {
+        test.skip("the names are those of Linux")
+    }
+    let dir = fresh_dir(test, "lsh-inside-")
+    let real = dir + "/real"
+    let link = dir + "/link"
+    defer {
+        sys.unlink(link) or {}
+        sys.rmdir(real) or {}
+        sys.rmdir(dir) or {}
+    }
+    sys.mkdir(real, 0o700) or test.fatal("no directory")
+    sys.symlink("real", link) or test.fatal("no link")
+    let utility = quiet_tool("cp", dir)
+    test.is_true(inside(utility, "new", "/"))
+    test.is_true(inside(utility, "real/new", "link/"))
+    test.is_true(inside(utility, "real", "real"))
+    test.is_false(inside(utility, "really", "real"))
+}

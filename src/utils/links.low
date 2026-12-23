@@ -201,6 +201,8 @@ struct ChmodRun {
     report: ChmodReport = ChmodReport.Nothing
     /// The mode is an option such as `-w`, where a bit the umask keeps is an error.
     strict: bool = false
+    /// The root directory when a recursive run must leave it alone.
+    protected: sys.Stat? = none
 }
 
 fn chmod_main(context: host.Io, args: str[]) -> i64 {
@@ -224,6 +226,7 @@ fn chmod_main(context: host.Io, args: str[]) -> i64 {
     let parsed = utility.options(rest, spec) ?? return utility.bad_usage(1)
     let run = new(ChmodRun { utility, mask: context.mask.bits, strict: option_modes.len > 0 })
     var reference: str? = none
+    var preserve_root = false
     for opt in parsed.list {
         match opt.key {
             "R" => {
@@ -240,6 +243,12 @@ fn chmod_main(context: host.Io, args: str[]) -> i64 {
             }
             "reference" => {
                 reference = some(opt.value)
+            }
+            "preserve-root" => {
+                preserve_root = true
+            }
+            "no-preserve-root" => {
+                preserve_root = false
             }
             _ => {}
         }
@@ -279,6 +288,14 @@ fn chmod_main(context: host.Io, args: str[]) -> i64 {
             }
         }
     }
+    if run.recursive && preserve_root {
+        run.protected = some(stat_of(utility, "/") catch {
+            failure => {
+                utility.warn("failed to get attributes of '/': {host.reason(failure)}")
+                return utility.finish()
+            }
+        })
+    }
     for path in files {
         run.chmod_visit(path, true)
     }
@@ -299,6 +316,16 @@ fn chmod_visit(run: *ChmodRun, path: str, top: bool) {
     if status.kind == sys.Kind.Symlink {
         run.chmod_tell("neither symbolic link {quoted} nor referent has been changed")
         return
+    }
+    match run.protected {
+        some(root) => {
+            if is_root_directory(utility, path, status, root) {
+                utility.warn(root_refusal(path))
+                utility.warn("use --no-preserve-root to override this failsafe")
+                return
+            }
+        }
+        none => {}
     }
     run.chmod_file(path, status)
     if !run.recursive || status.kind != sys.Kind.Dir {
