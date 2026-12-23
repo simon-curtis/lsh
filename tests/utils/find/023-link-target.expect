@@ -1,0 +1,11 @@
+status 0
+./tree/up
+./link
+link/ d |
+link/sub d |
+link/sub/file f |
+rc=1
+up
+real
+real/sub
+real/sub/file

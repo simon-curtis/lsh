@@ -1,0 +1,16 @@
+status 0
+rmdir: failed to remove '.': Invalid argument
+rc=1
+rmdir: failed to remove './': Invalid argument
+rc=1
+rmdir: failed to remove '..': Directory not empty
+rc=1
+rmdir: failed to remove '../../one/two/.': Invalid argument
+rc=1
+.:
+one
+
+./one:
+two
+
+./one/two:

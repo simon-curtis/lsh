@@ -564,7 +564,7 @@ fn find_eval(run: *FindRun, index: i64, entry: *FindEntry) -> bool {
             if entry.kind != sys.Kind.Symlink {
                 return false
             }
-            let target = sys.readlink(host.native(run.utility.context, entry.path)) or return false
+            let target = host.readlink(run.utility.context, entry.path) or return false
             run.encoding.glob_match(node.args[0], target, node.fold)
         }
         "-type" => find_type_matches(node, entry.kind)
@@ -688,11 +688,10 @@ fn find_delete(run: *FindRun, entry: *FindEntry) -> bool {
 }
 
 fn find_remove(run: *FindRun, entry: *FindEntry) ! io.Error {
-    let native = host.native(run.utility.context, entry.path)
     if entry.kind == sys.Kind.Dir {
-        sys.rmdir(native)?
+        host.rmdir(run.utility.context, entry.path)?
     } else {
-        sys.unlink(native)?
+        sys.unlink(host.native(run.utility.context, entry.path))?
     }
 }
 
@@ -812,7 +811,7 @@ fn find_printf(run: *FindRun, format: str, entry: *FindEntry) -> str {
             }
             'l' => {
                 if entry.kind == sys.Kind.Symlink {
-                    piece = sys.readlink(host.native(run.utility.context, entry.path)) or ""
+                    piece = host.readlink(run.utility.context, entry.path) or ""
                 }
             }
             _ => {

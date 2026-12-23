@@ -1,0 +1,18 @@
+status 0
+rm: cannot remove 'link/': Is a directory
+rm: cannot remove 'link/': Is a directory
+rm: cannot remove 'void/': Not a directory
+rm: cannot remove 'void/': Not a directory
+rm: cannot remove 'file/': Not a directory
+rm: cannot remove 'plain/': Not a directory
+rc=0
+empty
+file
+link
+plain
+real
+void
+empty
+file
+plain
+real

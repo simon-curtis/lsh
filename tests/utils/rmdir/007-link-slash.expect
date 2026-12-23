@@ -1,0 +1,31 @@
+status 0
+rmdir: failed to remove 'link': Not a directory
+rc=1
+rmdir: failed to remove 'link/': Symbolic link not followed
+rc=1
+rmdir: failed to remove 'void': Not a directory
+rc=1
+rmdir: failed to remove 'void/': Symbolic link not followed
+rc=1
+rmdir: failed to remove 'dangling': Not a directory
+rc=1
+rmdir: failed to remove 'dangling/': Symbolic link not followed
+rc=1
+rmdir: failed to remove 'plain': Not a directory
+rc=1
+rmdir: failed to remove 'plain/': Not a directory
+rc=1
+rmdir: failed to remove 'file': Not a directory
+rc=1
+rmdir: failed to remove 'file/': Not a directory
+rc=1
+rmdir: removing directory, 'void'
+rmdir: failed to remove 'void': Not a directory
+rmdir: failed to remove 'void': Not a directory
+dangling
+empty
+file
+link
+plain
+real
+void

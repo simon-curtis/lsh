@@ -1,0 +1,17 @@
+status 0
+rmdir: failed to remove 'link': Not a directory
+rmdir: failed to remove 'void': Not a directory
+rmdir: failed to remove 'void/': Symbolic link not followed
+rm: cannot remove 'link/': Is a directory
+empty
+link
+real
+tree
+removed 'tree/sub/inner'
+removed directory 'tree/sub'
+removed directory 'tree'
+kept
+empty
+link
+real
+x

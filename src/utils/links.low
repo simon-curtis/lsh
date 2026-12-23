@@ -149,7 +149,7 @@ fn store_symlink(utility: *Tool, stored: str, link: str, replace: bool) ! io.Err
             if !replace || failure != Exists {
                 fail failure
             }
-            let fresh = fresh_beside(path)
+            let fresh = host.fresh_beside(path)
             sys.symlink(stored, fresh)?
             put_in_place(fresh, path)?
         }
@@ -165,17 +165,11 @@ fn make_hard_link(utility: *Tool, target: str, link: str, replace: bool) ! io.Er
             if !replace || failure != Exists {
                 fail failure
             }
-            let fresh = fresh_beside(path)
+            let fresh = host.fresh_beside(path)
             sys.link(source, fresh)?
             put_in_place(fresh, path)?
         }
     }
-}
-
-/// An unused name in the directory of `path`.
-fn fresh_beside(path: str) -> str {
-    let suffix = text.encode_hex(sys.random_bytes(8) or [1, 2, 3, 4, 5, 6, 7, 8])
-    "{path}.{suffix}"
 }
 
 /// Moves the new link `fresh` over `path`, and removes it when that fails.
@@ -385,16 +379,11 @@ enum Canon {
 /// The absolute shell path of `path` with every symbolic link resolved. `Existing` needs every part to exist, `Parents` all but the last, `Missing` none.
 fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.Error {
     var pending: str[] = []
-    let start = path when host.is_absolute(path) else utility.context.cwd + "/" + path
+    let start = host.shell_path(path, utility.context.mounts) when host.is_absolute(path) else utility.context.cwd + "/" + path
     for part in text.split(start, '/') {
         pending.push(part)
     }
     var resolved: str[] = []
-    var prefix = ""
-    if host.windows && start.len >= 2 && start[1] == ':' {
-        prefix = start[..2]
-        pending = pending[1..]
-    }
     let seen: [str: bool] = [:]
     var index = 0
     for index < pending.len {
@@ -409,7 +398,7 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
             }
             continue
         }
-        let candidate = prefix + "/" + text.join(resolved, "/") + ("/" when resolved.len > 0 else "") + part
+        let candidate = "/" + text.join(resolved, "/") + ("/" when resolved.len > 0 else "") + part
         let stat = host.stat(utility.context, candidate, !resolve) catch {
             failure => {
                 let last = index >= pending.len || all_empty(pending[index..])
@@ -429,10 +418,7 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
                 continue
             }
             seen[candidate] = true
-            var target = sys.readlink(host.native(utility.context, candidate))?
-            if host.windows {
-                target = host.from_windows(target)
-            }
+            let target = host.readlink(utility.context, candidate)?
             var next: str[] = []
             for segment in text.split(target, '/') {
                 next.push(segment)
@@ -452,7 +438,7 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
         }
         resolved.push(part)
     }
-    prefix + "/" + text.join(resolved, "/")
+    "/" + text.join(resolved, "/")
 }
 
 fn all_empty(parts: str[]) -> bool {
@@ -525,13 +511,8 @@ fn readlink_main(context: host.Io, args: str[]) -> i64 {
 fn readlink_one(utility: *Tool, path: str, need: Canon?) -> str ! io.Error {
     match need {
         some(required) => canonical(utility, path, required, true)
-        none => readlink_text(utility, path)
+        none => host.readlink(utility.context, path)
     }
-}
-
-fn readlink_text(utility: *Tool, path: str) -> str ! io.Error {
-    let target = sys.readlink(host.native(utility.context, path))?
-    host.from_windows(target) when host.windows else target
 }
 
 fn realpath_main(context: host.Io, args: str[]) -> i64 {

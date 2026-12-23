@@ -1,0 +1,15 @@
+status 0
+readlink agrees
+readlink-f agrees
+realpath agrees
+ls agrees
+find agrees
+./link
+stat agrees
+cp agrees
+mv agrees
+same directory
+same directory with a slash
+link
+directory
+rc=1

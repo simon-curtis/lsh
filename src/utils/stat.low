@@ -157,7 +157,7 @@ fn stat_quoted(utility: *Tool, name: str, stat: sys.Stat) -> str {
     if stat.kind != sys.Kind.Symlink {
         return name
     }
-    let target = sys.readlink(host.native(utility.context, name)) or return name
+    let target = host.readlink(utility.context, name) or return name
     "{name} -> {target}"
 }
 

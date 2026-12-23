@@ -1,0 +1,8 @@
+status 2
+file
+sub
+up
+real/up -> ../real/sub
+l
+d
+ls: cannot access 'real/file/': Not a directory

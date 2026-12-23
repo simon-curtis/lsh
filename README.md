@@ -50,6 +50,8 @@ lsh spells Windows paths in shell form:
 - `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` are the command's own descriptors, in redirections, file tests and the tools lsh runs in process. `/dev/zero`, `/dev/random` and `/dev/urandom` are character devices that the tools read. `/dev` and `/dev/fd` list these.
 - Any other absolute path is at the root of the current drive: the drive of the last directory `cd` reached that named one. After `cd /g/work`, `/usr/local/bin` is `G:\usr\local\bin`, and `cd /` goes to `G:\` with `PWD` set to `/`.
 
+The target of a symbolic link or junction is shown and matched in the same form by every tool and test. A target under `%TEMP%` is under `/tmp`, and any other target that names a drive is `/c/...`, with or without a `\\?\` before the drive. A relative target has `/` between its names. `ln -s /usr/share link` on drive `G:` stores `G:\usr\share`, so `readlink link` prints `/g/usr/share`.
+
 `HOME` comes from `USERPROFILE`, and `PATH` is `/usr/bin` followed by the Windows `PATH` in shell form. A Windows program gets `PATH` without `/usr/bin` and `/bin`, and `HOME` and `SHELL` in Windows form. Every program lsh starts, lsh included, gets `TEMP` and `TMP` in Windows form, since Windows reads them to find the temporary directory. An unset `LANG` becomes the user's Windows locale with UTF-8, such as `en_GB.UTF-8`.
 
 A program that is not lsh gets its arguments in Windows form: `/c/x` becomes `C:/x`, a list such as `/c/a:/c/b` becomes `C:/a;C:/b`, and `//x` becomes `/x`, for switches such as `cmd //c`. `LSH_NO_PATHCONV` set to anything keeps every argument as it is. `LSH_ARG_CONV_EXCL` lists prefixes, separated by `;`, of arguments to keep, with `*` for all.
@@ -89,6 +91,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.
+- On Windows, a junction counts as a symbolic link: `rm` removes it and leaves the directory it leads to, and `rmdir` refuses it.
+- `rm -r link/`, where `link` is a symbolic link to a directory, reports `Not a directory` and removes nothing, where GNU `rm` empties the directory first.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.
 - `pgrep` and `pkill` never choose the shell they run in, so a pattern that matches the shell's own command line neither lists it nor signals it. Both carry out `-c`, `-f`, `-i`, `-n`, `-o`, `-x`, `-P`, `-p`, `-u` and `-U`. `pgrep` also carries out `-a`, `-d`, `-l` and `-v`, and `pkill` also `-signal`, `--signal` and `-e`.

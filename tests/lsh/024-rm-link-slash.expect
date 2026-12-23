@@ -1,0 +1,10 @@
+status 0
+rm: cannot remove 'link/': Not a directory
+rc=1
+rm: cannot remove 'link/': Not a directory
+rc=1
+rm: cannot remove 'link/': Not a directory
+rc=1
+link
+real
+x

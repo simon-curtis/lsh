@@ -211,7 +211,7 @@ fn is_link(utility: *Tool, path: str) -> bool {
 fn ls_entry(utility: *Tool, name: str, path: str, stat: sys.Stat) -> LsEntry {
     var target = ""
     if stat.kind == sys.Kind.Symlink {
-        target = sys.readlink(host.native(utility.context, path)) or ""
+        target = host.readlink(utility.context, path) or ""
     }
     let key = host.collation_key(name) when host.collating_locale(host.collation_of(utility.context.env)) else name
     LsEntry { name, path, stat, target, key }

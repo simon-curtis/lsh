@@ -1,0 +1,81 @@
+status 0
+link new rc=0
+empty
+file
+new
+plain
+real
+void
+real
+empty
+mv: cannot move 'link/' to 'new': Not a directory
+link/ new rc=1
+empty
+file
+link
+plain
+real
+void
+empty
+file void rc=0
+empty
+link
+plain
+real
+void
+empty
+-T file void rc=0
+empty
+link
+plain
+real
+void
+-T link void rc=0
+empty
+file
+plain
+real
+void
+real
+-T link file rc=0
+empty
+file
+plain
+real
+void
+real
+empty
+mv: 'void/' and 'empty' are the same file
+-T void/ empty rc=1
+empty
+file
+link
+plain
+real
+void
+empty
+mv: cannot overwrite non-directory 'void' with directory 'empty'
+-T empty void rc=1
+empty
+file
+link
+plain
+real
+void
+empty
+-T real empty rc=0
+empty
+file
+link
+plain
+void
+empty
+mv: cannot move 'file' to 'new/': Not a directory
+file new/ rc=1
+empty
+file
+link
+plain
+real
+void
+empty

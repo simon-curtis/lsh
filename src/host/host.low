@@ -257,6 +257,7 @@ pub fn reason(failure: io.Error) -> str {
         NotDir => "Not a directory"
         IsDir => "Is a directory"
         NotEmpty => "Directory not empty"
+        Invalid => "Invalid argument"
         Os(code) => {
             if link_loop(code) {
                 return "Too many levels of symbolic links"
@@ -403,7 +404,7 @@ pub fn list(context: Io, path: str) -> sys.DirEntry[] ! io.Error {
     unknown
 }
 
-/// The status of the file `path` names for `context`, following a final symbolic link with `follow`. On Windows `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` give the status of the command's own descriptors, and `/dev/zero`, `/dev/random` and `/dev/urandom` that of `NUL`.
+/// The status of the file `path` names for `context`, following a final symbolic link with `follow` or when `path` ends in a slash, which only a directory may. On Windows `/dev/stdin`, `/dev/stdout`, `/dev/stderr` and `/dev/fd/N` give the status of the command's own descriptors, and `/dev/zero`, `/dev/random` and `/dev/urandom` that of `NUL`.
 pub fn stat(context: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
     if path.len == 0 {
         fail io.Error.NotFound
@@ -420,7 +421,123 @@ pub fn stat(context: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
     if windows && is_endless_device(absolute(context, path)) {
         return sys.stat("NUL", follow)?
     }
-    sys.stat(native(context, path), follow)?
+    let info = sys.stat(native(context, path), follow || windows && ends_in_slash(path))?
+    if windows && ends_in_slash(path) && info.kind != Dir {
+        fail NotDir
+    }
+    info
+}
+
+/// The target of the symbolic link `path`, spelled on Windows as `shell_path` spells a path.
+pub fn readlink(context: Io, path: str) -> str ! io.Error {
+    if windows && ends_in_slash(path) {
+        let _ = stat(context, path, true)?
+        fail Invalid
+    }
+    let target = sys.readlink(native(context, path))?
+    shell_path(without_device_prefix(target), context.mounts) when windows else target
+}
+
+/// `target` without the `\\?\` that a Windows link may hold before a drive or a network share.
+fn without_device_prefix(target: str) -> str {
+    let share = text.trim_prefix(target, "\\\\?\\UNC\\")
+    if share.len < target.len {
+        return "\\\\" + share
+    }
+    let bare = text.trim_prefix(target, "\\\\?\\")
+    bare when bare.len >= 2 && bare[1] == ':' else target
+}
+
+/// Removes the empty directory `path` as POSIX has it: not through `.` or `..`, and not a symbolic link to a directory, which Windows would remove.
+pub fn rmdir(context: Io, path: str) ! io.Error {
+    if path.len == 0 {
+        fail NotFound
+    }
+    let target = native(context, path)
+    if windows {
+        match last_name(path) {
+            "." => fail Invalid
+            ".." => fail NotEmpty
+            _ => {}
+        }
+        if is_link(target) {
+            fail NotDir
+        }
+    }
+    sys.rmdir(target)?
+}
+
+/// The last name in the Windows or shell path `path`, without the slashes after it.
+fn last_name(path: str) -> str {
+    var end = path.len
+    for end > 0 && ends_in_slash(path[..end]) {
+        end -= 1
+    }
+    var start = end
+    for start > 0 && !ends_in_slash(path[..start]) {
+        start -= 1
+    }
+    path[start..end]
+}
+
+/// Renames `origin` to `target`, in place of a file, link or empty directory already there, as POSIX has it.
+pub fn rename(context: Io, origin: str, target: str) ! io.Error {
+    let source = native(context, origin)
+    let destination = native(context, target)
+    if !windows {
+        sys.rename(source, destination)?
+        return
+    }
+    let moved = sys.stat(source, false)?
+    if (ends_in_slash(origin) || ends_in_slash(target)) && moved.kind != Dir || ends_in_slash(target) && is_link(destination) {
+        fail NotDir
+    }
+    let current: sys.Stat? = sys.stat(destination, false) or none
+    match current {
+        some(present) => {
+            if moved.kind == Dir {
+                if present.kind != Dir {
+                    fail NotDir
+                }
+                sys.rmdir(destination)?
+            } else if present.kind == Dir {
+                fail IsDir
+            } else if moved.kind == Symlink || present.kind == Symlink {
+                rename_over(source, destination)?
+                return
+            }
+        }
+        none => {}
+    }
+    sys.rename(source, destination)?
+}
+
+/// Renames `source` over `destination` where one is a link, which Windows refuses for a link to a directory. The old entry waits under another name, and returns to its own if the rename fails.
+fn rename_over(source: str, destination: str) ! io.Error {
+    let aside = fresh_beside(destination)
+    sys.rename(destination, aside)?
+    sys.rename(source, destination) catch {
+        failure => {
+            sys.rename(aside, destination) or {}
+            fail failure
+        }
+    }
+    sys.unlink(aside)?
+}
+
+/// An unused name in the directory of `path`.
+pub fn fresh_beside(path: str) -> str {
+    let suffix = text.encode_hex(sys.random_bytes(8) or [1, 2, 3, 4, 5, 6, 7, 8])
+    "{path}.{suffix}"
+}
+
+fn is_link(path: str) -> bool {
+    let info = sys.stat(path, false) or return false
+    info.kind == Symlink
+}
+
+fn ends_in_slash(path: str) -> bool {
+    path.len > 0 && (path[path.len - 1] == '/' || path[path.len - 1] == '\\')
 }
 
 fn is_endless_device(path: str) -> bool {
@@ -598,7 +715,7 @@ fn fill_device(descriptor: i64, zero: bool) {
 /// The shell spelling of a Windows path: `C:\x` is `/c/x`.
 pub fn from_windows(path: str) -> str {
     let slashed = text.replace(path, "\\", "/")
-    if slashed.len >= 2 && slashed[1] == ':' && is_letter(slashed[0]) {
+    if slashed.len >= 2 && slashed[1] == ':' && is_letter(slashed[0]) && (slashed.len == 2 || slashed[2] == '/') {
         return "/" + text.lower(slashed[..1]) + slashed[2..]
     }
     slashed

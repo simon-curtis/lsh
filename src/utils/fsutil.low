@@ -196,7 +196,7 @@ fn child_entries(utility: *Tool, path: str) -> sys.DirEntry[] ! io.Error {
     entries
 }
 
-/// Removes `path` and everything under it without following links, reporting each failure as rm does.
+/// Removes `path` and everything under it, reporting each failure as rm does. It follows no link, not even one named with a slash after it.
 fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
     let info = lstat_of(utility, path) catch {
         failure => {
@@ -215,6 +215,10 @@ fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
             utility.output.line("removed {shell_quote_always(path)}")
         }
         return true
+    }
+    if names_link_target(utility, path) {
+        utility.warn("cannot remove '{path}': {host.reason(io.Error.NotDir)}")
+        return false
     }
     let names = child_names(utility, path) catch {
         io.Error.Denied => return utility.remove_dir_entry(path, verbose, some(io.Error.Denied))
@@ -237,7 +241,7 @@ fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
 
 /// Removes the empty directory `path`, reporting `reported` in place of the error when it fails, as rm reports the error that stopped it listing the directory.
 fn remove_dir_entry(utility: *Tool, path: str, verbose: bool, reported: io.Error?) -> bool {
-    sys.rmdir(host.native(utility.context, path)) catch {
+    host.rmdir(utility.context, path) catch {
         failure => {
             utility.warn("cannot remove '{path}': {host.reason(reported ?? failure)}")
             return false

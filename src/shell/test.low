@@ -82,11 +82,7 @@ fn stat(shell: *Shell, path: str, follow: bool) -> sys.Stat? {
     if path.len == 0 {
         return none
     }
-    let info = host.stat(shell.io_quick(), path, follow) or return none
-    if path[path.len - 1] == '/' && info.kind != sys.Kind.Dir {
-        return none
-    }
-    info
+    host.stat(shell.io_quick(), path, follow) or none
 }
 
 fn file_compare(shell: *Shell, operator: str, left: str, right: str) -> bool {

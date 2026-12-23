@@ -375,15 +375,7 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
         utility.warn("cannot move {shell_quote_always(src)} to a subdirectory of itself, {shell_quote_always(dst)}")
         return
     }
-    if host.windows && stat.kind == sys.Kind.Dir && existing != none {
-        sys.rmdir(host.native(utility.context, dst)) catch {
-            failure => {
-                utility.warn("cannot move {shell_quote_always(src)} to {shell_quote_always(dst)}: {host.reason(failure)}")
-                return
-            }
-        }
-    }
-    sys.rename(host.native(utility.context, src), host.native(utility.context, dst)) catch {
+    host.rename(utility.context, src, dst) catch {
         failure => {
             if settings.no_copy || !move_across(failure) {
                 utility.warn("cannot move {shell_quote_always(src)} to {shell_quote_always(dst)}: {host.reason(failure)}")

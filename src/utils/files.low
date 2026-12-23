@@ -120,30 +120,43 @@ fn rmdir_main(context: host.Io, args: str[]) -> i64 {
             if verbose {
                 utility.output.line("rmdir: removing directory, {shell_quote_always(directory)}")
             }
-            sys.rmdir(host.native(context, directory)) catch {
+            host.rmdir(context, directory) catch {
                 failure => {
                     if !(ignore && failure == NotEmpty) {
-                        utility.warn("failed to remove {shell_quote_always(directory)}: {host.reason(failure)}")
+                        let reason = "Symbolic link not followed" when failure == NotDir && names_link_target(utility, directory) else host.reason(failure)
+                        utility.warn("failed to remove {shell_quote_always(directory)}: {reason}")
                     }
                     break
                 }
             }
-            let slash = text.last_index_byte(rmdir_trimmed(directory), '/')
+            let slash = text.last_index_byte(without_slashes(directory), '/')
             if !parents || slash <= 0 {
                 break
             }
-            directory = rmdir_trimmed(directory[..slash])
+            directory = without_slashes(directory[..slash])
         }
     }
     utility.finish()
 }
 
-fn rmdir_trimmed(path: str) -> str {
+fn without_slashes(path: str) -> str {
     var trimmed = path
     for trimmed.len > 1 && trimmed[trimmed.len - 1] == '/' {
         trimmed = trimmed[..trimmed.len - 1]
     }
     trimmed
+}
+
+/// Whether `path` is a symbolic link to a directory, or to nothing, with a slash after it.
+fn names_link_target(utility: *Tool, path: str) -> bool {
+    let link = without_slashes(path)
+    if link == path || !is_link(utility, link) {
+        return false
+    }
+    let info = stat_of(utility, path) catch {
+        failure => return failure != NotDir
+    }
+    info.kind == sys.Kind.Dir
 }
 
 fn rm_main(context: host.Io, args: str[]) -> i64 {
@@ -200,7 +213,7 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
         }
         let stat = lstat_of(utility, path) catch {
             failure => {
-                if !(force && failure == NotFound) {
+                if !(force && (failure == NotFound || failure == NotDir)) {
                     utility.warn("cannot remove {shell_quote_always(path)}: {host.reason(failure)}")
                 }
                 continue
@@ -215,7 +228,7 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
                 utility.warn("cannot remove {shell_quote_always(path)}: Is a directory")
                 continue
             }
-            sys.rmdir(host.native(context, path)) catch {
+            host.rmdir(context, path) catch {
                 failure => utility.warn("cannot remove {shell_quote_always(path)}: {host.reason(failure)}")
             }
             continue

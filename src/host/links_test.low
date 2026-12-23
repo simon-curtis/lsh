@@ -1,0 +1,21 @@
+import std/testing
+
+fn test_a_link_target_loses_its_device_prefix(test: *testing.T) {
+    test.equal(without_device_prefix("\\\\?\\C:\\dir"), "C:\\dir")
+    test.equal(without_device_prefix("\\\\?\\UNC\\server\\share"), "\\\\server\\share")
+    test.equal(without_device_prefix("\\\\?\\Volume{{1}}\\"), "\\\\?\\Volume{{1}}\\")
+    test.equal(without_device_prefix("a\\x"), "a\\x")
+}
+
+fn test_only_a_drive_with_a_root_is_a_drive_path(test: *testing.T) {
+    test.equal(from_windows("C:\\dir\\sub"), "/c/dir/sub")
+    test.equal(from_windows("C:"), "/c")
+    test.equal(from_windows("a:b"), "a:b")
+    test.equal(from_windows("a\\x"), "a/x")
+}
+
+fn test_the_last_name_leaves_out_slashes(test: *testing.T) {
+    for path, name in ["dir/": "dir", "a/b": "b", "a\\..\\": "..", ".": ".", "/": "", "": ""] {
+        test.equal(last_name(path), name)
+    }
+}
