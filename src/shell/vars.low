@@ -37,6 +37,16 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
         }
         none => {}
     }
+    if !assignment.append && !target.integer {
+        match lone_arithmetic(assignment.value) {
+            some(expression) => {
+                target.hold(shell.expansion_arith(shell.expand_one(expression)?)?)
+                shell.note_assigned(target)
+                return
+            }
+            none => {}
+        }
+    }
     let raw = shell.expand_value(assignment.value)?
     var value = raw
     if target.integer {
@@ -63,9 +73,24 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
             target.value = Value.Scalar(value)
         }
     }
-    target.unset = false
+    shell.note_assigned(target)
+}
+
+/// The expression of a word that is one `$((...))`.
+fn lone_arithmetic(word: syntax.Word) -> syntax.Word? {
+    if word.parts.len != 1 {
+        return none
+    }
+    match word.parts[0] {
+        Arith(expression) => some(expression)
+        _ => none
+    }
+}
+
+fn note_assigned(shell: *Shell, variable: *Var) {
+    variable.unset = false
     if shell.opts.allexport {
-        target.exported = true
+        variable.exported = true
     }
 }
 
