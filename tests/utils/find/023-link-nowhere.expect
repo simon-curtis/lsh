@@ -1,0 +1,117 @@
+status 0
+. d d
+./chain l f
+./d d d
+./dangling l N
+./dir l d
+./f f f
+./file l f
+./further l N
+./through l N
+[    N][N    ][l]
+f:
+./f
+./chain
+./f
+./file
+.
+./d
+./dangling
+./dir
+./further
+./through
+d:
+.
+./d
+.
+./d
+./dir
+./chain
+./dangling
+./f
+./file
+./further
+./through
+l:
+./chain
+./dangling
+./dir
+./file
+./further
+./through
+./dangling
+./further
+./through
+.
+./chain
+./d
+./dir
+./f
+./file
+f,l:
+./chain
+./dangling
+./dir
+./f
+./file
+./further
+./through
+./chain
+./dangling
+./f
+./file
+./further
+./through
+.
+./d
+./dir
+-L:
+. d d
+./chain f f
+./d d d
+./dangling l N
+./dir d d
+./f f f
+./file f f
+./further l N
+file f f
+dir d d
+chain f f
+dangling l N
+further l N
+./dangling
+./further
+./chain
+./dangling
+./dir
+./file
+./further
+./f
+-H:
+. d d
+./chain l f
+./d d d
+./dangling l N
+./dir l d
+./f f f
+./file l f
+./further l N
+file f f
+dir d d
+chain f f
+dangling l N
+further l N
+./chain
+./dangling
+./dir
+./file
+./further
+./dangling
+./further
+./chain
+./f
+./file
+dangling l N
+file f f
+find: 'nofile': No such file or directory
+rc=1

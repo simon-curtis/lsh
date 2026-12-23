@@ -1,0 +1,20 @@
+status 0
+. d d
+./into l L
+./loop l L
+./one l L
+./two l L
+./into
+./loop
+./one
+./two
+./into
+./loop
+./one
+./two
+rc=0
+find: 'loop': Too many levels of symbolic links
+rc=1
+find: 'loop': Too many levels of symbolic links
+find: 'one': Too many levels of symbolic links
+rc=1

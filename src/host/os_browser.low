@@ -6,6 +6,16 @@ pub fn bad_format(code: i64) -> bool {
     false
 }
 
+/// Whether the system error `code` says that symbolic links lead round in a loop.
+pub fn link_loop(code: i64) -> bool {
+    false
+}
+
+/// Whether the system error `code` says that a file name is too long.
+pub fn long_name(code: i64) -> bool {
+    false
+}
+
 pub fn in_windows_dir(path: str) -> bool {
     false
 }

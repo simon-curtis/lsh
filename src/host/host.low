@@ -257,8 +257,24 @@ pub fn reason(failure: io.Error) -> str {
         NotDir => "Not a directory"
         IsDir => "Is a directory"
         NotEmpty => "Directory not empty"
-        Os(code) => exec_format_error when bad_format(code) else "{failure}"
+        Os(code) => {
+            if link_loop(code) {
+                return "Too many levels of symbolic links"
+            }
+            if long_name(code) {
+                return "File name too long"
+            }
+            exec_format_error when bad_format(code) else "{failure}"
+        }
         _ => "{failure}"
+    }
+}
+
+/// Whether `failure` says that symbolic links lead round in a loop.
+pub fn is_link_loop(failure: io.Error) -> bool {
+    match failure {
+        Os(code) => link_loop(code)
+        _ => false
     }
 }
 

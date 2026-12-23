@@ -436,6 +436,11 @@ fn find_status(run: *FindRun, entry: *FindEntry) -> sys.Stat? {
     }
     let status = stat_with(run.utility, entry.path, entry.follow) catch {
         failure => {
+            let link = run.find_broken_link(entry, failure)
+            if link != none {
+                entry.status = link
+                return link
+            }
             run.utility.warn("'{entry.path}': {host.reason(failure)}")
             entry.unreadable = true
             return none
@@ -443,6 +448,18 @@ fn find_status(run: *FindRun, entry: *FindEntry) -> sys.Stat? {
     }
     entry.status = some(status)
     entry.status
+}
+
+/// The attributes of the link `entry` itself where following it gave `failure` because it leads nowhere. A link through a file that is no directory is reported too, and as a starting point it is not a link to visit.
+fn find_broken_link(run: *FindRun, entry: *FindEntry, failure: io.Error) -> sys.Stat? {
+    if !entry.follow || failure != NotFound && (failure != NotDir || entry.depth == 0) {
+        return none
+    }
+    let link = lstat_of(run.utility, entry.path) or return none
+    if failure == NotDir {
+        run.utility.warn("'{entry.path}': {host.reason(failure)}")
+    }
+    some(link)
 }
 
 /// The entry for `listed` in the directory `parent`. The listing gives its kind, except where it names no kind more exact than `Other` or a symbolic link is followed. `none` when the kind cannot be read.
@@ -555,7 +572,15 @@ fn find_eval(run: *FindRun, index: i64, entry: *FindEntry) -> bool {
             if !entry.follow && entry.kind != sys.Kind.Symlink {
                 return find_type_matches(node, entry.kind)
             }
-            let other = stat_with(run.utility, entry.path, entry.kind == sys.Kind.Symlink) or return find_type_matches(node, entry.kind)
+            let other = stat_with(run.utility, entry.path, entry.kind == sys.Kind.Symlink) catch {
+                failure => {
+                    if find_leads_nowhere(failure) || host.is_link_loop(failure) {
+                        return find_type_matches(node, entry.kind)
+                    }
+                    run.utility.warn("'{entry.path}': {host.reason(failure)}")
+                    return false
+                }
+            }
             find_type_matches(node, other.kind)
         }
         "-empty" => run.find_empty(entry)
@@ -608,7 +633,7 @@ fn find_attribute(run: *FindRun, node: FindNode, entry: *FindEntry) -> bool {
 fn find_type_matches(node: FindNode, kind: sys.Kind) -> bool {
     let letter = find_type_letter(kind)
     for want in node.args {
-        if want == letter || letter == "p" && text.contains("bcps", want) {
+        if want == letter {
             return true
         }
     }
@@ -783,7 +808,7 @@ fn find_printf(run: *FindRun, format: str, entry: *FindEntry) -> str {
                 piece = find_type_letter(entry.kind)
             }
             'Y' => {
-                piece = find_type_letter(find_target_kind(run, entry))
+                piece = run.find_target_letter(entry)
             }
             'l' => {
                 if entry.kind == sys.Kind.Symlink {
@@ -809,10 +834,28 @@ fn find_printf(run: *FindRun, format: str, entry: *FindEntry) -> str {
     out
 }
 
-/// The kind of the file `entry` names once a symbolic link is followed, or the kind of `entry` itself where the link leads nowhere.
-fn find_target_kind(run: *FindRun, entry: *FindEntry) -> sys.Kind {
-    let target = stat_with(run.utility, entry.path, true) or return entry.kind
-    target.kind
+/// The letter `%Y` writes: the kind of the file `entry` names once a symbolic link is followed, `N` where the link leads nowhere, `L` in a loop of links and `?` for any other failure, which is reported.
+fn find_target_letter(run: *FindRun, entry: *FindEntry) -> str {
+    if entry.kind != sys.Kind.Symlink {
+        return find_type_letter(entry.kind)
+    }
+    let target = stat_with(run.utility, entry.path, true) catch {
+        failure => {
+            if find_leads_nowhere(failure) {
+                return "N"
+            }
+            if host.is_link_loop(failure) {
+                return "L"
+            }
+            run.utility.note("'{entry.path}': {host.reason(failure)}")
+            return "?"
+        }
+    }
+    find_type_letter(target.kind)
+}
+
+fn find_leads_nowhere(failure: io.Error) -> bool {
+    failure == NotFound || failure == NotDir
 }
 
 /// What the `-printf` directive `directive` writes for a file with the attributes `status`. `%T` and `%A` take the time format `specifier`, which is 0 where the format ends before it.
