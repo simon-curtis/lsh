@@ -3,6 +3,7 @@ import host
 import regexp
 import std/io
 import std/math
+import std/simd
 import std/sys
 import std/text
 
@@ -354,6 +355,11 @@ struct Reader {
     end: i64
     eof: bool
     failure: io.Error?
+    /// The most bytes one read takes.
+    chunk: i64 = 65536
+    /// Whether to look for a NUL byte in what is read, which sets `holds_nul`.
+    watches_nul: bool = false
+    holds_nul: bool = false
 }
 
 fn reader(context: host.Io, descriptor: i64, delim: u8) -> *Reader {
@@ -363,12 +369,11 @@ fn reader(context: host.Io, descriptor: i64, delim: u8) -> *Reader {
 fn next_line(line_reader: *Reader) -> Line? {
     var scanned = line_reader.start
     for {
-        for index in scanned..line_reader.end {
-            if line_reader.buf[index] == line_reader.delim {
-                let content = str(line_reader.buf[line_reader.start..index])
-                line_reader.start = index + 1
-                return Line { text: content, ended: true }
-            }
+        let index = simd.find_byte(line_reader.buf, scanned, line_reader.end, line_reader.delim)
+        if index >= 0 {
+            let content = str(line_reader.buf[line_reader.start..index])
+            line_reader.start = index + 1
+            return Line { text: content, ended: true }
         }
         if line_reader.eof {
             if line_reader.start < line_reader.end {
@@ -391,12 +396,12 @@ fn refill(line_reader: *Reader) {
         line_reader.start = 0
         line_reader.end = kept
     }
-    if line_reader.end == line_reader.buf.len {
-        let grown = io.buffer(line_reader.buf.len * 2)
+    if line_reader.buf.len - line_reader.end < line_reader.chunk {
+        let grown = io.buffer(math.max(line_reader.buf.len * 2, line_reader.end + line_reader.chunk))
         let _ = io.copy(grown, line_reader.buf)
         line_reader.buf = grown
     }
-    let count = host.read(line_reader.context, line_reader.descriptor, line_reader.buf[line_reader.end..]) catch {
+    let count = host.read(line_reader.context, line_reader.descriptor, line_reader.buf[line_reader.end..line_reader.end + line_reader.chunk]) catch {
         Aborted => 0
         failure => {
             line_reader.failure = failure
@@ -405,6 +410,9 @@ fn refill(line_reader: *Reader) {
     }
     if count == 0 {
         line_reader.eof = true
+    }
+    if line_reader.watches_nul && !line_reader.holds_nul {
+        line_reader.holds_nul = simd.find_byte(line_reader.buf, line_reader.end, line_reader.end + count, 0) >= 0
     }
     line_reader.end += count
 }

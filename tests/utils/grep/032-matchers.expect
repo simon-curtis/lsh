@@ -1,0 +1,61 @@
+status 0
+-E -E:
+x
+rc=0
+-E -F:
+grep: conflicting matchers specified
+rc=2
+-E -G:
+grep: conflicting matchers specified
+rc=2
+-E -P:
+grep: conflicting matchers specified
+rc=2
+-F -E:
+grep: conflicting matchers specified
+rc=2
+-F -F:
+x
+rc=0
+-F -G:
+grep: conflicting matchers specified
+rc=2
+-F -P:
+grep: conflicting matchers specified
+rc=2
+-G -E:
+grep: conflicting matchers specified
+rc=2
+-G -F:
+grep: conflicting matchers specified
+rc=2
+-G -G:
+x
+rc=0
+-G -P:
+grep: conflicting matchers specified
+rc=2
+-P -E:
+grep: conflicting matchers specified
+rc=2
+-P -F:
+grep: conflicting matchers specified
+rc=2
+-P -G:
+grep: conflicting matchers specified
+rc=2
+-P -P:
+x
+rc=0
+grep: conflicting matchers specified
+grep: conflicting matchers specified
+grep: conflicting matchers specified
+grep: conflicting matchers specified
+rc=2
+grep: conflicting matchers specified
+rc=2
+grep: conflicting matchers specified
+grep: invalid max count
+grep: conflicting matchers specified
+grep: nofile: No such file or directory
+rc=2

@@ -1,0 +1,245 @@
+status 0
+C.UTF-8 []:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C.UTF-8 [-c]:
+after:3$
+before:1$
+inline:2$
+ended:1$
+both:2$
+plain:1$
+rc=0
+C.UTF-8 [-l]:
+after$
+before$
+inline$
+ended$
+both$
+plain$
+rc=0
+C.UTF-8 [-L]:
+rc=0
+C.UTF-8 [-v]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:xyz$
+rc=0
+C.UTF-8 [-cv]:
+after:2$
+before:2$
+inline:1$
+ended:1$
+both:2$
+plain:1$
+rc=0
+C.UTF-8 [-o]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C.UTF-8 [-I]:
+plain:abc$
+rc=0
+C.UTF-8 [-cI]:
+after:0$
+before:0$
+inline:0$
+ended:0$
+both:0$
+plain:1$
+rc=0
+C.UTF-8 [-LI]:
+after$
+before$
+inline$
+ended$
+both$
+rc=0
+C.UTF-8 [-lI]:
+plain$
+rc=0
+C.UTF-8 [-vI]:
+plain:xyz$
+rc=0
+C.UTF-8 [-a]:
+after:abc$
+after:abc2$
+after:abc$
+before:abc$
+inline:abc~abc~x$
+ended:abc~xyz~$
+both:abc$
+both:abc\377$
+plain:abc$
+rc=0
+C.UTF-8 [-m1]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C.UTF-8 [-cm2]:
+after:2$
+before:1$
+inline:2$
+ended:1$
+both:2$
+plain:1$
+rc=0
+C.UTF-8 [-x]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C.UTF-8 [-A1]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+--$
+plain:abc$
+plain-xyz$
+rc=0
+C []:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C [-c]:
+after:3$
+before:1$
+inline:2$
+ended:1$
+both:2$
+plain:1$
+rc=0
+C [-l]:
+after$
+before$
+inline$
+ended$
+both$
+plain$
+rc=0
+C [-L]:
+rc=0
+C [-v]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:xyz$
+rc=0
+C [-cv]:
+after:2$
+before:2$
+inline:1$
+ended:1$
+both:2$
+plain:1$
+rc=0
+C [-o]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C [-I]:
+plain:abc$
+rc=0
+C [-cI]:
+after:0$
+before:0$
+inline:0$
+ended:0$
+both:0$
+plain:1$
+rc=0
+C [-LI]:
+after$
+before$
+inline$
+ended$
+both$
+rc=0
+C [-lI]:
+plain$
+rc=0
+C [-vI]:
+plain:xyz$
+rc=0
+C [-a]:
+after:abc$
+after:abc2$
+after:abc$
+before:abc$
+inline:abc~abc~x$
+ended:abc~xyz~$
+both:abc$
+both:abc\377$
+plain:abc$
+rc=0
+C [-m1]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C [-cm2]:
+after:2$
+before:1$
+inline:2$
+ended:1$
+both:2$
+plain:1$
+rc=0
+C [-x]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+plain:abc$
+rc=0
+C [-A1]:
+grep: after: binary file matches$
+grep: before: binary file matches$
+grep: inline: binary file matches$
+grep: ended: binary file matches$
+grep: both: binary file matches$
+--$
+plain:abc$
+plain-xyz$
+rc=0
+9001
+rc=0
+5522
+5522
+0
+line 5522 of text

@@ -138,9 +138,13 @@ pub fn put_bytes(output: *Out, data: u8[]) {
     }
 }
 
+pub fn put_byte(output: *Out, byte: u8) {
+    output.buf.push(byte)
+}
+
 pub fn line(output: *Out, content: str) {
     output.put(content)
-    output.buf.push('\n')
+    output.put_byte('\n')
 }
 
 pub fn flush(output: *Out) {

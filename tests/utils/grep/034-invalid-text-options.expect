@@ -1,0 +1,314 @@
+status 0
+-c abc matching other plain:
+matching:3$
+other:2$
+plain:1$
+rc=0
+-l abc matching other plain:
+matching$
+other$
+plain$
+rc=0
+-L abc matching other plain:
+rc=0
+-q abc matching other plain:
+rc=0
+-a abc matching other plain:
+matching:abc$
+matching:abc\377$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-U abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-n abc matching other plain:
+matching:1:abc$
+matching:3:abc$
+grep: matching: binary file matches$
+other:1:abc$
+other:5:abc$
+plain:1:abc$
+rc=0
+-b abc matching other plain:
+matching:0:abc$
+matching:9:abc$
+grep: matching: binary file matches$
+other:0:abc$
+other:13:abc$
+plain:0:abc$
+rc=0
+-H abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-s abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-i abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-I abc matching other plain:
+matching:abc$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-cv abc matching other plain:
+matching:1$
+other:3$
+plain:1$
+rc=0
+-cl abc matching other plain:
+matching$
+other$
+plain$
+rc=0
+-lv abc matching other plain:
+matching$
+other$
+plain$
+rc=0
+-Lv abc matching other plain:
+rc=0
+-m1 abc matching other plain:
+matching:abc$
+other:abc$
+plain:abc$
+rc=0
+-m2 abc matching other plain:
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-A1 abc matching other plain:
+matching:abc$
+--$
+matching:abc$
+matching-xyz$
+grep: matching: binary file matches$
+--$
+other:abc$
+--$
+other:abc$
+grep: other: binary file matches$
+--$
+plain:abc$
+plain-xyz$
+rc=0
+-B1 abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+--$
+other:abc$
+--$
+other-2$
+other:abc$
+--$
+plain:abc$
+rc=0
+-C1 abc matching other plain:
+matching:abc$
+matching:abc$
+matching-xyz$
+grep: matching: binary file matches$
+--$
+other:abc$
+--$
+other-2$
+other:abc$
+grep: other: binary file matches$
+--$
+plain:abc$
+plain-xyz$
+rc=0
+-A3 abc matching other plain:
+matching:abc$
+--$
+matching:abc$
+matching-xyz$
+grep: matching: binary file matches$
+--$
+other:abc$
+--$
+other:abc$
+grep: other: binary file matches$
+--$
+plain:abc$
+plain-xyz$
+rc=0
+-nB2 abc matching other plain:
+matching:1:abc$
+matching:3:abc$
+grep: matching: binary file matches$
+--$
+other:1:abc$
+--$
+other-3-1$
+other-4-2$
+other:5:abc$
+--$
+plain:1:abc$
+rc=0
+-E abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-F abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-P abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-vP abc matching other plain:
+matching:xyz$
+other:1$
+other:2$
+grep: other: binary file matches$
+plain:xyz$
+rc=0
+-oP abc matching other plain:
+matching:abc$
+matching:abc$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+--binary-files=text abc matching other plain:
+matching:abc$
+matching:abc\377$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+--binary-files=without-match abc matching other plain:
+matching:abc$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+--binary-files=binary abc matching other plain:
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-aI abc matching other plain:
+matching:abc$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-Ia abc matching other plain:
+matching:abc$
+matching:abc\377$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-aU abc matching other plain:
+matching:abc$
+matching:abc\377$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-vI abc matching other plain:
+matching:xyz$
+other:1$
+other:2$
+plain:xyz$
+rc=0
+-oI abc matching other plain:
+matching:abc$
+matching:abc$
+matching:abc$
+other:abc$
+other:abc$
+plain:abc$
+rc=0
+-cI abc matching other plain:
+matching:3$
+other:2$
+plain:1$
+rc=0
+-z abc zero matching:
+zero:abc\000grep: zero: binary file matches$
+grep: matching: binary file matches$
+rc=0
+-zo abc zero matching:
+zero:abc\000zero:abc\000matching:abc\000matching:abc\000matching:abc\
+\000$
+rc=0
+-zv abc zero matching:
+grep: zero: binary file matches$
+rc=0
+-zc abc zero matching:
+zero:2$
+matching:1$
+rc=0
+-zl abc zero matching:
+zero$
+matching$
+rc=0
+-za abc zero matching:
+zero:abc\377\000zero:abc\000matching:abc$
+abc\377$
+abc$
+xyz$
+\000$
+rc=0
+-zU abc zero matching:
+zero:abc\000grep: zero: binary file matches$
+grep: matching: binary file matches$
+rc=0
+-zI abc zero matching:
+zero:abc\000$
+rc=0

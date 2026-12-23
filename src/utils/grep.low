@@ -6,6 +6,7 @@ import std/math
 import std/slices
 import std/sys
 import std/text
+import std/unicode
 
 enum Syntax {
     Basic
@@ -31,8 +32,9 @@ struct GrepConfig {
     lines: bool = false
     recursive: bool = false
     follow: bool = false
-    after: i64 = 0
-    before: i64 = 0
+    /// Lines of context, negative where no option asks for any.
+    after: i64 = -1
+    before: i64 = -1
     max: i64 = -1
     byte_offset: bool = false
     end: u8 = '\n'
@@ -57,13 +59,14 @@ struct GrepRun {
     encoding: chars.Encoding
     config: GrepConfig
     matcher: Matcher
+    /// Text that is not valid UTF-8 makes a file binary.
+    checks_text: bool
     matched: bool
     errors: bool
     /// A search passed the limit on backtracking, which ends the run.
     gave_up: bool = false
-    files: i64
-    last_file: i64
-    last_number: i64
+    /// A selected line has come up, so the next group of lines needs a separator.
+    grouped: bool = false
 }
 
 fn grep_main(context: host.Io, args: str[]) -> i64 {
@@ -96,6 +99,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     var given = false
     var chosen: Syntax[] = []
     var names = 0
+    var around = -1
     for opt in parsed.list {
         match opt.key {
             "E" => {
@@ -140,9 +144,11 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
             }
             "l" => {
                 config.files_with = true
+                config.files_without = false
             }
             "L" => {
                 config.files_without = true
+                config.files_with = false
             }
             "n" => {
                 config.numbers = true
@@ -223,8 +229,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
                             config.before = length
                         }
                         "C" => {
-                            config.after = length
-                            config.before = length
+                            around = length
                         }
                         _ => {
                             config.max = length
@@ -233,12 +238,14 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
                 }
             }
         }
+        if slices.unique(chosen).len > 1 {
+            utility.warn("conflicting matchers specified")
+            return utility.give_up(2)
+        }
     }
     config.syntax = slices.last(chosen) ?? Basic
-    if chosen.contains(Perl) && slices.unique(chosen).len > 1 {
-        utility.warn("conflicting matchers specified")
-        return utility.give_up(2)
-    }
+    config.after = around when config.after < 0 else config.after
+    config.before = around when config.before < 0 else config.before
     var operands = parsed.operands
     if !given {
         if operands.len == 0 {
@@ -259,7 +266,8 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     if names == 0 && (operands.len > 1 || config.recursive) {
         config.names = 1
     }
-    let run = new(GrepRun { utility, encoding: utility.encoding(), config, matcher, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
+    let encoding = utility.encoding()
+    let run = new(GrepRun { utility, encoding, config, matcher, checks_text: encoding == Utf8 && config.binary_files != "text", matched: false, errors: false })
     for path in operands {
         if config.recursive && path != "-" {
             run.grep_tree(path, implicit, true)
@@ -441,18 +449,31 @@ fn grep_problem(run: *GrepRun, message: str) {
 
 struct GrepFile {
     name: str
-    index: i64
-    count: i64
-    after_left: i64
-    pending: str[]
-    pending_start: i64
-    pending_offsets: i64[]
+    count: i64 = 0
+    after_left: i64 = 0
+    /// The lines since the last one written, as many as can still be context.
+    pending: GrepLine[] = []
+    /// The number of the last line written, 0 before the first.
+    written: i64 = 0
+    /// The file holds a NUL byte, and `text_count` lines were selected before the part with it.
+    binary: bool = false
+    text_count: i64 = 0
+    /// A line that is not text in the locale's encoding was left out.
+    dropped: bool = false
 }
+
+struct GrepLine {
+    text: str
+    number: i64
+    offset: i64
+}
+
+/// How much `grep` reads at once. A NUL byte makes the file binary from the start of the part that holds it, so GNU `grep` needs the same size to give the same output.
+const grep_chunk = 98304
 
 fn grep_file(run: *GrepRun, path: str, shown: str) {
     let utility = run.utility
     let config = run.config
-    let name = config.label when path == "-" else shown
     if path != "-" {
         let stat = host.stat(utility.context, path, true) catch {
             failure => {
@@ -475,150 +496,190 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
         }
         src = Source { descriptor: handle.fd, handle }
     }
-    let line_reader = reader(run.utility.context, src.descriptor, config.end)
-    run.files += 1
-    let file_state = new(GrepFile { name, index: run.files, count: 0, after_left: 0, pending: [], pending_start: 0, pending_offsets: [] })
-    let listing = config.files_with || config.files_without
-    let silent = config.quiet || listing || config.count
-    var number = 0
-    var offset = 0
-    var binary = false
-    for !utility.output.failed {
-        if config.max >= 0 && file_state.count >= config.max && file_state.after_left == 0 {
-            break
-        }
-        let line = line_reader.next_line() ?? break
-        number += 1
-        let line_offset = offset
-        offset += line.text.len + 1
-        if !binary && config.binary_files != "text" && config.end != 0 && text.index_byte(line.text, 0) >= 0 {
-            if config.binary_files == "without-match" {
-                break
-            }
-            binary = true
-        }
-        let limited = config.max >= 0 && file_state.count >= config.max
-        let selected = !limited && run.grep_selects(file_state, line.text)
-        if run.gave_up {
-            break
-        }
-        if selected {
-            file_state.count += 1
-            run.matched = true
-            if config.quiet {
-                break
-            }
-            if listing && !config.count {
-                break
-            }
-            if silent {
-                continue
-            }
-            if binary {
-                continue
-            }
-            run.grep_flush_before(file_state)
-            run.grep_line(file_state, line.text, number, line_offset, ':')
-            file_state.after_left = config.after
-            continue
-        }
-        if silent || binary {
-            continue
-        }
-        if file_state.after_left > 0 {
-            file_state.after_left -= 1
-            run.grep_line(file_state, line.text, number, line_offset, '-')
-            continue
-        }
-        if config.before > 0 {
-            file_state.pending.push(line.text)
-            file_state.pending_offsets.push(line_offset)
-            if file_state.pending.len > config.before {
-                file_state.pending = file_state.pending[1..]
-                file_state.pending_offsets = file_state.pending_offsets[1..]
-            }
-            file_state.pending_start = number - file_state.pending.len + 1
-        }
-    }
+    let line_reader = reader(utility.context, src.descriptor, config.end)
+    line_reader.chunk = grep_chunk
+    line_reader.watches_nul = config.binary_files != "text" && config.end != 0
+    let file_state = new(GrepFile { name: config.label when path == "-" else shown })
+    run.grep_lines(file_state, line_reader)
     utility.report_failure(path, line_reader)
     close_source(src)
-    if run.gave_up {
-        return
+    if !run.gave_up {
+        run.grep_finish_file(file_state)
     }
-    grep_finish_file(run, file_state, binary)
 }
 
-fn grep_finish_file(run: *GrepRun, file_state: *GrepFile, binary: bool) {
-    let utility = run.utility
+fn grep_lines(run: *GrepRun, file_state: *GrepFile, line_reader: *Reader) {
     let config = run.config
-    let terminator = "\0" when config.null_names else "\n"
+    let first_only = config.quiet || config.files_with || config.files_without
+    var number = 0
+    var offset = 0
+    for !run.utility.output.failed && !run.gave_up {
+        if run.grep_is_full(file_state) && file_state.after_left == 0 {
+            return
+        }
+        let line = line_reader.next_line() ?? return
+        number += 1
+        let current = GrepLine { text: line.text, number, offset }
+        offset += line.text.len + 1
+        if line_reader.holds_nul && !file_state.binary {
+            if config.binary_files == "without-match" {
+                file_state.count = 0
+                return
+            }
+            file_state.binary = true
+            file_state.text_count = file_state.count
+        }
+        if file_state.binary {
+            run.grep_binary_line(file_state, line)
+            if file_state.count > file_state.text_count && (first_only || !config.count) {
+                run.grouped = true
+                return
+            }
+            continue
+        }
+        if !run.grep_is_full(file_state) && run.grep_selects(file_state, line.text) {
+            file_state.count += 1
+            if first_only {
+                return
+            }
+            if !config.count {
+                run.grep_group(file_state, current)
+            }
+            continue
+        }
+        if !config.count && !first_only {
+            run.grep_unselected(file_state, current)
+        }
+    }
+}
+
+/// Whether as many lines of the file are selected as `--max-count` allows.
+fn grep_is_full(run: *GrepRun, file_state: *GrepFile) -> bool {
+    run.config.max >= 0 && file_state.count >= run.config.max
+}
+
+/// Counts the selected lines in `line` of a binary file, where a NUL byte ends a line too.
+fn grep_binary_line(run: *GrepRun, file_state: *GrepFile, line: Line) {
+    let content = line.text when line.ended else text.trim_suffix(line.text, "\0")
+    for part in text.split(content, 0) {
+        if !run.grep_is_full(file_state) && run.grep_selects(file_state, part) {
+            file_state.count += 1
+        }
+    }
+}
+
+fn grep_unselected(run: *GrepRun, file_state: *GrepFile, line: GrepLine) {
+    if file_state.after_left == 0 {
+        run.grep_keep(file_state, line)
+        return
+    }
+    file_state.after_left -= 1
+    if !run.grep_line(file_state, line, '-') {
+        file_state.after_left = 0
+    }
+}
+
+/// Keeps `line` as context for a line selected later.
+fn grep_keep(run: *GrepRun, file_state: *GrepFile, line: GrepLine) {
+    if run.config.before <= 0 {
+        return
+    }
+    file_state.pending.push(line)
+    if file_state.pending.len > run.config.before {
+        file_state.pending = file_state.pending[1..]
+    }
+}
+
+fn grep_finish_file(run: *GrepRun, file_state: *GrepFile) {
+    let output = run.utility.output
+    let config = run.config
+    let selected = file_state.count > 0
+    run.matched = run.matched || selected
     if config.quiet {
         return
     }
+    if config.files_with || config.files_without {
+        if selected == config.files_with {
+            output.put(file_state.name + ("\0" when config.null_names else "\n"))
+        }
+        return
+    }
     if config.count {
-        if config.files_with && file_state.count == 0 || config.files_without && file_state.count > 0 {
-            return
-        }
         if config.names > 0 {
-            utility.output.put(file_state.name + (":" when !config.null_names else "\0"))
+            output.put(file_state.name + ("\0" when config.null_names else ":"))
         }
-        utility.output.put("{file_state.count}\n")
+        output.put("{file_state.count}\n")
         return
     }
-    if config.files_with && file_state.count > 0 || config.files_without && file_state.count == 0 {
-        utility.output.put(file_state.name + terminator)
-        return
-    }
-    if binary && file_state.count > 0 && !config.files_with && !config.files_without {
-        utility.output.flush()
-        utility.note("{file_state.name}: binary file matches")
+    if file_state.count > file_state.text_count && file_state.binary || file_state.dropped && config.binary_files == "binary" {
+        run.utility.note("{file_state.name}: binary file matches")
     }
 }
 
-fn grep_flush_before(run: *GrepRun, file_state: *GrepFile) {
-    for index, line in file_state.pending {
-        run.grep_line(file_state, line, file_state.pending_start + index, file_state.pending_offsets[index], '-')
+/// Writes the selected line `line` after its leading context.
+fn grep_group(run: *GrepRun, file_state: *GrepFile, line: GrepLine) {
+    let leading = file_state.pending
+    let start = leading[0].number when leading.len > 0 else line.number
+    let follows = file_state.written > 0 && file_state.written + 1 == start
+    if (run.config.before >= 0 || run.config.after >= 0) && run.grouped && !follows {
+        run.utility.output.put("--\n")
     }
+    run.grouped = true
     file_state.pending = []
-    file_state.pending_offsets = []
+    for context_line in leading {
+        let _ = run.grep_line(file_state, context_line, '-')
+    }
+    let written = run.grep_line(file_state, line, ':')
+    file_state.after_left = math.max(run.config.after, 0) when written else 0
 }
 
-fn grep_line(run: *GrepRun, file_state: *GrepFile, line: str, number: i64, offset: i64, sep: u8) {
-    let utility = run.utility
-    let config = run.config
-    let context = config.before > 0 || config.after > 0
-    if context && run.last_file >= 0 && !(run.last_file == file_state.index && run.last_number + 1 == number) {
-        utility.output.put("--\n")
+/// Writes `line`, or with `--only-matching` its matches. Returns false when text to write is not valid in the locale's encoding, which leaves out the rest of the line.
+fn grep_line(run: *GrepRun, file_state: *GrepFile, line: GrepLine, sep: u8) -> bool {
+    if !run.grep_put_line(file_state, line, sep) {
+        file_state.dropped = true
+        run.grep_keep(file_state, line)
+        return false
     }
-    run.last_file = file_state.index
-    run.last_number = number
-    var prefix = ""
-    if config.names > 0 {
-        prefix += file_state.name + ("\0" when config.null_names else str([sep]))
+    file_state.written = line.number
+    file_state.pending = []
+    true
+}
+
+fn grep_put_line(run: *GrepRun, file_state: *GrepFile, line: GrepLine, sep: u8) -> bool {
+    if !run.config.only {
+        return run.grep_put(file_state, line, 0, line.text.len, sep)
     }
-    if config.numbers {
-        prefix += "{number}" + str([sep])
+    if run.config.invert || sep != ':' {
+        return true
     }
-    if !config.only || config.invert {
-        if config.only {
-            return
+    for hit in run.grep_hits(file_state, line.text) {
+        if hit.end > hit.start && !run.grep_put(file_state, line, hit.start, hit.end, sep) {
+            return false
         }
-        if config.byte_offset {
-            prefix += "{offset}" + str([sep])
-        }
-        utility.output.put(prefix + line)
-        utility.output.put_bytes([config.end])
-        return
     }
-    for hit in run.grep_hits(file_state, line) {
-        if hit.end == hit.start {
-            continue
-        }
-        var hit_prefix = prefix
-        if config.byte_offset {
-            hit_prefix += "{offset + hit.start}:"
-        }
-        utility.output.put(hit_prefix + line[hit.start..hit.end])
-        utility.output.put_bytes([config.end])
+    true
+}
+
+/// Writes the bytes of `line` from `start` to `end` after the prefixes the options ask for, unless they are not valid in the locale's encoding.
+fn grep_put(run: *GrepRun, file_state: *GrepFile, line: GrepLine, start: i64, end: i64, sep: u8) -> bool {
+    let output = run.utility.output
+    let shown = line.text[start..end]
+    if run.checks_text && !text.is_ascii(shown) && !unicode.utf8_valid(shown) {
+        return false
     }
+    if run.config.names > 0 {
+        output.put(file_state.name)
+        output.put_byte(0 when run.config.null_names else sep)
+    }
+    if run.config.numbers {
+        output.put("{line.number}")
+        output.put_byte(sep)
+    }
+    if run.config.byte_offset {
+        output.put("{line.offset + start}")
+        output.put_byte(sep)
+    }
+    output.put(shown)
+    output.put_byte(run.config.end)
+    true
 }

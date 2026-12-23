@@ -1,0 +1,178 @@
+status 0
+C.UTF-8 plain:
+abc$
+rc=0
+rc=1
+abc$
+rc=0
+C.UTF-8 only:
+grep: only: binary file matches$
+rc=0
+rc=1
+abc$
+rc=0
+C.UTF-8 matching:
+abc$
+abc$
+grep: matching: binary file matches$
+rc=0
+xyz$
+rc=0
+abc$
+abc$
+abc$
+rc=0
+C.UTF-8 other:
+abc$
+abc$
+rc=0
+grep: other: binary file matches$
+rc=0
+abc$
+abc$
+rc=0
+C.UTF-8 before:
+abc$
+rc=0
+grep: before: binary file matches$
+rc=0
+abc$
+rc=0
+C.UTF-8 cut:
+grep: cut: binary file matches$
+rc=0
+rc=1
+abc$
+rc=0
+C.UTF-8 valid:
+h\303\251 abc \342\202\254 \360\237\230\200$
+rc=0
+rc=1
+abc$
+rc=0
+C.UTF-8 overlong:
+grep: overlong: binary file matches$
+rc=0
+rc=1
+abc$
+rc=0
+C.UTF-8 surrogate:
+grep: surrogate: binary file matches$
+rc=0
+rc=1
+abc$
+rc=0
+C.UTF-8 between:
+grep: between: binary file matches$
+rc=0
+rc=1
+abc$
+abc$
+rc=0
+matching:abc$
+matching:abc$
+grep: matching: binary file matches$
+plain:abc$
+grep: only: binary file matches$
+other:abc$
+other:abc$
+rc=0
+xyz$
+grep: other: binary file matches$
+rc=0
+(standard input):abc$
+(standard input):abc$
+grep: (standard input): binary file matches$
+plain:abc$
+rc=0
+grep: name: binary file matches$
+rc=0
+C plain:
+abc$
+rc=0
+rc=1
+abc$
+rc=0
+C only:
+abc\377$
+rc=0
+rc=1
+abc$
+rc=0
+C matching:
+abc$
+abc\377$
+abc$
+rc=0
+xyz$
+rc=0
+abc$
+abc$
+abc$
+rc=0
+C other:
+abc$
+abc$
+rc=0
+xyz\377$
+rc=0
+abc$
+abc$
+rc=0
+C before:
+abc$
+rc=0
+xyz\377$
+rc=0
+abc$
+rc=0
+C cut:
+abc\342\202$
+rc=0
+rc=1
+abc$
+rc=0
+C valid:
+h\303\251 abc \342\202\254 \360\237\230\200$
+rc=0
+rc=1
+abc$
+rc=0
+C overlong:
+abc \300\200$
+rc=0
+rc=1
+abc$
+rc=0
+C surrogate:
+abc \355\240\200$
+rc=0
+rc=1
+abc$
+rc=0
+C between:
+abc \377 abc$
+rc=0
+rc=1
+abc$
+abc$
+rc=0
+matching:abc$
+matching:abc\377$
+matching:abc$
+plain:abc$
+only:abc\377$
+other:abc$
+other:abc$
+rc=0
+xyz$
+xyz\377$
+rc=0
+(standard input):abc$
+(standard input):abc\377$
+(standard input):abc$
+plain:abc$
+rc=0
+abc\377$
+rc=0
+1

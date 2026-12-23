@@ -1,0 +1,96 @@
+status 0
+[-A0]:
+f:2:abc
+--
+f:6:abc
+f:7:abc
+--
+g:1:abc
+rc=0
+[-B0]:
+f:2:abc
+--
+f:6:abc
+f:7:abc
+--
+g:1:abc
+rc=0
+[-C0]:
+f:2:abc
+--
+f:6:abc
+f:7:abc
+--
+g:1:abc
+rc=0
+[-A1 -C2]:
+f-1-1
+f:2:abc
+f-3-3
+f-4-4
+f-5-5
+f:6:abc
+f:7:abc
+f-8-8
+--
+g:1:abc
+g-2-2
+rc=0
+[-C2 -A1]:
+f-1-1
+f:2:abc
+f-3-3
+f-4-4
+f-5-5
+f:6:abc
+f:7:abc
+f-8-8
+--
+g:1:abc
+g-2-2
+rc=0
+[-C2 -B0]:
+f:2:abc
+f-3-3
+f-4-4
+--
+f:6:abc
+f:7:abc
+f-8-8
+--
+g:1:abc
+g-2-2
+rc=0
+[-m1 -A1]:
+f:2:abc
+f-3-3
+--
+g:1:abc
+g-2-2
+rc=0
+[-v -A1]:
+f:1:1
+f-2-abc
+f:3:3
+f:4:4
+f:5:5
+f-6-abc
+--
+f:8:8
+--
+g:2:2
+rc=0
+[-o -B1]:
+f:2:abc
+--
+f:6:abc
+f:7:abc
+--
+g:1:abc
+rc=0
+[-l -L]:
+rc=0
+[-L -l]:
+f
+g
+rc=0
