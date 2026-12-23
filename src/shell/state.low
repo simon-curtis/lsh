@@ -24,6 +24,15 @@ pub struct Var {
     pub nameref: bool = false
     /// One past the highest index of an indexed array, or negative until it is counted, as it stays when it would pass the largest number. Writes that replace or remove elements set it back to -1.
     pub end: i64 = -1
+    /// What an assignment sets when the shell computes the value on each read.
+    pub computed: Computed = Computed.Nothing
+}
+
+/// A variable whose value the shell computes from something an assignment sets.
+pub enum Computed {
+    Nothing
+    Random
+    Seconds
 }
 
 /// The value of a scalar or of element 0 of an array, whether or not `variable` is set.
@@ -321,7 +330,10 @@ pub struct Shell {
     /// The specification of the completion running now, which `compopt` changes.
     pub completing: *CompSpec? = none
     pub optind: i64
-    pub seed: i64
+    /// The state of the generator behind `RANDOM`, or none before its first use.
+    pub seed: i64?
+    /// The value `RANDOM` had last, which it does not give twice in a row.
+    pub last_random: i64 = 0
     /// How many times Ctrl+C has arrived, shared with every subshell, so a command running in process can tell it should stop.
     pub interrupts: atomic.Int
     pub invocation: *Invocation
@@ -345,6 +357,8 @@ pub struct Invocation {
     /// Started as a login shell.
     pub login: bool = false
     pub started: i64
+    /// The time from which `SECONDS` counts.
+    pub counted_from: i64
 }
 
 /// The background jobs and what they share with the shell.
@@ -529,6 +543,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.process_subs.substituted = []
     child.process_subs.deferred = []
     child.exiting = false
+    child.seed = none
     if !shell.opts.inherit_errexit && shell.quiet_errexit > 0 {
         child.quiet_errexit = shell.quiet_errexit
     }
@@ -672,6 +687,7 @@ pub fn set(shell: *Shell, name: str, value: str) -> bool {
             if shell.opts.allexport {
                 variable.exported = true
             }
+            shell.set_computed(variable)
         }
         none => {
             let variable = scalar(value)

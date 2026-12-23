@@ -303,11 +303,9 @@ fn awk_unsigned(piece: AwkPiece, number: f64, base: i64) -> str {
     let whole = awk_trunc(number)
     var value: u64 = 0
     if whole < 0.0 {
-        value = u64(awk_to_int(whole))
-    } else if whole >= 9.0e18 {
-        value = u64(awk_to_int(whole / 2.0)) * 2
+        value = bits_of(i64(whole))
     } else {
-        value = u64(i64(whole))
+        value = u64(whole)
     }
     var digits = ""
     if base == 10 {
@@ -554,9 +552,14 @@ fn awk_atan2(opposite: f64, adjacent: f64) -> f64 {
     3.141592653589793 when text.float_bits(adjacent) >> 63 == 1 else 0.0
 }
 
+/// The two's complement bits of `value`.
+fn bits_of(value: i64) -> u64 {
+    ~u64(-(value + 1)) when value < 0 else u64(value)
+}
+
 fn ak_seed(awk: *Awk, seed: f64) {
     awk.seed = seed
-    awk.rand_state = u64(awk_to_int(seed)) * 6364136223846793005 + 1442695040888963407
+    awk.rand_state = bits_of(awk_to_int(seed)) *% 6364136223846793005 +% 1442695040888963407
 }
 
 fn ak_rand(awk: *Awk) -> f64 {
@@ -568,7 +571,7 @@ fn ak_rand(awk: *Awk) -> f64 {
         state = 88172645463325252
     }
     awk.rand_state = state
-    let product = state * 2685821657736338717
+    let product = state *% 2685821657736338717
     f64(product >> 11) / 9007199254740992.0
 }
 

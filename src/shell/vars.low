@@ -96,6 +96,54 @@ fn note_assigned(shell: *Shell, variable: *Var) {
     if shell.opts.allexport {
         variable.exported = true
     }
+    shell.set_computed(variable)
+}
+
+/// Seeds `RANDOM` or sets the clock of `SECONDS` when `variable`, just assigned, is one of them.
+fn set_computed(shell: *Shell, variable: *Var) {
+    if variable.computed == Computed.Nothing {
+        return
+    }
+    let value = text.parse_int(scalar_of(variable)) or 0
+    if variable.computed == Computed.Random {
+        shell.seed = some(value & 0xFFFFFFFF)
+        shell.last_random = 0
+        return
+    }
+    shell.invocation.counted_from = time.now() -% value
+}
+
+/// The next value of `RANDOM`, from bash's generator, so a seed gives the values it gives there.
+fn next_random(shell: *Shell) -> i64 {
+    var value = shell.step_random()
+    for value == shell.last_random {
+        value = shell.step_random()
+    }
+    shell.last_random = value
+    value
+}
+
+fn step_random(shell: *Shell) -> i64 {
+    var last = shell.seed ?? random_bits()
+    if last == 0 {
+        last = 123459876
+    }
+    let quotient = last / 127773
+    var next = 16807 * (last - 127773 * quotient) - 2836 * quotient
+    if next < 0 {
+        next += 0x7FFFFFFF
+    }
+    shell.seed = some(next)
+    ((next >> 16) ^ (next & 65535)) & 32767
+}
+
+/// 32 random bits from the operating system.
+fn random_bits() -> i64 {
+    var bits: i64 = 0
+    for byte in sys.random_bytes(4) or [] {
+        bits = bits << 8 | i64(byte)
+    }
+    bits
 }
 
 fn scalar_of(variable: *Var) -> str {
@@ -660,17 +708,19 @@ fn number(value: str) -> *Var {
 pub fn dynamic(shell: *Shell, name: str) -> *Var? {
     match name {
         "RANDOM" => {
-            shell.seed = shell.seed * 1103515245 + 12345
-            number("{(shell.seed >> 16) & 32767}")
+            let variable = number("{shell.next_random()}")
+            variable.computed = Computed.Random
+            variable
         }
-        "SECONDS" => number("{time.now() - shell.invocation.started}")
+        "SECONDS" => {
+            let variable = number("{time.now() -% shell.invocation.counted_from}")
+            variable.computed = Computed.Seconds
+            variable
+        }
         "EPOCHSECONDS" => scalar("{time.now()}")
         "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
         "BASHPID" => number("{shell.process_id()}")
-        "SRANDOM" => {
-            shell.seed = shell.seed * 6364136223846793005 + 1442695040888963407
-            number("{(shell.seed >> 32) & 0xFFFFFFFF}")
-        }
+        "SRANDOM" => number("{random_bits()}")
         "BASH_ARGV0" => scalar(shell.invocation.arg0)
         "DIRSTACK" => {
             let items: [i64: str] = [0: shell.cwd]
@@ -772,8 +822,8 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     let shell = new(Shell {
         globals, frames: [], top_positional: [], functions: [:], aliases: [:], opts: new(Options {}), cwd, fds: [0: 0, 1: 1, 2: 2],
         status: 0, flow: Flow.Normal, subshell: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, optchar: 0, optind: 1,
-        exiting: false, sources: 0, seed: time.now_nanos(), interrupts: atomic.int(0)
-        invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now() })
+        exiting: false, sources: 0, seed: none, interrupts: atomic.int(0)
+        invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now(), counted_from: time.now() })
         tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds() })
         session: new(Session {})
         trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watched: [], trapped: atomic.int(0), fatal: atomic.int(0), ending: atomic.int(0), killed: false })

@@ -372,9 +372,7 @@ fn write_place(arith: *Arith, place: Place, number: i64) ! Fault {
             }
             arith.sh.forget_paths_on(place.name)
             variable.hold(number)
-            if arith.sh.opts.allexport {
-                variable.exported = true
-            }
+            arith.sh.note_assigned(variable)
             return
         }
         none => {}

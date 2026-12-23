@@ -443,39 +443,92 @@ fn int_arg(formatter: *Formatter) -> i64 {
     formatter.to_int(argument)
 }
 
+fn unsigned_arg(formatter: *Formatter) -> u64 {
+    let argument = formatter.take_arg() ?? return 0
+    let number = formatter.read_number(argument)
+    if number.overflow {
+        formatter.out_of_range(argument, number)
+        return number.magnitude
+    }
+    0 -% number.magnitude when number.negative else number.magnitude
+}
+
 fn to_int(formatter: *Formatter, argument: str) -> i64 {
+    let number = formatter.read_number(argument)
+    let largest: i64 = 9223372036854775807
+    if number.magnitude <= u64(largest) {
+        let value = i64(number.magnitude)
+        return -value when number.negative else value
+    }
+    if !number.negative || number.overflow || number.magnitude - 1 > u64(largest) {
+        formatter.out_of_range(argument, number)
+    }
+    -largest - 1 when number.negative else largest
+}
+
+/// A `printf` argument read as an integer.
+struct Number {
+    magnitude: u64
+    negative: bool = false
+    /// The magnitude does not fit 64 bits and stands at the largest that does.
+    overflow: bool = false
+    /// The argument holds something other than a number, which has been reported.
+    invalid: bool = false
+}
+
+/// Reads `argument` as C's `strtol` does, up to the first byte that is not part of the number, or a quote and the character it stands for.
+fn read_number(formatter: *Formatter, argument: str) -> Number {
     if argument.len >= 1 && (argument[0] == '\'' || argument[0] == '"') {
-        var value: i64 = 0
         for _, char in argument[1..] {
-            value = i64(char)
-            break
+            return Number { magnitude: u64(char) }
         }
-        return value
+        return Number { magnitude: 0 }
     }
-    let trimmed = text.trim(argument)
-    if trimmed.len == 0 {
-        formatter.status = 1
-        return 0
-    }
-    var neg = false
-    var body = trimmed
-    if body[0] == '-' || body[0] == '+' {
-        neg = body[0] == '-'
+    var body = text.trim_start(argument)
+    let negative = body.len > 0 && body[0] == '-'
+    if negative || (body.len > 0 && body[0] == '+') {
         body = body[1..]
     }
-    match parse_number(body) {
-        some(value) => -value when neg else value
-        none => {
-            formatter.sh.error("printf: {argument}: invalid number")
-            formatter.status = 1
-            var length = 0
-            for length < body.len && body[length] >= '0' && body[length] <= '9' {
-                length += 1
-            }
-            let value = text.parse_int(body[..length]) or 0
-            -value when neg else value
-        }
+    var base: u64 = 10
+    var kind = "number"
+    if body.len > 1 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X') {
+        base = 16
+        kind = "hex number"
+        body = body[2..]
+    } else if body.len > 1 && body[0] == '0' {
+        base = 8
+        kind = "octal number"
     }
+    let limit: u64 = 0xffffffffffffffff
+    var number = Number { magnitude: 0, negative }
+    var length = 0
+    for length < body.len {
+        let digit = text.hex_digit(body[length])
+        if digit < 0 || u64(digit) >= base {
+            break
+        }
+        length += 1
+        if number.overflow || number.magnitude > (limit - u64(digit)) / base {
+            number.overflow = true
+            number.magnitude = limit
+            continue
+        }
+        number.magnitude = number.magnitude * base + u64(digit)
+    }
+    if length == 0 || length < body.len {
+        formatter.sh.error("printf: {argument}: invalid {kind}")
+        formatter.status = 1
+        number.invalid = true
+    }
+    number
+}
+
+fn out_of_range(formatter: *Formatter, argument: str, number: Number) {
+    if number.invalid {
+        return
+    }
+    formatter.sh.error("printf: {argument}: Numerical result out of range")
+    formatter.status = 1
 }
 
 fn to_float(formatter: *Formatter, argument: str) -> f64 {
@@ -547,10 +600,10 @@ fn convert(formatter: *Formatter, conv: u8, directive: Spec) {
         }
         'd' => formatter.put(pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
         'i' => formatter.put(pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
-        'u' => formatter.put(pad(unsigned_text(formatter.int_arg(), 10, false, directive), directive, directive.precision < 0))
-        'o' => formatter.put(pad(unsigned_text(formatter.int_arg(), 8, false, directive), directive, directive.precision < 0))
-        'x' => formatter.put(pad(unsigned_text(formatter.int_arg(), 16, false, directive), directive, directive.precision < 0))
-        'X' => formatter.put(pad(unsigned_text(formatter.int_arg(), 16, true, directive), directive, directive.precision < 0))
+        'u' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 10, false, directive), directive, directive.precision < 0))
+        'o' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 8, false, directive), directive, directive.precision < 0))
+        'x' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 16, false, directive), directive, directive.precision < 0))
+        'X' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 16, true, directive), directive, directive.precision < 0))
         'f' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
         'F' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
         'e' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
@@ -592,8 +645,8 @@ fn signed_text(value: i64, directive: Spec) -> str {
     sign + digits
 }
 
-fn unsigned_text(value: i64, base: i64, upper: bool, directive: Spec) -> str {
-    var magnitude = u64(value)
+fn unsigned_text(value: u64, base: i64, upper: bool, directive: Spec) -> str {
+    var magnitude = value
     var digits: u8[] = []
     let table = "0123456789ABCDEF" when upper else "0123456789abcdef"
     if magnitude == 0 {
