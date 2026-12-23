@@ -129,6 +129,9 @@ fn diff_main(context: host.Io, args: str[]) -> i64 {
 }
 
 fn diff_usage(utility: *Tool) -> i64 {
+    if utility.passed {
+        return host.passed_on
+    }
     utility.warn("Try 'diff --help' for more information.")
     utility.give_up(2)
 }

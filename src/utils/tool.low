@@ -145,7 +145,7 @@ fn match_long(utility: *Tool, spec: Spec, name: str) -> Long? {
         if long.name == name {
             return long
         }
-        if text.starts_with(long.name, name) {
+        if text.starts_with(long.name, name) && name != "help" && name != "version" {
             found.push(long)
         }
     }

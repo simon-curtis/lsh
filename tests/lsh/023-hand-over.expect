@@ -2,5 +2,14 @@ status 0
 sort: handed over
 grep: handed over
 command: handed over
+awk: handed over
+diff: handed over
+diff: handed over
+expr: handed over
+expr: handed over
+find: handed over
+find: handed over
+sort: handed over
+sort: handed over
 sort: kept
 grep: kept

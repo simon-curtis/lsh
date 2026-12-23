@@ -65,6 +65,9 @@ fn expr_peek(state: *ExprState) -> str {
 fn expr_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "expr")
     var rest = args[1..]
+    if context.may_pass && rest.len == 1 && (rest[0] == "--help" || rest[0] == "--version") {
+        return host.passed_on
+    }
     if rest.len > 0 && rest[0] == "--" {
         rest = rest[1..]
     }

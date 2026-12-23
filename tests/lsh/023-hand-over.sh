@@ -7,19 +7,19 @@ folder=$PWD
 mkdir real linked
 if [[ $OSTYPE == windows ]]; then
     cp /c/Windows/System32/cmd.exe real/sort.exe
-    cp /c/Windows/System32/cmd.exe real/grep.exe
+    for name in awk diff expr find grep; do cp real/sort.exe real/$name.exe; done
     ln lsh.exe linked/sort.exe
     printf '#!/bin/sh\nsort "$@"\n' > linked/grep
     system=/c/Windows/System32:/c/WINDOWS/SysWOW64
 else
     printf '#!/bin/sh\nread -r word\n[ "$word" = exit ] || echo unrecognized option\n' > real/sort
-    cp real/sort real/grep
+    for name in awk diff expr find grep; do cp real/sort real/$name; done
     chmod +x real/*
     system=/nonexistent
 fi
 attempt() {
     case $(echo exit | "$@" 2>&1) in
-    *'unrecognized option'*) echo "$1: kept" ;;
+    *'unrecognized option'* | *'unknown predicate'* | *'in-process'* | --version | --help | exit) echo "$1: kept" ;;
     *) echo "$1: handed over" ;;
     esac
 }
@@ -28,6 +28,11 @@ PATH=/usr/bin:$folder/real
 attempt sort --bogus
 attempt grep --bogus
 attempt command sort --bogus
+attempt awk --bogus
+for name in diff expr find sort; do
+    attempt $name --version
+    attempt $name --help
+done
 PATH=$system:$folder/linked
 [[ $OSTYPE == windows ]] && PATH=/usr/bin:$PATH
 attempt sort --bogus

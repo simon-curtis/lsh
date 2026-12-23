@@ -1324,6 +1324,9 @@ fn awk_joined_len(texts: str[]) -> i64 {
 }
 
 fn awk_usage(utility: *Tool) -> i64 {
+    if utility.passed {
+        return host.passed_on
+    }
     utility.awk_usage_to(utility.x.stderr, 1)
 }
 

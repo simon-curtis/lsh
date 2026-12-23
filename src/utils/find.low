@@ -92,7 +92,7 @@ fn find_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     if parser.failed {
-        return utility.give_up(1)
+        return host.passed_on when utility.passed else utility.give_up(1)
     }
     if !parser.has_action {
         let print = parser.find_node(FindNode { op: "-print" })
@@ -309,7 +309,10 @@ fn find_primary(parser: *FindParser, name: str) -> i64 {
     }
     let valued = " -name -iname -path -wholename -ipath -iwholename -lname -ilname -type -xtype -newer -size -mtime -atime -ctime -mmin -amin -cmin -perm -user -group -uid -gid -inum -printf -regextype "
     if !text.contains(valued, " {name} ") {
-        parser.find_error("unknown predicate `{name}'")
+        if !parser.failed {
+            parser.t.refuse("unknown predicate `{name}'")
+            parser.failed = true
+        }
         return -1
     }
     let value = parser.find_argument(name) ?? return -1
