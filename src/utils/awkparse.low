@@ -1,4 +1,4 @@
-import std/regex
+import regexp
 import std/text
 
 /// One token of an awk program. `kind` is `n` number, `s` string, `r` regex, `w` name, `f` name of a function called with `(` right after it, `b` builtin function, `k` keyword, `o` operator, `N` newline and `E` the end.
@@ -145,7 +145,7 @@ struct AwkProgram {
     rules: AwkRule[]
     funcs: AwkFunc[]
     globals: str[]
-    regexes: regex.Regex[]
+    regexes: *regexp.Regex[]
     sources: str[]
     /// For each regex literal, whether it is a plain string, and that string.
     plain: bool[]
@@ -1626,7 +1626,7 @@ fn awk_arity(identifier: AwkBuiltin) -> AwkArity {
 /// Compiles a regex literal of the program, reporting a bad one as a syntax error.
 fn ap_regex(parser: *AwkParser, source: str, position: i64) -> i64 {
     let compiled = awk_compile(source, false) catch {
-        Invalid(_, message) => {
+        Invalid(message) => {
             parser.problem = parser.ap_fatal(position, "invalid regexp: {message}: /{source}/")
             parser.i = parser.toks.len - 1
             return 0
@@ -1692,7 +1692,7 @@ fn awk_regex_text(src: str) -> str {
             }
             let esc = awk_escape(src, index + 1)
             for byte in esc.bytes {
-                if byte == '\\' || byte == ']' {
+                if text.contains("\\]^-[", str([byte])) {
                     out.push('\\')
                 }
                 out.push(byte)
@@ -1749,11 +1749,6 @@ fn awk_plain_text(src: str) -> str? {
     str(out)
 }
 
-/// Compiles an awk regex, where `.` also matches a newline.
-fn awk_compile(source: str, ignore_case: bool) -> regex.Regex ! regex.Error {
-    let translated = translate(awk_regex_text(source), Dialect { extended: true, sed: true })
-    if translated.problem.len > 0 {
-        fail regex.Error.Invalid(0, translated.problem)
-    }
-    compile_pattern(translated.pattern, ignore_case, true)?
+fn awk_compile(source: str, ignore_case: bool) -> *regexp.Regex ! regexp.Error {
+    regexp.compile(awk_regex_text(source), regexp.Options { grammar: Awk, ignore_case })?
 }

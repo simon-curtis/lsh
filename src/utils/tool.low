@@ -1,4 +1,5 @@
 import host
+import regexp
 import std/io
 import std/math
 import std/sys
@@ -517,4 +518,13 @@ fn shell_quote(name: str) -> str {
         return "\"{name}\""
     }
     "'" + text.replace(name, "'", "'\\''") + "'"
+}
+
+/// The text of group `number` of a match in `input`, which is empty when the group took no part or does not exist.
+fn span_text(input: str, groups: regexp.Span?[], number: i64) -> str {
+    if number >= groups.len {
+        return ""
+    }
+    let span = groups[number] ?? return ""
+    input[span.start..span.end]
 }

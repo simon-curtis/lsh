@@ -1,0 +1,138 @@
+import std/text
+
+/// A fork whose second choice is still to be tried.
+struct Branch {
+    step: i64
+    position: i64
+    marks: Registers
+}
+
+/// A search for the longest match from one start of a pattern with back-references, which tries every path.
+struct Attempt {
+    re: *Regex
+    input: str
+    branches: Branch[] = []
+    /// The forks already met with the same text in the groups that back-references name.
+    met: [str: bool] = [:]
+    end: i64 = -1
+    slots: i64[] = []
+}
+
+/// The leftmost longest match of a pattern with back-references that starts at or after `from`.
+fn find_with_references(re: *Regex, input: str, from: i64) -> Match? {
+    let outline_end = re.forward().scan_forward(input, from, !re.anchored, false)
+    if outline_end < 0 {
+        return none
+    }
+    var start = re.backward().scan_backward(input, from, outline_end)
+    for {
+        let attempt = new(Attempt { re, input })
+        attempt.run(start)
+        if attempt.end >= 0 {
+            return Match { start, end: attempt.end, slots: attempt.slots }
+        }
+        if re.anchored || start >= input.len {
+            return none
+        }
+        start += letter_at(input, start).width
+    }
+}
+
+fn run(attempt: *Attempt, start: i64) {
+    attempt.branches.push(Branch { step: 0, position: start, marks: registers(attempt.re.groups) })
+    for attempt.branches.len > 0 && attempt.end < attempt.input.len {
+        let branch = attempt.branches[attempt.branches.len - 1]
+        attempt.branches.truncate(attempt.branches.len - 1)
+        attempt.follow_branch(branch)
+    }
+}
+
+fn follow_branch(attempt: *Attempt, branch: Branch) {
+    let program = attempt.re.program()
+    let marks = branch.marks
+    var step = branch.step
+    var position = branch.position
+    for {
+        match program.steps[step] {
+            Take(set) => {
+                if position >= attempt.input.len {
+                    return
+                }
+                let letter = letter_at(attempt.input, position)
+                if !program.sets[set].accepts(letter.code, program.ignore_case) {
+                    return
+                }
+                position += letter.width
+            }
+            Fork(other) => {
+                let name = attempt.name_fork(step, position, marks)
+                if attempt.met[name] != none {
+                    return
+                }
+                attempt.met[name] = true
+                attempt.branches.push(Branch { step: other, position, marks: copy(marks) })
+            }
+            Jump(target) => {
+                step = target
+                continue
+            }
+            Check(edge) => {
+                if !attempt.input.edge_holds(edge, position) {
+                    return
+                }
+            }
+            Open(number) => marks.open(number, position)
+            Close(number, optional) => marks.close(number, position, optional)
+            Same(number) => {
+                position = attempt.after_repeat(marks, number, position)
+                if position < 0 {
+                    return
+                }
+            }
+            Accept => {
+                if position > attempt.end {
+                    attempt.end = position
+                    attempt.slots = marks.slots
+                }
+                return
+            }
+        }
+        step += 1
+    }
+}
+
+fn name_fork(attempt: *Attempt, step: i64, position: i64, marks: Registers) -> str {
+    var name = "{step} {position}"
+    for number in attempt.re.referenced {
+        name += " {marks.slots[2 * number]} {marks.slots[2 * number + 1]}"
+    }
+    name
+}
+
+/// The position past the text of group `number` when that text comes again at `position`, or `-1`.
+fn after_repeat(attempt: *Attempt, marks: Registers, number: i64, position: i64) -> i64 {
+    let start = marks.slots[2 * number]
+    let end = marks.slots[2 * number + 1]
+    if start < 0 || end < 0 {
+        return -1
+    }
+    let input = attempt.input
+    if !attempt.re.ignore_case {
+        return position + end - start when text.starts_with(input[position..], input[start..end]) else -1
+    }
+    var from = start
+    var to = position
+    for from < end {
+        if to >= input.len {
+            return -1
+        }
+        let first = letter_at(input, from)
+        let second = letter_at(input, to)
+        if first.code != second.code && lower_code(first.code) != lower_code(second.code) {
+            return -1
+        }
+        from += first.width
+        to += second.width
+    }
+    to
+}

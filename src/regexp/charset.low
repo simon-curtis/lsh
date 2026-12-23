@@ -1,0 +1,172 @@
+import std/unicode
+
+/// Bytes that are not UTF-8 decode to code points from here up, so each stands for itself alone.
+const raw_base = 0x110000
+
+enum Class {
+    Alpha
+    Digit
+    Alnum
+    Upper
+    Lower
+    Space
+    Blank
+    Punct
+    Print
+    Graph
+    Cntrl
+    Xdigit
+    Word
+}
+
+struct Range {
+    low: i64
+    high: i64
+}
+
+/// The characters one position of a pattern accepts.
+struct CharSet {
+    negated: bool = false
+    ranges: Range[] = []
+    classes: Class[] = []
+    excluded: Class[] = []
+}
+
+/// A character of a text and the bytes it takes.
+struct Letter {
+    code: i64
+    width: i64
+}
+
+fn letter_at(input: str, position: i64) -> Letter {
+    let lead = input[position]
+    if lead < 128 {
+        return Letter { code: i64(lead), width: 1 }
+    }
+    let rune = unicode.decode_rune(input, position)
+    if unicode.is_invalid(rune) {
+        return Letter { code: raw_base + i64(lead), width: 1 }
+    }
+    Letter { code: i64(rune.code), width: rune.size }
+}
+
+/// The character that ends at `position`.
+fn letter_before(input: str, position: i64) -> Letter {
+    var start = position - 1
+    for start > 0 && position - start < 4 && input[start] >= 128 && input[start] < 192 {
+        start -= 1
+    }
+    let letter = letter_at(input, start)
+    if start + letter.width == position {
+        return letter
+    }
+    Letter { code: raw_base + i64(input[position - 1]), width: 1 }
+}
+
+fn class_named(name: str) -> Class? {
+    match name {
+        "alpha" => Class.Alpha
+        "digit" => Class.Digit
+        "alnum" => Class.Alnum
+        "upper" => Class.Upper
+        "lower" => Class.Lower
+        "space" => Class.Space
+        "blank" => Class.Blank
+        "punct" => Class.Punct
+        "print" => Class.Print
+        "graph" => Class.Graph
+        "cntrl" => Class.Cntrl
+        "xdigit" => Class.Xdigit
+        _ => none
+    }
+}
+
+fn in_ascii_class(class: Class, code: i64) -> bool {
+    let upper = code >= 'A' && code <= 'Z'
+    let lower = code >= 'a' && code <= 'z'
+    let digit = code >= '0' && code <= '9'
+    match class {
+        Alpha => upper || lower
+        Digit => digit
+        Alnum => upper || lower || digit
+        Upper => upper
+        Lower => lower
+        Space => code == ' ' || code >= 9 && code <= 13
+        Blank => code == ' ' || code == '\t'
+        Punct => code > 32 && code < 127 && !upper && !lower && !digit
+        Print => code >= 32 && code < 127
+        Graph => code > 32 && code < 127
+        Cntrl => code < 32 || code == 127
+        Xdigit => digit || code >= 'a' && code <= 'f' || code >= 'A' && code <= 'F'
+        Word => upper || lower || digit || code == '_'
+    }
+}
+
+fn in_class(class: Class, code: i64) -> bool {
+    if code < 128 {
+        return in_ascii_class(class, code)
+    }
+    if code >= raw_base {
+        return false
+    }
+    let rune = u32(code)
+    let alphanumeric = unicode.is_letter(rune) || unicode.is_number(rune) || unicode.is_mark(rune)
+    let no_break = code == 0xa0 || code == 0x2007 || code == 0x202f
+    match class {
+        Alpha => alphanumeric
+        Digit => false
+        Alnum => alphanumeric
+        Upper => unicode.is_upper(rune)
+        Lower => unicode.is_lower(rune)
+        Space => unicode.is_space(rune) && !no_break
+        Blank => unicode.is_space(rune) && !no_break && code != 0x85 && code != 0x2028 && code != 0x2029
+        Punct => !alphanumeric && !unicode.is_space(rune) && !unicode.is_control(rune)
+        Print => !unicode.is_control(rune)
+        Graph => !unicode.is_control(rune) && !unicode.is_space(rune)
+        Cntrl => unicode.is_control(rune) || code == 0x2028 || code == 0x2029
+        Xdigit => false
+        Word => alphanumeric
+    }
+}
+
+fn is_word(code: i64) -> bool {
+    in_class(Class.Word, code)
+}
+
+fn lower_code(code: i64) -> i64 {
+    if code < 128 {
+        return code + 32 when code >= 'A' && code <= 'Z' else code
+    }
+    code when code >= raw_base else i64(unicode.to_lower(u32(code)))
+}
+
+fn upper_code(code: i64) -> i64 {
+    if code < 128 {
+        return code - 32 when code >= 'a' && code <= 'z' else code
+    }
+    code when code >= raw_base else i64(unicode.to_upper(u32(code)))
+}
+
+fn lists(set: CharSet, code: i64) -> bool {
+    for range in set.ranges {
+        if code >= range.low && code <= range.high {
+            return true
+        }
+    }
+    for class in set.classes {
+        if in_class(class, code) {
+            return true
+        }
+    }
+    for class in set.excluded {
+        if !in_class(class, code) {
+            return true
+        }
+    }
+    false
+}
+
+fn accepts(set: CharSet, code: i64, ignore_case: bool) -> bool {
+    let listed = set.lists(code) || ignore_case && (set.lists(lower_code(code)) || set.lists(upper_code(code)))
+    listed != set.negated
+}

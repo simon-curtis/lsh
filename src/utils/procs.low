@@ -1,14 +1,14 @@
 import host
+import regexp
 import std/file
 import std/io
-import std/regex
 import std/slices
 import std/sys
 import std/text
 
 /// What `pgrep` and `pkill` select processes by. A list that is `none` selects every process.
 struct Selection {
-    pattern: regex.Regex? = none
+    pattern: *regexp.Regex? = none
     full: bool = false
     pids: i64[]? = none
     parents: i64[]? = none
@@ -31,7 +31,7 @@ fn selects(selection: Selection, candidate: host.Process) -> bool {
         return false
     }
     match selection.pattern {
-        some(pattern) => regex.is_match(pattern, candidate.command when selection.full && candidate.command.len > 0 else candidate.name)
+        some(pattern) => regexp.is_match(pattern, candidate.command when selection.full && candidate.command.len > 0 else candidate.name)
         none => true
     }
 }
@@ -102,13 +102,8 @@ fn user_list(value: str, mut bad: str) -> i64[]? {
 }
 
 /// The pattern as a regular expression over a whole name or command line when `exact`, or anywhere in it.
-fn process_pattern(source: str, exact: bool, ignore_case: bool) -> regex.Regex? {
-    let translated = translate(source, Dialect { extended: true })
-    if translated.problem.len > 0 {
-        return none
-    }
-    let pattern = "^({translated.pattern})$" when exact else translated.pattern
-    let compiled = compile_pattern(pattern, ignore_case, false) or return none
+fn process_pattern(source: str, exact: bool, ignore_case: bool) -> *regexp.Regex? {
+    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, ignore_case, whole: exact }) or return none
     some(compiled)
 }
 

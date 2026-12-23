@@ -1,7 +1,8 @@
 import host
+import regexp
 import std/io
 import std/math
-import std/regex
+import std/slices
 import std/sys
 import std/text
 
@@ -42,7 +43,7 @@ struct SedCmd {
 
 struct SedProgram {
     cmds: SedCmd[]
-    regexes: regex.Regex?[]
+    regexes: *regexp.Regex?[]
     quiet: bool
     problem: str
 }
@@ -121,13 +122,13 @@ fn sp_regex(parser: *SedParser, source: str, flags: str) -> i64 {
     if source.len == 0 {
         return -1
     }
-    let translated = translate(source, Dialect { extended: parser.extended, sed: true, multiline: text.contains(flags, "M") })
-    if translated.problem.len > 0 {
-        parser.sp_fail(translated.problem)
-        return -1
+    let options = regexp.Options {
+        grammar: SedExtended when parser.extended else Sed
+        ignore_case: text.contains(flags, "I")
+        multiline: text.contains(flags, "M")
     }
-    let compiled = compile_pattern(translated.pattern, text.contains(flags, "I"), true) catch {
-        Invalid(_, message) => {
+    let compiled = regexp.compile(source, options) catch {
+        Invalid(message) => {
             parser.sp_fail(message)
             return -1
         }
@@ -789,7 +790,7 @@ fn sed_run(sed: *Sed) {
     }
 }
 
-fn sed_regex(sed: *Sed, index: i64) -> regex.Regex? {
+fn sed_regex(sed: *Sed, index: i64) -> *regexp.Regex? {
     let use = index when index >= 0 else sed.last_re
     if use < 0 {
         sed.t.warn("no previous regular expression")
@@ -807,7 +808,7 @@ fn sed_addr_matches(sed: *Sed, address: SedAddr) -> bool {
         Last => sed.input.si_last()
         Pattern(pattern_index) => {
             let compiled = sed.sed_regex(pattern_index) ?? return false
-            regex.is_match(compiled, sed.ps)
+            regexp.is_match(compiled, sed.ps)
         }
         Step(first, step) => {
             if step <= 0 {
@@ -837,7 +838,7 @@ fn sed_selected(sed: *Sed, command_index: i64) -> bool {
             Last => sed.input.si_last()
             Pattern(pattern_index) => {
                 let compiled = sed.sed_regex(pattern_index) ?? return false
-                regex.is_match(compiled, sed.ps)
+                regexp.is_match(compiled, sed.ps)
             }
             Plus(_) => sed.line >= cmd.end_line
             Multiple(number) => number <= 0 || sed.line % number == 0
@@ -1034,24 +1035,24 @@ fn sed_cycle(sed: *Sed) -> u8 {
 
 fn sed_substitute(sed: *Sed, cmd: SedCmd) {
     let compiled = sed.sed_regex(cmd.re) ?? return
-    var all: regex.Match[] = []
-    var last_end = -1
-    for matched in regex.find_all(compiled, sed.ps) {
-        if regex.start(matched) == regex.end(matched) && regex.start(matched) == last_end {
-            continue
-        }
-        all.push(matched)
-        last_end = regex.end(matched)
-    }
+    let scan = regexp.matches(compiled, sed.ps)
+    let names_groups = slices.any(cmd.pieces, names_group)
     var out = ""
     var position = 0
     var changed = false
-    for index, matched in all {
-        if index + 1 < cmd.occurrence || changed && !cmd.global {
+    var count = 0
+    for !changed || cmd.global {
+        let matched = regexp.next(scan) ?? break
+        count += 1
+        if count < cmd.occurrence {
             continue
         }
-        out += sed.ps[position..regex.start(matched)] + sed_expand(cmd.pieces, matched)
-        position = regex.end(matched)
+        var groups: regexp.Span?[] = [regexp.Span { start: matched.start, end: matched.end }]
+        if names_groups {
+            groups = regexp.groups(compiled, sed.ps, matched)
+        }
+        out += sed.ps[position..matched.start] + sed_expand(cmd.pieces, sed.ps, groups)
+        position = matched.end
         changed = true
     }
     if !changed {
@@ -1068,14 +1069,21 @@ fn sed_substitute(sed: *Sed, cmd: SedCmd) {
     }
 }
 
-fn sed_expand(pieces: SedPiece[], matched: regex.Match) -> str {
+fn names_group(piece: SedPiece) -> bool {
+    match piece {
+        Group(number) => number > 0
+        _ => false
+    }
+}
+
+fn sed_expand(pieces: SedPiece[], input: str, groups: regexp.Span?[]) -> str {
     var out = ""
     var mode: u8 = 'E'
     var once: u8 = ' '
     for piece in pieces {
         var part = match piece {
             Literal(value) => value
-            Group(number) => regex.group(matched, number) ?? ""
+            Group(number) => span_text(input, groups, number)
             Case(kind) => {
                 if kind == 'l' || kind == 'u' {
                     once = kind

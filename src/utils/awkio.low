@@ -1,6 +1,6 @@
 import host
+import regexp
 import std/io
-import std/regex
 import std/sys
 import std/text
 
@@ -162,15 +162,15 @@ fn ak_read_paragraph(awk: *Awk, line_reader: *AwkReader) -> str? {
     }
 }
 
-fn ak_read_regex(awk: *Awk, line_reader: *AwkReader, pattern: regex.Regex) -> str? {
+fn ak_read_regex(awk: *Awk, line_reader: *AwkReader, pattern: *regexp.Regex) -> str? {
     for {
         let rest = line_reader.data[line_reader.pos..]
-        match regex.find(pattern, rest) {
+        match regexp.find(pattern, rest, 0) {
             some(found) => {
-                if regex.end(found) > regex.start(found) && (regex.end(found) < rest.len || line_reader.eof) {
-                    let rec = rest[..regex.start(found)]
-                    awk.ak_set_rt(regex.text(found))
-                    line_reader.pos += regex.end(found)
+                if found.end > found.start && (found.end < rest.len || line_reader.eof) {
+                    let rec = rest[..found.start]
+                    awk.ak_set_rt(rest[found.start..found.end])
+                    line_reader.pos += found.end
                     return rec
                 }
             }

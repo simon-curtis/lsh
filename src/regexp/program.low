@@ -1,0 +1,203 @@
+import std/math
+import std/slices
+
+enum Step {
+    /// Takes one character of the set.
+    Take(set: i64)
+    /// Goes on to the next step, or to `other` as the second choice.
+    Fork(other: i64)
+    Jump(target: i64)
+    Check(edge: Edge)
+    Open(number: i64)
+    /// `optional` marks a group that a repeat may leave out.
+    Close(number: i64, optional: bool)
+    Same(number: i64)
+    Accept
+}
+
+/// How to write the steps of a pattern.
+enum Purpose {
+    /// To read text forwards and find the groups.
+    Forward
+    /// To read text forwards, with any text in the place of a back-reference.
+    Outline
+    /// To read text from its end to its start.
+    Backward
+}
+
+const most_steps = 200000
+
+struct Program {
+    steps: Step[] = []
+    purpose: Purpose
+    sets: CharSet[]
+    ignore_case: bool
+    /// The set of every character, for a back-reference in an outline.
+    any: i64
+    /// Whether any step checks an edge, so that states depend on the characters around them.
+    checks: bool = false
+}
+
+fn assemble(root: Node, sets: CharSet[], ignore_case: bool, purpose: Purpose) -> *Program {
+    let program = new(Program { purpose, sets, ignore_case, any: sets.len - 1 })
+    program.write(root, false)
+    program.steps.push(Step.Accept)
+    program
+}
+
+fn write(program: *Program, node: Node, optional: bool) {
+    match node {
+        Empty => {}
+        Chars(set) => program.steps.push(Step.Take(set))
+        Sequence(parts) => {
+            for index in 0..parts.len {
+                program.write(parts[parts.len - 1 - index when program.purpose == Purpose.Backward else index], false)
+            }
+        }
+        Choice(branches) => program.write_choice(branches)
+        Repeat(body, least, most) => program.write_repeat(*body, least, most)
+        Group(body, number) => {
+            if program.purpose != Purpose.Forward {
+                program.write(*body, false)
+                return
+            }
+            program.steps.push(Step.Open(number))
+            program.write(*body, false)
+            program.steps.push(Step.Close(number, optional))
+        }
+        At(edge) => {
+            program.checks = true
+            program.steps.push(Step.Check(mirrored(edge) when program.purpose == Purpose.Backward else edge))
+        }
+        Reference(number) => {
+            if program.purpose == Purpose.Forward {
+                program.steps.push(Step.Same(number))
+                return
+            }
+            program.write_loop(Node.Chars(program.any))
+        }
+    }
+}
+
+fn mirrored(edge: Edge) -> Edge {
+    match edge {
+        TextStart => Edge.TextEnd
+        TextEnd => Edge.TextStart
+        LineStart => Edge.LineEnd
+        LineEnd => Edge.LineStart
+        WordStart => Edge.WordEnd
+        WordEnd => Edge.WordStart
+        AfterNonWord => Edge.BeforeNonWord
+        BeforeNonWord => Edge.AfterNonWord
+        _ => edge
+    }
+}
+
+fn write_choice(program: *Program, branches: Node[]) {
+    var exits: i64[] = []
+    for index, branch in branches {
+        if index == branches.len - 1 {
+            program.write(branch, false)
+            break
+        }
+        let fork = program.reserve()
+        program.write(branch, false)
+        exits.push(program.reserve())
+        program.steps[fork] = Step.Fork(program.steps.len)
+    }
+    for exit in exits {
+        program.steps[exit] = Step.Jump(program.steps.len)
+    }
+}
+
+/// Adds a step to be filled in when its target is known.
+fn reserve(program: *Program) -> i64 {
+    program.steps.push(Step.Accept)
+    program.steps.len - 1
+}
+
+fn write_repeat(program: *Program, body: Node, least: i64, most: i64) {
+    for _ in 0..least {
+        program.write(body, false)
+    }
+    if most < 0 {
+        program.write_loop(body)
+        return
+    }
+    if program.purpose == Purpose.Forward && has_group(body) {
+        program.write_nested_options(body, most - least)
+        return
+    }
+    var forks: i64[] = []
+    for _ in least..most {
+        forks.push(program.reserve())
+        program.write(body, true)
+    }
+    for fork in forks {
+        program.steps[fork] = Step.Fork(program.steps.len)
+    }
+}
+
+fn write_loop(program: *Program, body: Node) {
+    let fork = program.reserve()
+    program.write(body, true)
+    program.steps.push(Step.Jump(fork))
+    program.steps[fork] = Step.Fork(program.steps.len)
+}
+
+/// Writes `x{0,3}` as `((x?x)?x)?`, the form that decides which groups C's `regexec` reports.
+fn write_nested_options(program: *Program, body: Node, count: i64) {
+    let first = program.steps.len
+    for _ in 0..count {
+        let _ = program.reserve()
+    }
+    for index in 0..count {
+        program.write(body, true)
+        program.steps[first + count - 1 - index] = Step.Fork(program.steps.len)
+    }
+}
+
+fn has_group(node: Node) -> bool {
+    match node {
+        Sequence(parts) => slices.any(parts, has_group)
+        Choice(branches) => slices.any(branches, has_group)
+        Repeat(body, _, _) => has_group(*body)
+        Group(_, _) => true
+        _ => false
+    }
+}
+
+/// Whether every match of `node` begins where the text does.
+fn is_anchored(node: Node) -> bool {
+    match node {
+        At(edge) => edge == Edge.TextStart
+        Sequence(parts) => is_anchored(parts[0])
+        Choice(branches) => slices.all(branches, is_anchored)
+        Repeat(body, least, _) => least > 0 && is_anchored(*body)
+        Group(body, _) => is_anchored(*body)
+        _ => false
+    }
+}
+
+/// The number of steps `node` takes in any program, no higher than just past `most_steps`.
+fn step_count(node: Node) -> i64 {
+    let count = match node {
+        Empty => 0
+        Chars(_) => 1
+        Sequence(parts) => total_steps(parts)
+        Choice(branches) => total_steps(branches) + 2 * branches.len
+        Repeat(body, least, most) => (step_count(*body) + 2) * math.max(least + 1, most)
+        Group(body, _) => step_count(*body) + 2
+        At(_) => 1
+        Reference(_) => 3
+    }
+    math.min(count, most_steps + 1)
+}
+
+fn total_steps(nodes: Node[]) -> i64 {
+    var total = 0
+    for node in nodes {
+        total = math.min(total + step_count(node), most_steps + 1)
+    }
+    total
+}

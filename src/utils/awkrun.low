@@ -1,5 +1,5 @@
 import host
-import std/regex
+import regexp
 import std/sys
 import std/text
 
@@ -52,7 +52,7 @@ enum AwkPlace {
 struct AwkSplitter {
     mode: u8
     byte: u8
-    re: regex.Regex?
+    re: *regexp.Regex?
     widths: i64[] = []
 }
 
@@ -60,7 +60,7 @@ struct AwkSplitter {
 struct AwkFormat {
     fs: str
     rs: str
-    rs_re: regex.Regex?
+    rs_re: *regexp.Regex?
     ofs: str
     ors: str
     subsep: str
@@ -100,8 +100,8 @@ struct Awk {
     ins: [str: *AwkReader]
     stdout_stream: *AwkStream
     stderr_stream: *AwkStream
-    dynamic: [str: regex.Regex]
-    folded: [str: regex.Regex]
+    dynamic: [str: *regexp.Regex]
+    folded: [str: *regexp.Regex]
     seed: f64
     rand_state: u64
     range_on: bool[]
@@ -677,6 +677,11 @@ fn awk_csv_fields(record: str, mut out: str[]) {
     }
 }
 
+/// A regex that matches the one byte of `separator`.
+fn awk_literal(separator: str) -> str {
+    separator when awk_is_word_start(separator[0]) || awk_is_digit(separator[0]) else "\\" + separator
+}
+
 /// The splitter for a field separator. In paragraph mode a newline also separates fields.
 fn ak_splitter_for(awk: *Awk, separator: str, paragraph: bool) -> AwkSplitter? {
     if separator == " " {
@@ -688,7 +693,7 @@ fn ak_splitter_for(awk: *Awk, separator: str, paragraph: bool) -> AwkSplitter? {
     if separator.len == 1 && separator != "\\" && !paragraph {
         return AwkSplitter { mode: 'c', byte: separator[0], re: none }
     }
-    var source = literal_pattern(separator) when separator.len == 1 else separator
+    var source = awk_literal(separator) when separator.len == 1 else separator
     if paragraph {
         source = "({source})|\n"
     }
@@ -763,27 +768,19 @@ fn awk_split_text(content: str, mut out: str[], splitter: AwkSplitter) {
         }
         'p' => {
             let compiled = splitter.re ?? return
-            var last_end = -1
-            var last_empty = true
-            for matched in regex.find_all(compiled, content) {
-                let empty = regex.start(matched) == regex.end(matched)
-                if empty && regex.start(matched) == last_end && !last_empty {
-                    continue
-                }
-                out.push(regex.text(matched))
-                last_end = regex.end(matched)
-                last_empty = empty
+            for matched in regexp.find_all(compiled, content) {
+                out.push(content[matched.start..matched.end])
             }
         }
         _ => {
             let compiled = splitter.re ?? return
             var start = 0
-            for matched in regex.find_all(compiled, content) {
-                if regex.start(matched) == regex.end(matched) {
+            for matched in regexp.find_all(compiled, content) {
+                if matched.start == matched.end {
                     continue
                 }
-                out.push(content[start..regex.start(matched)])
-                start = regex.end(matched)
+                out.push(content[start..matched.start])
+                start = matched.end
             }
             out.push(content[start..])
         }
@@ -1327,7 +1324,7 @@ fn ak_emit(awk: *Awk, stream: *AwkStream, content: str) {
 }
 
 /// The regex of a pattern operand: a literal, or the string value of any other expression.
-fn ak_regex_of(awk: *Awk, expression: AwkExpr) -> regex.Regex? {
+fn ak_regex_of(awk: *Awk, expression: AwkExpr) -> *regexp.Regex? {
     match expression {
         Regex(regex_index) => {
             if !awk.ignore_case {
@@ -1343,7 +1340,7 @@ fn ak_regex_of(awk: *Awk, expression: AwkExpr) -> regex.Regex? {
 /// A regex operand ready to match: a plain string found by substring search, or a compiled regex.
 struct AwkPattern {
     literal: str
-    re: regex.Regex?
+    re: *regexp.Regex?
 }
 
 fn ak_pattern_of(awk: *Awk, expression: AwkExpr) -> AwkPattern? {
@@ -1368,39 +1365,38 @@ fn ak_pattern_of(awk: *Awk, expression: AwkExpr) -> AwkPattern? {
     AwkPattern { literal: "", re: compiled }
 }
 
-/// The spans `sub` and `gsub` replace. After a match, an empty match where it ended is skipped.
-fn awk_pattern_spans(pattern: AwkPattern, content: str) -> regex.Span[] {
-    var spans: regex.Span[] = []
-    match pattern.re {
-        some(compiled) => {
-            var last_end = -1
-            for matched in regex.find_all(compiled, content) {
-                if regex.start(matched) == regex.end(matched) && regex.start(matched) == last_end {
-                    continue
-                }
-                spans.push(regex.Span { start: regex.start(matched), end: regex.end(matched) })
-                last_end = regex.end(matched)
-            }
-        }
-        none => {
-            var position = 0
-            for {
-                let found = text.index(content[position..], pattern.literal)
-                if found < 0 {
-                    break
-                }
-                spans.push(regex.Span { start: position + found, end: position + found + pattern.literal.len })
-                position += found + pattern.literal.len
-            }
-        }
+/// The matches of `pattern` in `content` from left to right, one at a time.
+struct AwkScan {
+    pattern: AwkPattern
+    content: str
+    position: i64 = 0
+    scan: *regexp.Matches?
+}
+
+fn awk_scan(pattern: AwkPattern, content: str) -> *AwkScan {
+    let compiled = pattern.re ?? return new(AwkScan { pattern, content, scan: none })
+    new(AwkScan { pattern, content, scan: regexp.matches(compiled, content) })
+}
+
+fn next_match(search: *AwkScan) -> regexp.Match? {
+    match search.scan {
+        some(scan) => return regexp.next(scan)
+        none => {}
     }
-    spans
+    let literal = search.pattern.literal
+    let found = text.index(search.content[search.position..], literal)
+    if found < 0 {
+        return none
+    }
+    let start = search.position + found
+    search.position = start + literal.len
+    regexp.Match { start, end: search.position }
 }
 
 fn ak_matches(awk: *Awk, expression: AwkExpr, content: str) -> bool {
     let pattern = awk.ak_pattern_of(expression) ?? return false
     match pattern.re {
-        some(compiled) => regex.is_match(compiled, content)
+        some(compiled) => regexp.is_match(compiled, content)
         none => text.contains(content, pattern.literal)
     }
 }
@@ -1411,20 +1407,20 @@ fn ak_static_match(awk: *Awk, regex_index: i64, content: str) -> bool {
     }
     if awk.ignore_case {
         let folded = awk.ak_compile_dynamic(awk.prog.sources[regex_index]) ?? return false
-        return regex.is_match(folded, content)
+        return regexp.is_match(folded, content)
     }
-    regex.is_match(awk.prog.regexes[regex_index], content)
+    regexp.is_match(awk.prog.regexes[regex_index], content)
 }
 
 /// Compiles a regex given as a string, once per distinct string and case setting.
-fn ak_compile_dynamic(awk: *Awk, source: str) -> regex.Regex? {
+fn ak_compile_dynamic(awk: *Awk, source: str) -> *regexp.Regex? {
     let cache = awk.folded when awk.ignore_case else awk.dynamic
     match cache[source] {
         some(cached) => return cached
         none => {}
     }
     let compiled = awk_compile(source, awk.ignore_case) catch {
-        Invalid(_, message) => {
+        Invalid(message) => {
             awk.ak_fatal("invalid regexp: {message}: /{source}/")
             return none
         }

@@ -1,5 +1,7 @@
 import host
+import regexp
 import std/regex
+import std/slices
 import std/sys
 import std/text
 
@@ -40,17 +42,22 @@ struct GrepConfig {
     exclude_dirs: str[] = []
 }
 
-/// A compiled grep pattern set. A whole-word search keeps a second form that needs no line start before the match.
-struct Matcher {
+/// The patterns of one `grep` run, ready to match.
+enum Matcher {
+    Posix(*regexp.Regex)
+    Perl(*PerlMatcher)
+}
+
+/// The patterns of `grep -P`. A whole-word search keeps a second form that needs no line start before the match.
+struct PerlMatcher {
     re: regex.Regex
     inner: regex.Regex?
-    words: bool
 }
 
 struct GrepRun {
     t: *Tool
     c: GrepConfig
-    m: *Matcher
+    m: Matcher
     matched: bool
     errors: bool
     files: i64
@@ -245,7 +252,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     if names == 0 && (operands.len > 1 || config.recursive) {
         config.names = 1
     }
-    let run = new(GrepRun { t: utility, c: config, m: new(matcher), matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
+    let run = new(GrepRun { t: utility, c: config, m: matcher, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
     for path in operands {
         if config.recursive && path != "-" {
             run.grep_tree(path, implicit, true)
@@ -267,47 +274,45 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
 }
 
 fn grep_matcher(utility: *Tool, config: GrepConfig) -> Matcher? {
-    var parts: str[] = []
-    for raw in config.patterns {
-        let pattern = match config.syntax {
-            Fixed => literal_pattern(raw)
-            Perl => raw
-            _ => {
-                let translated = translate(raw, Dialect { extended: config.syntax == Extended })
-                if translated.problem.len > 0 {
-                    utility.warn(translated.problem)
-                    return none
-                }
-                translated.pattern
-            }
-        }
-        parts.push("(?:{pattern})")
-    }
-    var joined = text.join(parts, "|")
-    if config.lines {
-        joined = "^(?:{joined})\\z"
-    }
-    var inner: regex.Regex? = none
-    if config.words {
-        let word = "[A-Za-z0-9_]"
-        let not_word = "[^A-Za-z0-9_]"
-        let tail = "(?:{not_word}|\\z)"
-        inner = compile_pattern("{not_word}({joined}){tail}", config.ignore_case, false) catch {
+    if config.syntax == Perl {
+        let compiled = perl_matcher(config) catch {
             Invalid(_, message) => {
                 utility.warn(message)
                 return none
             }
         }
-        joined = "(?:^|{not_word})({joined}){tail}"
-        let _ = word
+        return Matcher.Perl(new(compiled))
     }
-    let compiled = compile_pattern(joined, config.ignore_case, false) catch {
-        Invalid(_, message) => {
+    let grammar = match config.syntax {
+        Fixed => regexp.Grammar.Fixed
+        Extended => regexp.Grammar.Extended
+        _ => regexp.Grammar.Basic
+    }
+    let options = regexp.Options { grammar, ignore_case: config.ignore_case, whole: config.lines, words: config.words }
+    let compiled = regexp.compile_any(config.patterns, options) catch {
+        Invalid(message) => {
             utility.warn(message)
             return none
         }
     }
-    Matcher { re: compiled, inner, words: config.words }
+    Matcher.Posix(compiled)
+}
+
+fn perl_matcher(config: GrepConfig) -> PerlMatcher ! regex.Error {
+    var joined = text.join(slices.map(config.patterns, fn(pattern: str) -> str { "(?:{pattern})" }), "|")
+    if config.lines {
+        joined = "^(?:{joined})\\z"
+    }
+    let flags = regex.Flags { ignore_case: config.ignore_case }
+    if !config.words {
+        return PerlMatcher { re: regex.compile_with(joined, flags)?, inner: none }
+    }
+    let not_word = "[^A-Za-z0-9_]"
+    let framed = "({joined})(?:{not_word}|\\z)"
+    PerlMatcher {
+        re: regex.compile_with("(?:^|{not_word}){framed}", flags)?
+        inner: regex.compile_with("{not_word}{framed}", flags)?
+    }
 }
 
 struct Hit {
@@ -317,8 +322,15 @@ struct Hit {
 
 /// The matches of `matcher` in `line` from left to right, as grep -o reports them.
 fn grep_hits(matcher: Matcher, line: str) -> Hit[] {
+    match matcher {
+        Posix(compiled) => slices.map(regexp.find_all(compiled, line), fn(found: regexp.Match) -> Hit { Hit { start: found.start, end: found.end } })
+        Perl(perl) => perl.perl_hits(line)
+    }
+}
+
+fn perl_hits(matcher: *PerlMatcher, line: str) -> Hit[] {
     var hits: Hit[] = []
-    if !matcher.words {
+    let inner = matcher.inner ?? {
         for found in regex.find_all(matcher.re, line) {
             hits.push(Hit { start: regex.start(found), end: regex.end(found) })
         }
@@ -326,7 +338,7 @@ fn grep_hits(matcher: Matcher, line: str) -> Hit[] {
     }
     var from = 0
     for from <= line.len {
-        let expression = matcher.re when from == 0 else matcher.inner ?? matcher.re
+        let expression = matcher.re when from == 0 else inner
         let base = 0 when from == 0 else from - 1
         let found = regex.find(expression, line[base..]) ?? break
         let span = regex.span(found, 1) ?? break
@@ -338,7 +350,11 @@ fn grep_hits(matcher: Matcher, line: str) -> Hit[] {
 }
 
 fn grep_selects(run: *GrepRun, line: str) -> bool {
-    regex.is_match(run.m.re, line) != run.c.invert
+    let matched = match run.m {
+        Posix(compiled) => regexp.is_match(compiled, line)
+        Perl(perl) => regex.is_match(perl.re, line)
+    }
+    matched != run.c.invert
 }
 
 fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
@@ -573,7 +589,7 @@ fn grep_line(run: *GrepRun, file_state: *GrepFile, line: str, number: i64, offse
         utility.o.put_bytes([config.end])
         return
     }
-    for hit in grep_hits(*run.m, line) {
+    for hit in grep_hits(run.m, line) {
         if hit.end == hit.start {
             continue
         }

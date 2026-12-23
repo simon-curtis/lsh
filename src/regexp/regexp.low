@@ -1,0 +1,266 @@
+import std/math
+import std/text
+
+/// How a pattern is read and what it must match.
+pub struct Options {
+    pub grammar: Grammar
+    pub ignore_case: bool = false
+    /// Whether `^` and `$` also match around the newlines inside a text.
+    pub multiline: bool = false
+    /// Whether a match must start where the text does.
+    pub starts: bool = false
+    /// Whether a match must take the whole text.
+    pub whole: bool = false
+    /// Whether a match must not touch other word characters.
+    pub words: bool = false
+}
+
+/// A POSIX regular expression ready to match: the match that starts first wins, and of those the longest.
+///
+/// Text is UTF-8, and a byte that is not part of a character counts as one. A `Regex` learns as it matches, so one thread uses it at a time.
+pub struct Regex {
+    groups: i64
+    /// The text a pattern without operators matches.
+    literal: str?
+    anchored: bool
+    /// The groups that back-references name.
+    referenced: i64[]
+    root: Node
+    sets: CharSet[]
+    ignore_case: bool
+    grouping: *Program? = none
+    forwards: *Automaton? = none
+    backwards: *Automaton? = none
+    step_sources: i64[][] = []
+    /// The steps that take a character of each letter group.
+    taking: i64[][] = []
+    /// Room for the distances of a `Trace`, kept from one match to the next.
+    distances: i64[] = []
+}
+
+pub struct Match {
+    pub start: i64
+    pub end: i64
+    /// The groups, when finding the match has found them too.
+    slots: i64[] = []
+}
+
+pub struct Span {
+    pub start: i64
+    pub end: i64
+}
+
+pub fn compile(source: str, options: Options) -> *Regex ! Error {
+    compile_any([source], options)?
+}
+
+/// Compiles a pattern that matches what any of `sources` does. Each numbers its back-references from its own first group.
+pub fn compile_any(sources: str[], options: Options) -> *Regex ! Error {
+    let parser = new(Parser { grammar: options.grammar, multiline: options.multiline })
+    var branches: Node[] = []
+    for source in sources {
+        branches.push(parser.parse(source)?)
+    }
+    var root = branches[0] when branches.len == 1 else Node.Choice(branches)
+    let framed = options.ignore_case || options.starts || options.whole || options.words
+    let literal: str? = none when framed else parser.literal_text(root)
+    if options.words {
+        root = Node.Sequence([Node.At(Edge.AfterNonWord), root, Node.At(Edge.BeforeNonWord)])
+    }
+    if options.starts || options.whole {
+        root = Node.Sequence([Node.At(Edge.TextStart), root])
+    }
+    if options.whole {
+        root = Node.Sequence([root, Node.At(Edge.TextEnd)])
+    }
+    parser.sets.push(CharSet { negated: true })
+    if step_count(root) > most_steps {
+        fail Error.Invalid("Regular expression too big")
+    }
+    new(Regex {
+        groups: parser.groups
+        literal
+        anchored: is_anchored(root)
+        referenced: parser.referenced
+        root
+        sets: parser.sets
+        ignore_case: options.ignore_case
+    })
+}
+
+/// The number of groups in the pattern.
+pub fn group_count(re: *Regex) -> i64 {
+    re.groups
+}
+
+/// Whether the pattern matches anywhere in `input`.
+pub fn is_match(re: *Regex, input: str) -> bool {
+    match re.literal {
+        some(literal) => return text.contains(input, literal)
+        none => {}
+    }
+    if re.referenced.len > 0 {
+        return re.find_with_references(input, 0) != none
+    }
+    re.forward().scan_forward(input, 0, !re.anchored, true) >= 0
+}
+
+/// The leftmost longest match in `input` that starts at or after `from`.
+pub fn find(re: *Regex, input: str, from: i64) -> Match? {
+    match re.literal {
+        some(literal) => {
+            let found = text.index(input[from..], literal)
+            return Match { start: from + found, end: from + found + literal.len } when found >= 0
+        }
+        none => {}
+    }
+    if re.referenced.len > 0 {
+        return re.find_with_references(input, from)
+    }
+    let end = re.forward().scan_forward(input, from, !re.anchored, false)
+    if end < 0 {
+        return none
+    }
+    Match { start: from when re.anchored else re.backward().scan_backward(input, from, end), end }
+}
+
+/// The matches in `input` from left to right. An empty match right after another match does not count.
+pub struct Matches {
+    re: *Regex
+    input: str
+    from: i64 = 0
+    last_end: i64 = -1
+}
+
+pub fn matches(re: *Regex, input: str) -> *Matches {
+    new(Matches { re, input })
+}
+
+pub fn next(scan: *Matches) -> Match? {
+    for scan.from <= scan.input.len {
+        let found = scan.re.find(scan.input, scan.from) ?? break
+        let touches = found.start == found.end && found.start == scan.last_end
+        scan.last_end = found.end
+        scan.from = found.end
+        if found.start == found.end {
+            scan.from += letter_at(scan.input, found.end).width when found.end < scan.input.len else 1
+        }
+        if !touches {
+            return found
+        }
+    }
+    scan.from = scan.input.len + 1
+    none
+}
+
+/// Every match in `input`, as `next` gives them.
+pub fn find_all(re: *Regex, input: str) -> Match[] {
+    let scan = matches(re, input)
+    var all: Match[] = []
+    for {
+        all.push(scan.next() ?? break)
+    }
+    all
+}
+
+/// The text of each group of `found`, a match in `input`: the whole match first, and `none` for a group that took no part.
+pub fn groups(re: *Regex, input: str, found: Match) -> Span?[] {
+    var spans: Span?[] = [Span { start: found.start, end: found.end }]
+    if re.groups == 0 {
+        return spans
+    }
+    let slots = found.slots when found.slots.len > 0 else re.trace_groups(input, found.start, found.end)
+    for number in 1..re.groups + 1 {
+        let start = slots[2 * number]
+        let end = slots[2 * number + 1]
+        spans.push(Span { start, end } when start >= 0 && end >= 0)
+    }
+    spans
+}
+
+fn assembled(re: *Regex, purpose: Purpose) -> *Program {
+    assemble(re.root, re.sets, re.ignore_case, purpose)
+}
+
+/// The program that finds the groups of a match.
+fn program(re: *Regex) -> *Program {
+    re.grouping ?? {
+        let made = re.assembled(Purpose.Forward)
+        re.grouping = made
+        made
+    }
+}
+
+fn forward(re: *Regex) -> *Automaton {
+    re.forwards ?? {
+        let machine = automaton(re.assembled(Purpose.Outline))
+        re.forwards = machine
+        machine
+    }
+}
+
+fn backward(re: *Regex) -> *Automaton {
+    re.backwards ?? {
+        let machine = automaton(re.assembled(Purpose.Backward))
+        re.backwards = machine
+        machine
+    }
+}
+
+fn blank_distances(re: *Regex, count: i64) -> i64[] {
+    for index in 0..math.min(count, re.distances.len) {
+        re.distances[index] = -1
+    }
+    for re.distances.len < count {
+        re.distances.push(-1)
+    }
+    re.distances
+}
+
+/// The steps that lead to each step without taking a character.
+fn sources(re: *Regex) -> i64[][] {
+    if re.step_sources.len > 0 {
+        return re.step_sources
+    }
+    let steps = re.program().steps
+    for _ in steps {
+        re.step_sources.push([])
+    }
+    for step, action in steps {
+        match action {
+            Take(_) => {}
+            Accept => {}
+            Jump(target) => re.step_sources[target].push(step)
+            Fork(other) => {
+                re.step_sources[step + 1].push(step)
+                re.step_sources[other].push(step)
+            }
+            _ => re.step_sources[step + 1].push(step)
+        }
+    }
+    re.step_sources
+}
+
+fn literal_text(parser: *Parser, node: Node) -> str? {
+    match node {
+        Chars(set) => {
+            let only = parser.sets[set]
+            if only.negated || only.classes.len + only.excluded.len > 0 || only.ranges.len != 1 {
+                return none
+            }
+            let range = only.ranges[0]
+            if range.low != range.high || range.low >= raw_base {
+                return none
+            }
+            text.from_char(u32(range.low))
+        }
+        Sequence(parts) => {
+            var joined = ""
+            for part in parts {
+                joined += parser.literal_text(part) ?? return none
+            }
+            joined
+        }
+        _ => none
+    }
+}

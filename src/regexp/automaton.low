@@ -1,0 +1,335 @@
+import std/slices
+
+/// What lies on one side of a position, as far as edges can tell.
+enum Side {
+    Outside
+    Newline
+    Word
+    Other
+}
+
+/// Characters that no part of a pattern tells apart.
+struct Letters {
+    side: Side
+    accepted: bool[]
+}
+
+/// The steps a search has reached, in order of where their matches start. A `-1` parts one start from the next.
+struct State {
+    reached: i64[]
+    before: Side
+    /// Whether a match may still start at a later position.
+    searching: bool
+}
+
+/// A machine that reads text one character at a time, building its states the first time they are needed.
+struct Automaton {
+    program: *Program
+    /// The letter group of each byte below 128, or `-1` before its first use and for longer characters.
+    ascii: i32[]
+    wide: [i64: i64] = [:]
+    letters: Letters[]
+    letter_ids: [str: i64] = [:]
+    states: State[] = []
+    state_ids: [str: i64] = [:]
+    /// The move from each state over each letter group: twice the next state, plus one when a match ends before the character, or `-1` when it is not known.
+    moves: i32[] = []
+    width: i64 = 16
+    round: i64 = 0
+    entered: i64[]
+    kept: i64[]
+    pending: i64[] = []
+    next: i64[] = []
+}
+
+const outside_letters = 0
+const dead = 0
+const most_moves = 1000000
+
+
+fn automaton(program: *Program) -> *Automaton {
+    let machine = new(Automaton {
+        program
+        ascii: slices.repeat([i32(-1)], 256)
+        letters: [Letters { side: Side.Outside, accepted: slices.repeat([false], program.sets.len) }]
+        entered: slices.repeat([0], program.steps.len)
+        kept: slices.repeat([0], program.steps.len)
+    })
+    machine.clear()
+    machine
+}
+
+fn clear(machine: *Automaton) {
+    machine.states = []
+    machine.state_ids = [:]
+    machine.moves = []
+    let _ = machine.state_id(State { reached: [], before: Side.Other, searching: false })
+}
+
+fn side_of(code: i64) -> Side {
+    if code == '\n' {
+        return Side.Newline
+    }
+    Side.Word when is_word(code) else Side.Other
+}
+
+fn side_before(input: str, position: i64) -> Side {
+    Side.Outside when position == 0 else side_of(letter_before(input, position).code)
+}
+
+fn side_after(input: str, position: i64) -> Side {
+    Side.Outside when position == input.len else side_of(letter_at(input, position).code)
+}
+
+/// The letter group of `letter`, which `ascii` does not list yet.
+fn sort_letter(machine: *Automaton, letter: Letter) -> i64 {
+    if letter.code >= 128 {
+        match machine.wide[letter.code] {
+            some(known) => return known
+            none => {}
+        }
+    }
+    let side = side_of(letter.code) when machine.program.checks else Side.Other
+    var accepted: bool[] = []
+    var key: u8[] = [side_number(side)]
+    for set in machine.program.sets {
+        let taken = set.accepts(letter.code, machine.program.ignore_case)
+        accepted.push(taken)
+        key.push('1' when taken else '0')
+    }
+    let name = str(key)
+    let group = machine.letter_ids[name] ?? machine.letters.len
+    if group == machine.letters.len {
+        machine.letters.push(Letters { side, accepted })
+        machine.letter_ids[name] = group
+    }
+    if letter.code < 128 {
+        machine.ascii[letter.code] = i32(group)
+    } else {
+        machine.wide[letter.code] = group
+    }
+    group
+}
+
+fn state_id(machine: *Automaton, state: State) -> i64 {
+    var key: u8[] = [side_number(state.before) + (4 when state.searching else 0)]
+    for step in state.reached {
+        let mark = step + 1
+        key.push(u8(mark & 255))
+        key.push(u8(mark >> 8 & 255))
+        key.push(u8(mark >> 16 & 255))
+    }
+    let name = str(key)
+    match machine.state_ids[name] {
+        some(known) => return known
+        none => {}
+    }
+    let id = machine.states.len
+    machine.states.push(state)
+    machine.state_ids[name] = id
+    for _ in 0..machine.width {
+        machine.moves.push(-1)
+    }
+    id
+}
+
+fn side_number(side: Side) -> u8 {
+    match side {
+        Outside => 0
+        Newline => 1
+        Word => 2
+        Other => 3
+    }
+}
+
+/// The state before any character is read: at `before`, and looking for later starts when `searching`.
+fn start_state(machine: *Automaton, before: Side, searching: bool) -> i64 {
+    let side = before when machine.program.checks else Side.Other
+    machine.state_id(State { reached: [] when searching else [0], before: side, searching })
+}
+
+/// Makes room for `letters` and drops the states built so far when they take too much of it, then returns the new number of the state `current`.
+fn make_room(machine: *Automaton, current: i64, letters: i64) -> i64 {
+    if letters < machine.width && machine.moves.len < most_moves {
+        return current
+    }
+    let state = machine.states[current]
+    for machine.width <= letters {
+        machine.width *= 2
+    }
+    machine.clear()
+    machine.state_id(state)
+}
+
+fn holds(edge: Edge, before: Side, after: Side) -> bool {
+    match edge {
+        TextStart => before == Side.Outside
+        TextEnd => after == Side.Outside
+        LineStart => before == Side.Outside || before == Side.Newline
+        LineEnd => after == Side.Outside || after == Side.Newline
+        WordStart => before != Side.Word && after == Side.Word
+        WordEnd => before == Side.Word && after != Side.Word
+        WordEdge => (before == Side.Word) != (after == Side.Word)
+        WordInside => (before == Side.Word) == (after == Side.Word)
+        AfterNonWord => before != Side.Word
+        BeforeNonWord => after != Side.Word
+    }
+}
+
+/// Works out the move from the state `current` over `letters`, and records it.
+fn build_move(machine: *Automaton, current: i64, letters: i64) -> i64 {
+    let state = machine.states[current]
+    let group = machine.letters[letters]
+    machine.round += 1
+    machine.next = []
+    var accepted = false
+    for step in state.reached {
+        if step >= 0 {
+            accepted = machine.follow(step, state.before, group) || accepted
+            continue
+        }
+        if accepted {
+            break
+        }
+        machine.part_starts()
+    }
+    if !accepted && state.searching {
+        machine.part_starts()
+        accepted = machine.follow(0, state.before, group)
+    }
+    let searching = state.searching && !accepted
+    let move = machine.next_state(group.side, searching) * 2 + (1 when accepted else 0)
+    machine.moves[current * machine.width + letters] = i32(move)
+    move
+}
+
+fn part_starts(machine: *Automaton) {
+    let next = machine.next
+    if next.len > 0 && next[next.len - 1] >= 0 {
+        machine.next.push(-1)
+    }
+}
+
+fn next_state(machine: *Automaton, before: Side, searching: bool) -> i64 {
+    var reached = machine.next
+    if reached.len > 0 && reached[reached.len - 1] < 0 {
+        reached = reached[..reached.len - 1]
+    }
+    if reached.len == 0 && !searching {
+        return dead
+    }
+    machine.state_id(State { reached, before, searching })
+}
+
+/// Follows every path from `start` up to the next character, and keeps the steps past those that take one of `group`. Returns whether a path accepts.
+fn follow(machine: *Automaton, start: i64, before: Side, group: Letters) -> bool {
+    var accepted = false
+    machine.pending.push(start)
+    for machine.pending.len > 0 {
+        let step = machine.pending[machine.pending.len - 1]
+        machine.pending.truncate(machine.pending.len - 1)
+        if machine.entered[step] == machine.round {
+            continue
+        }
+        machine.entered[step] = machine.round
+        match machine.program.steps[step] {
+            Take(set) => {
+                if group.accepted[set] && machine.kept[step + 1] != machine.round {
+                    machine.kept[step + 1] = machine.round
+                    machine.next.push(step + 1)
+                }
+            }
+            Fork(other) => {
+                machine.pending.push(other)
+                machine.pending.push(step + 1)
+            }
+            Jump(target) => machine.pending.push(target)
+            Check(edge) => {
+                if holds(edge, before, group.side) {
+                    machine.pending.push(step + 1)
+                }
+            }
+            Accept => {
+                accepted = true
+            }
+            _ => machine.pending.push(step + 1)
+        }
+    }
+    accepted
+}
+
+/// Where the leftmost match at or after `from` ends, as far right as it can, or `-1`. `earliest` settles for the first end of any match.
+fn scan_forward(machine: *Automaton, input: str, from: i64, searching: bool, earliest: bool) -> i64 {
+    var state = machine.start_state(side_before(input, from) when machine.program.checks else Side.Other, searching)
+    var found = -1
+    var position = from
+    let ascii = machine.ascii
+    var moves = machine.moves
+    var row = machine.width
+    for state != dead {
+        var letters = outside_letters
+        var width = 1
+        if position < input.len {
+            letters = i64(ascii[input[position]])
+            if letters < 0 {
+                let letter = letter_at(input, position)
+                letters = machine.sort_letter(letter)
+                width = letter.width
+                state = machine.make_room(state, letters)
+                moves = machine.moves
+                row = machine.width
+            }
+        }
+        var move = i64(moves[state * row + letters])
+        if move < 0 {
+            state = machine.make_room(state, letters)
+            move = machine.build_move(state, letters)
+            moves = machine.moves
+        }
+        if move & 1 == 1 {
+            found = position
+            if earliest {
+                return found
+            }
+        }
+        if position >= input.len {
+            break
+        }
+        state = move >> 1
+        position += width
+    }
+    found
+}
+
+/// Where the longest match that ends at `end` starts, at or after `from`.
+fn scan_backward(machine: *Automaton, input: str, from: i64, end: i64) -> i64 {
+    var state = machine.start_state(side_after(input, end) when machine.program.checks else Side.Other, false)
+    var found = end
+    var position = end
+    for state != dead {
+        var letters = outside_letters
+        var width = 1
+        if position > 0 {
+            letters = i64(machine.ascii[input[position - 1]])
+            if letters < 0 {
+                let letter = letter_before(input, position)
+                letters = machine.sort_letter(letter)
+                width = letter.width
+            }
+        }
+        state = machine.make_room(state, letters)
+        var move = i64(machine.moves[state * machine.width + letters])
+        if move < 0 {
+            move = machine.build_move(state, letters)
+        }
+        if move & 1 == 1 {
+            found = position
+        }
+        if position <= from {
+            break
+        }
+        state = move >> 1
+        position -= width
+    }
+    found
+}

@@ -1,0 +1,13 @@
+status 0
+(abc)\1: 0 <abcabc><abc>
+^(ab)\1$: 0 <abab><ab>
+^(ab)\1$: 1 <>
+(.)\1(.)\2$: 0 <ccdd><c><d>
+(["']).*\1: 0 <"it's"><">
+^(a+)\1$: 0 <aaaaaa><aaa>
+^(a+)\1$: 1 <>
+(a|ab)(c|bcd)?.*\1: 0 <abcab><ab><c>
+(a)|b\1: 2 <abcab><ab><c>
+\1(a): 2 <abcab><ab><c>
+(a\1): 2 <abcab><ab><c>
+(ab)\1: 0 <abAB><ab>

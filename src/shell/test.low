@@ -1,9 +1,8 @@
 import host
-import std/regex
+import regexp
 import std/sys
 import std/text
 import syntax
-import utils
 
 /// Evaluates a `[[ ... ]]` expression.
 pub fn cond(shell: *Shell, condition: *syntax.Cond) -> bool ! Fault {
@@ -17,6 +16,28 @@ pub fn cond(shell: *Shell, condition: *syntax.Cond) -> bool ! Fault {
     }
 }
 
+const most_patterns = 256
+
+/// Compiles the right side of `=~`, or finds it among the patterns compiled before.
+fn pattern(shell: *Shell, source: str) -> *regexp.Regex ! regexp.Error {
+    let name = ("i" when shell.opts.nocasematch else "c") + source
+    match shell.patterns[name] {
+        some(known) => return known
+        none => {}
+    }
+    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, ignore_case: shell.opts.nocasematch })?
+    if shell.patterns.len >= most_patterns {
+        shell.patterns = [:]
+    }
+    shell.patterns[name] = compiled
+    compiled
+}
+
+fn group_text(input: str, group: regexp.Span?) -> str {
+    let span = group ?? return ""
+    input[span.start..span.end]
+}
+
 fn binary_cond(shell: *Shell, operator: str, left_word: syntax.Word, right_word: syntax.Word) -> bool ! Fault {
     let left = shell.expand_one(left_word)?
     if operator == "==" || operator == "=" || operator == "!=" {
@@ -26,15 +47,15 @@ fn binary_cond(shell: *Shell, operator: str, left_word: syntax.Word, right_word:
     }
     if operator == "=~" {
         let source = shell.expand_regex(right_word)?
-        let compiled = utils.shell_pattern(source, shell.opts.nocasematch) catch {
+        let compiled = shell.pattern(source) catch {
             Invalid(reason) => fail Fault.Error("invalid regular expression `{source}': {reason}", 2, false)
         }
-        let found = regex.find(compiled, left)
+        let found = regexp.find(compiled, left, 0)
         let items: [i64: str] = [:]
         match found {
             some(matched) => {
-                for group in 0..regex.group_count(compiled) + 1 {
-                    items[group] = regex.group(matched, group) ?? ""
+                for number, group in regexp.groups(compiled, left, matched) {
+                    items[number] = group_text(left, group)
                 }
             }
             none => {}

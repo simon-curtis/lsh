@@ -1,6 +1,6 @@
 import host
+import regexp
 import std/math
-import std/regex
 import std/text
 
 /// An expr value: a string, which counts as an integer when it is one.
@@ -217,20 +217,16 @@ fn expr_match(state: *ExprState) -> ExprValue {
 }
 
 fn expr_regex(state: *ExprState, subject: str, pattern: str) -> ExprValue {
-    let translation = translate(pattern, Dialect {})
-    if translation.problem.len > 0 {
-        return state.expr_fail(translation.problem, 2)
+    let expression = regexp.compile(pattern, regexp.Options { grammar: Basic, starts: true }) catch {
+        Invalid(message) => return state.expr_fail(message, 2)
     }
-    let expression = compile_pattern("\\A(?:{translation.pattern})", false, false) catch {
-        Invalid(_, message) => return state.expr_fail(message, 2)
+    let grouped = regexp.group_count(expression) > 0
+    let matched = regexp.find(expression, subject, 0) ?? return ExprValue { s: "" when grouped else "0" }
+    if !grouped {
+        return ExprValue { s: "{matched.end}" }
     }
-    let found = regex.find(expression, subject)
-    if regex.group_count(expression) > 0 {
-        let matched = found ?? return ExprValue { s: "" }
-        return ExprValue { s: regex.group(matched, 1) ?? "" }
-    }
-    let matched = found ?? return ExprValue { s: "0" }
-    ExprValue { s: "{regex.end(matched)}" }
+    let first = regexp.groups(expression, subject, matched)[1] ?? return ExprValue { s: "" }
+    ExprValue { s: subject[first.start..first.end] }
 }
 
 fn expr_take(state: *ExprState, after: str) -> ExprValue {

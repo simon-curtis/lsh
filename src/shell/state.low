@@ -1,4 +1,5 @@
 import host
+import regexp
 import std/atomic
 import std/text
 import syntax
@@ -285,6 +286,8 @@ pub struct Shell {
     /// Parsed arithmetic expressions by their text.
     arith_cache: [str: *Compiled] = [:]
     recent_arith: Recent[*Compiled] = recent()
+    /// Compiled patterns of `[[ =~ ]]`. Each belongs to one thread, so a subshell starts without any.
+    patterns: [str: *regexp.Regex] = [:]
     /// The functions `export -f` marks, passed to programs as `BASH_FUNC_name%%`.
     pub exported_functions: [str: bool] = [:]
     pub aliases: [str: str]
@@ -514,6 +517,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.recalled = recent()
     child.arith_cache = [:]
     child.recent_arith = recent()
+    child.patterns = [:]
     child.frames = frames
     child.functions = functions
     let exported_functions: [str: bool] = [:]

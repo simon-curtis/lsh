@@ -1,6 +1,6 @@
 import host
+import regexp
 import std/math
-import std/regex
 import std/slices
 import std/sys
 import std/text
@@ -882,9 +882,9 @@ fn awk_separators(content: str, splitter: AwkSplitter) -> str[] {
         return seps
     }
     let compiled = splitter.re ?? return seps
-    for matched in regex.find_all(compiled, content) {
-        if regex.start(matched) != regex.end(matched) {
-            seps.push(regex.text(matched))
+    for matched in regexp.find_all(compiled, content) {
+        if matched.start != matched.end {
+            seps.push(content[matched.start..matched.end])
         }
     }
     seps
@@ -923,20 +923,6 @@ fn ak_split_builtin(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     awk_num(f64(pieces.len))
 }
 
-/// The matches of `compiled` in `content` that `sub` and `gsub` replace: an empty match right after a previous match is skipped.
-fn awk_matches(compiled: regex.Regex, content: str) -> regex.Match[] {
-    var all: regex.Match[] = []
-    var last_end = -1
-    for matched in regex.find_all(compiled, content) {
-        if regex.start(matched) == regex.end(matched) && regex.start(matched) == last_end {
-            continue
-        }
-        all.push(matched)
-        last_end = regex.end(matched)
-    }
-    all
-}
-
 /// The replacement text of `sub` and `gsub` for one match: `&` is the match, `\&` a literal `&`, and `\\&` a backslash before the match. Any other backslash is kept.
 fn awk_sub_text(repl: str, matched: str, mut out: u8[]) {
     var index = 0
@@ -971,7 +957,9 @@ fn ak_substitute(awk: *Awk, args: AwkExpr[], global: bool) -> AwkCell {
     var out: u8[] = []
     var position = 0
     var count = 0
-    for span in awk_pattern_spans(pattern, content) {
+    let search = awk_scan(pattern, content)
+    for {
+        let span = search.next_match() ?? break
         text.append(mut out, content[position..span.start])
         awk_sub_text(repl, content[span.start..span.end], mut out)
         position = span.end
@@ -1007,11 +995,12 @@ fn ak_gensub(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     }
     var out: u8[] = []
     var position = 0
-    for match_index, matched in awk_matches(compiled, content) {
+    for match_index, matched in regexp.find_all(compiled, content) {
         if !global && match_index + 1 != which {
             continue
         }
-        text.append(mut out, content[position..regex.start(matched)])
+        text.append(mut out, content[position..matched.start])
+        let groups = regexp.groups(compiled, content, matched)
         var index = 0
         for index < repl.len {
             let byte = repl[index]
@@ -1019,20 +1008,20 @@ fn ak_gensub(awk: *Awk, args: AwkExpr[]) -> AwkCell {
                 let next_byte = repl[index + 1]
                 index += 2
                 if next_byte >= '0' && next_byte <= '9' {
-                    text.append(mut out, regex.group(matched, i64(next_byte - '0')) ?? "")
+                    text.append(mut out, span_text(content, groups, i64(next_byte - '0')))
                 } else {
                     out.push(next_byte)
                 }
                 continue
             }
             if byte == '&' {
-                text.append(mut out, regex.text(matched))
+                text.append(mut out, content[matched.start..matched.end])
             } else {
                 out.push(byte)
             }
             index += 1
         }
-        position = regex.end(matched)
+        position = matched.end
         if !global {
             break
         }
@@ -1050,18 +1039,18 @@ fn ak_match(awk: *Awk, args: AwkExpr[]) -> AwkCell {
         groups.m = [:]
         arr = groups
     }
-    let matched = regex.find(compiled, content) ?? {
+    let matched = regexp.find(compiled, content, 0) ?? {
         awk.globals[awk_rstart] = awk_num(0.0)
         awk.globals[awk_rlength] = awk_num(-1.0)
         return awk_num(0.0)
     }
-    let start = f64(regex.start(matched) + 1)
+    let start = f64(matched.start + 1)
     awk.globals[awk_rstart] = awk_num(start)
-    awk.globals[awk_rlength] = awk_num(f64(regex.end(matched) - regex.start(matched)))
+    awk.globals[awk_rlength] = awk_num(f64(matched.end - matched.start))
     match arr {
         some(groups) => {
-            for group_index in 0..regex.group_count(compiled) + 1 {
-                let span = regex.span(matched, group_index) ?? continue
+            for group_index, group in regexp.groups(compiled, content, matched) {
+                let span = group ?? continue
                 groups.m["{group_index}"] = awk_strnum(content[span.start..span.end])
                 groups.m["{group_index}{awk.format.subsep}start"] = awk_num(f64(span.start + 1))
                 groups.m["{group_index}{awk.format.subsep}length"] = awk_num(f64(span.end - span.start))

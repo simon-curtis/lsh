@@ -1,0 +1,16 @@
+status 0
+a|ab: 0 <ab>
+foo|foobar: 0 <foobar>
+|a: 0 <a>
+(|a): 0 <a><a>
+a?(ab)?: 0 <ab><ab>
+bc|abcd: 0 <abcd>
+(a|ab)(c|bcd)?: 0 <abc><ab><c>
+(a|ab)(c|bcd)(d*): 0 <abcd><a><bcd><>
+(a*)(ab)*(b*): 0 <aab><aa><><b>
+((a)|b)*: 0 <ab><b><a>
+(ab|a)(bab)?: 0 <abab><a><bab>
+(a*)*: 0 <><>
+(a*)+: 0 <><>
+(x)|(y): 0 <x><x><>
+a|abc: 0 <ABC>

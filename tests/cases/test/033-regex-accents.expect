@@ -1,0 +1,19 @@
+status 0
+é is alpha
+É is alpha
+ß is alpha
+日 is alpha
+é is alnum
+É is alnum
+ß is alnum
+日 is alnum
+é is lower
+ß is lower
+É is upper
+« is punct
+é is print
+É is print
+ß is print
+日 is print
+« is print
+été

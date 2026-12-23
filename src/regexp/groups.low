@@ -1,0 +1,177 @@
+import std/slices
+
+/// The groups of a match while it is retraced, with the rules of C's `regexec` for groups that match nothing.
+struct Registers {
+    /// The start and end of each group, or `-1`.
+    slots: i64[]
+    /// The slots at the last group that took any text.
+    settled: i64[]
+}
+
+fn registers(groups: i64) -> Registers {
+    Registers { slots: slices.repeat([-1], 2 * groups + 2), settled: slices.repeat([-1], 2 * groups + 2) }
+}
+
+fn copy(marks: Registers) -> Registers {
+    Registers { slots: slices.clone(marks.slots), settled: slices.clone(marks.settled) }
+}
+
+fn open(marks: Registers, number: i64, position: i64) {
+    marks.slots[2 * number] = position
+    marks.slots[2 * number + 1] = -1
+}
+
+fn close(marks: Registers, number: i64, position: i64, optional: bool) {
+    if marks.slots[2 * number] < position {
+        marks.slots[2 * number + 1] = position
+        marks.settled.replace(marks.slots)
+        return
+    }
+    if optional && marks.settled[2 * number] >= 0 {
+        marks.slots.replace(marks.settled)
+        return
+    }
+    marks.slots[2 * number + 1] = position
+}
+
+fn replace(target: i64[], source: i64[]) {
+    for index in 0..source.len {
+        target[index] = source[index]
+    }
+}
+
+/// A match whose groups are being found.
+struct Trace {
+    re: *Regex
+    program: *Program
+    machine: *Automaton
+    input: str
+    /// The position before each character of the match, and its end.
+    stops: i64[] = []
+    letters: i64[] = []
+    /// How many steps each step is from the next character on a way to the end of the match, at each stop, or `-1` when no way leads there.
+    distances: i64[] = []
+}
+
+/// The slots of each group of the match `start..end`.
+fn trace_groups(re: *Regex, input: str, start: i64, end: i64) -> i64[] {
+    let trace = new(Trace { re, program: re.program(), machine: re.forward(), input })
+    var position = start
+    for position < end {
+        let letter = letter_at(input, position)
+        trace.stops.push(position)
+        let known = i64(trace.machine.ascii[input[position]])
+        trace.letters.push(trace.machine.sort_letter(letter) when known < 0 else known)
+        position += letter.width
+    }
+    trace.stops.push(end)
+    trace.find_distances()
+    trace.walk(registers(re.groups))
+}
+
+fn index_of(trace: *Trace, stop: i64, step: i64) -> i64 {
+    stop * trace.program.steps.len + step
+}
+
+fn find_distances(trace: *Trace) {
+    let sources = trace.re.sources()
+    trace.distances = trace.re.blank_distances(trace.stops.len * trace.program.steps.len)
+    var pending = [trace.program.steps.len - 1]
+    var stop = trace.stops.len - 1
+    for {
+        for step in pending {
+            trace.distances[trace.index_of(stop, step)] = 0
+        }
+        var index = 0
+        for index < pending.len {
+            let step = pending[index]
+            index += 1
+            for source in sources[step] {
+                let at = trace.index_of(stop, source)
+                if trace.distances[at] < 0 && trace.passes(source, stop) {
+                    trace.distances[at] = trace.distances[trace.index_of(stop, step)] + 1
+                    pending.push(source)
+                }
+            }
+        }
+        pending.truncate(0)
+        if stop == 0 {
+            return
+        }
+        stop -= 1
+        for step in trace.takers(trace.letters[stop]) {
+            if trace.distances[trace.index_of(stop + 1, step + 1)] >= 0 {
+                pending.push(step)
+            }
+        }
+    }
+}
+
+/// The steps that take a character of the group `letters`.
+fn takers(trace: *Trace, letters: i64) -> i64[] {
+    for trace.re.taking.len <= letters {
+        let accepted = trace.machine.letters[trace.re.taking.len].accepted
+        var steps: i64[] = []
+        for step, action in trace.program.steps {
+            match action {
+                Take(set) => {
+                    if accepted[set] {
+                        steps.push(step)
+                    }
+                }
+                _ => {}
+            }
+        }
+        trace.re.taking.push(steps)
+    }
+    trace.re.taking[letters]
+}
+
+/// Whether the way past `step` is open at `stop`.
+fn passes(trace: *Trace, step: i64, stop: i64) -> bool {
+    match trace.program.steps[step] {
+        Check(edge) => trace.input.edge_holds(edge, trace.stops[stop])
+        _ => true
+    }
+}
+
+fn edge_holds(input: str, edge: Edge, position: i64) -> bool {
+    holds(edge, side_before(input, position), side_after(input, position))
+}
+
+/// Takes the first choice that can still reach the end of the match at each fork, but not one already taken since the last character.
+fn walk(trace: *Trace, marks: Registers) -> i64[] {
+    let visited = slices.repeat([-1], trace.program.steps.len)
+    var step = 0
+    var stop = 0
+    for {
+        visited[step] = stop
+        match trace.program.steps[step] {
+            Take(_) => {
+                stop += 1
+                step += 1
+            }
+            Fork(other) => {
+                let first = trace.distances[trace.index_of(stop, step + 1)]
+                let second = trace.distances[trace.index_of(stop, other)]
+                let repeats = visited[step + 1] == stop && (visited[other] != stop || second < first)
+                step = other when second >= 0 && (first < 0 || repeats) else step + 1
+            }
+            Jump(target) => {
+                step = target
+            }
+            Open(number) => {
+                marks.open(number, trace.stops[stop])
+                step += 1
+            }
+            Close(number, optional) => {
+                marks.close(number, trace.stops[stop], optional)
+                step += 1
+            }
+            Accept => return marks.slots
+            _ => {
+                step += 1
+            }
+        }
+    }
+}

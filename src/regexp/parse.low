@@ -1,0 +1,537 @@
+import std/math
+import std/text
+
+/// The regular expressions of each program, which read stray operators and escapes in their own ways.
+pub enum Grammar {
+    /// The basic patterns of `grep`, `expr` and `nl`.
+    Basic
+    /// `grep -E`.
+    Extended
+    /// The basic patterns of `sed`.
+    Sed
+    /// `sed -E`.
+    SedExtended
+    Awk
+    /// `[[ =~ ]]` and `pgrep`, which use C's `regcomp`.
+    Shell
+    /// Text that matches itself.
+    Fixed
+}
+
+/// Why a pattern is not valid, in the words of C's `regerror`.
+pub enum Error {
+    Invalid(str)
+}
+
+enum Edge {
+    TextStart
+    TextEnd
+    LineStart
+    LineEnd
+    WordStart
+    WordEnd
+    WordEdge
+    WordInside
+    AfterNonWord
+    BeforeNonWord
+}
+
+enum Node {
+    Empty
+    Chars(set: i64)
+    Sequence(parts: Node[])
+    Choice(branches: Node[])
+    /// Repeats without end when `most` is negative.
+    Repeat(body: *Node, least: i64, most: i64)
+    Group(body: *Node, number: i64)
+    At(edge: Edge)
+    Reference(number: i64)
+}
+
+struct Parser {
+    grammar: Grammar
+    multiline: bool
+    sets: CharSet[] = []
+    groups: i64 = 0
+    /// The groups that back-references name.
+    referenced: i64[] = []
+    source: str = ""
+    position: i64 = 0
+    depth: i64 = 0
+    /// The groups before this pattern, when several patterns are read as one.
+    earlier: i64 = 0
+    /// A bit for each of the groups 1 to 9 that has closed on this branch, which a back-reference may name.
+    closed: i64 = 0
+}
+
+struct Bounds {
+    least: i64
+    most: i64
+    next: i64
+}
+
+const most_repeats = 32767
+const bad_repeat = "Invalid preceding regular expression"
+const bad_range = "Invalid range end"
+const open_bracket = "Unmatched [, [^, [:, [., or [="
+
+fn is_extended(grammar: Grammar) -> bool {
+    match grammar {
+        Basic => false
+        Sed => false
+        _ => true
+    }
+}
+
+fn is_sed(grammar: Grammar) -> bool {
+    grammar == Grammar.Sed || grammar == Grammar.SedExtended
+}
+
+/// Reads `source`, whose back-references count from the first group in it.
+fn parse(parser: *Parser, source: str) -> Node ! Error {
+    parser.source = source
+    parser.position = 0
+    parser.earlier = parser.groups
+    parser.closed = 0
+    if parser.grammar != Grammar.Fixed {
+        return parser.parse_choice()?
+    }
+    var letters: Node[] = []
+    for !parser.at_end() {
+        letters.push(parser.parse_letter())
+    }
+    Node.Sequence(letters)
+}
+
+fn at_end(parser: *Parser) -> bool {
+    parser.position >= parser.source.len
+}
+
+/// Whether the operator `symbol` comes next, which a basic pattern writes as `\symbol`.
+fn sees(parser: *Parser, symbol: u8) -> bool {
+    let at = parser.position
+    if is_extended(parser.grammar) {
+        return at < parser.source.len && parser.source[at] == symbol
+    }
+    at + 1 < parser.source.len && parser.source[at] == '\\' && parser.source[at + 1] == symbol
+}
+
+fn operator_width(parser: *Parser) -> i64 {
+    1 when is_extended(parser.grammar) else 2
+}
+
+fn sees_repeat(parser: *Parser) -> bool {
+    if parser.at_end() {
+        return false
+    }
+    parser.source[parser.position] == '*' || parser.sees('+') || parser.sees('?') || parser.sees('{') && !parser.brace_is_text()
+}
+
+/// Whether the brace that comes next stands for itself because no bounds follow it.
+fn brace_is_text(parser: *Parser) -> bool {
+    if parser.grammar != Grammar.Extended && parser.grammar != Grammar.Awk {
+        return false
+    }
+    let body = parser.position + 1
+    if parser.grammar == Grammar.Awk && body < parser.source.len && parser.source[body] == ',' {
+        return true
+    }
+    var index = body
+    for index < parser.source.len && (is_digit(parser.source[index]) || parser.source[index] == ',') {
+        index += 1
+    }
+    if index == body || index < parser.source.len {
+        return index == body || parser.source[index] != '}'
+    }
+    parser.grammar == Grammar.Extended
+}
+
+fn is_digit(byte: u8) -> bool {
+    byte >= '0' && byte <= '9'
+}
+
+fn chars(parser: *Parser, set: CharSet) -> Node {
+    parser.sets.push(set)
+    Node.Chars(parser.sets.len - 1)
+}
+
+fn literal(parser: *Parser, code: i64) -> Node {
+    parser.chars(CharSet { ranges: [Range { low: code, high: code }] })
+}
+
+fn parse_letter(parser: *Parser) -> Node {
+    let letter = letter_at(parser.source, parser.position)
+    parser.position += letter.width
+    parser.literal(letter.code)
+}
+
+fn parse_choice(parser: *Parser) -> Node ! Error {
+    let before = parser.closed
+    var known = before
+    var branches: Node[] = []
+    for {
+        parser.closed = before
+        branches.push(parser.parse_sequence()?)
+        known = known | parser.closed
+        if !parser.sees('|') {
+            break
+        }
+        parser.position += parser.operator_width()
+    }
+    parser.closed = known
+    branches[0] when branches.len == 1 else Node.Choice(branches)
+}
+
+fn parse_sequence(parser: *Parser) -> Node ! Error {
+    var parts: Node[] = []
+    var nothing_to_repeat = true
+    for !parser.at_end() && !parser.sees('|') && !(parser.depth > 0 && parser.sees(')')) {
+        if nothing_to_repeat && parser.sees_repeat() && is_extended(parser.grammar) {
+            if parser.grammar != Grammar.Extended {
+                fail Error.Invalid(bad_repeat)
+            }
+            parser.position = parser.parse_bounds()?.next
+            continue
+        }
+        var item = parser.parse_stray_operator() when nothing_to_repeat && parser.sees_repeat() else parser.parse_item(parts.len == 0)?
+        let is_edge = match item {
+            At(_) => true
+            _ => false
+        }
+        nothing_to_repeat = is_edge && parser.grammar != Grammar.Awk
+        for !nothing_to_repeat && parser.sees_repeat() {
+            let bounds = parser.parse_bounds()?
+            parser.position = bounds.next
+            item = Node.Repeat(new(item), bounds.least, bounds.most)
+        }
+        parts.push(item)
+    }
+    match parts.len {
+        0 => Node.Empty
+        1 => parts[0]
+        _ => Node.Sequence(parts)
+    }
+}
+
+/// A repeat operator that a basic pattern takes as text because nothing comes before it.
+fn parse_stray_operator(parser: *Parser) -> Node {
+    if parser.source[parser.position] == '\\' {
+        parser.position += 1
+    }
+    parser.parse_letter()
+}
+
+fn parse_bounds(parser: *Parser) -> Bounds ! Error {
+    if parser.source[parser.position] == '*' {
+        return Bounds { least: 0, most: -1, next: parser.position + 1 }
+    }
+    let body = parser.position + parser.operator_width()
+    match parser.source[body - 1] {
+        '+' => return Bounds { least: 1, most: -1, next: body }
+        '?' => return Bounds { least: 0, most: 1, next: body }
+        _ => {}
+    }
+    let close = "}}" when is_extended(parser.grammar) else "\\}}"
+    let length = text.index(parser.source[body..], close)
+    if length < 0 {
+        fail Error.Invalid("Unmatched \\{{")
+    }
+    let limits = text.cut(parser.source[body..body + length], ",")
+    let least = bound(limits.before, 0)
+    let most = bound(limits.after, -1) when limits.found else least
+    if length == 0 || least == malformed || most == malformed || most >= 0 && most < least {
+        fail Error.Invalid("Invalid content of \\{{\\}}")
+    }
+    if least > most_repeats || most > most_repeats {
+        fail Error.Invalid("Regular expression too big")
+    }
+    Bounds { least, most, next: body + length + close.len }
+}
+
+const malformed = -2
+
+/// The number `digits` spells, no higher than just past `most_repeats`.
+fn bound(digits: str, missing: i64) -> i64 {
+    if digits.len == 0 {
+        return missing
+    }
+    var value = 0
+    for digit in bytes(digits) {
+        if !is_digit(digit) {
+            return malformed
+        }
+        value = math.min(value * 10 + i64(digit - '0'), most_repeats + 1)
+    }
+    value
+}
+
+fn parse_item(parser: *Parser, first: bool) -> Node ! Error {
+    let extended = is_extended(parser.grammar)
+    if parser.sees('(') {
+        return parser.parse_group()?
+    }
+    if parser.sees(')') && (!extended || parser.grammar == Grammar.SedExtended) {
+        fail Error.Invalid("Unmatched ) or \\)")
+    }
+    match parser.source[parser.position] {
+        '\\' => parser.parse_escape()?
+        '[' => parser.parse_bracket()?
+        '.' => {
+            parser.position += 1
+            parser.chars(CharSet { negated: true })
+        }
+        '^' => {
+            if !extended && !first {
+                return parser.parse_letter()
+            }
+            parser.position += 1
+            Node.At(Edge.LineStart when parser.multiline else Edge.TextStart)
+        }
+        '$' => {
+            let rest = parser.source[parser.position + 1..]
+            if !extended && rest.len > 0 && !text.starts_with(rest, "\\)") && !text.starts_with(rest, "\\|") {
+                return parser.parse_letter()
+            }
+            parser.position += 1
+            Node.At(Edge.LineEnd when parser.multiline else Edge.TextEnd)
+        }
+        _ => parser.parse_letter()
+    }
+}
+
+fn parse_group(parser: *Parser) -> Node ! Error {
+    parser.position += parser.operator_width()
+    parser.groups += 1
+    let number = parser.groups
+    parser.depth += 1
+    let body = parser.parse_choice()?
+    parser.depth -= 1
+    if !parser.sees(')') {
+        fail Error.Invalid("Unmatched ( or \\(")
+    }
+    parser.position += parser.operator_width()
+    let own = number - parser.earlier
+    if own <= 9 {
+        parser.closed = parser.closed | (1 << own)
+    }
+    Node.Group(new(body), number)
+}
+
+fn parse_escape(parser: *Parser) -> Node ! Error {
+    if parser.position + 1 >= parser.source.len {
+        fail Error.Invalid("Trailing backslash")
+    }
+    if is_sed(parser.grammar) && parser.byte_escape().width > 0 {
+        return parser.parse_bytes()
+    }
+    let letter = parser.source[parser.position + 1]
+    if letter >= '1' && letter <= '9' && parser.grammar != Grammar.Awk {
+        let number = i64(letter - '0')
+        if parser.closed & (1 << number) == 0 {
+            fail Error.Invalid("Invalid back reference")
+        }
+        parser.position += 2
+        parser.referenced.push(parser.earlier + number)
+        return Node.Reference(parser.earlier + number)
+    }
+    let item = match letter {
+        '<' => Node.At(Edge.WordStart)
+        '>' => Node.At(Edge.WordEnd)
+        'b' => Node.At(Edge.WordEdge)
+        'B' => Node.At(Edge.WordInside)
+        '`' => Node.At(Edge.TextStart)
+        '\'' => Node.At(Edge.TextEnd)
+        'w' => parser.chars(CharSet { classes: [Class.Word] })
+        'W' => parser.chars(CharSet { excluded: [Class.Word] })
+        's' => parser.chars(CharSet { classes: [Class.Space] })
+        'S' => parser.chars(CharSet { excluded: [Class.Space] })
+        'n' => parser.literal('\n' when parser.grammar == Grammar.Awk else 'n')
+        't' => parser.literal('\t' when parser.grammar == Grammar.Awk else 't')
+        _ => {
+            parser.position += 1
+            return parser.parse_letter()
+        }
+    }
+    parser.position += 2
+    item
+}
+
+/// A byte that a pattern of `sed` spells with an escape, or a width of zero.
+struct ByteEscape {
+    byte: u8
+    width: i64
+}
+
+fn byte_escape(parser: *Parser) -> ByteEscape {
+    let at = parser.position
+    if at + 1 >= parser.source.len || parser.source[at] != '\\' {
+        return ByteEscape { byte: 0, width: 0 }
+    }
+    match parser.source[at + 1] {
+        'a' => ByteEscape { byte: 7, width: 2 }
+        'f' => ByteEscape { byte: 12, width: 2 }
+        'n' => ByteEscape { byte: '\n', width: 2 }
+        'r' => ByteEscape { byte: '\r', width: 2 }
+        't' => ByteEscape { byte: '\t', width: 2 }
+        'v' => ByteEscape { byte: 11, width: 2 }
+        'x' => parser.numbered_byte(16, 2)
+        'o' => parser.numbered_byte(8, 3)
+        'd' => parser.numbered_byte(10, 3)
+        'c' => {
+            if at + 2 >= parser.source.len {
+                return ByteEscape { byte: 0, width: 0 }
+            }
+            ByteEscape { byte: text.upper_byte(parser.source[at + 2]) ^ 64, width: 3 }
+        }
+        _ => ByteEscape { byte: 0, width: 0 }
+    }
+}
+
+fn numbered_byte(parser: *Parser, base: i64, most_digits: i64) -> ByteEscape {
+    let start = parser.position + 2
+    var value = 0
+    var index = start
+    for index < parser.source.len && index - start < most_digits {
+        let digit = text.digit(parser.source[index], base)
+        if digit < 0 {
+            break
+        }
+        value = value * base + digit
+        index += 1
+    }
+    ByteEscape { byte: u8(value & 255), width: index - parser.position when index > start else 0 }
+}
+
+/// Reads a run of byte escapes, which may spell characters of several bytes.
+fn parse_bytes(parser: *Parser) -> Node {
+    var spelled: u8[] = []
+    for {
+        let escape = parser.byte_escape()
+        if escape.width == 0 || spelled.len > 0 && (escape.byte < 128 || spelled[0] < 128) {
+            break
+        }
+        spelled.push(escape.byte)
+        parser.position += escape.width
+        if parser.at_letter_end(spelled) {
+            break
+        }
+    }
+    let letters = str(spelled)
+    var parts: Node[] = []
+    var index = 0
+    for index < letters.len {
+        let letter = letter_at(letters, index)
+        parts.push(parser.literal(letter.code))
+        index += letter.width
+    }
+    parts[0] when parts.len == 1 else Node.Sequence(parts)
+}
+
+fn at_letter_end(_: *Parser, spelled: u8[]) -> bool {
+    spelled[0] < 128 || letter_at(str(spelled), 0).width > 1
+}
+
+/// One end of a range in brackets: a character, or a whole class.
+struct Element {
+    code: i64
+    class: Class? = none
+}
+
+fn parse_bracket(parser: *Parser) -> Node ! Error {
+    parser.position += 1
+    var set = CharSet {}
+    if !parser.at_end() && parser.source[parser.position] == '^' {
+        set.negated = true
+        parser.position += 1
+    }
+    if parser.at_end() {
+        fail Error.Invalid("Invalid regular expression")
+    }
+    let start = parser.position
+    for {
+        if parser.at_end() {
+            fail Error.Invalid(open_bracket)
+        }
+        let first = parser.position == start
+        if parser.source[parser.position] == ']' && !first {
+            parser.position += 1
+            return parser.chars(set)
+        }
+        if parser.sees_range() && !first && parser.grammar != Grammar.Awk {
+            fail Error.Invalid(bad_range)
+        }
+        let low = parser.parse_element()?
+        match low.class {
+            some(class) => {
+                set.classes.push(class)
+                continue
+            }
+            none => {}
+        }
+        if !parser.sees_range() {
+            set.ranges.push(Range { low: low.code, high: low.code })
+            continue
+        }
+        parser.position += 1
+        let high = parser.parse_element()?
+        if high.class != none || high.code < low.code {
+            fail Error.Invalid(bad_range)
+        }
+        set.ranges.push(Range { low: low.code, high: high.code })
+    }
+}
+
+/// Whether a hyphen comes next that does not end the brackets.
+fn sees_range(parser: *Parser) -> bool {
+    let at = parser.position
+    at + 1 < parser.source.len && parser.source[at] == '-' && parser.source[at + 1] != ']'
+}
+
+fn parse_element(parser: *Parser) -> Element ! Error {
+    let at = parser.position
+    if at + 1 < parser.source.len {
+        let following = parser.source[at + 1]
+        if parser.source[at] == '[' && (following == ':' || following == '=' || following == '.') {
+            return parser.parse_named_element(following)?
+        }
+        if parser.source[at] == '\\' && parser.grammar == Grammar.Awk {
+            parser.position += 2
+            return Element {
+                code: match following {
+                    'n' => '\n'
+                    't' => '\t'
+                    _ => i64(following)
+                }
+            }
+        }
+        let escape = parser.byte_escape()
+        if is_sed(parser.grammar) && escape.width > 0 {
+            parser.position += escape.width
+            return Element { code: letter_at(str([escape.byte]), 0).code }
+        }
+    }
+    if parser.at_end() {
+        fail Error.Invalid(open_bracket)
+    }
+    let letter = letter_at(parser.source, at)
+    parser.position += letter.width
+    Element { code: letter.code }
+}
+
+/// Reads `[:class:]`, `[=a=]` or `[.a.]`.
+fn parse_named_element(parser: *Parser, kind: u8) -> Element ! Error {
+    let start = parser.position + 2
+    let length = text.index(parser.source[start..], str([kind, ']']))
+    if length < 0 {
+        fail Error.Invalid(open_bracket)
+    }
+    let name = parser.source[start..start + length]
+    parser.position = start + length + 2
+    if kind == ':' {
+        return Element { code: 0, class: class_named(name) ?? fail Error.Invalid("Invalid character class name") }
+    }
+    if name.len != 1 {
+        fail Error.Invalid("Invalid collation character")
+    }
+    Element { code: i64(name[0]) }
+}
