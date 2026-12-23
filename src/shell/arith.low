@@ -15,7 +15,7 @@ pub fn fault(message: str) -> Fault {
 /// The fault as reported by the command `name`, which bash puts before the message of one that does not end the shell.
 pub fn within(fault: Fault, name: str) -> Fault {
     match fault {
-        Error(message, status, fatal) => fault when fatal else Fault.Error("{name}: {message}", status, false)
+        Error(message, status, fatal) => fault when fatal || text.ends_with(message, ": readonly variable") else Fault.Error("{name}: {message}", status, false)
         Arithmetic(message) => Fault.Arithmetic("{name}: {message}")
     }
 }
