@@ -79,10 +79,22 @@ fn run_background(shell: *Shell, body: syntax.AndOr, done: chan[i64]) {
     done <- shell.status
 }
 
+/// Whether `pipeline` is one command with no `!` or `time`.
+fn is_lone(pipeline: syntax.Pipeline) -> bool {
+    pipeline.commands.len == 1 && !pipeline.negate && !pipeline.timed
+}
+
+fn run_command_alone(shell: *Shell, command: syntax.Command) -> i64 {
+    let status = shell.run_command(command)
+    shell.set_lone_pipestatus(status)
+    shell.status = status
+    status
+}
+
 /// Runs an and-or list. `set -e` applies only to the last pipeline, and only when it runs.
 pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
     if and_or.rest.len == 0 {
-        let status = shell.run_pipeline(and_or.first)
+        let status = shell.run_command_alone(and_or.first.commands[0]) when is_lone(and_or.first) && !shell.tasks.runs_jobs else shell.run_pipeline(and_or.first)
         if shell.flow == Flow.Normal {
             shell.check_errexit(and_or.first, status)
         }
@@ -351,11 +363,10 @@ fn run_untimed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         if pipeline.negate {
             shell.quiet_errexit += 1
         }
-        status = shell.run_command(pipeline.commands[0])
+        status = shell.run_command_alone(pipeline.commands[0])
         if pipeline.negate {
             shell.quiet_errexit -= 1
         }
-        shell.set_lone_pipestatus(status)
     } else {
         status = shell.run_stages(pipeline)
     }
