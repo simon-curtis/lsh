@@ -73,8 +73,7 @@ struct AwkFormat {
 /// A running awk program.
 struct Awk {
     encoding: chars.Encoding
-    /// The last long text found to be ASCII, so that a loop over its characters does not read it all at each step.
-    plain: str
+    offsets: *chars.OffsetCache
     t: *Tool
     prog: *AwkProgram
     globals: AwkCell[]
@@ -421,7 +420,7 @@ fn awk_new(utility: *Tool, prog: AwkProgram) -> *Awk {
     let std_out = new(AwkStream { o: utility.o, kind: 's', handle: none, temp: "", cmd: "" })
     let std_err = new(AwkStream { o: host.out(utility.x.stderr), kind: 'e', handle: none, temp: "", cmd: "" })
     let awk = new(Awk {
-        encoding: utility.encoding(), plain: "", t: utility, prog: new(prog), globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
+        encoding: utility.encoding(), offsets: chars.new_offset_cache(), t: utility, prog: new(prog), globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
         format: new(AwkFormat {
             splitter: AwkSplitter { mode: ' ', byte: ' ', re: none }, fs: " ", rs: "\n", rs_re: none, ofs: " ", ors: "\n",
             subsep: "\x1c", convfmt: "%.6g", ofmt: "%.6g"

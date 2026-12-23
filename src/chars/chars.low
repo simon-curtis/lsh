@@ -138,12 +138,20 @@ pub fn offset_of(encoding: Encoding, input: str, letters: i64) -> i64 {
     if encoding == Encoding.Bytes || text.is_ascii(input) {
         return letters
     }
-    var position = 0
+    encoding.walk(input, 0, letters)
+}
+
+/// The offset in bytes of the character `letters` characters after the one at `from`, or the length of `input` when it has fewer.
+pub fn walk(encoding: Encoding, input: str, from: i64, letters: i64) -> i64 {
+    if letters >= input.len - from {
+        return input.len
+    }
+    var position = from
     for _ in 0..letters {
         if position >= input.len {
             break
         }
-        position += encoding.letter_at(input, position).width
+        position += 1 when input[position] < 128 else encoding.letter_at(input, position).width
     }
     position
 }

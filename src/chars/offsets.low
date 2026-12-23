@@ -1,0 +1,134 @@
+import std/math
+import std/slices
+import std/text
+
+/// Characters between two marks.
+const stride = 32
+
+/// Characters that are quicker to walk over than to look up.
+pub const short_walk = 8 * stride
+
+/// Texts that an `OffsetCache` holds.
+const capacity = 8
+
+/// A UTF-8 text with the offsets of some of its characters. Marks are made only as far as a question needs.
+pub struct Offsets {
+    content: str
+    ascii: bool
+    /// The offset in bytes of every `stride`th character, from the first.
+    marks: i64[]
+    /// The number of characters, or -1 until asked for.
+    total: i64
+    /// The turn of the cache that asked about the text last.
+    used: i64
+}
+
+/// The texts asked about last, so that a loop over the characters of a few long texts does not read them from the start at each step.
+pub struct OffsetCache {
+    entries: *Offsets[]
+    turn: i64
+}
+
+pub fn new_offset_cache() -> *OffsetCache {
+    new(OffsetCache { entries: [], turn: 0 })
+}
+
+/// The offsets of `content` if it is among the texts held.
+pub fn held(cache: *OffsetCache, content: str) -> *Offsets? {
+    for entry in cache.entries {
+        if entry.content.len == content.len && entry.content == content {
+            cache.turn += 1
+            entry.used = cache.turn
+            return entry
+        }
+    }
+    none
+}
+
+/// The offsets of `content`, which takes the place of the text unused for longest when it is not held.
+pub fn offsets_of(cache: *OffsetCache, content: str) -> *Offsets {
+    match cache.held(content) {
+        some(entry) => return entry
+        none => {}
+    }
+    let ascii = text.is_ascii(content)
+    let entry = cache.vacancy()
+    entry.content = content
+    entry.ascii = ascii
+    entry.total = content.len when ascii else -1
+    entry.marks.truncate(1)
+    cache.turn += 1
+    entry.used = cache.turn
+    entry
+}
+
+fn vacancy(cache: *OffsetCache) -> *Offsets {
+    if cache.entries.len < capacity {
+        let entry = new(Offsets { content: "", ascii: true, marks: [0], total: 0, used: 0 })
+        cache.entries.push(entry)
+        return entry
+    }
+    var oldest = cache.entries[0]
+    for entry in cache.entries {
+        if entry.used < oldest.used {
+            oldest = entry
+        }
+    }
+    oldest
+}
+
+/// The number of characters in the text.
+pub fn length(offsets: *Offsets) -> i64 {
+    if offsets.total < 0 {
+        let last = offsets.marks.len - 1
+        offsets.total = last * stride + Encoding.Utf8.count(offsets.content[offsets.marks[last]..])
+    }
+    offsets.total
+}
+
+/// The number of characters in the first `offset` bytes of the text.
+pub fn count_before(offsets: *Offsets, offset: i64) -> i64 {
+    if offsets.ascii {
+        return offset
+    }
+    for offsets.marks[offsets.marks.len - 1] < offset && offsets.extend() {}
+    let block = slices.lower_bound(offsets.marks, offset + 1) - 1
+    block * stride + Encoding.Utf8.count(offsets.content[offsets.marks[block]..offset])
+}
+
+/// Up to `count` characters of the text, after the first `start`.
+pub fn slice(offsets: *Offsets, start: i64, count: i64) -> str {
+    let first = math.min(start, offsets.content.len)
+    let from = offsets.locate(first)
+    let rest = offsets.content[from..]
+    if offsets.ascii || count >= rest.len {
+        return rest[..math.min(count, rest.len)]
+    }
+    if count <= short_walk {
+        return rest[..Encoding.Utf8.walk(rest, 0, count)]
+    }
+    rest[..offsets.locate(first + count) - from]
+}
+
+/// The offset in bytes of the character `letters` characters into the text, or its length when it has fewer.
+fn locate(offsets: *Offsets, letters: i64) -> i64 {
+    if offsets.ascii {
+        return math.min(letters, offsets.content.len)
+    }
+    for offsets.marks.len * stride <= letters {
+        if !offsets.extend() {
+            return offsets.content.len
+        }
+    }
+    Encoding.Utf8.walk(offsets.content, offsets.marks[letters / stride], letters % stride)
+}
+
+/// Adds a mark, unless the text ends first.
+fn extend(offsets: *Offsets) -> bool {
+    let position = Encoding.Utf8.walk(offsets.content, offsets.marks[offsets.marks.len - 1], stride)
+    if position == offsets.content.len {
+        return false
+    }
+    offsets.marks.push(position)
+    true
+}

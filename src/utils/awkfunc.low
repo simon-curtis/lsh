@@ -609,28 +609,41 @@ fn ak_array_arg(awk: *Awk, expression: AwkExpr) -> *AwkArray? {
 
 const long_text = 256
 
-/// The encoding to read `content` with, which is bytes for a long ASCII text.
-fn ak_encoding(awk: *Awk, content: str) -> chars.Encoding {
-    if awk.encoding == Bytes || content.len < long_text {
-        return awk.encoding
-    }
-    if content.len != awk.plain.len || content != awk.plain {
-        if !text.is_ascii(content) {
-            return awk.encoding
-        }
-        awk.plain = content
-    }
-    chars.Encoding.Bytes
-}
-
 /// The number of characters in `content`.
 fn ak_count(awk: *Awk, content: str) -> AwkCell {
-    awk_num(f64(awk.ak_encoding(content).count(content)))
+    if awk.encoding == Bytes || content.len < long_text {
+        return awk_num(f64(awk.encoding.count(content)))
+    }
+    awk_num(f64(awk.offsets.offsets_of(content).length()))
 }
 
 /// The place, counted in characters from 1, of the byte at `offset` in `content`.
 fn ak_ordinal(awk: *Awk, content: str, offset: i64) -> AwkCell {
-    awk_num(f64(awk.encoding.count(content[..offset]) + 1))
+    if awk.encoding == Bytes || offset < long_text {
+        return awk_num(f64(awk.encoding.count(content[..offset]) + 1))
+    }
+    let offsets = awk.offsets.held(content) ?? {
+        if text.is_ascii(content[..offset]) {
+            return awk_num(f64(offset + 1))
+        }
+        awk.offsets.offsets_of(content)
+    }
+    awk_num(f64(offsets.count_before(offset) + 1))
+}
+
+/// Up to `count` characters of `content`, after the first `start`.
+fn ak_slice(awk: *Awk, content: str, start: i64, count: i64) -> str {
+    if awk.encoding == Bytes || content.len < long_text {
+        let rest = content[awk.encoding.offset_of(content, start)..]
+        return rest[..awk.encoding.offset_of(rest, count)]
+    }
+    if start <= chars.short_walk {
+        let rest = content[awk.encoding.walk(content, 0, start)..]
+        if count <= chars.short_walk || count >= rest.len {
+            return rest[..awk.encoding.walk(rest, 0, count)]
+        }
+    }
+    awk.offsets.offsets_of(content).slice(start, count)
 }
 
 fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
@@ -668,9 +681,7 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
                 }
                 count = awk_to_int(awk_trunc(number))
             }
-            let encoding = awk.ak_encoding(content)
-            let rest = content[encoding.offset_of(content, start - 1)..]
-            awk_str(rest[..encoding.offset_of(rest, count)])
+            awk_str(awk.ak_slice(content, start - 1, count))
         }
         Index => {
             var content = awk.ak_arg_text(args, 0)
@@ -1085,14 +1096,14 @@ fn ak_match(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     }
     let start = awk.ak_ordinal(content, matched.start)
     awk.globals[awk_rstart] = start
-    awk.globals[awk_rlength] = awk.ak_count(content[matched.start..matched.end])
+    awk.globals[awk_rlength] = awk_num(f64(awk.encoding.count(content[matched.start..matched.end])))
     match arr {
         some(groups) => {
             for group_index, group in regexp.groups(compiled, content, matched) {
                 let span = group ?? continue
                 groups.m["{group_index}"] = awk_strnum(content[span.start..span.end])
                 groups.m["{group_index}{awk.format.subsep}start"] = awk.ak_ordinal(content, span.start)
-                groups.m["{group_index}{awk.format.subsep}length"] = awk.ak_count(content[span.start..span.end])
+                groups.m["{group_index}{awk.format.subsep}length"] = awk_num(f64(awk.encoding.count(content[span.start..span.end])))
             }
         }
         none => {}
