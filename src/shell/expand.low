@@ -539,7 +539,7 @@ fn lookup_param(shell: *Shell, param: *syntax.Param) -> Got ! Fault {
         match shell.find_var(param.name) {
             some(variable) => {
                 if variable.nameref && !variable.unset {
-                    return single(some(scalar_of(variable)))
+                    return single(some(shell.resolve(param.name)))
                 }
             }
             none => {}
@@ -591,8 +591,12 @@ fn is_special(name: str) -> bool {
 
 /// Looks up `${name[subscript]}`. A subscript before the first element reads as unset, except under `${#`, where `measured` makes it an error.
 fn lookup_element(shell: *Shell, name: str, subscript: syntax.Word, measured: bool) -> Got ! Fault {
+    shell.element_of(name, shell.lookup(name), subscript, measured)
+}
+
+/// Looks up element `subscript` of `variable`, which messages call `name`.
+fn element_of(shell: *Shell, name: str, variable: *Var?, subscript: syntax.Word, measured: bool) -> Got ! Fault {
     let key_text = syntax.plain(subscript)
-    let variable = shell.lookup(name)
     if key_text == "@" || key_text == "*" {
         let vals: str[] = match variable {
             some(found) => values(found)
@@ -1376,7 +1380,7 @@ fn transform(shell: *Shell, name: str, value: str, operator: u8) -> str {
         'u' => shell.encoding_of_text(value).capitalize(value)
         'A' => {
             let attrs = shell.attributes(name)
-            let assignment = "{name}={shell_quote(value)}"
+            let assignment = "{shell.resolve(name)}={shell_quote(value)}"
             assignment when attrs.len == 0 else "declare -{attrs} {assignment}"
         }
         'a' => shell.attributes(name)
@@ -1388,7 +1392,7 @@ fn transform(shell: *Shell, name: str, value: str, operator: u8) -> str {
 /// `${a[@]@A}`: the assignment, or `declare` command, that makes the variable `name` again.
 fn whole_declaration(shell: *Shell, name: str) -> str {
     let variable = shell.lookup(name) ?? return ""
-    let assignment = "{name}={array_text(variable)}"
+    let assignment = "{shell.resolve(name)}={array_text(variable)}"
     let letters = variable.attribute_letters()
     "declare -{letters} {assignment}" when letters.len > 0 else assignment
 }

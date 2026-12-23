@@ -1,0 +1,16 @@
+status 0
+p
+q
+declare -- p="5"
+declare -- q="5"
+declare -n r="q"
+1
+declare -- a="2"
+declare -a b=([1]="2")
+0
+1
+1
+0
+1
+0
+1

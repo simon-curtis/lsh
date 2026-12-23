@@ -927,7 +927,7 @@ fn cond_operator(parser: *Parser) -> str {
 }
 
 fn is_unary(operator: str) -> bool {
-    text.index_byte("abcdefghknoprstuvwxzGLNOS", operator[1]) >= 0
+    text.index_byte("abcdefghknoprstuvwxzGLNORS", operator[1]) >= 0
 }
 
 /// The text of a word made of one literal part, or the empty string.

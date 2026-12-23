@@ -12,7 +12,11 @@ import syntax
 
 /// Performs an assignment word.
 pub fn assign(shell: *Shell, assignment: syntax.Assign) ! Fault {
-    shell.assign_into(shell.var_for(assignment.name), assignment)?
+    let target = shell.var_for(assignment.name)
+    if target.nameref && shell.resolve(assignment.name).len == 0 {
+        fail shell.abandoning(fault(""))
+    }
+    shell.assign_into(target, assignment)?
     if shell.hash.len > 0 || !shell.scan.moved {
         shell.note_change(shell.resolve(assignment.name))
     }
@@ -20,7 +24,11 @@ pub fn assign(shell: *Shell, assignment: syntax.Assign) ! Fault {
 
 fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
     if target.readonly {
-        fail Fault.Error("{assignment.name}: readonly variable", 1, false)
+        fail Fault.Error("{shell.resolve(assignment.name)}: readonly variable", 1, false)
+    }
+    if target.stands_apart() {
+        shell.assign_apart(target, assignment)?
+        return
     }
     match assignment.array {
         some(elements) => {
@@ -68,6 +76,59 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
         }
     }
     shell.note_assigned(target)
+}
+
+/// Whether assigning to `variable` takes more than storing a value: it is a name reference without a target, or an element that a reference stands for.
+fn stands_apart(variable: *Var) -> bool {
+    if variable.nameref {
+        return true
+    }
+    match variable.computed {
+        Element(_) => true
+        _ => false
+    }
+}
+
+/// Assigns to `target`, which `stands_apart`: a name reference takes the value as its target, unless it is an array.
+fn assign_apart(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
+    match target.computed {
+        Element(place) => {
+            if assignment.array != none {
+                fail shell.abandoning(fault("`{shell.resolve(assignment.name)}': not a valid identifier"))
+            }
+            let value = shell.expand_value(assignment.value)?
+            shell.store_element(place.name, shell.var_for(place.name), place.subscript, value, assignment.append)?
+            return
+        }
+        _ => {}
+    }
+    match assignment.array {
+        some(elements) => {
+            shell.error("warning: {assignment.name}: removing nameref attribute")
+            target.nameref = false
+            shell.assign_array(assignment.name, target, elements, assignment.append)?
+            return
+        }
+        none => {}
+    }
+    let value = shell.expand_value(assignment.value)? when assignment.index == none else ""
+    if !is_target(value) {
+        fail shell.abandoning(fault("`{value}': not a valid identifier"))
+    }
+    target.value = Value.Scalar(value)
+    target.unset = false
+}
+
+/// Makes the name reference `name` stand for `target`, as `for` does with each word.
+fn refer(shell: *Shell, name: str, target: str) -> bool {
+    let variable = shell.find_var(name) ?? return false
+    if !is_target(target) {
+        shell.error("`{target}': not a valid identifier")
+        return false
+    }
+    variable.value = Value.Scalar(target)
+    variable.unset = false
+    true
 }
 
 /// The expression of a word that is one `$((...))`.
@@ -283,6 +344,11 @@ pub fn assign_element(shell: *Shell, name: str, subscript: syntax.Word, value: s
     shell.store_element(name, target, subscript, value, false)
 }
 
+/// Whether `subscript` stands for every element.
+fn is_whole(subscript: str) -> bool {
+    subscript == "@" || subscript == "*"
+}
+
 fn bad_subscript(name: str, subscript: syntax.Word) -> Fault {
     fault("{name}[{syntax.word_text(subscript)}]: bad array subscript")
 }
@@ -300,7 +366,10 @@ fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word,
             if subscript.parts.len == 0 {
                 fail bad_subscript(name, subscript)
             }
-            let index = target.place_index(shell.expansion_arith(shell.expand_one(subscript)?)?) ?? fail bad_subscript(name, subscript)
+            let given = shell.expansion_arith(shell.expand_one(subscript)?) catch {
+                failure => fail bad_subscript(name, subscript) when is_whole(syntax.plain(subscript)) else failure
+            }
+            let index = target.place_index(given) ?? fail bad_subscript(name, subscript)
             target.put_element(index, shell.element_value(target, target.element(index) ?? "" when append else "", value)?)
         }
     }
@@ -321,11 +390,11 @@ struct Declaring {
 }
 
 fn enables(declaring: Declaring, letter: u8) -> bool {
-    text.index_byte(declaring.enabled, letter) >= 0
+    declaring.enabled.len > 0 && text.index_byte(declaring.enabled, letter) >= 0
 }
 
 fn disables(declaring: Declaring, letter: u8) -> bool {
-    text.index_byte(declaring.disabled, letter) >= 0
+    declaring.disabled.len > 0 && text.index_byte(declaring.disabled, letter) >= 0
 }
 
 /// Whether it asks for an attribute change that bash refuses for a read-only variable.
@@ -543,11 +612,12 @@ fn element_named(target: str) -> ElementName? {
 }
 
 /// Declares `name` with no value, and returns whether it could.
-fn declare_name(shell: *Shell, declaring: Declaring, name: str) -> bool {
+fn declare_name(shell: *Shell, declaring: Declaring, given: str) -> bool {
+    let name = shell.declared_name(declaring, given)
     if declaring.command == "export" || declaring.command == "readonly" || syntax.is_name(name) {
         if !syntax.is_name(name) {
             shell.error("{declaring.command}: `{name}': not a valid identifier")
-            return false
+            return name != given
         }
         return shell.declare_plain(declaring, name)
     }
@@ -562,6 +632,15 @@ fn declare_name(shell: *Shell, declaring: Declaring, name: str) -> bool {
     shell.declare_plain(array, name[..text.index_byte(name, '[')])
 }
 
+/// The name that a declaration of `name` is about, which is the target of a name reference to an element.
+fn declared_name(shell: *Shell, declaring: Declaring, name: str) -> str {
+    if declaring.in_function || declaring.enables('n') || declaring.disables('n') || !syntax.is_name(name) {
+        return name
+    }
+    let target = shell.resolve(name)
+    target when text.index_byte(target, '[') >= 0 else name
+}
+
 fn declare_plain(shell: *Shell, declaring: Declaring, name: str) -> bool {
     let command = declaring.command
     if command == "export" && !declaring.enables('x') && shell.lookup(name) == none {
@@ -570,19 +649,20 @@ fn declare_plain(shell: *Shell, declaring: Declaring, name: str) -> bool {
     if declaring.keeps_given() {
         shell.settle_given(name)
     }
-    let emptied = declaring.in_function && (declaring.enables('a') || declaring.enables('A')) && shell.is_given(name)
-    let variable = shell.declared_var(declaring, name) ?? {
-        shell.error("{command}: {name}: readonly variable")
-        return false
-    }
     if declaring.enables('n') {
-        match shell.reference_problem(declaring, name, variable, scalar_of(variable), !variable.unset) {
+        let held = shell.held_already(declaring, name)
+        match shell.reference_problem(declaring, name, held, scalar_of(held), !held.unset) {
             some(problem) => {
                 shell.error("{command}: {problem}")
                 return false
             }
             none => {}
         }
+    }
+    let emptied = declaring.in_function && (declaring.enables('a') || declaring.enables('A')) && shell.is_given(name)
+    let variable = shell.declared_var(declaring, name) ?? {
+        shell.error("{command}: {name}: readonly variable")
+        return false
     }
     if variable.readonly && declaring.alters() {
         shell.error("{command}: {name}: readonly variable")
@@ -613,8 +693,16 @@ fn declare_plain(shell: *Shell, declaring: Declaring, name: str) -> bool {
 }
 
 /// Declares the variable of `assignment` and assigns its value, which is expanded already. Returns `status`, or 1 when it cannot.
-fn declare_value(shell: *Shell, declaring: Declaring, assignment: syntax.Assign, status: i64) -> i64 ! Fault {
+fn declare_value(shell: *Shell, declaring: Declaring, given_assignment: syntax.Assign, status: i64) -> i64 ! Fault {
     let command = declaring.command
+    var assignment = given_assignment
+    match element_named(shell.declared_name(declaring, assignment.name)) {
+        some(place) => {
+            assignment.name = place.name
+            assignment.index = some(place.subscript)
+        }
+        none => {}
+    }
     let name = assignment.name
     if assignment.index != none && (command == "export" || command == "readonly") {
         shell.error("{command}: `{name}[{syntax.plain_text(assignment.index ?? syntax.lit(""))}]': not a valid identifier")
@@ -622,6 +710,19 @@ fn declare_value(shell: *Shell, declaring: Declaring, assignment: syntax.Assign,
     }
     if declaring.keeps_given() {
         shell.settle_given(name)
+    }
+    if declaring.enables('n') {
+        if assignment.array != none {
+            shell.error("{command}: {name}: reference variable cannot be an array")
+            return 1
+        }
+        match shell.reference_problem(declaring, name, shell.held_already(declaring, name), syntax.plain_text(assignment.value), true) {
+            some(problem) => {
+                shell.error("{command}: {problem}")
+                return 1
+            }
+            none => {}
+        }
     }
     let given = declaring.in_function && shell.is_given(name)
     let variable = shell.declared_var(declaring, name) ?? {
@@ -635,15 +736,6 @@ fn declare_value(shell: *Shell, declaring: Declaring, assignment: syntax.Assign,
     match variable.conversion_error(declaring) {
         some(reason) => fail shell.abandoning(fault("{name}: {reason}"))
         none => {}
-    }
-    if declaring.enables('n') {
-        match shell.reference_problem(declaring, name, variable, syntax.plain_text(assignment.value), true) {
-            some(problem) => {
-                shell.error("{command}: {problem}")
-                return 1
-            }
-            none => {}
-        }
     }
     if declaring.destroys(variable) {
         shell.error("{command}: {name}: cannot destroy array variables in this way")
@@ -706,6 +798,12 @@ fn is_array(variable: *Var) -> bool {
     }
 }
 
+/// The variable that `declare -n` would make a reference, as it is now.
+fn held_already(shell: *Shell, declaring: Declaring, name: str) -> *Var {
+    let found: *Var? = shell.frames[shell.frames.len - 1].vars[name] when declaring.in_function else shell.find_var(name)
+    found ?? absent()
+}
+
 /// Why `variable`, called `name`, cannot become a reference to `target`, or none. Without a target only its kind counts.
 fn reference_problem(shell: *Shell, declaring: Declaring, name: str, variable: *Var, target: str, targeted: bool) -> str? {
     if variable.is_array() && !variable.unset {
@@ -720,7 +818,8 @@ fn reference_problem(shell: *Shell, declaring: Declaring, name: str, variable: *
     if !is_target(target) {
         return some("`{target}': invalid variable name for name reference")
     }
-    if target == name {
+    let bracket = text.index_byte(target, '[')
+    if (target[..bracket] when bracket > 0 else target) == name {
         if !declaring.in_function {
             return some("{name}: nameref variable self references not allowed")
         }
@@ -772,7 +871,11 @@ fn destroys(declaring: Declaring, variable: *Var) -> bool {
 /// The variable that a declaration of `name` is about, made when there is none, or none when a local would hide a read-only global.
 fn declared_var(shell: *Shell, declaring: Declaring, name: str) -> *Var? {
     if declaring.in_function {
-        return shell.local(name, declaring.inherits)
+        let variable = shell.local(name, declaring.inherits) ?? return none
+        if variable.nameref && !variable.unset && !declaring.enables('n') && !declaring.disables('n') {
+            return shell.lookup(name) ?? shell.var_for(name)
+        }
+        return variable
     }
     if declaring.enables('g') {
         let target = shell.resolve(name)

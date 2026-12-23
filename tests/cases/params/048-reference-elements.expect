@@ -1,0 +1,30 @@
+status 0
+56
+57 2 57 a[1]
+declare -n r="a[1]"
+declare -a a=([1]="57")
+1
+declare -a a=()
+unset
+5 5
+declare -A m=(["k 1"]="56" )
+declare -A m=()
+declare -n k="m[k 1]"
+1 2 3
+<1>
+<2>
+<3>
+2
+3
+declare -a list=([0]="1" [1]="2" [2]="abc")
+declare -a list=([0]="1" [1]="2" [2]="pq")
+declare -a n=([0]="1" [1]="2")
+3
+declare -a n=([0]="8" [1]="2")
+declare -ai whole_numbers=([0]="1" [2]="5")
+export: `n[0]': not a valid identifier
+0
+list[@]: bad array subscript
+1
+`n[0]': not a valid identifier
+1

@@ -1,0 +1,9 @@
+status 0
+11
+11
+declare -a r=([0]="1" [1]="2")
+1
+[]
+declare -n q="t"
+declare -- t="5"
+target: readonly variable

@@ -119,6 +119,10 @@ pub fn unary_test(shell: *Shell, operator: str, value: str) -> bool {
             let descriptor = shell.fd(number)
             descriptor >= 0 && sys.is_terminal(descriptor)
         }
+        "-R" => {
+            let variable = shell.find_var(value) ?? return false
+            variable.nameref && !variable.unset
+        }
         "-L" => shell.kind_is(value, false, sys.Kind.Symlink)
         "-h" => shell.kind_is(value, false, sys.Kind.Symlink)
         _ => shell.file_test(operator, value)
@@ -195,7 +199,7 @@ fn is_set(shell: *Shell, name: str) -> bool {
         return number <= shell.positional().len
     }
     let variable = shell.lookup(name) ?? return false
-    if variable.unset {
+    if variable.unset || variable.stands_apart() {
         return false
     }
     match variable.value {
@@ -206,7 +210,7 @@ fn is_set(shell: *Shell, name: str) -> bool {
 }
 
 fn is_unary_op(candidate: str) -> bool {
-    candidate.len == 2 && candidate[0] == '-' && text.index_byte("abcdefghknoprstuvwxzGLNOS", candidate[1]) >= 0
+    candidate.len == 2 && candidate[0] == '-' && text.index_byte("abcdefghknoprstuvwxzGLNORS", candidate[1]) >= 0
 }
 
 fn is_binary_op(candidate: str) -> bool {

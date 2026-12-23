@@ -614,7 +614,9 @@ fn run_command_body(shell: *Shell, command: syntax.Command) -> i64 {
 fn fault_status(shell: *Shell, failure: Fault) -> i64 {
     match failure {
         Error(message, status, fatal) => {
-            shell.error(message)
+            if message.len > 0 {
+                shell.error(message)
+            }
             shell.status = status
             if fatal && !shell.opts.interactive {
                 shell.flow = Flow.Exit
@@ -912,8 +914,7 @@ fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) 
     var status = 0
     shell.loops += 1
     for item in items {
-        if !shell.set(name, item) {
-            shell.error("{name}: readonly variable")
+        if !shell.set_loop(name, item) {
             status = 1
             break
         }
@@ -925,6 +926,20 @@ fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) 
     shell.loops -= 1
     shell.status = status
     status
+}
+
+/// Gives the loop variable `name` the word `item`, which becomes the target of a name reference, or reports why it cannot.
+fn set_loop(shell: *Shell, name: str, item: str) -> bool {
+    let variable = shell.find_var(name) ?? shell.global_var(name)
+    if variable.nameref {
+        return shell.refer(name, item)
+    }
+    shell.note_change(name)
+    if !shell.overwrite(variable, item) {
+        shell.error("{name}: readonly variable")
+        return false
+    }
+    true
 }
 
 fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.Word, body: *syntax.List) -> i64 {

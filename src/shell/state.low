@@ -42,6 +42,8 @@ pub enum Computed {
     Nothing
     Random
     Seconds
+    /// A name reference to an element reads as a variable that stands for this element.
+    Element(place: *ElementName)
 }
 
 /// The value of a scalar or of element 0 of an array, whether or not `variable` is set.
@@ -682,10 +684,52 @@ pub fn lookup(shell: *Shell, name: str) -> *Var? {
     if !variable.nameref || variable.unset {
         return variable
     }
-    shell.find_var(shell.resolve(name))
+    shell.referred(name)
 }
 
-/// Follows `name` through name references to the variable it stands for.
+/// The variable that `name`, a name reference, stands for. One that leads back to itself stands for the global variable of that name inside a function, and for nothing outside.
+fn referred(shell: *Shell, name: str) -> *Var? {
+    let target = shell.resolve(name)
+    if target.len == 0 || target == name {
+        shell.error("warning: {name}: circular name reference")
+        let variable = shell.find_global(target) ?? return none
+        return none when variable.nameref else variable
+    }
+    match element_named(target) {
+        some(place) => {
+            if shell.scopes.len > 0 {
+                match shell.find_var(target) {
+                    some(given) => return given
+                    none => {}
+                }
+            }
+            shell.element_view(new(place))
+        }
+        none => shell.find_var(target)
+    }
+}
+
+/// The element at `place` as a variable of its own.
+fn element_view(shell: *Shell, place: *ElementName) -> *Var {
+    let array = shell.find_var(shell.resolve(place.name)) ?? absent()
+    let view = new(Var { value: Value.Scalar(""), unset: true, integer: array.integer, case: array.case, readonly: array.readonly, computed: Computed.Element(place) })
+    if array.nameref {
+        return view
+    }
+    let got = shell.element_of(place.name, some(array), place.subscript, false) catch {
+        failure => {
+            let _ = shell.fault_status(failure)
+            return view
+        }
+    }
+    if got.isset {
+        view.value = Value.Scalar(text.join(got.vals, " "))
+        view.unset = false
+    }
+    view
+}
+
+/// Follows `name` through name references to the variable or element it stands for. One that leads back to itself ends at `name` inside a function, and at the empty string outside.
 pub fn resolve(shell: *Shell, name: str) -> str {
     var current = name
     for _ in 0..8 {
@@ -699,6 +743,9 @@ pub fn resolve(shell: *Shell, name: str) -> str {
                     return current
                 }
                 current = target
+                if current == name {
+                    return name when shell.frames.len > 0 else ""
+                }
             }
             _ => return current
         }
@@ -740,38 +787,55 @@ pub fn get_or(shell: *Shell, name: str, fallback: str) -> str {
 
 /// Sets `name` to `value` in the scope that holds it, or globally. Fails when it is read-only.
 pub fn set(shell: *Shell, name: str, value: str) -> bool {
+    match shell.find_var(name) {
+        some(variable) => {
+            if !variable.nameref {
+                shell.note_change(name)
+                return shell.overwrite(variable, value)
+            }
+            if variable.unset {
+                let _ = shell.refer(name, value)
+                return true
+            }
+        }
+        none => {}
+    }
     let target = shell.resolve(name)
     shell.note_change(target)
-    match shell.find_var(target) {
-        some(variable) => {
-            if variable.readonly {
-                return false
-            }
-            let shaped = shell.shape(variable, value)
-            match variable.value {
-                Indexed(items) => {
-                    items[0] = shaped
-                    variable.grow(0)
-                }
-                Assoc(items) => {
-                    items["0"] = shaped
-                }
-                _ => {
-                    variable.value = Value.Scalar(shaped)
-                }
-            }
-            variable.unset = false
-            if shell.opts.allexport {
-                variable.exported = true
-            }
-            shell.set_computed(variable)
-        }
-        none => {
-            let variable = scalar(value)
-            variable.exported = shell.opts.allexport
-            shell.globals[target] = variable
+    let variable = shell.var_for(name)
+    if !variable.stands_apart() {
+        return shell.overwrite(variable, value)
+    }
+    if variable.readonly {
+        return false
+    }
+    shell.assign_into(variable, syntax.Assign { name, index: none, append: false, value: quoted_word(value), array: none }) catch {
+        failure => {
+            let _ = shell.fault_status(failure)
         }
     }
+    true
+}
+
+/// Gives `variable` the value `value`, in element 0 when it is an array. Fails when it is read-only.
+fn overwrite(shell: *Shell, variable: *Var, value: str) -> bool {
+    if variable.readonly {
+        return false
+    }
+    let shaped = shell.shape(variable, value)
+    match variable.value {
+        Indexed(items) => {
+            items[0] = shaped
+            variable.grow(0)
+        }
+        Assoc(items) => {
+            items["0"] = shaped
+        }
+        _ => {
+            variable.value = Value.Scalar(shaped)
+        }
+    }
+    shell.note_assigned(variable)
     true
 }
 
@@ -810,7 +874,12 @@ pub fn global_var(shell: *Shell, name: str) -> *Var {
 
 /// Finds `name` where it lives, or makes it global.
 pub fn var_for(shell: *Shell, name: str) -> *Var {
-    shell.lookup(name) ?? shell.global_var(shell.resolve(name))
+    match shell.lookup(name) {
+        some(variable) => return variable
+        none => {}
+    }
+    let target = shell.resolve(name)
+    new(Var { value: Value.Scalar(""), unset: true, nameref: true }) when target.len == 0 else shell.global_var(target)
 }
 
 /// Acts on a change to the variable `name`, assigned or unset: `PATH` forgets the remembered program paths and `OPTIND` moves `getopts`.

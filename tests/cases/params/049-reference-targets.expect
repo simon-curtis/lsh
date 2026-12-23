@@ -1,0 +1,33 @@
+status 0
+declare: `1x': invalid variable name for name reference
+1
+declare: `': not a valid identifier
+1
+declare: `a b': invalid variable name for name reference
+1
+declare: r: nameref variable self references not allowed
+1
+declare: r: nameref variable self references not allowed
+1
+declare: r: not found
+declare: a: reference variable cannot be an array
+1
+declare: a: reference variable cannot be an array
+1
+declare: s: reference variable cannot be an array
+1
+declare: `1': invalid variable name for name reference
+1
+declare -n q="x"
+declare -- x="5"
+warning: empty: removing nameref attribute
+declare -a empty=([0]="1" [1]="2")
+`7': not a valid identifier
+1
+`': not a valid identifier
+1
+declare -n later="y"
+declare -- y="3"
+5 three three
+declare -- three="6"
+declare -a list='1' declare -a list=([0]="1" [1]="2")

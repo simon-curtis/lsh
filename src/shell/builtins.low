@@ -1626,6 +1626,15 @@ fn unset_builtin(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         let target = name when mode == 'n' else shell.resolve(name)
+        match element_named(target) {
+            some(place) => {
+                if !shell.unset_element(place.name, syntax.plain_text(place.subscript)) {
+                    status = 1
+                }
+                continue
+            }
+            none => {}
+        }
         match shell.unset_reason(target) {
             some(reason) => {
                 shell.error("unset: {target}: {reason}")
