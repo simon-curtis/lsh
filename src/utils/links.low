@@ -135,7 +135,7 @@ fn lstat_kind(utility: *Tool, path: str) -> sys.Kind? {
 fn same_entry(utility: *Tool, target: str, link: str, symbolic: bool) -> bool {
     let source = (canonical(utility, target, Canon.Existing, true) or "") when symbolic else entry_path(utility, target)
     let current = entry_path(utility, link)
-    text.lower(source) == text.lower(current) when host.windows else source == current
+    source == current || host.same_entry(utility.context, source, current)
 }
 
 /// `path` with the links in its directory resolved and its last name kept.

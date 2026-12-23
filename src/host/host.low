@@ -1,4 +1,5 @@
 import std/file
+import std/filepath
 import std/io
 import std/os
 import std/slices
@@ -6,6 +7,7 @@ import std/sys
 import std/text
 import std/time
 import std/time/duration
+import std/unicode
 
 /// The standard streams, working directory and exported environment a command runs with.
 ///
@@ -496,6 +498,10 @@ pub fn rename(context: Io, origin: str, target: str) ! io.Error {
     if (ends_in_slash(origin) || ends_in_slash(target)) && moved.kind != Dir || ends_in_slash(target) && is_link(destination) {
         fail NotDir
     }
+    if is_respelling(context, origin, target) {
+        respell(source, destination)?
+        return
+    }
     let current: sys.Stat? = sys.stat(destination, false) or none
     match current {
         some(present) => {
@@ -514,6 +520,61 @@ pub fn rename(context: Io, origin: str, target: str) ! io.Error {
         none => {}
     }
     sys.rename(source, destination)?
+}
+
+/// Whether `first` and `second` are one directory entry spelled with letters of another case, as `foo` and `Foo` are on Windows outside a directory that tells case apart.
+pub fn is_respelling(context: Io, first: str, second: str) -> bool {
+    if last_name(first) == last_name(second) || !same_entry(context, first, second) {
+        return false
+    }
+    !ends_in_slash(second) || !is_link(native(context, second))
+}
+
+/// Whether `first` and `second` name one directory entry on Windows, whatever the case of their names and the way their directories are spelled. Two hard links to a file are two entries.
+pub fn same_entry(context: Io, first: str, second: str) -> bool {
+    let name = last_name(first)
+    let other = last_name(second)
+    if !windows || unicode.lower(name) != unicode.lower(other) || !same_file(native(context, first), native(context, second), false) {
+        return false
+    }
+    let folder = filepath.dir(native(context, first))
+    if !same_file(folder, filepath.dir(native(context, second)), true) {
+        return false
+    }
+    if name == other {
+        return true
+    }
+    let names = file.list(folder) or return false
+    !(names.contains(name) && names.contains(other))
+}
+
+/// Whether the system gives the files at `first` and `second` the same number. A file system that numbers no files gives them all zero.
+fn same_file(first: str, second: str, follow: bool) -> bool {
+    let own = sys.stat(first, follow) or return false
+    let other = sys.stat(second, follow) or return false
+    own.inode != 0 && own.inode == other.inode && own.device == other.device
+}
+
+/// Whether the shell path `child` leads to the directory `parent`.
+pub fn leads_to(context: Io, child: str, parent: str) -> bool {
+    same_file(native(context, child), native(context, parent), true)
+}
+
+/// Renames `source` to `destination`, which differs only in case. A file system may report success and keep the old case, as Wine's does, and then the entry takes its new name by way of a third.
+fn respell(source: str, destination: str) ! io.Error {
+    sys.rename(source, destination)?
+    let names = file.list(filepath.dir(destination)) or return
+    if names.contains(last_name(destination)) {
+        return
+    }
+    let aside = fresh_beside(source)
+    sys.rename(source, aside)?
+    sys.rename(aside, destination) catch {
+        failure => {
+            sys.rename(aside, source) or {}
+            fail failure
+        }
+    }
 }
 
 /// Renames `source` over `destination` where one is a link, which Windows refuses for a link to a directory. The old entry waits under another name, and returns to its own if the rename fails.

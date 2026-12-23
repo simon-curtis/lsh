@@ -95,6 +95,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. `umask` keeps and prints a mask, which starts as `0022`, and new files and the programs lsh starts do not follow it.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.
 - On Windows, a junction counts as a symbolic link: `rm` removes it and leaves the directory it leads to, and `rmdir` refuses it.
+- On Windows, `mv` changes the case of a name, as in `mv foo Foo`, for a file, a directory or a link, also with `-n` and `-u`, since it replaces nothing. In a directory that tells case apart, `foo` and `Foo` are two files as on Linux.
 - `rm -r link/`, where `link` is a symbolic link to a directory, reports `Not a directory` and removes nothing, where GNU `rm` empties the directory first.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.

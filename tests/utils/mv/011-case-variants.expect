@@ -1,0 +1,6 @@
+status 0
+lower
+upper
+Dir Foo foo Dir/dir Dir/two
+Dir Foo
+lower

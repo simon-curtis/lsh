@@ -161,11 +161,23 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
     utility.finish()
 }
 
-/// Whether `child` is the directory `parent` or would be under it, with the links in both resolved.
+/// Whether `child` is the directory `parent` or would be under it, with the links in both resolved. On Windows another case or a name on another drive letter may hide that too.
 fn inside(utility: *Tool, child: str, parent: str) -> bool {
     let full_child = canonical(utility, child, Canon.Missing, true) or host.absolute(utility.context, child)
     let full_parent = canonical(utility, parent, Canon.Missing, true) or host.absolute(utility.context, parent)
-    under(full_child, full_parent)
+    under(full_child, full_parent) || host.windows && utility.holds(parent, full_child)
+}
+
+/// Whether the resolved path `child`, or a directory above it, is the directory that `parent` names.
+fn holds(utility: *Tool, parent: str, child: str) -> bool {
+    var place = child
+    for place != "/" {
+        if host.leads_to(utility.context, place, parent) {
+            return true
+        }
+        place = dir_name(place)
+    }
+    false
 }
 
 fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bool) {
@@ -377,7 +389,11 @@ fn mv_main(context: host.Io, args: str[]) -> i64 {
             _ => {}
         }
     }
-    let pairs = utility.destinations(settings, parsed.operands) ?? return utility.finish()
+    let operands = parsed.operands
+    if operands.len == 2 && host.is_respelling(context, operands[0], operands[1]) {
+        settings.no_target_dir = true
+    }
+    let pairs = utility.destinations(settings, operands) ?? return utility.finish()
     for pair in pairs {
         utility.move_entry(settings, pair[0], pair[1])
     }
@@ -391,7 +407,8 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
             return
         }
     }
-    let existing: sys.Stat? = lstat_of(utility, dst) or none
+    let respelled = host.is_respelling(utility.context, src, dst)
+    let existing: sys.Stat? = none when respelled else lstat_of(utility, dst) or none
     match existing {
         some(current) => {
             if current.device == stat.device && current.inode == stat.inode {
@@ -412,7 +429,7 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
         }
         none => {}
     }
-    if stat.kind == sys.Kind.Dir && inside(utility, dst, src) {
+    if stat.kind == sys.Kind.Dir && !respelled && inside(utility, dst, src) {
         utility.warn("cannot move {shell_quote_always(src)} to a subdirectory of itself, {shell_quote_always(dst)}")
         return
     }
