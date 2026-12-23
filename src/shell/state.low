@@ -1065,7 +1065,7 @@ pub fn keys(variable: *Var) -> str[] {
 
 /// The environment exported to a child: every exported variable with a value.
 pub fn environment(shell: *Shell) -> [str: str] {
-    let env: [str: str] = [:]
+    var env: [str: str] = [:]
     for key, value in shell.invocation.inherited {
         env[key] = value
     }
@@ -1077,19 +1077,25 @@ pub fn environment(shell: *Shell) -> [str: str] {
             none => {}
         }
     }
-    for key, variable in shell.globals {
-        if variable.exported && !variable.unset {
-            env[key] = values(variable)[0] when values(variable).len > 0 else ""
-        }
-    }
+    shell.globals.export_into(mut env)
     for vars in shell.layers() {
-        for key, variable in vars {
-            if variable.exported && !variable.unset {
-                env[key] = values(variable)[0] when values(variable).len > 0 else ""
-            }
-        }
+        vars.export_into(mut env)
     }
     env
+}
+
+/// Adds the exported variables of `vars` to `env`. A program gets no arrays, and an exported one takes out the variable it hides, as in bash.
+fn export_into(vars: [str: *Var], mut env: [str: str]) {
+    for name, variable in vars {
+        if !variable.exported || variable.unset {
+            continue
+        }
+        if variable.is_array() {
+            env.delete(name)
+        } else {
+            env[name] = scalar_of(variable)
+        }
+    }
 }
 
 /// The value bash exports a function as: its definition without the name.
