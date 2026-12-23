@@ -168,6 +168,15 @@ pub fn file_now() -> sys.FileTime {
     modified_time(sys.fstat(pipe.first) or return exact_now())
 }
 
+/// Closes the standard stream `descriptor` of the process. `/dev/null` takes its number, which is the lowest free one.
+pub fn drop_stream(descriptor: i64) {
+    sys.close_on(sys.wrap(descriptor))
+    let silent = sys.open("/dev/null", sys.Open.Update, 0) or return
+    if silent.fd != descriptor {
+        sys.close_on(silent)
+    }
+}
+
 /// The Windows attribute bits of a file, which this system does not have, so it is zero.
 pub fn file_attributes(path: str) -> u32 {
     0

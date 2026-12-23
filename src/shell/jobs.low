@@ -1235,7 +1235,18 @@ fn release_fds(shell: *Shell, held: i64[]) {
     }
     sync.unlock(holds.lock)
     for descriptor in shut {
+        close_now(descriptor)
+    }
+}
+
+/// Closes `descriptor`. One the process started with keeps its number and leads to `/dev/null`, so that no file takes that number.
+fn close_now(descriptor: i64) {
+    if descriptor < 0 || descriptor > 2 {
         sys.close_on(sys.wrap(descriptor))
+        return
+    }
+    if !sys.is_terminal(descriptor) {
+        host.drop_stream(descriptor)
     }
 }
 
@@ -1249,12 +1260,25 @@ pub fn close_fd(shell: *Shell, descriptor: i64) {
     }
     sync.unlock(holds.lock)
     if !used {
-        sys.close_on(sys.wrap(descriptor))
+        close_now(descriptor)
     }
+}
+
+/// Closes the pipes of the pipeline stage this shell runs once its program has started, since only the program uses them. A stage whose standard error is a pipe keeps them for the shell's report of a signal.
+fn hand_over_pipes(shell: *Shell) {
+    if !shell.tasks.gives_up_pipes || shell.tasks.owned.contains(shell.fd(2)) {
+        return
+    }
+    shell.tasks.gives_up_pipes = false
+    for descriptor in shell.tasks.owned {
+        shell.close_fd(descriptor)
+    }
+    shell.tasks.owned = []
 }
 
 /// Ends the job's holds once the program of its last command has started, since the program has copies of its own and the job runs nothing after it.
 fn hand_over_held(shell: *Shell) {
+    shell.hand_over_pipes()
     if !shell.tasks.becomes_program {
         return
     }

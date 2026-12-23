@@ -85,6 +85,9 @@ pub fn file_now() -> sys.FileTime {
     exact_now()
 }
 
+/// Does nothing, since this system gives the streams of the page.
+pub fn drop_stream(descriptor: i64) {}
+
 /// The Windows attribute bits of a file, which this system does not have, so it is zero.
 pub fn file_attributes(path: str) -> u32 {
     0

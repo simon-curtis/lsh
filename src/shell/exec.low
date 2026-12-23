@@ -79,7 +79,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
         group = some(new_group(false))
         child.tasks.job = group
     }
-    if group == none && shell.fds[0] == some(0) {
+    if group == none && shell.fd(0) == shell.tasks.own_input && !shell.tasks.input_given && !gives_input(leading_redirs(command)) {
         child.quiet_stdin()
     }
     let job = shell.add_job(and_or_text(command), group, child.tasks.process_id)
@@ -100,6 +100,29 @@ fn background(shell: *Shell, command: syntax.AndOr) {
         shell.tell(shell.fd(2), "[{job.number}] {job.process_id}\n")
     }
     shell.status = 0
+}
+
+/// The redirections of the first command of a job that is one pipeline.
+fn leading_redirs(command: syntax.AndOr) -> syntax.Redir[] {
+    if command.rest.len != 0 {
+        return []
+    }
+    match command.first.commands[0] {
+        Simple(simple) => simple.redirs
+        Compound(_, redirs) => redirs
+        _ => []
+    }
+}
+
+/// Whether one of `redirs` is for input, whatever its number, which makes bash leave a background job's standard input alone.
+fn gives_input(redirs: syntax.Redir[]) -> bool {
+    for redir in redirs {
+        match redir.operator {
+            In | ReadWrite | DupIn | Here | String => return true
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether `body` is one simple command, which runs last in its job.
@@ -666,6 +689,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         }
         let done = chan[i64](1)
         dones.push(done)
+        child.tasks.last_in_stage = command.is_simple()
         spawn (Stage { shell: child, command }).run_stage(done)
     }
     var last = 0
@@ -797,7 +821,10 @@ fn run_compound(shell: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -
     let saved = shell.redirect_command(redirs, forks) catch {
         failure => return shell.child_fault(failure) when forks else shell.fault_status(failure)
     }
+    let given = shell.tasks.input_given
+    shell.tasks.input_given = given || gives_input(redirs)
     let status = shell.run_compound_body(body)
+    shell.tasks.input_given = given
     shell.restore(saved)
     shell.status = status
     status
@@ -1166,10 +1193,24 @@ pub struct Saved {
     absent: i64[]
     /// How many descriptors the redirections around these keep.
     kept_before: i64
+    /// Bash applies the redirections in a child process, so the variable and the descriptor of `{name}>` go with the command.
+    forks: bool = false
+    /// The variables that redirections of a command that `forks` set, with their earlier values.
+    variables: Named[] = []
+    /// The redirection that is applied now lasts after the command.
+    lasting: bool = false
+    /// How many redirections had been applied for good before these.
+    permanent_before: i64
+}
+
+/// A variable and its earlier value.
+struct Named {
+    name: str
+    value: str?
 }
 
 fn remember(mut saved: Saved, shell: *Shell, slot: i64) {
-    if saved.previous[slot] != none || saved.absent.contains(slot) {
+    if saved.lasting || saved.previous[slot] != none || saved.absent.contains(slot) {
         return
     }
     match shell.fds[slot] {
@@ -1183,16 +1224,39 @@ fn remember(mut saved: Saved, shell: *Shell, slot: i64) {
 
 /// Applies `redirs` to the descriptor table and returns what they replaced.
 pub fn apply_redirs(shell: *Shell, redirs: syntax.Redir[]) -> Saved ! Fault {
-    var saved = Saved { previous: [:], opened: [], absent: [], kept_before: shell.tasks.kept.len }
+    shell.redirect(redirs, false)?
+}
+
+/// Applies `redirs` as `apply_redirs` does. A failure is reported to where standard error leads by then.
+fn redirect(shell: *Shell, redirs: syntax.Redir[], forks: bool) -> Saved ! Fault {
+    var saved = Saved { previous: [:], opened: [], absent: [], kept_before: shell.tasks.kept.len, forks, permanent_before: shell.tasks.permanent }
     for redir in redirs {
         shell.apply_redir(redir, mut saved) catch {
             failure => {
+                let quiet = shell.reported(failure)
                 shell.restore(saved)
-                fail failure
+                fail quiet
             }
         }
     }
     saved
+}
+
+/// Reports `failure` and returns it without its message.
+fn reported(shell: *Shell, failure: Fault) -> Fault {
+    match failure {
+        Error(message, status, fatal) => {
+            if message.len > 0 {
+                shell.error(message)
+            }
+            Fault.Error("", status, fatal)
+        }
+        Arithmetic(message) => {
+            shell.error(message)
+            Fault.Error("", 1, false)
+        }
+        Left => failure
+    }
 }
 
 /// Applies the redirections of a command. What they start does not count as a child of the shell when the command `forks`, since bash starts it from the process it forked.
@@ -1202,12 +1266,17 @@ fn redirect_command(shell: *Shell, redirs: syntax.Redir[], forks: bool) -> Saved
         shell.trapping.children.counted = atomic.int(uncounted)
     }
     defer shell.trapping.children.counted = counted
-    shell.apply_redirs(redirs)
+    shell.redirect(redirs, forks)?
 }
 
 /// Applies `redirs` for good, as `exec` with no command does.
 pub fn apply_permanent(shell: *Shell, redirs: syntax.Redir[]) ! Fault {
+    let own = shell.fd(0) == shell.tasks.own_input
     let saved = shell.apply_redirs(redirs)?
+    shell.tasks.permanent += 1
+    if own {
+        shell.tasks.own_input = shell.fd(0)
+    }
     shell.tasks.kept.truncate(saved.kept_before)
     for descriptor in saved.opened {
         shell.tasks.owned.push(descriptor)
@@ -1225,12 +1294,21 @@ fn let_go(shell: *Shell, descriptor: i64) {
     if shell.tasks.kept.contains(descriptor) || shell.maps(descriptor) {
         return
     }
+    if shell.owns_streams() && descriptor <= 2 {
+        shell.close_fd(descriptor)
+        return
+    }
     if take_out(mut shell.tasks.held, descriptor) {
         shell.release_fds([descriptor])
     }
     if take_out(mut shell.tasks.owned, descriptor) {
         shell.close_fd(descriptor)
     }
+}
+
+/// Whether the shell is the process itself, so that no other shell needs the streams the process started with once it has given them up.
+fn owns_streams(shell: *Shell) -> bool {
+    shell.subshell == 0 && !shell.tasks.inline && !shell.opts.interactive
 }
 
 /// Whether a number of the shell's descriptor table stands for `descriptor`.
@@ -1252,8 +1330,23 @@ fn take_out(mut descriptors: i64[], descriptor: i64) -> bool {
 
 pub fn restore(shell: *Shell, saved: Saved) {
     shell.undo(saved)
+    let changed = shell.tasks.permanent != saved.permanent_before
     for descriptor in saved.opened {
-        shell.close_fd(descriptor)
+        if changed && shell.maps(descriptor) {
+            shell.tasks.owned.push(descriptor)
+        } else {
+            shell.close_fd(descriptor)
+        }
+    }
+}
+
+/// Gives the variable `named` the value it had, or none.
+fn restore_variable(shell: *Shell, named: Named) {
+    match named.value {
+        some(content) => {
+            let _ = shell.set(named.name, content)
+        }
+        none => shell.forget(named.name)
     }
 }
 
@@ -1264,6 +1357,11 @@ fn undo(shell: *Shell, saved: Saved) {
     }
     for slot in saved.absent {
         shell.fds.delete(slot)
+    }
+    var index = saved.variables.len - 1
+    for index >= 0 {
+        shell.restore_variable(saved.variables[index])
+        index -= 1
     }
     shell.tasks.kept.truncate(saved.kept_before)
 }
@@ -1339,7 +1437,9 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
             free += 1
         }
         slot = free
+        saved.lasting = !saved.forks && shell.shopt_value("varredir_close") != some(true)
     }
+    let opened = saved.opened.len
     match redir.operator {
         Here => {
             let heredoc = redir.here ?? fail fault("missing here-document")
@@ -1368,8 +1468,19 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
             }
         }
     }
+    if saved.lasting {
+        shell.tasks.permanent += 1
+        for descriptor in saved.opened[opened..] {
+            shell.tasks.owned.push(descriptor)
+        }
+        saved.opened.truncate(opened)
+        saved.lasting = false
+    }
     if redir.name.len > 0 {
         if text.index_byte(redir.name, '[') < 0 {
+            if saved.forks {
+                saved.variables.push(Named { name: redir.name, value: shell.get(redir.name) })
+            }
             let _ = shell.set(redir.name, "{slot}")
         } else {
             let _ = shell.run_text("{redir.name}={slot}")
@@ -1603,6 +1714,9 @@ fn start_substitution(shell: *Shell, body: *syntax.List, output: bool) -> i64 ! 
     let mine = pair.first when !output else pair.second
     let theirs = pair.second when !output else pair.first
     child.fds[1 when !output else 0] = theirs
+    if output {
+        child.own_standard_input()
+    }
     child.tasks.held = child.hold_fds()
     child.tasks.owned.push(theirs)
     let done = shell.note_substitution(child)
@@ -1613,6 +1727,12 @@ fn start_substitution(shell: *Shell, body: *syntax.List, output: bool) -> i64 ! 
         spawn child.run_capture(body, done)
     }
     mine
+}
+
+/// Makes the standard input the shell's own, which its background jobs do not read unless they ask for it.
+fn own_standard_input(shell: *Shell) {
+    shell.tasks.own_input = shell.fd(0)
+    shell.tasks.input_given = false
 }
 
 /// Runs the body of an output substitution, which the shell lets finish before the process ends.
@@ -1681,6 +1801,9 @@ fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i6
     let child = shell.fork_state()
     child.trapping.children.parent = counted
     child.fds[slot] = descriptor
+    if slot == 0 {
+        child.own_standard_input()
+    }
     child.tasks.owned.push(descriptor)
     let done = shell.note_substitution(child)
     let stepped = shell.step_aside()
@@ -1862,6 +1985,10 @@ pub fn dispatch(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
 /// Runs a command as `dispatch` does. With `given`, the innermost scope is the command's own, and a function takes it for its frame.
 fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[], given: bool) -> i64 {
     let name = argv[0]
+    if shell.tasks.last_in_stage {
+        shell.tasks.last_in_stage = false
+        shell.tasks.gives_up_pipes = !shell.runs_inside(name)
+    }
     let last = shell.tasks.last_in_job
     shell.tasks.last_in_job = false
     if last {

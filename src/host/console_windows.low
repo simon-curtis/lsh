@@ -3,6 +3,7 @@ import std/sys
 
 extern "kernel32" {
     fn GetStdHandle(which: i32) -> i64
+    fn SetStdHandle(which: i32, handle: i64) -> i32
     fn PeekConsoleInputW(input: i64, records: ptr, length: u32, mut read: u32) -> i32
     fn ReadConsoleInputW(input: i64, records: ptr, length: u32, mut read: u32) -> i32
     fn WriteConsoleInputW(input: i64, records: ptr, length: u32, mut written: u32) -> i32
@@ -164,4 +165,18 @@ pub fn reading_settings(before: sys.Termios, keys: bool, silent: bool) -> sys.Te
         }
         io.set_le32(settings, 0, mode)
     })
+}
+
+/// Closes the standard stream `descriptor` of the process, which leads to `NUL` from then on. A handle that another standard stream shares stays open.
+pub fn drop_stream(descriptor: i64) {
+    let which = standard_input - i32(descriptor)
+    let handle = GetStdHandle(which)
+    let silent = sys.open("NUL", sys.Open.Update, 0) or return
+    let _ = SetStdHandle(which, silent.fd)
+    for other in 0..3 {
+        if GetStdHandle(standard_input - i32(other)) == handle {
+            return
+        }
+    }
+    sys.close_fd(handle)
 }

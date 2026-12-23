@@ -458,6 +458,12 @@ pub struct Tasks {
     pub taken: atomic.Int
     /// The descriptors this shell opened to keep, which it closes at the latest when it ends.
     pub owned: i64[]
+    /// The standard input the shell started with or took by `exec`. A background job that would read it gets `/dev/null`.
+    pub own_input: i64 = 0
+    /// A compound command around the current one has a redirection for input, so a background job reads that.
+    pub input_given: bool = false
+    /// How many redirections this shell applied for good.
+    pub permanent: i64 = 0
     /// The descriptors that the redirections around the current command put back when they end.
     pub kept: i64[] = []
     pub holds: *Holds
@@ -471,6 +477,10 @@ pub struct Tasks {
     pub last_in_job: bool = false
     /// The subshell runs one simple command, as a stage of a pipeline or a background job.
     pub runs_simple: bool = false
+    /// The shell runs one simple command as a stage of a pipeline and has not reached it yet.
+    pub last_in_stage: bool = false
+    /// Set while a program or tool that is a whole stage runs, for a program to take over the pipes of the stage once it has started.
+    pub gives_up_pipes: bool = false
     /// Set while the command that a program takes over from runs, for `start_program` to hand the job to the program once it has started.
     pub becomes_program: bool = false
     /// The name `exec -a` or `exec -l` gives the program that takes over, or empty.
@@ -659,6 +669,8 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.tasks.held = []
     child.tasks.last_in_job = false
     child.tasks.runs_simple = false
+    child.tasks.last_in_stage = false
+    child.tasks.gives_up_pipes = false
     child.tasks.becomes_program = false
     child.root = some(shell.root ?? shell)
     child.process_subs.substituted = []
