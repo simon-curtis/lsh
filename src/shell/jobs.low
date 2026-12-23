@@ -205,13 +205,13 @@ fn notify_change(program: *Proc) {
 }
 
 /// Starts `cmd` in the process group of `group`, or as the leader of a new group when `group` has none or every member has ended, and watches it.
-fn launch_in(control: *Control, group: *Group, cmd: process.Command) -> *Proc ! io.Error {
+fn launch_in(control: *Control, group: *Group, cmd: process.Command, mask: host.Mask) -> *Proc ! io.Error {
     var command = cmd
     if group.inline || control.front == some(group) {
         command.foreground = control.tty
     }
     sync.lock(group.spawning)
-    let handle = group.start_in(command) catch {
+    let handle = group.start_in(command, mask) catch {
         failure => {
             sync.unlock(group.spawning)
             fail failure
@@ -232,17 +232,24 @@ fn launch_in(control: *Control, group: *Group, cmd: process.Command) -> *Proc ! 
     program
 }
 
+/// Starts `cmd` in `group` as `launch_in` does, while a signal may end the shell.
+fn launch_aside(shell: *Shell, control: *Control, group: *Group, cmd: process.Command) -> *Proc ! io.Error {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    control.launch_in(group, cmd, shell.mask)?
+}
+
 /// On Windows each program leads a job object of its own, and the group takes the first one's id.
-fn start_in(group: *Group, cmd: process.Command) -> *process.ChildHandle ! io.Error {
+fn start_in(group: *Group, cmd: process.Command, mask: host.Mask) -> *process.ChildHandle ! io.Error {
     var command = cmd
     command.process_group = 0 when host.windows else group.pgid
-    let handle = process.start_handle(command) catch {
+    let handle = mask.start(command) catch {
         failure => {
             if group.pgid == 0 || failure != io.Error.Denied {
                 fail failure
             }
             command.process_group = 0
-            process.start_handle(command)?
+            mask.start(command)?
         }
     }
     if group.pgid == 0 || (!host.windows && command.process_group == 0) {
@@ -262,7 +269,7 @@ pub fn run_in_job(shell: *Shell, group: *Group, cmd: process.Command, name: str)
         shell.flow = Flow.Exit
         return 128 + signals.number(signals.Signal.Interrupt)
     }
-    let program = control.launch_in(group, cmd) catch {
+    let program = shell.launch_aside(control, group, cmd) catch {
         failure => {
             shell.error("{name}: {host.reason(failure)}")
             return start_failure(failure)

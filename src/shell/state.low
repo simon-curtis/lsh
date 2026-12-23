@@ -322,6 +322,7 @@ pub struct Shell {
     pub aliases: [str: str]
     pub opts: *Options
     pub cwd: str
+    pub mask: host.Mask
     pub fds: [i64: i64]
     pub status: i64
     /// Counts command substitutions, so a command of only assignments can take the status of the last one.
@@ -1099,7 +1100,7 @@ pub fn fd(shell: *Shell, number: i64) -> i64 {
 pub fn io(shell: *Shell) -> host.Io {
     let interrupts = shell.interrupts
     let seen = atomic.load_int(interrupts)
-    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: shell.environment(), mounts: shell.invocation.mounts, drive: shell.drive, fds: shell.fds, run: fn(context: host.Io, argv: str[]) -> i64 { run_argv(shell, context, argv) }, prompt: shell.opts.interactive && shell.invocation.reading != 'c', stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
+    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: shell.environment(), mask: shell.mask, mounts: shell.invocation.mounts, drive: shell.drive, fds: shell.fds, run: fn(context: host.Io, argv: str[]) -> i64 { run_argv(shell, context, argv) }, prompt: shell.opts.interactive && shell.invocation.reading != 'c', stopped: fn() -> bool { atomic.load_int(interrupts) != seen } }
 }
 
 /// Reports `message` on standard error as bash does: after the line number of the running command, except at the interactive prompt.
@@ -1120,7 +1121,7 @@ pub fn error_name(shell: *Shell) -> str {
 
 /// The streams and working directory without the exported environment, for opening a path.
 pub fn io_quick(shell: *Shell) -> host.Io {
-    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: [:], mounts: shell.invocation.mounts, drive: shell.drive, fds: shell.fds, run: fn(_context: host.Io, _argv: str[]) -> i64 { 127 } }
+    host.Io { stdin: shell.fd(0), stdout: shell.fd(1), stderr: shell.fd(2), cwd: shell.cwd, env: [:], mask: shell.mask, mounts: shell.invocation.mounts, drive: shell.drive, fds: shell.fds, run: fn(_context: host.Io, _argv: str[]) -> i64 { 127 } }
 }
 
 pub fn export_name(shell: *Shell, name: str) {

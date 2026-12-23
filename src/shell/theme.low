@@ -301,14 +301,14 @@ fn start_git_status(shell: *Shell, facts: PromptFacts) -> Refresh? {
     }
     let status = chan[GitStatus](1)
     let dropped = chan[bool](1)
-    spawn run_git_status(cmd, status, dropped)
+    spawn run_git_status(cmd, shell.mask, status, dropped)
     some(Refresh { status, dropped, facts })
 }
 
 /// Starts `git status` and sends what it prints to `status`. It runs apart from the prompt, which is drawn while the program starts.
-fn run_git_status(cmd: process.Command, status: chan[GitStatus], dropped: chan[bool]) {
+fn run_git_status(cmd: process.Command, mask: host.Mask, status: chan[GitStatus], dropped: chan[bool]) {
     defer close(status)
-    let child = process.start_handle(cmd) or return
+    let child = mask.start(cmd) or return
     let ended = chan[bool](1)
     defer close(ended)
     spawn kill_when_dropped(child, dropped, ended)

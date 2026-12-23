@@ -10,7 +10,7 @@ fn mkdir_main(context: host.Io, args: str[]) -> i64 {
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var parents = false
     var verbose = false
-    var mode = -1
+    var mode: AdjustedMode? = none
     for opt in parsed.list {
         match opt.key {
             "p" => {
@@ -20,10 +20,11 @@ fn mkdir_main(context: host.Io, args: str[]) -> i64 {
                 verbose = true
             }
             "m" => {
-                mode = mode_value(opt.value, 0o777, true, current_umask()) ?? {
+                let changes = mode_changes(opt.value) ?? {
                     utility.warn("invalid mode '{opt.value}'")
                     return utility.finish()
                 }
+                mode = some(adjust_mode(changes, 0o777, true, context.mask.bits))
             }
             _ => {}
         }
@@ -36,21 +37,30 @@ fn mkdir_main(context: host.Io, args: str[]) -> i64 {
         if parents {
             utility.make_parents(path, mode, verbose)
         } else {
-            utility.make_dir(path, mode, verbose)
+            utility.make_new_dir(path, mode, verbose)
         }
     }
     utility.finish()
 }
 
-fn make_dir(utility: *Tool, path: str, mode: i64, verbose: bool) -> bool {
-    sys.mkdir(host.native(utility.context, path), 0o777) catch {
+/// Makes the directory `path` with the mode of `-m`, or without one the mode that the mask leaves.
+fn make_new_dir(utility: *Tool, path: str, mode: AdjustedMode?, verbose: bool) -> bool {
+    let mask = utility.context.mask
+    match mode {
+        some(wanted) => {
+            let native = host.native(utility.context, path)
+            utility.try_new_dir(mask.with_bits(mask.bits & ~wanted.mode), path, wanted.created_mode(), verbose) && utility.settle_mode(path, native, wanted)
+        }
+        none => utility.try_new_dir(mask, path, 0o777, verbose)
+    }
+}
+
+fn try_new_dir(utility: *Tool, mask: host.Mask, path: str, mode: i64, verbose: bool) -> bool {
+    mask.make_dir(host.native(utility.context, path), mode) catch {
         failure => {
             utility.warn("cannot create directory {shell_quote_always(path)}: {host.reason(failure)}")
             return false
         }
-    }
-    if mode >= 0 {
-        sys.chmod(host.native(utility.context, path), mode) or {}
     }
     if verbose {
         utility.output.line("mkdir: created directory {shell_quote_always(path)}")
@@ -58,7 +68,37 @@ fn make_dir(utility: *Tool, path: str, mode: i64, verbose: bool) -> bool {
     true
 }
 
-fn make_parents(utility: *Tool, path: str, mode: i64, verbose: bool) {
+/// Whether `mkdir -m` has to look at a new directory's mode. The system may leave out set-id and sticky bits or take them from the parent, and Windows creates every directory with the same mode.
+fn is_special(wanted: AdjustedMode) -> bool {
+    host.windows || wanted.decided & 0o6000 != 0 || wanted.mode & 0o1000 != 0
+}
+
+/// The mode a directory is created with. Others cannot write in it before it has its set-id and sticky bits.
+fn created_mode(wanted: AdjustedMode) -> i64 {
+    wanted.mode & ~0o022 when wanted.is_special() else wanted.mode
+}
+
+/// Gives a new directory the decided bits it lacks. As in GNU `mkdir`, one that has them all keeps the mode it was created with, so `-m +t` gives 1755.
+fn settle_mode(utility: *Tool, path: str, native: str, wanted: AdjustedMode) -> bool {
+    if !wanted.is_special() {
+        return true
+    }
+    let info = sys.stat(native, false) or return true
+    if (info.mode ^ wanted.mode) & wanted.decided == 0 {
+        return true
+    }
+    sys.chmod(native, wanted.mode | info.mode & permission_bits & ~wanted.decided) catch {
+        failure => {
+            utility.warn("cannot change permissions of {shell_quote_always(path)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    true
+}
+
+/// Makes `path` and the directories it lacks above it, which the owner can always write in and search.
+fn make_parents(utility: *Tool, path: str, mode: AdjustedMode?, verbose: bool) {
+    let mask = utility.context.mask
     var prefix = ""
     let parts = text.split(path, '/')
     let volume = filepath.volume(path)
@@ -74,7 +114,8 @@ fn make_parents(utility: *Tool, path: str, mode: i64, verbose: bool) {
             utility.warn("cannot create directory {shell_quote_always(prefix)}: Not a directory")
             return
         }
-        if !utility.make_dir(prefix, mode when last_part(parts, index) else -1, verbose) {
+        let made = utility.make_new_dir(prefix, mode, verbose) when last_part(parts, index) else utility.try_new_dir(mask.with_bits(mask.bits & ~0o300), prefix, 0o777, verbose)
+        if !made {
             return
         }
     }
@@ -313,7 +354,7 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
             if !create {
                 continue
             }
-            let handle = sys.open(native, sys.Open.Update, 0o666) catch {
+            let handle = context.mask.create(native, sys.Open.Update, 0o666) catch {
                 failure => {
                     utility.warn("cannot touch {shell_quote_always(path)}: {host.reason(failure)}")
                     continue

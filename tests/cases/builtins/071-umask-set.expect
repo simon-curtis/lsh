@@ -1,0 +1,40 @@
+status 0
+0022
+u=rwx,g=rx,o=rx
+umask 0022
+umask -S u=rwx,g=rx,o=rx
+umask -S u=rwx,g=rx,o=rx
+077 0 0077 u=rwx,g=,o=
+0 0 0000 u=rwx,g=rwx,o=rwx
+7 0 0007 u=rwx,g=rwx,o=
+0027 0 0027 u=rwx,g=rx,o=
+1777 0 0777 u=,g=,o=
+u=rwx,g=,o= 0 0077 u=rwx,g=,o=
+u=rw,g=r,o= 0 0137 u=rw,g=r,o=
+=r 0 0333 u=r,g=r,o=r
+= 0 0777 u=,g=,o=
++ 0 0137 u=rw,g=r,o=
+- 0 0137 u=rw,g=r,o=
++w 0 0115 u=rw,g=rw,o=w
+a+x 0 0026 u=rwx,g=rx,o=x
+ug=rwx 0 0007 u=rwx,g=rwx,o=
+go-rwx 0 0177 u=rw,g=,o=
+u+x+w 0 0037 u=rwx,g=r,o=
+u=r-r 0 0737 u=,g=r,o=
+g=u 0 0117 u=rw,g=rw,o=
+o=g,g=u 0 0113 u=rw,g=rw,o=r
+=xo 0 0777 u=,g=,o=
+=og 0 0333 u=r,g=r,o=r
+=rX 0 0333 u=r,g=r,o=r
+a+X 0 0137 u=rw,g=r,o=
+u=s 0 0737 u=,g=r,o=
++t 0 0137 u=rw,g=r,o=
+g=x+w-x+r 0 0117 u=rw,g=rw,o=
+u==r 0 0337 u=r,g=r,o=
+u=rwx,g=rx,o=
+u=rwx,g=,o=
+0033
+0011
+0011
+0001
+umask: umask [-p] [-S] [mode]

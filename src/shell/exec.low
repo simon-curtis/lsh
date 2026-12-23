@@ -1145,7 +1145,7 @@ fn open_path(shell: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
     }
     let stepped = shell.step_aside()
     defer shell.step_back(stepped)
-    let handle = sys.open(native, how, 0o666) catch {
+    let handle = shell.mask.create(native, how, 0o666) catch {
         failure => fail fault("{path}: {host.reason(failure)}")
     }
     handle.fd
@@ -1439,7 +1439,7 @@ fn fresh_temp_file(shell: *Shell, dir: str) -> TempFile ! Fault {
     for {
         shell.process_subs.next_temp += 1
         let path = file.child_path(dir, "{shell.process_subs.next_temp}")
-        let handle = sys.open(path, sys.Open.Fresh, 0o600) catch {
+        let handle = host.create_private(path) catch {
             io.Error.Exists => continue
             failure => fail fault("{path}: {host.reason(failure)}")
         }
@@ -2206,7 +2206,7 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
         shell.error("{argv[0]}: cannot read")
         return 126
     }
-    let child = new_shell(shell.invocation.self_path, shell.environment(), shell.cwd)
+    let child = new_shell(shell.invocation.self_path, shell.environment(), shell.cwd, shell.mask)
     child.fds = [:]
     for slot, descriptor in shell.fds {
         child.fds[slot] = descriptor
@@ -2343,7 +2343,7 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
         some(group) => return shell.run_in_job(group, cmd, argv[0])
         none => {}
     }
-    let child = process.start_handle(cmd) catch {
+    let child = shell.start_aside(cmd) catch {
         failure => {
             shell.error("{argv[0]}: {host.reason(failure)}")
             return start_failure(failure)
@@ -2357,6 +2357,13 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
         Exited(code) => code
         Signaled(sig) => 128 + signals.number(sig)
     }
+}
+
+/// Starts `cmd` with the shell's mask, while a signal may end the shell.
+fn start_aside(shell: *Shell, cmd: process.Command) -> *process.ChildHandle ! io.Error {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    shell.mask.start(cmd)?
 }
 
 fn stdio(descriptor: i64) -> process.Stdio {

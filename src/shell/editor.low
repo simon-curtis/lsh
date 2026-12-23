@@ -1242,7 +1242,7 @@ pub fn add_history(shell: *Shell, line: str) {
     }
     shell.session.history.push(line)
     shell.trim_history()
-    let handle = sys.open(host_path(shell, shell.history_file()), sys.Open.Append, 0o600) or return
+    let handle = shell.mask.create(host_path(shell, shell.history_file()), sys.Open.Append, 0o600) or return
     sys.write_all(handle.fd, bytes(line + "\n")) or {}
     sys.close_on(handle)
 }

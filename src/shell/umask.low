@@ -1,0 +1,156 @@
+import std/text
+
+const all_users = 0o777
+
+const largest_mode = 0o7777
+
+fn umask(shell: *Shell, argv: str[]) -> i64 {
+    var symbolic = false
+    var reusable = false
+    var index = 1
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
+        let option = argv[index]
+        index += 1
+        if option == "--" {
+            break
+        }
+        symbolic = symbolic || text.index_byte(option, 'S') >= 0
+        reusable = reusable || text.index_byte(option, 'p') >= 0
+    }
+    if index >= argv.len {
+        let command = "umask " when reusable else ""
+        let option = "-S " when reusable && symbolic else ""
+        return shell.out("{command}{option}{mask_text(shell.mask.bits, symbolic)}\n")
+    }
+    let bits = new_mask(argv[index], shell.mask.bits) catch {
+        fault => {
+            shell.error("umask: {mask_problem(fault, argv[index])}")
+            return 1
+        }
+    }
+    shell.mask = shell.mask.with_bits(bits)
+    shell.out(mask_text(bits, true) + "\n") when symbolic else 0
+}
+
+/// `mask` in four octal digits, or as the permissions it leaves, such as `u=rwx,g=rx,o=`.
+fn mask_text(mask: i64, symbolic: bool) -> str {
+    if !symbolic {
+        let digits = text.radix(mask, 8)
+        return text.repeat("0", 4 - digits.len) + digits
+    }
+    "u={letters_left(mask >> 6)},g={letters_left(mask >> 3)},o={letters_left(mask)}"
+}
+
+fn letters_left(mask: i64) -> str {
+    ("r" when mask & 4 == 0 else "") + ("w" when mask & 2 == 0 else "") + ("x" when mask & 1 == 0 else "")
+}
+
+/// What is wrong with a mask.
+enum MaskFault {
+    Number
+    Operator(byte: u8)
+    Letter(byte: u8)
+}
+
+fn mask_problem(fault: MaskFault, spec: str) -> str {
+    match fault {
+        Number => "{spec}: octal number out of range"
+        Operator(byte) => "`{str([byte])}': invalid symbolic mode operator"
+        Letter(byte) => "`{str([byte])}': invalid symbolic mode character"
+    }
+}
+
+/// The mask that `spec` makes of `mask`: an octal number, or the permissions to leave in the symbolic form of `chmod`.
+fn new_mask(spec: str, mask: i64) -> i64 ! MaskFault {
+    if spec.len == 0 || spec[0] < '0' || spec[0] > '9' {
+        return all_users & ~symbolic_mode(spec, all_users & ~mask)?
+    }
+    let value = text.parse_radix(spec, 8) or fail MaskFault.Number
+    if value > largest_mode {
+        fail MaskFault.Number
+    }
+    value & all_users
+}
+
+/// The permissions `mode` after the changes in `spec`, such as `u=rwx,g+r-w,o=g`. As in bash, `X` and the letters that copy other permissions look at `mode` as it was before any change, and a copy takes the place of the letters before it.
+fn symbolic_mode(spec: str, mode: i64) -> i64 ! MaskFault {
+    var changed = mode
+    var position = 0
+    for {
+        var users = 0
+        for position < spec.len && users_named(spec[position]) != 0 {
+            users |= users_named(spec[position])
+            position += 1
+        }
+        let operator = byte_at(spec, position)
+        if operator != '+' && operator != '-' && operator != '=' {
+            fail MaskFault.Operator(operator)
+        }
+        for operates(spec, position) {
+            let operation = spec[position]
+            position += 1
+            var bits = 0
+            for position < spec.len && spec[position] != ',' && !operates(spec, position) {
+                let letter = spec[position]
+                bits = copied_permissions(letter, mode) ?? bits | (permission_named(letter, mode) ?? fail MaskFault.Letter(letter))
+                position += 1
+            }
+            changed = change_mode(operation, changed, users when users != 0 else all_users, bits)
+        }
+        if position >= spec.len {
+            return changed
+        }
+        position += 1
+    }
+}
+
+fn change_mode(operator: u8, mode: i64, users: i64, bits: i64) -> i64 {
+    match operator {
+        '+' => mode | bits & users
+        '-' => mode & ~(bits & users)
+        _ => mode & ~users | bits & users
+    }
+}
+
+/// The byte of `spec` at `position`, or zero past its end, which bash names in its message too.
+fn byte_at(spec: str, position: i64) -> u8 {
+    spec[position] when position < spec.len else 0
+}
+
+fn operates(spec: str, position: i64) -> bool {
+    let byte = byte_at(spec, position)
+    byte == '+' || byte == '-' || byte == '='
+}
+
+fn users_named(letter: u8) -> i64 {
+    match letter {
+        'u' => 0o700
+        'g' => 0o070
+        'o' => 0o007
+        'a' => all_users
+        _ => 0
+    }
+}
+
+/// The permissions of the user `letter` in `mode`, for every user, or none for another letter.
+fn copied_permissions(letter: u8, mode: i64) -> i64? {
+    match letter {
+        'u' => some((mode >> 6 & 7) * 0o111)
+        'g' => some((mode >> 3 & 7) * 0o111)
+        'o' => some((mode & 7) * 0o111)
+        _ => none
+    }
+}
+
+/// The permissions that `letter` stands for, for every user. The set-id and sticky bits are no part of a mask, so `s` and `t` stand for none.
+fn permission_named(letter: u8, mode: i64) -> i64? {
+    match letter {
+        'r' => some(0o444)
+        'w' => some(0o222)
+        'x' => some(0o111)
+        'X' => some(0o111 when mode & 0o111 != 0 else 0)
+        's' => some(0)
+        't' => some(0)
+        _ => none
+    }
+}

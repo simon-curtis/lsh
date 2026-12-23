@@ -213,7 +213,7 @@ fn ak_open_output(awk: *Awk, kind: u8, name: str) -> *AwkStream? {
             return awk.stderr_stream
         }
         let how = sys.Open.Append when kind == 'a' else sys.Open.Truncate
-        let handle = sys.open(host.native(awk.utility.context, name), how, 0o666) catch {
+        let handle = awk.utility.context.mask.create(host.native(awk.utility.context, name), how, 0o666) catch {
             failure => {
                 awk.ak_fatal("can't redirect to `{name}' ({host.reason(failure)})")
                 return none
@@ -222,7 +222,7 @@ fn ak_open_output(awk: *Awk, kind: u8, name: str) -> *AwkStream? {
         return new(AwkStream { output: host.out(handle.fd), kind: 'f', handle, temp: "", cmd: "" })
     }
     let temp = awk.ak_temp_name()
-    let handle = sys.open(temp, sys.Open.Truncate, 0o600) catch {
+    let handle = host.create_private(temp) catch {
         failure => {
             awk.ak_fatal("can't open pipe `{name}' for output ({host.reason(failure)})")
             return none
@@ -306,7 +306,7 @@ fn ak_input_command(awk: *Awk, cmd: str) -> *AwkReader? {
         none => {}
     }
     let temp = awk.ak_temp_name()
-    let output = sys.open(temp, sys.Open.Truncate, 0o600) catch {
+    let output = host.create_private(temp) catch {
         _ => return none
     }
     let status = awk.ak_shell(cmd, awk.utility.context.stdin, output.fd)

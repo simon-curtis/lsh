@@ -941,8 +941,8 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
     }
 }
 
-/// Makes a shell whose variables come from `env`, all exported, working in `cwd`.
-pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
+/// Makes a shell whose variables come from `env`, all exported, working in `cwd` and creating files under `mask`.
+pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> *Shell {
     let globals: [str: *Var] = [:]
     let inherited: [str: str] = [:]
     let ordinary: [str: bool] = [:]
@@ -969,7 +969,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     }
     let seconds = text.parse_int(env["SECONDS"] ?? "0") or 0
     let shell = new(Shell {
-        globals, ordinary, frames: [], top_positional: [], functions: [:], aliases: [:], opts: new(Options {}), cwd, fds: [0: 0, 1: 1, 2: 2],
+        globals, ordinary, frames: [], top_positional: [], functions: [:], aliases: [:], opts: new(Options {}), cwd, mask, fds: [0: 0, 1: 1, 2: 2],
         status: 0, flow: Flow.Normal, subshell: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0,
         exiting: false, sources: 0, seed: none, interrupts: atomic.int(0)
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now(), counted_from: time.now() -% seconds })

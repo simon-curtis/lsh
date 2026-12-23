@@ -55,7 +55,7 @@ fn run() {
     let self = os.executable() or args[0]
     let raw_cwd = os.getcwd() or "/"
     let env = os.environment()
-    let session = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env))
+    let session = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env), host.starting_mask())
     session.invocation.arg0 = program_name(args[0])
     let line = session.read_command_line(args) catch {
         refusal => return refuse(session, refusal)

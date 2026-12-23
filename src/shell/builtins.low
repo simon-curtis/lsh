@@ -3140,16 +3140,6 @@ fn dirs(shell: *Shell, argv: str[]) -> i64 {
     shell.out(shell.dirs_text())
 }
 
-fn umask(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len < 2 {
-        return shell.out("0022\n")
-    }
-    if argv[1] == "-S" {
-        return shell.out("u=rwx,g=rx,o=rx\n")
-    }
-    0
-}
-
 fn times(shell: *Shell, argv: str[]) -> i64 {
     shell.out("0m0.000s 0m0.000s\n0m0.000s 0m0.000s\n")
 }

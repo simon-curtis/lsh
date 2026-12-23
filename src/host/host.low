@@ -16,6 +16,7 @@ pub struct Io {
     pub stderr: i64
     pub cwd: str
     pub env: [str: str]
+    pub mask: Mask
     /// The variables Windows paths map through, `TEMP`, `TMP` and `SystemDrive`, as the shell started with them, so a command that changes them still opens the same files.
     pub mounts: [str: str] = [:]
     /// The drive, such as `G:`, that an absolute path naming no drive is on: the drive of the last working directory that named one. Empty means the drive of `cwd`.

@@ -1,0 +1,21 @@
+status 0
+through
+     60 dir-000 777
+     60 dir-022 755
+     60 dir-027 750
+     60 dir-077 700
+     60 dir-137 640
+     60 dir-777 0
+     60 file-000 666
+     60 file-022 644
+     60 file-027 640
+     60 file-077 600
+     60 file-137 640
+     60 file-777 0
+      3 program-000 666
+      3 program-022 644
+      3 program-027 640
+      3 program-077 600
+      3 program-137 640
+      3 program-777 0
+0022

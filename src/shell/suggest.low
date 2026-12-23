@@ -199,7 +199,8 @@ fn forget_history_line(shell: *Shell, line: str) {
         }
     }
     let temp = path + ".lsh-new"
-    let handle = sys.open(temp, sys.Open.Truncate, 0o600) or return
+    sys.unlink(temp) or {}
+    let handle = host.create_private(temp) or return
     sys.write_all(handle.fd, bytes(out)) or {}
     sys.close_on(handle)
     file.rename(temp, path) or {

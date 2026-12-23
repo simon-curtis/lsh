@@ -203,14 +203,15 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
     if settings.remove_first {
         sys.unlink(host.native(utility.context, dst)) or {}
     }
-    copy_bytes(utility, src, dst, stat.mode) catch {
+    let mode = stat.mode & (0o700 when settings.preserve else 0o777)
+    copy_bytes(utility, src, dst, mode) catch {
         failure => {
             if !(settings.force && failure == Denied) {
                 utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(failure)}")
                 return
             }
             sys.unlink(host.native(utility.context, dst)) or {}
-            copy_bytes(utility, src, dst, stat.mode) catch {
+            copy_bytes(utility, src, dst, mode) catch {
                 again => {
                     utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(again)}")
                     return
@@ -264,6 +265,7 @@ fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, sta
         utility.warn("cannot copy a directory, {shell_quote_always(src)}, into itself, {shell_quote_always(dst)}")
         return
     }
+    var made = owner_access
     match existing {
         some(current) => {
             if current.kind != sys.Kind.Dir {
@@ -272,7 +274,7 @@ fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, sta
             }
         }
         none => {
-            sys.mkdir(host.native(utility.context, dst), stat.mode | 0o700) catch {
+            made = utility.make_copy_dir(dst, stat.mode & (0o1700 when settings.preserve else 0o1777)) catch {
                 failure => {
                     utility.warn("cannot create directory {shell_quote_always(dst)}: {host.reason(failure)}")
                     return
@@ -292,9 +294,22 @@ fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, sta
     }
     if settings.preserve {
         copy_attributes(utility, dst, stat)
-    } else if existing == none {
-        sys.chmod(host.native(utility.context, dst), stat.mode & ~current_umask()) or {}
+    } else if made & owner_access != owner_access {
+        sys.chmod(host.native(utility.context, dst), made) or {}
     }
+}
+
+const owner_access = 0o700
+
+/// Makes the directory `dst` with `mode` under the mask and returns the mode it is to have in the end. Until its entries are in place its owner may do anything in it.
+fn make_copy_dir(utility: *Tool, dst: str, mode: i64) -> i64 ! io.Error {
+    let native = host.native(utility.context, dst)
+    utility.context.mask.make_dir(native, mode)?
+    let made = mode when host.windows else sys.stat(native, false)?.mode
+    if made & owner_access != owner_access {
+        sys.chmod(native, made | owner_access)?
+    }
+    made
 }
 
 fn mv_main(context: host.Io, args: str[]) -> i64 {

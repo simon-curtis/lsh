@@ -705,7 +705,7 @@ fn sed_open_writers(sed: *Sed) -> bool {
             sed.writers[name] = host.out(sed.utility.context.stderr)
             continue
         }
-        let handle = sys.open(host.native(sed.utility.context, name), sys.Open.Truncate, 0o666) catch {
+        let handle = sed.utility.context.mask.create(host.native(sed.utility.context, name), sys.Open.Truncate, 0o666) catch {
             failure => {
                 sed.utility.warn("couldn't open file {name}: {host.reason(failure)}")
                 return false

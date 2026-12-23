@@ -1,0 +1,142 @@
+import std/io
+import std/os
+import std/process
+import std/sync
+import std/sys
+
+/// The file creation mask of one shell, which its subshells copy.
+///
+/// Every shell of the process shares the system's one mask, so `create`, `make_dir` and `start` each set it to the shell's own before they act.
+pub struct Mask {
+    /// The permission bits that a new file does not get.
+    pub bits: i64
+    system: *SystemMask
+}
+
+/// The mask the system applies to this process, and the tasks that create something under it now. It changes only once they are done.
+struct SystemMask {
+    guard: sync.Mutex
+    done: sync.Cond
+    bits: i64
+    users: MaskUse[] = []
+    last_ticket: i64 = 0
+    /// How many tasks wait to create something.
+    waiting: i64 = 0
+}
+
+/// The use of the system's mask by one task.
+struct MaskUse {
+    ticket: i64
+    /// The native path of the file it opens, or empty for what never waits.
+    path: str
+}
+
+/// The mask the process was started with. The process calls it once, before other tasks run.
+pub fn starting_mask() -> Mask {
+    let bits = 0o022 when windows else os.umask(0o022)
+    if !windows {
+        let _ = os.umask(bits)
+    }
+    let guard = sync.mutex()
+    Mask { bits, system: new(SystemMask { guard, done: sync.cond(guard), bits }) }
+}
+
+/// The same mask with `bits` in place of its own.
+pub fn with_bits(mask: Mask, bits: i64) -> Mask {
+    Mask { bits, system: mask.system }
+}
+
+/// Gives the system `mask` until `release` takes the ticket this returns. `path` is the file the task is about to open, if any.
+///
+/// Tasks with the same mask go on side by side. One with another mask waits for them, and those that come after it wait in turn, so that it is not passed over for good.
+fn hold(mask: Mask, path: str) -> i64 {
+    let system = mask.system
+    sync.lock(system.guard)
+    for (system.bits != mask.bits || system.waiting > 0) && system.is_busy() {
+        system.waiting += 1
+        sync.wait_cond(system.done)
+        system.waiting -= 1
+    }
+    if system.bits != mask.bits {
+        let _ = os.umask(mask.bits)
+        system.bits = mask.bits
+    }
+    system.last_ticket += 1
+    let ticket = system.last_ticket
+    system.users.push(MaskUse { ticket, path })
+    sync.unlock(system.guard)
+    ticket
+}
+
+fn release(mask: Mask, ticket: i64) {
+    let system = mask.system
+    sync.lock(system.guard)
+    let last = system.users.len - 1
+    for index, user in system.users {
+        if user.ticket == ticket {
+            system.users[index] = system.users[last]
+            break
+        }
+    }
+    system.users.truncate(last)
+    if system.waiting > 0 {
+        sync.broadcast(system.done)
+    }
+    sync.unlock(system.guard)
+}
+
+/// Whether a task may be creating something under the system's mask. One that opens a pipe or a device creates nothing, and may wait there for as long as another task takes to open the other end.
+fn is_busy(system: *SystemMask) -> bool {
+    for user in system.users {
+        if !may_wait(user.path) {
+            return true
+        }
+    }
+    false
+}
+
+fn may_wait(path: str) -> bool {
+    if path.len == 0 {
+        return false
+    }
+    let info = sys.stat(path, true) or return false
+    info.kind != sys.Kind.Regular && info.kind != sys.Kind.Dir
+}
+
+/// Opens the file at the native path `path`, and gives it `mode` under `mask` when it is new.
+pub fn create(mask: Mask, path: str, how: sys.Open, mode: i64) -> sys.FdHandle ! io.Error {
+    if windows || how == sys.Open.Read {
+        return sys.open(path, how, mode)?
+    }
+    let ticket = mask.hold(path)
+    defer mask.release(ticket)
+    sys.open(path, how, mode)?
+}
+
+/// Makes a directory at the native path `path` with `mode` under `mask`.
+pub fn make_dir(mask: Mask, path: str, mode: i64) ! io.Error {
+    if windows {
+        sys.mkdir(path, mode)?
+        return
+    }
+    let ticket = mask.hold("")
+    defer mask.release(ticket)
+    sys.mkdir(path, mode)?
+}
+
+/// Starts a program that has `mask` as its own.
+pub fn start(mask: Mask, command: process.Command) -> *process.ChildHandle ! io.Error {
+    if windows {
+        return process.start_handle(command)?
+    }
+    let ticket = mask.hold("")
+    defer mask.release(ticket)
+    process.start_handle(command)?
+}
+
+/// Opens a new file at the native path `path` that only this user can read and write, whatever the mask.
+pub fn create_private(path: str) -> sys.FdHandle ! io.Error {
+    let handle = sys.open(path, sys.Open.Fresh, 0o600)?
+    sys.chmod(path, 0o600) or {}
+    handle
+}

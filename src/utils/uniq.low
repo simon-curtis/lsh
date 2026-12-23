@@ -79,7 +79,7 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
     let input = ops[0] when ops.len > 0 else "-"
     let src = utility.open_source(input) ?? return utility.finish()
     if ops.len == 2 {
-        let handle = sys.open(host.native(context, ops[1]), sys.Open.Truncate, 0o666) catch {
+        let handle = context.mask.create(host.native(context, ops[1]), sys.Open.Truncate, 0o666) catch {
             failure => {
                 utility.warn("{ops[1]}: {host.reason(failure)}")
                 return utility.finish()

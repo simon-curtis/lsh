@@ -1,0 +1,60 @@
+status 0
+umask: 9: octal number out of range
+9 1 0022
+umask: 08: octal number out of range
+08 1 0022
+umask: 1x: octal number out of range
+1x 1 0022
+umask: 0x1: octal number out of range
+0x1 1 0022
+umask: 10000: octal number out of range
+10000 1 0022
+umask: 99999999999999999999: octal number out of range
+99999999999999999999 1 0022
+umask: 1,2: octal number out of range
+1,2 1 0022
+umask: `@': invalid symbolic mode operator
+u 1 0022
+umask: `,': invalid symbolic mode operator
+u, 1 0022
+umask: `@': invalid symbolic mode operator
+u=r, 1 0022
+umask: `,': invalid symbolic mode operator
+,u=r 1 0022
+umask: `z': invalid symbolic mode character
+u=rz 1 0022
+umask: `a': invalid symbolic mode character
+u=a 1 0022
+umask: `z': invalid symbolic mode operator
+z=r 1 0022
+umask: `:': invalid symbolic mode operator
+u:r 1 0022
+umask: `r': invalid symbolic mode operator
+r 1 0022
+umask: `1': invalid symbolic mode character
++1 1 0022
+umask: `@': invalid symbolic mode operator
+u=r,g 1 0022
+umask: `Ã': invalid symbolic mode operator
+Ã©=r 1 0022
+umask: `Ã': invalid symbolic mode character
+u=Ã© 1 0022
+umask: `@': invalid symbolic mode operator
+ 1 0022
+umask: ` ': invalid symbolic mode operator
+  1 0022
+umask: -x: invalid option
+umask: usage: umask [-p] [-S] [mode]
+2 0022
+umask: -x: invalid option
+umask: usage: umask [-p] [-S] [mode]
+2 0022
+umask: -w: invalid option
+umask: usage: umask [-p] [-S] [mode]
+2 0022
+umask: -1: invalid option
+umask: usage: umask [-p] [-S] [mode]
+2 0022
+umask: --: invalid option
+umask: usage: umask [-p] [-S] [mode]
+2 0022

@@ -1,15 +1,8 @@
 import host
 import std/io
-import std/os
 import std/slices
 import std/sys
 import std/text
-
-fn current_umask() -> i64 {
-    let mask = os.umask(0o022)
-    let _ = os.umask(mask)
-    mask
-}
 
 const permission_bits = 0o7777
 
@@ -133,9 +126,21 @@ fn octal_permissions(digits: str) -> i64? {
     value when value <= permission_bits
 }
 
-/// `base` after `changes`, as GNU's `mode_adjust` works it out.
+/// `base` after `changes`, where `mask` limits a change that names no users.
 fn adjusted_mode(changes: ModeChange[], base: i64, dir: bool, mask: i64) -> i64 {
+    adjust_mode(changes, base, dir, mask).mode
+}
+
+struct AdjustedMode {
+    mode: i64
+    /// The bits the changes set or clear, whatever the mode before them.
+    decided: i64 = 0
+}
+
+/// `base` after `changes`, as GNU's `mode_adjust` works it out.
+fn adjust_mode(changes: ModeChange[], base: i64, dir: bool, mask: i64) -> AdjustedMode {
     var mode = base & permission_bits
+    var decided = 0
     for change in changes {
         let kept = 0o6000 & ~change.mentioned when dir else 0
         var value = change.value
@@ -147,13 +152,15 @@ fn adjusted_mode(changes: ModeChange[], base: i64, dir: bool, mask: i64) -> i64 
             value |= 0o111
         }
         value &= (change.affected when change.affected != 0 else ~mask) & ~kept
+        let preserved = ((~change.affected when change.affected != 0 else 0) | kept) & permission_bits
+        decided |= permission_bits & ~preserved when change.operator == '=' else value
         mode = match change.operator {
             '+' => mode | value
             '-' => mode & ~value
-            _ => mode & ((~change.affected when change.affected != 0 else 0) | kept) | value
+            _ => mode & preserved | value
         }
     }
-    mode
+    AdjustedMode { mode, decided }
 }
 
 fn lstat_of(utility: *Tool, path: str) -> sys.Stat ! io.Error {
@@ -257,7 +264,7 @@ fn remove_dir_entry(utility: *Tool, path: str, verbose: bool, reported: io.Error
 fn copy_bytes(utility: *Tool, from: str, destination: str, mode: i64) ! io.Error {
     let source = sys.open(host.native(utility.context, from), sys.Open.Read, 0)?
     defer sys.close_on(source)
-    let dest = sys.open(host.native(utility.context, destination), sys.Open.Truncate, mode)?
+    let dest = utility.context.mask.create(host.native(utility.context, destination), sys.Open.Truncate, mode)?
     defer sys.close_on(dest)
     let buf = io.buffer(65536)
     for {

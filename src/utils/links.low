@@ -222,7 +222,7 @@ fn chmod_main(context: host.Io, args: str[]) -> i64 {
     }
     let spec = Spec { shorts: "cfvR", longs: ["changes/c", "silent/f", "quiet/f", "verbose/v", "recursive/R", "reference=", "preserve-root", "no-preserve-root"] }
     let parsed = utility.options(rest, spec) ?? return utility.bad_usage(1)
-    let run = new(ChmodRun { utility, mask: current_umask(), strict: option_modes.len > 0 })
+    let run = new(ChmodRun { utility, mask: context.mask.bits, strict: option_modes.len > 0 })
     var reference: str? = none
     for opt in parsed.list {
         match opt.key {
@@ -697,7 +697,7 @@ fn mktemp_main(context: host.Io, args: str[]) -> i64 {
         }
         let native = host.native(context, name)
         if dir {
-            sys.mkdir(native, 0o700) catch {
+            context.mask.make_dir(native, 0o700) catch {
                 Exists => continue
                 failure => {
                     if !quiet {
@@ -707,7 +707,7 @@ fn mktemp_main(context: host.Io, args: str[]) -> i64 {
                 }
             }
         } else {
-            let handle = sys.open(native, sys.Open.Fresh, 0o600) catch {
+            let handle = context.mask.create(native, sys.Open.Fresh, 0o600) catch {
                 Exists => continue
                 failure => {
                     if !quiet {
