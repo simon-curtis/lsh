@@ -82,6 +82,7 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
         let handle = host.open(context, ops[1], sys.Open.Truncate, 0o666) catch {
             failure => {
                 utility.warn("{ops[1]}: {host.reason(failure)}")
+                close_source(src)
                 return utility.finish()
             }
         }
