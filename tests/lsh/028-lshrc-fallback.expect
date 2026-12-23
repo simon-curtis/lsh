@@ -1,0 +1,5 @@
+status 0
+from-lshrc
+hi
+from-dir-home-bashrc
+hi

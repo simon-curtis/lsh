@@ -10,10 +10,3 @@ echo 'echo hi' | "$BASH" --norc -i 2>/dev/null
 echo 'echo from-profile' > .profile
 echo 'echo hi' | "$BASH" --login -i 2>/dev/null
 "$BASH" --login -c 'echo login-scripted'
-rm .profile
-rm .bashrc
-echo 'echo hi' | "$BASH" -i 2>/dev/null
-mkdir -p dirhome
-echo 'echo from-dir-home-bashrc' > dirhome/.bashrc
-mkdir dirhome/.lshrc
-echo 'echo hi' | HOME="$PWD/dirhome" "$BASH" -i 2>/dev/null

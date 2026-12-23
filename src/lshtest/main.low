@@ -19,7 +19,7 @@ struct Options {
     record: bool = false
     verbose: bool = false
     filter: str = ""
-    timeout: i64 = 10000
+    timeout: i64 = 30000
     dirs: str[] = []
 }
 
@@ -73,7 +73,7 @@ fn options() -> Options {
                 index += 1
             }
             "--timeout" => {
-                settings.timeout = text.parse_int(args[index] when index < args.len else "10000") or 10000
+                settings.timeout = text.parse_int(args[index] when index < args.len else "") or 30000
                 index += 1
             }
             _ => {

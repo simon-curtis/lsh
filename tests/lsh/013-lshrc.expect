@@ -12,7 +12,3 @@ from-lshrc
 hi
 from-profile
 login-scripted
-from-lshrc
-hi
-from-dir-home-bashrc
-hi
