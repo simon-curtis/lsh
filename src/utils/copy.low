@@ -6,6 +6,9 @@ import std/sys
 /// The Linux error `EXDEV`.
 const across_devices = 18
 
+/// The Windows error `ERROR_NOT_SAME_DEVICE`.
+const not_same_device = 17
+
 struct CopyOptions {
     recursive: bool = false
     preserve: bool = false
@@ -433,7 +436,7 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
                 utility.warn("cannot move {shell_quote_always(src)} to {shell_quote_always(dst)}: {host.reason(failure)}")
                 return
             }
-            let quiet = CopyOptions { recursive: true, preserve: true, keep_links: true }
+            let quiet = CopyOptions { recursive: true, preserve: true, keep_links: true, remove_first: host.windows }
             utility.copy_entry(quiet, src, dst, true)
             if utility.status == 0 {
                 let _ = utility.remove_tree(src, false, none)
@@ -445,13 +448,7 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
     }
 }
 
-/// Whether a rename failed since the two names are on different devices, where a move has to copy.
+/// Whether a rename failed since the two names are on different file systems, where a move has to copy.
 fn move_across(failure: io.Error) -> bool {
-    if !host.windows {
-        return os.error_code(failure) == some(across_devices)
-    }
-    match failure {
-        Os(_) => true
-        _ => false
-    }
+    os.error_code(failure) == some(not_same_device when host.windows else across_devices)
 }
