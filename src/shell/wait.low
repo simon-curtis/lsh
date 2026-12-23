@@ -107,7 +107,7 @@ fn wait_as(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
         return shell.wait_next(options, ids)
     }
     if ids.len == 0 {
-        return shell.wait_all()
+        return shell.wait_all(options.force)
     }
     var last = Waited { status: 0 }
     for name in ids {
@@ -119,20 +119,25 @@ fn wait_as(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
     last
 }
 
-/// Waits for every job, and for the last process substitution while `$!` names it.
-fn wait_all(shell: *Shell) -> Waited {
+/// Waits for every job, and for the last process substitution while `$!` names it. Without `force` a job that stops stays in the table with a warning.
+fn wait_all(shell: *Shell, force: bool) -> Waited {
     var awaited = shell.own_jobs()
     for job in shell.tasks.unlisted {
         if job.process_id == shell.tasks.last_job && !job.disowned {
             awaited.push(job)
         }
     }
+    var stopped: *Job[] = []
     for job in awaited {
-        if shell.await_or_wake(job, true) == none {
+        if shell.await_or_wake(job, force) == none {
             return Waited { status: 0 }
         }
+        if job.status == none {
+            shell.error("wait: warning: job {job.number}[{job.pid()}] stopped")
+            stopped.push(job)
+        }
     }
-    shell.tasks.jobs = []
+    shell.tasks.jobs = stopped
     shell.tasks.ended = []
     Waited { status: 0 }
 }
@@ -144,6 +149,8 @@ fn wait_for(shell: *Shell, name: str, force: bool) -> Waited {
             let status = shell.await_or_wake(job, force) ?? 0
             if job.status != none {
                 shell.drop_job(job)
+            } else if shell.trapping.waiting {
+                shell.error("warning: wait_for_job: job {job.number} is stopped")
             }
             return Waited { status, process_id: job.process_id }
         }

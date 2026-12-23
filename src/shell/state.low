@@ -250,6 +250,8 @@ pub struct Job {
     pub group: *Group? = none
     /// When the job last stopped, so the job that stopped last is the current one.
     pub stopped_at: i64 = 0
+    /// The user has seen that the job stopped.
+    pub told: bool = false
     /// What runs a background job inside the shell.
     pub inside: *Inside? = none
     /// The signal `kill` ended the programs of a job on Windows with.

@@ -2345,8 +2345,11 @@ fn trimmed_end(cutter: *Cutter, start: i64) -> i64 {
     end
 }
 
-/// Everything left to read from `descriptor`.
+/// Everything left to read from `descriptor`. A terminal is read as `read` does, once the job holds it.
 fn read_rest(shell: *Shell, descriptor: i64) -> u8[] {
+    if sys.is_terminal(descriptor) {
+        return shell.read_lines(descriptor, largest_index, '\n')
+    }
     let stepped = shell.step_aside()
     defer shell.step_back(stepped)
     host.read_all(descriptor) or []

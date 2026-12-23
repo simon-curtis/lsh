@@ -43,6 +43,8 @@ pub struct Group {
     changed: chan[bool]
     /// Receives a value when the group's first program starts.
     started: chan[bool]
+    /// The signal a program would stop with where a command that the job runs inside the shell waits for the terminal, which the job does not hold, or 0.
+    asks: atomic.Int
 }
 
 /// A program the shell started in a job, with the state it last reported.
@@ -55,7 +57,7 @@ pub struct Proc {
 }
 
 pub fn new_group(inline: bool) -> *Group {
-    new(Group { inline, spawning: sync.mutex(), changed: chan[bool](1), started: chan[bool](1) })
+    new(Group { inline, spawning: sync.mutex(), changed: chan[bool](1), started: chan[bool](1), asks: atomic.int(0) })
 }
 
 /// Takes the terminal for job control, as an interactive bash does: waits until the shell is in the foreground, moves it into a process group of its own and watches its children. Returns none without a terminal on standard input.
@@ -356,6 +358,7 @@ pub fn run_job(shell: *Shell, control: *Control, pipeline: syntax.Pipeline) -> i
         let job = shell.add_job(pipeline_text(pipeline), some(group), group.pgid)
         control.stops += 1
         job.stopped_at = control.stops
+        job.told = true
         sys.set_termios(control.tty, control.modes, false) or {}
         shell.tell(shell.fd(2), "\n" + shell.job_line(job, false) + "\n")
         return status
@@ -607,10 +610,12 @@ fn rank(job: *Job) -> i64 {
     (1 << 40) + job.stopped_at when stopped else job.number
 }
 
+/// The signal that stopped the job, which for a command inside the shell that waits for the terminal is the one a program would get.
 fn job_stop(job: *Job) -> signals.Signal? {
-    match job.group {
-        some(group) => group.stop_signal()
-        none => none
+    let group = job.group ?? return none
+    match group.stop_signal() {
+        some(signal) => some(signal)
+        none => signals.from_number(atomic.load_int(group.asks))
     }
 }
 
@@ -625,10 +630,10 @@ fn mark(shell: *Shell, job: *Job) -> str {
     " "
 }
 
-/// The line `jobs` prints for a job, with its process group id when `pid` is set.
+/// The line `jobs` prints for a job, with its process group id and what stopped it when `pid` is set.
 pub fn job_line(shell: *Shell, job: *Job, pid: bool) -> str {
     job.settle()
-    let state = job.state_text()
+    let state = "Stopped" when !pid && g_stopped(job) else job.state_text()
     let suffix = " &" when state == "Running" else ""
     let lead = "[{job.number}]{shell.mark(job)}"
     let middle = " {job.pid()} " when pid else "  "
@@ -707,7 +712,7 @@ fn signal_text(signal: signals.Signal) -> str {
     }
 }
 
-/// Prints the jobs that ended since the prompt last showed, as bash does before a prompt, and drops them from the table.
+/// Prints the jobs that ended or stopped since the prompt last showed, as bash does before a prompt, and drops those that ended from the table.
 pub fn report_jobs(shell: *Shell) {
     var lines = ""
     var kept: *Job[] = []
@@ -715,6 +720,11 @@ pub fn report_jobs(shell: *Shell) {
         job.settle()
         if job.status == none {
             kept.push(job)
+            let is_stopped = g_stopped(job)
+            if is_stopped && !job.told {
+                lines += "\n" + shell.job_line(job, false) + "\n"
+            }
+            job.told = is_stopped
         } else {
             shell.keep_status(job)
             lines += shell.job_line(job, false) + "\n"
@@ -794,14 +804,21 @@ pub fn fg(shell: *Shell, argv: str[]) -> i64 {
         none => {}
     }
     let status = shell.wait_in_foreground(control, job)
-    if g_stopped(job) {
+    if job.has_stopped_program() {
         control.stops += 1
         job.stopped_at = control.stops
+        job.told = true
         shell.tell(shell.fd(2), "\n" + shell.job_line(job, false) + "\n")
         return status
     }
     shell.drop_job(job)
     status
+}
+
+/// Whether a program of the job is stopped.
+fn has_stopped_program(job: *Job) -> bool {
+    let group = job.group ?? return false
+    job.status == none && group.stopped()
 }
 
 fn g_stopped(job: *Job) -> bool {
@@ -824,7 +841,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
             }
             none => {}
         }
-        if g_stopped(job) {
+        if job.has_stopped_program() {
             status = 128 + signals.number(job.job_stop() ?? signals.Signal.TerminalStop)
             break
         }
@@ -957,6 +974,7 @@ pub fn jobs(shell: *Shell, argv: str[]) -> i64 {
         if (running && (is_stopped || job.status != none)) || (stopped && !is_stopped) {
             continue
         }
+        job.told = is_stopped
         out += "{job.pid()}\n" when ids else shell.job_line(job, long) + "\n"
     }
     let _ = shell.out(out)

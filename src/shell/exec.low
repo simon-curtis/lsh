@@ -96,7 +96,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     if group != none || lone {
         shell.await_start(job)
     }
-    if shell.tasks.runs_jobs {
+    if shell.tasks.runs_jobs && shell.sources == 0 && !shell.trapping.in_trap {
         shell.tell(shell.fd(2), "[{job.number}] {job.process_id}\n")
     }
     shell.status = 0

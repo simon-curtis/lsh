@@ -156,14 +156,16 @@ fn await_input(input: *Input) -> bool ! io.Error {
     var pause = 1000000
     for {
         let front = input.is_in_front()
+        input.ask_for_terminal(0 when front else input_stop)
         let ready = front && (sys.readable_now(input.descriptor) when input.deadline == none else host.input_ready(input.descriptor))
         if ready && input.time_left() > 0 {
             return true
         }
         if input.is_cut_short() {
+            input.ask_for_terminal(0)
             return false
         }
-        input.idle(pause)?
+        input.idle(pause, front)?
         pause = pause * 2 when pause * 2 < longest_pause else longest_pause
     }
 }
@@ -171,12 +173,26 @@ fn await_input(input: *Input) -> bool ! io.Error {
 /// Waits until the terminal has the settings the read wants, and returns whether it has. A job in the background waits until `fg` brings it to the prompt.
 fn await_grip(input: *Input) -> bool ! io.Error {
     for !input.is_in_front() {
+        input.ask_for_terminal(settings_stop)
         if input.is_cut_short() {
+            input.ask_for_terminal(0)
             return false
         }
-        input.idle(longest_pause)?
+        input.idle(longest_pause, false)?
     }
+    input.ask_for_terminal(0)
     true
+}
+
+/// The signal that stops a program in the background which reads from the terminal.
+const input_stop: i64 = 21
+/// The signal that stops one which changes the terminal's settings.
+const settings_stop: i64 = 22
+
+/// Notes that the read waits for `fg` to bring its job to the prompt, which shows as a job stopped by `signal`, or with 0 that it does not.
+fn ask_for_terminal(input: *Input, signal: i64) {
+    let group = input.shell.tasks.job ?? return
+    atomic.store_int(group.asks, signal)
 }
 
 /// Whether the read may use its input now. The terminal belongs to the job at the prompt, whose read sets it as it needs.
@@ -204,9 +220,9 @@ fn time_left(input: *Input) -> i64 {
     (input.deadline ?? return longest_pause) - time.monotonic()
 }
 
-/// Pauses for `pause` nanoseconds, or until the deadline, after which it fails with `TimedOut`.
-fn idle(input: *Input, pause: i64) ! io.Error {
-    let left = input.time_left()
+/// Pauses for `pause` nanoseconds, or until the deadline, after which it fails with `TimedOut`. A read that is not in `front` does not end at the deadline, as a stopped job does nothing.
+fn idle(input: *Input, pause: i64, front: bool) ! io.Error {
+    let left = input.time_left() when front else longest_pause
     if left <= 0 {
         fail io.Error.TimedOut
     }
