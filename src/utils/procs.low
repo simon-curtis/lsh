@@ -43,7 +43,7 @@ fn has_criteria(selection: Selection) -> bool {
 /// Reports a usage mistake as procps does, with the status it gives one.
 fn procps_usage(utility: *Tool, message: str) {
     utility.note(message)
-    sys.write_all(utility.x.stderr, bytes("Try `{utility.name} --help' for more information.\n")) or {}
+    sys.write_all(utility.context.stderr, bytes("Try `{utility.name} --help' for more information.\n")) or {}
     utility.status = 2
 }
 
@@ -270,10 +270,10 @@ fn wants_help(parsed: Opts) -> bool {
 
 /// Answers `--help` with the options this tool carries out, where no real program can answer with all of its own.
 fn help(utility: *Tool, own: str) -> i64 {
-    if utility.x.may_pass {
+    if utility.context.may_pass {
         return host.passed_on
     }
-    utility.o.put("\nUsage:\n {utility.name} [options] <pattern>\n\nOptions:\n" + own + selecting_help)
+    utility.output.put("\nUsage:\n {utility.name} [options] <pattern>\n\nOptions:\n" + own + selecting_help)
     utility.finish()
 }
 
@@ -321,11 +321,11 @@ fn pkill_main(context: host.Io, args: str[]) -> i64 {
         }
         killed += 1
         if echo {
-            utility.o.line("{target.name} killed (pid {target.pid})")
+            utility.output.line("{target.name} killed (pid {target.pid})")
         }
     }
     if count {
-        utility.o.line("{chosen.len}")
+        utility.output.line("{chosen.len}")
     }
     utility.give_up(0 when killed > 0 else 1)
 }
@@ -372,13 +372,13 @@ fn pgrep_main(context: host.Io, args: str[]) -> i64 {
     }
     let chosen = utility.chosen_processes(parsed) ?? return utility.ended()
     if count {
-        utility.o.line("{chosen.len}")
+        utility.output.line("{chosen.len}")
     } else if chosen.len > 0 {
         var listings: str[] = []
         for found in chosen {
             listings.push(listing_of(found, names, commands))
         }
-        utility.o.line(text.join(listings, delimiter))
+        utility.output.line(text.join(listings, delimiter))
     }
     utility.give_up(0 when chosen.len > 0 else 1)
 }

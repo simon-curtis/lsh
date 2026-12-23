@@ -35,7 +35,7 @@ fn stat_main(context: host.Io, args: str[]) -> i64 {
                 continue
             }
         }
-        utility.o.put(utility.stat_format(format, name, stat, host.file_extra(host.native(context, name), follow)))
+        utility.output.put(utility.stat_format(format, name, stat, host.file_extra(host.native(context, name), follow)))
     }
     utility.finish()
 }
@@ -150,14 +150,14 @@ fn stat_birth(utility: *Tool, extra: host.FileExtra?) -> str {
 }
 
 fn stat_time(utility: *Tool, epoch: i64) -> str {
-    format_time(utility.x, "%Y-%m-%d %H:%M:%S.000000000 %z", epoch)
+    format_time(utility.context, "%Y-%m-%d %H:%M:%S.000000000 %z", epoch)
 }
 
 fn stat_quoted(utility: *Tool, name: str, stat: sys.Stat) -> str {
     if stat.kind != sys.Kind.Symlink {
         return name
     }
-    let target = sys.readlink(host.native(utility.x, name)) or return name
+    let target = sys.readlink(host.native(utility.context, name)) or return name
     "{name} -> {target}"
 }
 

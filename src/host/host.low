@@ -105,7 +105,7 @@ pub const passed_on: i64 = -2
 
 /// Buffered output to one descriptor.
 pub struct Out {
-    pub fd: i64
+    pub descriptor: i64
     buf: u8[]
     pub failed: bool
     /// The descriptor is a pipe whose reader has gone.
@@ -116,12 +116,12 @@ pub struct Out {
 }
 
 pub fn out(descriptor: i64) -> *Out {
-    new(Out { fd: descriptor, buf: [], failed: false, broken: false })
+    new(Out { descriptor, buf: [], failed: false, broken: false })
 }
 
 /// Buffered output to `descriptor` that stops once Ctrl+C reaches the command running with `context`.
 pub fn out_for(context: Io, descriptor: i64) -> *Out {
-    new(Out { fd: descriptor, buf: [], failed: false, broken: false, stopped: context.stopped })
+    new(Out { descriptor, buf: [], failed: false, broken: false, stopped: context.stopped })
 }
 
 pub fn put(output: *Out, content: str) {
@@ -154,7 +154,7 @@ pub fn flush(output: *Out) {
         output.buf.truncate(0)
         return
     }
-    sys.write_all(output.fd, output.buf) catch {
+    sys.write_all(output.descriptor, output.buf) catch {
         failure => {
             output.failed = true
             output.broken = failure == io.Error.BrokenPipe

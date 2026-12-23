@@ -209,7 +209,7 @@ fn ak_letter(awk: *Awk, cell: AwkCell) -> str {
         let content = awk.ak_text(cell)
         return awk.encoding.first(content) when content.len > 0 else "\0"
     }
-    let code = awk_to_int(cell.n)
+    let code = awk_to_int(cell.number)
     if awk.encoding == Utf8 && code >= 128 && code < chars.raw_base && !(code >= 0xD800 && code < 0xE000) {
         return chars.spell(code)
     }
@@ -447,8 +447,8 @@ fn awk_log(value: f64) -> f64 {
 
 /// `value` minus the nearest multiple of pi/2, and that multiple's count modulo 4.
 struct AwkQuadrant {
-    r: f64
-    q: i64
+    remainder: f64
+    quadrant: i64
 }
 
 fn awk_reduce(value: f64) -> AwkQuadrant {
@@ -460,7 +460,7 @@ fn awk_reduce(value: f64) -> AwkQuadrant {
     let product_low = multiple * 6.123233995736766e-17
     let remainder = value - product_high - awk_product_error(multiple, 1.5707963267948966, product_high) - product_low - awk_product_error(multiple, 6.123233995736766e-17, product_low) + multiple * 1.4973849048591698e-33
     let quadrant = awk_fmod(multiple, 4.0)
-    AwkQuadrant { r: remainder, q: i64(quadrant) + 4 when quadrant < 0.0 else i64(quadrant) }
+    AwkQuadrant { remainder, quadrant: i64(quadrant) + 4 when quadrant < 0.0 else i64(quadrant) }
 }
 
 /// The rounding error of the product `product` of `left` and `right`, found by splitting each into halves of 26 bits.
@@ -501,11 +501,11 @@ fn awk_sin(angle: f64) -> f64 {
         return awk_nan()
     }
     let reduction = awk_reduce(angle)
-    match reduction.q {
-        0 => awk_sin_kernel(reduction.r)
-        1 => awk_cos_kernel(reduction.r)
-        2 => -awk_sin_kernel(reduction.r)
-        _ => -awk_cos_kernel(reduction.r)
+    match reduction.quadrant {
+        0 => awk_sin_kernel(reduction.remainder)
+        1 => awk_cos_kernel(reduction.remainder)
+        2 => -awk_sin_kernel(reduction.remainder)
+        _ => -awk_cos_kernel(reduction.remainder)
     }
 }
 
@@ -514,11 +514,11 @@ fn awk_cos(angle: f64) -> f64 {
         return awk_nan()
     }
     let reduction = awk_reduce(angle)
-    match reduction.q {
-        0 => awk_cos_kernel(reduction.r)
-        1 => -awk_sin_kernel(reduction.r)
-        2 => -awk_cos_kernel(reduction.r)
-        _ => awk_sin_kernel(reduction.r)
+    match reduction.quadrant {
+        0 => awk_cos_kernel(reduction.remainder)
+        1 => -awk_sin_kernel(reduction.remainder)
+        2 => -awk_cos_kernel(reduction.remainder)
+        _ => awk_sin_kernel(reduction.remainder)
     }
 }
 
@@ -659,7 +659,7 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
                         Local(slot) => awk.frame[slot]
                     }
                     match cell.arr {
-                        some(arr) => return awk_num(f64(arr.m.len))
+                        some(arr) => return awk_num(f64(arr.cells.len))
                         none => {}
                     }
                 }
@@ -723,7 +723,7 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
         Toupper => awk_str(awk.encoding.upper(awk.ak_arg_text(args, 0)))
         System => {
             let cmd = awk.ak_arg_text(args, 0)
-            awk_num(f64(awk.ak_shell(cmd, awk.t.x.stdin, awk.t.x.stdout)))
+            awk_num(f64(awk.ak_shell(cmd, awk.utility.context.stdin, awk.utility.context.stdout)))
         }
         Close => awk_num(f64(awk.ak_close_name(awk.ak_arg_text(args, 0))))
         Fflush => {
@@ -734,13 +734,13 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
             let name = awk.ak_arg_text(args, 0)
             match awk.outs[name] {
                 some(stream) => {
-                    stream.o.flush()
+                    stream.output.flush()
                     return awk_num(0.0)
                 }
                 none => {}
             }
             if name == "/dev/stdout" {
-                awk.t.o.flush()
+                awk.utility.output.flush()
                 return awk_num(0.0)
             }
             awk_num(-1.0)
@@ -759,7 +759,7 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
             if cell.kind == 1 {
                 return cell
             }
-            awk_num(awk_strtonum(cell.s))
+            awk_num(awk_strtonum(cell.text))
         }
         Asort => awk.ak_asort(args, false)
         Asorti => awk.ak_asort(args, true)
@@ -777,7 +777,7 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
                 Field(index) => {
                     let field_position = awk.ak_field_index(*index)
                     awk.ak_ensure_split()
-                    if field_position > awk.nf {
+                    if field_position > awk.field_count {
                         return awk_str("unassigned")
                     }
                     return awk_str(awk_type_name(awk.ak_field(field_position)))
@@ -806,7 +806,7 @@ fn awk_type_name(cell: AwkCell) -> str {
         0 => "unassigned"
         1 => "number"
         2 => "string"
-        _ => "strnum" when awk_looks_numeric(cell.s) else "string"
+        _ => "strnum" when awk_looks_numeric(cell.text) else "string"
     }
 }
 
@@ -893,7 +893,7 @@ fn awk_strtonum(content: str) -> f64 {
 /// The splitter of `split`'s third argument: a regex literal, or a string read as `FS` reads it.
 fn ak_splitter_of(awk: *Awk, expression: AwkExpr) -> AwkSplitter? {
     match expression {
-        Regex(regex_index) => return AwkSplitter { mode: 'r', byte: 0, re: awk.ak_regex_of(expression) ?? awk.prog.regexes[regex_index] }
+        Regex(regex_index) => return AwkSplitter { mode: 'r', byte: 0, regex: awk.ak_regex_of(expression) ?? awk.prog.regexes[regex_index] }
         _ => {}
     }
     awk.ak_splitter_for(awk.ak_text(awk.ak_eval(expression)), false)
@@ -931,7 +931,7 @@ fn awk_separators(content: str, splitter: AwkSplitter) -> str[] {
         }
         return seps
     }
-    let compiled = splitter.re ?? return seps
+    let compiled = splitter.regex ?? return seps
     for matched in regexp.find_all(compiled, content) {
         if matched.start != matched.end {
             seps.push(content[matched.start..matched.end])
@@ -943,22 +943,22 @@ fn awk_separators(content: str, splitter: AwkSplitter) -> str[] {
 fn ak_split_builtin(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     let content = awk.ak_arg_text(args, 0)
     let arr = awk.ak_array_arg(args[1]) ?? return awk_num(0.0)
-    var chosen = awk.ak_splitter_for(awk.format.fs, false)
+    var chosen = awk.ak_splitter_for(awk.format.field_separator, false)
     if args.len >= 3 {
         chosen = awk.ak_splitter_of(args[2])
     } else if awk.csv {
-        chosen = AwkSplitter { mode: 'v', byte: 0, re: none }
+        chosen = AwkSplitter { mode: 'v', byte: 0, regex: none }
     }
     let splitter = chosen ?? return awk_num(0.0)
     var pieces: str[] = []
     awk.encoding.awk_split_text(content, mut pieces, splitter)
-    arr.m = [:]
+    arr.cells = [:]
     for index, piece in pieces {
-        arr.m["{index + 1}"] = awk_strnum(piece)
+        arr.cells["{index + 1}"] = awk_strnum(piece)
     }
     if args.len == 4 {
         let seps = awk.ak_array_arg(args[3]) ?? return awk_num(f64(pieces.len))
-        seps.m = [:]
+        seps.cells = [:]
         let found = awk_separators(content, splitter)
         for index, sep in found {
             if splitter.mode == ' ' && (index == 0 || index == found.len - 1) && sep.len == 0 {
@@ -967,7 +967,7 @@ fn ak_split_builtin(awk: *Awk, args: AwkExpr[]) -> AwkCell {
             if splitter.mode != ' ' && index == 0 {
                 continue
             }
-            seps.m["{index}"] = awk_str(sep)
+            seps.cells["{index}"] = awk_str(sep)
         }
     }
     awk_num(f64(pieces.len))
@@ -1086,7 +1086,7 @@ fn ak_match(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     var arr: *AwkArray? = none
     if args.len == 3 {
         let groups = awk.ak_array_arg(args[2]) ?? return awk_num(0.0)
-        groups.m = [:]
+        groups.cells = [:]
         arr = groups
     }
     let matched = regexp.find(compiled, content, 0) ?? {
@@ -1101,9 +1101,9 @@ fn ak_match(awk: *Awk, args: AwkExpr[]) -> AwkCell {
         some(groups) => {
             for group_index, group in regexp.groups(compiled, content, matched) {
                 let span = group ?? continue
-                groups.m["{group_index}"] = awk_strnum(content[span.start..span.end])
-                groups.m["{group_index}{awk.format.subsep}start"] = awk.ak_ordinal(content, span.start)
-                groups.m["{group_index}{awk.format.subsep}length"] = awk_num(f64(awk.encoding.count(content[span.start..span.end])))
+                groups.cells["{group_index}"] = awk_strnum(content[span.start..span.end])
+                groups.cells["{group_index}{awk.format.subsep}start"] = awk.ak_ordinal(content, span.start)
+                groups.cells["{group_index}{awk.format.subsep}length"] = awk_num(f64(awk.encoding.count(content[span.start..span.end])))
             }
         }
         none => {}
@@ -1121,7 +1121,7 @@ fn ak_strftime(awk: *Awk, args: AwkExpr[]) -> AwkCell {
         stamp = awk_to_int(awk_trunc(awk.ak_arg_num(args, 1)))
     }
     let utc = args.len > 2 && awk_true(awk.ak_eval(args[2]))
-    awk_str(strftime(format, broken_in(date_zone(awk.t.x, utc), stamp)))
+    awk_str(strftime(format, broken_in(date_zone(awk.utility.context, utc), stamp)))
 }
 
 /// Seconds since the epoch for `"YYYY MM DD HH MM SS"` in local time, with out-of-range fields carried over as C's mktime does.
@@ -1144,7 +1144,7 @@ fn ak_mktime(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     let days = calendar.days_from_civil(year, month, 1) + fields[2] - 1
     let local = days * 86400 + fields[3] * 3600 + fields[4] * 60 + fields[5]
     let utc = args.len > 1 && awk_true(awk.ak_eval(args[1]))
-    let zone = date_zone(awk.t.x, utc)
+    let zone = date_zone(awk.utility.context, utc)
     let first = broken_in(zone, local).offset
     let second = broken_in(zone, local - first).offset
     awk_num(f64(local - second))
@@ -1157,8 +1157,8 @@ fn awk_floor_div(dividend: i64, divisor: i64) -> i64 {
 
 /// Orders two values as gawk's `@val_type_asc` does: numbers first by value, then strings.
 fn ak_value_less(awk: *Awk, left: AwkCell, right: AwkCell) -> i64 {
-    let left_numeric = left.kind == 1 || left.kind == 0 || left.kind == 3 && awk_looks_numeric(left.s)
-    let right_numeric = right.kind == 1 || right.kind == 0 || right.kind == 3 && awk_looks_numeric(right.s)
+    let left_numeric = left.kind == 1 || left.kind == 0 || left.kind == 3 && awk_looks_numeric(left.text)
+    let right_numeric = right.kind == 1 || right.kind == 0 || right.kind == 3 && awk_looks_numeric(right.text)
     if left_numeric && right_numeric {
         let left_number = awk_num_of(left)
         let right_number = awk_num_of(right)
@@ -1181,11 +1181,11 @@ fn ak_sort_keys(awk: *Awk, mut keys: str[], array: *AwkArray, how: str) {
         if kind == "@ind_num" {
             comparison = math.compare(awk_str_num(left), awk_str_num(right))
         } else if kind == "@val_str" {
-            comparison = math.compare(awk.ak_text(array.m[left] ?? AwkCell {}), awk.ak_text(array.m[right] ?? AwkCell {}))
+            comparison = math.compare(awk.ak_text(array.cells[left] ?? AwkCell {}), awk.ak_text(array.cells[right] ?? AwkCell {}))
         } else if kind == "@val_num" {
-            comparison = math.compare(awk_num_of(array.m[left] ?? AwkCell {}), awk_num_of(array.m[right] ?? AwkCell {}))
+            comparison = math.compare(awk_num_of(array.cells[left] ?? AwkCell {}), awk_num_of(array.cells[right] ?? AwkCell {}))
         } else if kind == "@val_type" {
-            comparison = awk.ak_value_less(array.m[left] ?? AwkCell {}, array.m[right] ?? AwkCell {})
+            comparison = awk.ak_value_less(array.cells[left] ?? AwkCell {}, array.cells[right] ?? AwkCell {})
         }
         if comparison == 0 {
             comparison = math.compare(left, right)
@@ -1202,7 +1202,7 @@ fn ak_asort(awk: *Awk, args: AwkExpr[], by_index: bool) -> AwkCell {
         dest = awk.ak_array_arg(args[1]) ?? return awk_num(0.0)
     }
     var keys: str[] = []
-    for key in src.m {
+    for key in src.cells {
         keys.push(key)
     }
     var how = "@ind_str_asc" when by_index else "@val_type_asc"
@@ -1212,11 +1212,11 @@ fn ak_asort(awk: *Awk, args: AwkExpr[], by_index: bool) -> AwkCell {
     awk.ak_sort_keys(mut keys, src, how)
     var values: AwkCell[] = []
     for key in keys {
-        values.push(awk_str(key) when by_index else src.m[key] ?? AwkCell {})
+        values.push(awk_str(key) when by_index else src.cells[key] ?? AwkCell {})
     }
-    dest.m = [:]
+    dest.cells = [:]
     for index, value in values {
-        dest.m["{index + 1}"] = value
+        dest.cells["{index + 1}"] = value
     }
     awk_num(f64(values.len))
 }
@@ -1247,7 +1247,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
             "v" => assigns.push(opt.value)
             "f" => {
                 let data = utility.slurp(awk_stdin_alias(opt.value)) ?? {
-                    utility.o.flush()
+                    utility.output.flush()
                     return 2
                 }
                 sources.push(AwkSource { name: opt.value, start: awk_joined_len(texts) })
@@ -1264,7 +1264,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
             }
             "h" => return utility.awk_usage_to(context.stdout, 0)
             "V" => {
-                utility.o.line("GNU Awk 5.4.1 (lsh in-process awk)")
+                utility.output.line("GNU Awk 5.4.1 (lsh in-process awk)")
                 return utility.finish()
             }
             "k" => {
@@ -1290,7 +1290,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
     }
     let prog = awk_parse(utility.encoding(), text.join(texts, "\n"), sources) catch {
         Rejected(message, status) => {
-            utility.o.flush()
+            utility.output.flush()
             sys.write_all(context.stderr, bytes(message + "\n")) or {}
             return status
         }
@@ -1299,7 +1299,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
     awk.ak_set_args(name, operands)
     if csv {
         awk.csv = true
-        awk.format.splitter = AwkSplitter { mode: 'v', byte: 0, re: none }
+        awk.format.splitter = AwkSplitter { mode: 'v', byte: 0, regex: none }
     }
     for assignment in assigns {
         if !awk.ak_assign_operand(assignment) {
@@ -1327,11 +1327,11 @@ fn awk_usage(utility: *Tool) -> i64 {
     if utility.passed {
         return host.passed_on
     }
-    utility.awk_usage_to(utility.x.stderr, 1)
+    utility.awk_usage_to(utility.context.stderr, 1)
 }
 
 fn awk_usage_to(utility: *Tool, descriptor: i64, status: i64) -> i64 {
-    utility.o.flush()
+    utility.output.flush()
     let usage = "Usage: {utility.name} [POSIX or GNU style options] -f progfile [--] file ...\nUsage: {utility.name} [POSIX or GNU style options] [--] 'program' file ...\n"
     sys.write_all(descriptor, bytes(usage)) or {}
     status

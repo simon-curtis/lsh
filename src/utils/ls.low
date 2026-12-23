@@ -29,7 +29,7 @@ struct LsOptions {
 struct LsEntry {
     name: str
     path: str
-    st: sys.Stat
+    stat: sys.Stat
     target: str
     /// The collation key of the name when the locale orders text, and otherwise the name.
     key: str
@@ -196,7 +196,7 @@ fn ls_main(context: host.Io, args: str[]) -> i64 {
     let headers = files.len > 0 || dirs.len > 1 || settings.recursive || utility.status != 0
     for index, directory in dirs {
         if files.len > 0 || index > 0 {
-            utility.o.put("\n")
+            utility.output.put("\n")
         }
         utility.ls_dir(settings, directory.path, headers, ignores)
     }
@@ -211,18 +211,18 @@ fn is_link(utility: *Tool, path: str) -> bool {
 fn ls_entry(utility: *Tool, name: str, path: str, stat: sys.Stat) -> LsEntry {
     var target = ""
     if stat.kind == sys.Kind.Symlink {
-        target = sys.readlink(host.native(utility.x, path)) or ""
+        target = sys.readlink(host.native(utility.context, path)) or ""
     }
-    let key = host.collation_key(name) when host.collating_locale(host.collation_of(utility.x.env)) else name
-    LsEntry { name, path, st: stat, target, key }
+    let key = host.collation_key(name) when host.collating_locale(host.collation_of(utility.context.env)) else name
+    LsEntry { name, path, stat, target, key }
 }
 
 fn ls_dir(utility: *Tool, settings: LsOptions, path: str, header: bool, ignores: str[]) {
-    if utility.o.failed {
+    if utility.output.failed {
         return
     }
     if header {
-        utility.o.put((shell_quote(path) when settings.quote else path) + ":\n")
+        utility.output.put((shell_quote(path) when settings.quote else path) + ":\n")
     }
     let names = child_names(utility, path) catch {
         failure => {
@@ -250,17 +250,17 @@ fn ls_dir(utility: *Tool, settings: LsOptions, path: str, header: bool, ignores:
     if settings.long {
         var blocks = 0
         for entry in entries {
-            blocks += ls_blocks(entry.st)
+            blocks += ls_blocks(entry.stat)
         }
-        utility.o.put("total {ls_size_text(settings, blocks * 1024) when settings.human else "{blocks}"}\n")
+        utility.output.put("total {ls_size_text(settings, blocks * 1024) when settings.human else "{blocks}"}\n")
     }
     utility.ls_print(settings, entries)
     if !settings.recursive {
         return
     }
     for entry in entries {
-        if entry.st.kind == sys.Kind.Dir && entry.name != "." && entry.name != ".." {
-            utility.o.put("\n")
+        if entry.stat.kind == sys.Kind.Dir && entry.name != "." && entry.name != ".." {
+            utility.output.put("\n")
             utility.ls_dir(settings, entry.path, true, ignores)
         }
     }
@@ -291,13 +291,13 @@ fn ls_extension(name: str) -> str {
 fn ls_before(order: u8, left: LsEntry, right: LsEntry) -> bool {
     match order {
         't' => {
-            if left.st.modified != right.st.modified {
-                return left.st.modified > right.st.modified
+            if left.stat.modified != right.stat.modified {
+                return left.stat.modified > right.stat.modified
             }
         }
         'S' => {
-            if left.st.size != right.st.size {
-                return left.st.size > right.st.size
+            if left.stat.size != right.stat.size {
+                return left.stat.size > right.stat.size
             }
         }
         'v' => {
@@ -322,10 +322,10 @@ fn ls_indicator(settings: LsOptions, entry: LsEntry) -> str {
     if !settings.classify && !settings.slash {
         return ""
     }
-    match entry.st.kind {
+    match entry.stat.kind {
         Dir => "/"
         Symlink => "@" when settings.classify && !settings.long else ""
-        Regular => "*" when settings.classify && entry.st.mode & 0o111 != 0 else ""
+        Regular => "*" when settings.classify && entry.stat.mode & 0o111 != 0 else ""
         Fifo => "|" when settings.classify else ""
         Socket => "=" when settings.classify else ""
         BlockDevice => ""
@@ -346,12 +346,12 @@ fn ls_print(utility: *Tool, settings: LsOptions, entries: LsEntry[]) {
     }
     var cells: str[] = []
     for entry in entries {
-        let prefix = "{entry.st.inode} " when settings.inode else ""
+        let prefix = "{entry.stat.inode} " when settings.inode else ""
         cells.push(prefix + ls_display(settings, entry))
     }
     if !settings.columns {
         for cell in cells {
-            utility.o.line(cell)
+            utility.output.line(cell)
         }
         return
     }
@@ -396,7 +396,7 @@ fn ls_columns(utility: *Tool, cells: str[], width: i64) {
             let last = column == cols - 1 || (column + 1) * rows + row >= count
             line += cells[position] when last else text.pad_right(cells[position], widths[column] + 2, ' ')
         }
-        utility.o.line(line)
+        utility.output.line(line)
     }
 }
 
@@ -472,12 +472,12 @@ fn ls_group(settings: LsOptions, gid: i64) -> str {
 
 fn ls_long(utility: *Tool, settings: LsOptions, entries: LsEntry[]) {
     let now = time.now()
-    let zone = date_zone(utility.x, false)
+    let zone = date_zone(utility.context, false)
     var rows: str[][] = []
     let widths = [0, 0, 0, 0, 0]
     for entry in entries {
-        let links = "2" when entry.st.kind == sys.Kind.Dir else "1"
-        let row = [ls_mode(entry.st), links, ls_owner(settings, entry.st.uid), ls_group(settings, entry.st.gid), ls_size_text(settings, entry.st.size)]
+        let links = "2" when entry.stat.kind == sys.Kind.Dir else "1"
+        let row = [ls_mode(entry.stat), links, ls_owner(settings, entry.stat.uid), ls_group(settings, entry.stat.gid), ls_size_text(settings, entry.stat.size)]
         for column, cell in row {
             if cell.len > widths[column] {
                 widths[column] = cell.len
@@ -494,13 +494,13 @@ fn ls_long(utility: *Tool, settings: LsOptions, entries: LsEntry[]) {
         if !settings.no_group {
             line += " " + text.pad_right(row[3], widths[3], ' ')
         }
-        let broken = broken_in(zone, entry.st.modified)
-        let recent = entry.st.modified <= now && now - entry.st.modified < 15778476
+        let broken = broken_in(zone, entry.stat.modified)
+        let recent = entry.stat.modified <= now && now - entry.stat.modified < 15778476
         let stamp = strftime("%b %e %H:%M" when recent else "%b %e  %Y", broken)
         line += " " + text.pad_left(row[4], widths[4], ' ') + " " + stamp + " " + ls_display(settings, entry)
-        if entry.st.kind == sys.Kind.Symlink {
+        if entry.stat.kind == sys.Kind.Symlink {
             line += " -> " + entry.target
         }
-        utility.o.line(("{entry.st.inode} " when settings.inode else "") + line)
+        utility.output.line(("{entry.stat.inode} " when settings.inode else "") + line)
     }
 }

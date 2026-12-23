@@ -10,7 +10,7 @@ struct Branch {
 
 /// A search for the longest match from one start of a pattern with back-references, which tries every path.
 struct Attempt {
-    re: *Regex
+    regex: *Regex
     input: str
     marks: *Registers
     branches: Branch[] = []
@@ -24,23 +24,23 @@ struct Attempt {
 const most_met = 1000000
 
 /// The leftmost longest match of a pattern with back-references that starts at or after `from`.
-fn find_with_references(re: *Regex, input: str, from: i64) -> Match? {
-    let outline_end = re.forward().scan_forward(input, from, !re.anchored, false)
+fn find_with_references(regex: *Regex, input: str, from: i64) -> Match? {
+    let outline_end = regex.forward().scan_forward(input, from, !regex.anchored, false)
     if outline_end < 0 {
         return none
     }
-    var start = re.backward().scan_backward(input, from, outline_end)
-    let marks = registers(re.groups, true)
+    var start = regex.backward().scan_backward(input, from, outline_end)
+    let marks = registers(regex.groups, true)
     for {
-        let attempt = new(Attempt { re, input, marks })
+        let attempt = new(Attempt { regex, input, marks })
         attempt.run(start)
         if attempt.end >= 0 {
             return Match { start, end: attempt.end, slots: attempt.slots }
         }
-        if re.anchored || start >= input.len {
+        if regex.anchored || start >= input.len {
             return none
         }
-        start += attempt.re.encoding.letter_at(input, start).width
+        start += attempt.regex.encoding.letter_at(input, start).width
     }
 }
 
@@ -56,7 +56,7 @@ fn run(attempt: *Attempt, start: i64) {
 }
 
 fn follow_branch(attempt: *Attempt, branch: Branch) {
-    let program = attempt.re.program()
+    let program = attempt.regex.program()
     let marks = attempt.marks
     marks.rewind(branch.mark)
     var step = branch.step
@@ -67,7 +67,7 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
                 if position >= attempt.input.len {
                     return
                 }
-                let letter = attempt.re.encoding.letter_at(attempt.input, position)
+                let letter = attempt.regex.encoding.letter_at(attempt.input, position)
                 if !program.sets[set].accepts(letter.code, program.ignore_case) {
                     return
                 }
@@ -89,7 +89,7 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
                 continue
             }
             Check(edge) => {
-                if !attempt.re.encoding.edge_holds(attempt.input, edge, position) {
+                if !attempt.regex.encoding.edge_holds(attempt.input, edge, position) {
                     return
                 }
             }
@@ -115,7 +115,7 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
 
 fn name_fork(attempt: *Attempt, step: i64, position: i64, marks: *Registers) -> str {
     var name = "{step} {position}"
-    for number in attempt.re.referenced {
+    for number in attempt.regex.referenced {
         name += " {marks.slots[2 * number].value} {marks.slots[2 * number + 1].value}"
     }
     name
@@ -129,22 +129,22 @@ fn after_repeat(attempt: *Attempt, marks: *Registers, number: i64, position: i64
         return -1
     }
     let input = attempt.input
-    if !attempt.re.ignore_case {
+    if !attempt.regex.ignore_case {
         return position + end - start when text.starts_with(input[position..], input[start..end]) else -1
     }
     var from = start
-    var to = position
+    var target = position
     for from < end {
-        if to >= input.len {
+        if target >= input.len {
             return -1
         }
-        let first = attempt.re.encoding.letter_at(input, from)
-        let second = attempt.re.encoding.letter_at(input, to)
+        let first = attempt.regex.encoding.letter_at(input, from)
+        let second = attempt.regex.encoding.letter_at(input, target)
         if first.code != second.code && chars.lower_code(first.code) != chars.lower_code(second.code) {
             return -1
         }
         from += first.width
-        to += second.width
+        target += second.width
     }
-    to
+    target
 }

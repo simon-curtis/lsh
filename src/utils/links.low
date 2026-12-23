@@ -93,7 +93,7 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
             }
         }
         if verbose {
-            utility.o.line("{shell_quote_always(link)} {"->" when symbolic else "=>"} {shell_quote_always(target)}")
+            utility.output.line("{shell_quote_always(link)} {"->" when symbolic else "=>"} {shell_quote_always(target)}")
         }
     }
     utility.finish()
@@ -137,13 +137,13 @@ fn link_reason(failure: io.Error) -> str {
 
 /// Makes `link` a symbolic link to the shell path `target`, in place of a file already there when `replace` is set.
 fn make_symlink(utility: *Tool, target: str, link: str, replace: bool) ! io.Error {
-    let stored = host.native(utility.x, target) when host.windows && host.is_absolute(target) else target
+    let stored = host.native(utility.context, target) when host.windows && host.is_absolute(target) else target
     utility.store_symlink(stored, link, replace)?
 }
 
 /// Makes `link` a symbolic link holding the text `stored`, in place of a file already there when `replace` is set.
 fn store_symlink(utility: *Tool, stored: str, link: str, replace: bool) ! io.Error {
-    let path = host.native(utility.x, link)
+    let path = host.native(utility.context, link)
     sys.symlink(stored, path) catch {
         failure => {
             if !replace || failure != Exists {
@@ -158,8 +158,8 @@ fn store_symlink(utility: *Tool, stored: str, link: str, replace: bool) ! io.Err
 
 /// Makes `link` a hard link to `target`, in place of a file already there when `replace` is set.
 fn make_hard_link(utility: *Tool, target: str, link: str, replace: bool) ! io.Error {
-    let source = host.native(utility.x, target)
-    let path = host.native(utility.x, link)
+    let source = host.native(utility.context, target)
+    let path = host.native(utility.context, link)
     sys.link(source, path) catch {
         failure => {
             if !replace || failure != Exists {
@@ -284,7 +284,7 @@ fn chmod_path(utility: *Tool, mode_text: str, path: str, recursive: bool, quiet:
     }
     let dir = stat.kind == sys.Kind.Dir
     let mode = mode_value(mode_text, stat.mode, dir) ?? stat.mode
-    sys.chmod(host.native(utility.x, path), mode) catch {
+    sys.chmod(host.native(utility.context, path), mode) catch {
         failure => {
             if !quiet {
                 utility.warn("changing permissions of {shell_quote_always(path)}: {host.reason(failure)}")
@@ -293,7 +293,7 @@ fn chmod_path(utility: *Tool, mode_text: str, path: str, recursive: bool, quiet:
         }
     }
     if verbose && mode != stat.mode {
-        utility.o.line("mode of {shell_quote_always(path)} changed from {octal_mode(stat.mode)} ({ls_mode(stat)[1..]}) to {octal_mode(mode)} ({ls_mode(sys.Stat { kind: stat.kind, size: 0, mode, uid: 0, gid: 0, device: 0, inode: 0, accessed: 0, modified: 0 })[1..]})")
+        utility.output.line("mode of {shell_quote_always(path)} changed from {octal_mode(stat.mode)} ({ls_mode(stat)[1..]}) to {octal_mode(mode)} ({ls_mode(sys.Stat { kind: stat.kind, size: 0, mode, uid: 0, gid: 0, device: 0, inode: 0, accessed: 0, modified: 0 })[1..]})")
     }
     if recursive && dir {
         for name in child_names(utility, path) or [] {
@@ -311,7 +311,7 @@ enum Canon {
 /// The absolute shell path of `path` with every symbolic link resolved. `Existing` needs every part to exist, `Parents` all but the last, `Missing` none.
 fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.Error {
     var pending: str[] = []
-    let start = path when host.is_absolute(path) else utility.x.cwd + "/" + path
+    let start = path when host.is_absolute(path) else utility.context.cwd + "/" + path
     for part in text.split(start, '/') {
         pending.push(part)
     }
@@ -336,7 +336,7 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
             continue
         }
         let candidate = prefix + "/" + text.join(resolved, "/") + ("/" when resolved.len > 0 else "") + part
-        let stat = host.stat(utility.x, candidate, !resolve) catch {
+        let stat = host.stat(utility.context, candidate, !resolve) catch {
             failure => {
                 let last = index >= pending.len || all_empty(pending[index..])
                 if need == Existing || need == Parents && !last || failure != NotFound && need != Missing {
@@ -355,7 +355,7 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
                 continue
             }
             seen[candidate] = true
-            var target = sys.readlink(host.native(utility.x, candidate))?
+            var target = sys.readlink(host.native(utility.context, candidate))?
             if host.windows {
                 target = host.from_windows(target)
             }
@@ -443,7 +443,7 @@ fn readlink_main(context: host.Io, args: str[]) -> i64 {
                 continue
             }
         }
-        utility.o.put(shown + newline)
+        utility.output.put(shown + newline)
     }
     utility.finish()
 }
@@ -456,7 +456,7 @@ fn readlink_one(utility: *Tool, path: str, need: Canon?) -> str ! io.Error {
 }
 
 fn readlink_text(utility: *Tool, path: str) -> str ! io.Error {
-    let target = sys.readlink(host.native(utility.x, path))?
+    let target = sys.readlink(host.native(utility.context, path))?
     host.from_windows(target) when host.windows else target
 }
 
@@ -514,7 +514,7 @@ fn realpath_main(context: host.Io, args: str[]) -> i64 {
             }
         }
         let shown = relative_path(full, base) when relate && (bound.len == 0 || under(full, bound)) else full
-        utility.o.put(shown + end)
+        utility.output.put(shown + end)
     }
     utility.finish()
 }
@@ -637,7 +637,7 @@ fn mktemp_main(context: host.Io, args: str[]) -> i64 {
         }
         name += suffix
         if dry {
-            utility.o.line(name)
+            utility.output.line(name)
             return utility.finish()
         }
         let native = host.native(context, name)
@@ -663,7 +663,7 @@ fn mktemp_main(context: host.Io, args: str[]) -> i64 {
             }
             sys.close_on(handle)
         }
-        utility.o.line(name)
+        utility.output.line(name)
         return utility.finish()
     }
     utility.warn("failed to create a unique name from {shell_quote_always(template + suffix)}")

@@ -1145,7 +1145,7 @@ fn signal_of(number: i64) -> signals.Signal? {
 
 /// The process id of this shell, or the number that stands for it in a subshell.
 pub fn process_id(shell: *Shell) -> i64 {
-    shell.invocation.pid when shell.subshell == 0 else shell.tasks.id
+    shell.invocation.pid when shell.subshell == 0 else shell.tasks.process_id
 }
 
 /// Handles the signal `name` that a subshell sends itself: its trap runs, or the subshell ends.

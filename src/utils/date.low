@@ -244,7 +244,7 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
         epoch = stat.modified
     }
     let broken = broken_in(date_zone(context, utc), epoch)
-    utility.o.line(strftime(format, broken))
+    utility.output.line(strftime(format, broken))
     utility.finish()
 }
 

@@ -2,8 +2,8 @@ import std/text
 
 /// The command tree bash prints: lists, and-or lists and pipelines become left-leaning links, as bash's grammar builds them.
 enum Shape {
-    Leaf(c: Command, both: bool)
-    Link(first: *Node, second: *Node?, op: u8)
+    Leaf(command: Command, both: bool)
+    Link(first: *Node, second: *Node?, operator: u8)
 }
 
 struct Node {
@@ -353,7 +353,7 @@ fn with_both(redirs: Redir[], both: bool) -> Redir[] {
     for redir in redirs {
         all.push(redir)
     }
-    all.push(Redir { fd: 2, name: "", op: RedirOp.DupOut, target: lit("1"), here: none })
+    all.push(Redir { descriptor: 2, name: "", operator: RedirOp.DupOut, target: lit("1"), here: none })
     all
 }
 
@@ -364,7 +364,7 @@ fn put_simple(printer: *Printer, simple: *Simple, both: bool) {
     }
     var next = 0
     for index, word in simple.words {
-        for next < simple.decls.len && simple.decls[next].at <= index {
+        for next < simple.decls.len && simple.decls[next].position <= index {
             words.push(assign_text(simple.decls[next]))
             next += 1
         }
@@ -513,7 +513,7 @@ fn put_while(printer: *Printer, cond: *List, body: *List, which: str) {
 }
 
 fn put_for(printer: *Printer, keyword: str, name: str, words: Word[]?, body: *List) {
-    let list = words_text(words ?? [Word { parts: [Part.Double([Part.Param(new(Param { name: "@", index: none, indirect: false, op: Op.Plain }))])] }], " ")
+    let list = words_text(words ?? [Word { parts: [Part.Double([Part.Param(new(Param { name: "@", index: none, indirect: false, operator: Op.Plain }))])] }], " ")
     printer.put(keyword + " " + name + " in " + list + ";")
     printer.put_do_done(body)
 }
@@ -576,7 +576,7 @@ fn put_redirections(printer: *Printer, redirs: Redir[]) {
     printer.was_heredoc = false
     for index in 0..redirs.len {
         let redir = redirs[index]
-        if redir.op == RedirOp.Here {
+        if redir.operator == RedirOp.Here {
             printer.put(heredoc_header(redir))
             docs.push(redir)
         } else {
@@ -609,10 +609,10 @@ fn redir_source(redir: Redir, default: i64) -> str {
     if redir.name.len > 0 {
         return "{{" + redir.name + "}}"
     }
-    if redir.fd < 0 || redir.fd == default {
+    if redir.descriptor < 0 || redir.descriptor == default {
         return ""
     }
-    "{redir.fd}"
+    "{redir.descriptor}"
 }
 
 /// The descriptor bash always writes before a duplicating operator.
@@ -620,13 +620,13 @@ fn redir_number(redir: Redir, default: i64) -> str {
     if redir.name.len > 0 {
         return "{{" + redir.name + "}}"
     }
-    let descriptor = redir.fd when redir.fd >= 0 else default
+    let descriptor = redir.descriptor when redir.descriptor >= 0 else default
     "{descriptor}"
 }
 
 fn redirection_text(redir: Redir) -> str {
     let target = word_text(redir.target)
-    match redir.op {
+    match redir.operator {
         In => redir_source(redir, 0) + "< " + target
         Out => redir_source(redir, 1) + "> " + target
         Append => redir_source(redir, 1) + ">> " + target
@@ -886,7 +886,7 @@ fn first_byte(next: Part, last: bool) -> u8 {
 }
 
 fn param_text(prm: *Param, quoted: bool) -> str {
-    match prm.op {
+    match prm.operator {
         Bad(content) => return content
         _ => {}
     }
@@ -894,7 +894,7 @@ fn param_text(prm: *Param, quoted: bool) -> str {
         return "$" + prm.name
     }
     var rendered = "${{"
-    match prm.op {
+    match prm.operator {
         Length => {
             rendered += "#"
         }
@@ -916,7 +916,7 @@ fn param_text(prm: *Param, quoted: bool) -> str {
         }
         none => {}
     }
-    rendered + op_text(prm.op, quoted) + "}}"
+    rendered + op_text(prm.operator, quoted) + "}}"
 }
 
 /// A special or one-digit parameter with no operator, which the parser cannot tell from its braced form.
@@ -924,7 +924,7 @@ fn short_param(prm: *Param) -> bool {
     if prm.index != none || prm.indirect || prm.name.len != 1 {
         return false
     }
-    match prm.op {
+    match prm.operator {
         Plain => !is_name_start(prm.name[0])
         _ => false
     }

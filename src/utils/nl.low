@@ -6,12 +6,12 @@ import std/text
 /// Which lines of a section `nl` numbers: all, non-empty, none, or those matching a pattern.
 struct NlStyle {
     kind: u8
-    re: *regexp.Regex?
+    regex: *regexp.Regex?
 }
 
 fn nl_style(utility: *Tool, value: str, section: str) -> NlStyle? {
     if value == "a" || value == "t" || value == "n" {
-        return NlStyle { kind: value[0], re: none }
+        return NlStyle { kind: value[0], regex: none }
     }
     if value.len > 0 && value[0] == 'p' {
         let compiled = regexp.compile(value[1..], regexp.Options { grammar: Basic, encoding: utility.encoding() }) catch {
@@ -20,7 +20,7 @@ fn nl_style(utility: *Tool, value: str, section: str) -> NlStyle? {
                 return none
             }
         }
-        return NlStyle { kind: 'p', re: compiled }
+        return NlStyle { kind: 'p', regex: compiled }
     }
     utility.warn("invalid {section} numbering style: {shell_quote_always(value)}")
     none
@@ -30,7 +30,7 @@ fn nl_numbered(style: NlStyle, line: str) -> bool {
     match style.kind {
         'a' => true
         't' => line.len > 0
-        'p' => regexp.is_match(style.re ?? return false, line)
+        'p' => regexp.is_match(style.regex ?? return false, line)
         _ => false
     }
 }
@@ -45,7 +45,7 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
         ]
     }
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
-    let styles = [NlStyle { kind: 'n', re: none }, NlStyle { kind: 't', re: none }, NlStyle { kind: 'n', re: none }]
+    let styles = [NlStyle { kind: 'n', regex: none }, NlStyle { kind: 't', regex: none }, NlStyle { kind: 'n', regex: none }]
     var format = "rn"
     var width = 6
     var separator = "\t"
@@ -104,8 +104,8 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
     var empties = 0
     for path in files {
         let src = utility.open_source(path) ?? continue
-        let line_reader = reader(context, src.fd, '\n')
-        for !utility.o.failed {
+        let line_reader = reader(context, src.descriptor, '\n')
+        for !utility.output.failed {
             let line = line_reader.next_line() ?? break
             let marker = nl_section(line.text, delims)
             if marker >= 0 {
@@ -114,7 +114,7 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
                     number = start
                     overflowed = false
                 }
-                utility.o.put("\n")
+                utility.output.put("\n")
                 continue
             }
             var numbered = nl_numbered(styles[section], line.text)
@@ -130,12 +130,12 @@ fn nl_main(context: host.Io, args: str[]) -> i64 {
                     utility.warn("line number overflow")
                     return utility.give_up(1)
                 }
-                utility.o.put(nl_number(number, format, width) + separator + line.text + "\n")
+                utility.output.put(nl_number(number, format, width) + separator + line.text + "\n")
                 let following = math.checked_add(number, step)
                 overflowed = following == none
                 number = following ?? number
             } else {
-                utility.o.put(blank + line.text + "\n")
+                utility.output.put(blank + line.text + "\n")
             }
         }
         utility.report_failure(path, line_reader)

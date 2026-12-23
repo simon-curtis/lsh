@@ -470,7 +470,7 @@ pub fn add_job(shell: *Shell, command: str, group: *Group?, identifier: i64) -> 
             number = existing.number + 1
         }
     }
-    let job = new(Job { id: identifier, done: chan[i64](1), status: none, command, number, group })
+    let job = new(Job { process_id: identifier, done: chan[i64](1), status: none, command, number, group })
     shell.tasks.jobs.push(job)
     match group {
         some(job_group) => {
@@ -627,7 +627,7 @@ fn pid(job: *Job) -> i64 {
         }
         none => {}
     }
-    job.id
+    job.process_id
 }
 
 fn state_text(job: *Job) -> str {
@@ -721,7 +721,7 @@ pub fn find_job(shell: *Shell, spec: str) -> *Job? {
     if spec[0] != '%' {
         let identifier = text.parse_int(spec) or return none
         for job in shell.tasks.jobs {
-            if job.id == identifier || job.pid() == identifier {
+            if job.process_id == identifier || job.pid() == identifier {
                 return some(job)
             }
         }
@@ -1090,7 +1090,7 @@ pub fn await_start(shell: *Shell, job: *Job) {
         job.status = got
     }
     if group.pgid > 0 {
-        job.id = group.pgid
+        job.process_id = group.pgid
         shell.tasks.last_job = group.pgid
     }
 }
@@ -1156,7 +1156,7 @@ fn await_program(shell: *Shell, job: *Job) {
     let inside = job.inside ?? return
     let pid = (<-inside.started) ?? 0
     if pid > 0 {
-        job.id = pid
+        job.process_id = pid
         shell.tasks.last_job = pid
     }
 }

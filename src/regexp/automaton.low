@@ -131,15 +131,15 @@ fn state_id(machine: *Automaton, state: State) -> i64 {
         some(known) => return known
         none => {}
     }
-    let id = machine.states.len
+    let state_id = machine.states.len
     machine.states.push(state)
-    machine.state_ids[name] = id
+    machine.state_ids[name] = state_id
     for _ in 0..machine.width {
         machine.moves.push(-1)
     }
     machine.listed += state.reached.len
     machine.full = machine.moves.len >= most_moves || machine.listed >= most_listed
-    id
+    state_id
 }
 
 fn side_number(side: Side) -> u8 {

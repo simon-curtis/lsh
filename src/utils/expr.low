@@ -7,19 +7,19 @@ import std/text
 
 /// An expr value: a string, which counts as an integer when it is one.
 struct ExprValue {
-    s: str
+    text: str
 }
 
 struct ExprState {
     args: str[]
     encoding: chars.Encoding
-    i: i64
+    index: i64
     problem: str
     status: i64
 }
 
 fn expr_int(value: ExprValue) -> big.Int? {
-    let content = value.s
+    let content = value.text
     let body = content[1..] when content.len > 1 && content[0] == '-' else content
     if body.len == 0 || !text.is_digits(body) {
         return none
@@ -34,7 +34,7 @@ fn expr_count(value: ExprValue) -> i64 {
 }
 
 fn expr_null(value: ExprValue) -> bool {
-    let content = value.s
+    let content = value.text
     if content.len == 0 {
         return true
     }
@@ -55,11 +55,11 @@ fn expr_fail(state: *ExprState, message: str, status: i64) -> ExprValue {
         state.problem = message
         state.status = status
     }
-    ExprValue { s: "" }
+    ExprValue { text: "" }
 }
 
 fn expr_peek(state: *ExprState) -> str {
-    state.args[state.i] when state.i < state.args.len else ""
+    state.args[state.index] when state.index < state.args.len else ""
 }
 
 fn expr_main(context: host.Io, args: str[]) -> i64 {
@@ -75,18 +75,18 @@ fn expr_main(context: host.Io, args: str[]) -> i64 {
         utility.warn("missing operand")
         return utility.bad_usage(2)
     }
-    let state = new(ExprState { args: rest, encoding: utility.encoding(), i: 0, problem: "", status: 0 })
+    let state = new(ExprState { args: rest, encoding: utility.encoding(), index: 0, problem: "", status: 0 })
     let result = state.expr_or()
-    if state.problem.len == 0 && state.i < rest.len {
-        let _ = state.expr_fail("syntax error: unexpected argument {shell_quote_always(rest[state.i])}", 2)
+    if state.problem.len == 0 && state.index < rest.len {
+        let _ = state.expr_fail("syntax error: unexpected argument {shell_quote_always(rest[state.index])}", 2)
     }
     if state.problem.len > 0 {
         utility.warn(state.problem)
         return utility.give_up(state.status)
     }
-    utility.o.line(result.s)
-    utility.o.flush()
-    if utility.o.failed {
+    utility.output.line(result.text)
+    utility.output.flush()
+    if utility.output.failed {
         return utility.write_failure(3)
     }
     1 when expr_null(result) else 0
@@ -95,10 +95,10 @@ fn expr_main(context: host.Io, args: str[]) -> i64 {
 fn expr_or(state: *ExprState) -> ExprValue {
     var left = state.expr_and()
     for state.problem.len == 0 && expr_peek(state) == "|" {
-        state.i += 1
+        state.index += 1
         let right = state.expr_and()
         if expr_null(left) {
-            left = ExprValue { s: "0" } when expr_null(right) else right
+            left = ExprValue { text: "0" } when expr_null(right) else right
         }
     }
     left
@@ -107,10 +107,10 @@ fn expr_or(state: *ExprState) -> ExprValue {
 fn expr_and(state: *ExprState) -> ExprValue {
     var left = state.expr_compare()
     for state.problem.len == 0 && expr_peek(state) == "&" {
-        state.i += 1
+        state.index += 1
         let right = state.expr_compare()
         if expr_null(left) || expr_null(right) {
-            left = ExprValue { s: "0" }
+            left = ExprValue { text: "0" }
         }
     }
     left
@@ -123,7 +123,7 @@ fn expr_compare(state: *ExprState) -> ExprValue {
         if !(operator == "<" || operator == "<=" || operator == "=" || operator == "==" || operator == "!=" || operator == ">=" || operator == ">") {
             break
         }
-        state.i += 1
+        state.index += 1
         let right = state.expr_sum()
         var order = 0
         match expr_int(left) {
@@ -133,12 +133,12 @@ fn expr_compare(state: *ExprState) -> ExprValue {
                         order = big.cmp(left_number, right_number)
                     }
                     none => {
-                        order = math.compare(left.s, right.s)
+                        order = math.compare(left.text, right.text)
                     }
                 }
             }
             none => {
-                order = math.compare(left.s, right.s)
+                order = math.compare(left.text, right.text)
             }
         }
         let truth = match operator {
@@ -149,7 +149,7 @@ fn expr_compare(state: *ExprState) -> ExprValue {
             "!=" => order != 0
             _ => order == 0
         }
-        left = ExprValue { s: "1" when truth else "0" }
+        left = ExprValue { text: "1" when truth else "0" }
     }
     left
 }
@@ -173,11 +173,11 @@ fn expr_sum(state: *ExprState) -> ExprValue {
         if operator != "+" && operator != "-" {
             break
         }
-        state.i += 1
+        state.index += 1
         let right = state.expr_product()
         let numbers = state.expr_numbers(left, right) ?? return left
         let sum = big.add(numbers[0], numbers[1]) when operator == "+" else big.sub(numbers[0], numbers[1])
-        left = ExprValue { s: big.to_str(sum, 10) }
+        left = ExprValue { text: big.to_str(sum, 10) }
     }
     left
 }
@@ -189,15 +189,15 @@ fn expr_product(state: *ExprState) -> ExprValue {
         if operator != "*" && operator != "/" && operator != "%" {
             break
         }
-        state.i += 1
+        state.index += 1
         let right = state.expr_match()
         let numbers = state.expr_numbers(left, right) ?? return left
         if operator == "*" {
-            left = ExprValue { s: big.to_str(big.mul(numbers[0], numbers[1]), 10) }
+            left = ExprValue { text: big.to_str(big.mul(numbers[0], numbers[1]), 10) }
             continue
         }
         let division = big.divmod(numbers[0], numbers[1]) or return state.expr_fail("division by zero", 2)
-        left = ExprValue { s: big.to_str(division.quotient when operator == "/" else division.remainder, 10) }
+        left = ExprValue { text: big.to_str(division.quotient when operator == "/" else division.remainder, 10) }
     }
     left
 }
@@ -205,9 +205,9 @@ fn expr_product(state: *ExprState) -> ExprValue {
 fn expr_match(state: *ExprState) -> ExprValue {
     var left = state.expr_primary()
     for state.problem.len == 0 && expr_peek(state) == ":" {
-        state.i += 1
+        state.index += 1
         let right = state.expr_primary()
-        left = state.expr_regex(left.s, right.s)
+        left = state.expr_regex(left.text, right.text)
     }
     left
 }
@@ -217,30 +217,30 @@ fn expr_regex(state: *ExprState, subject: str, pattern: str) -> ExprValue {
         Invalid(message) => return state.expr_fail(message, 2)
     }
     let grouped = regexp.group_count(expression) > 0
-    let matched = regexp.find(expression, subject, 0) ?? return ExprValue { s: "" when grouped else "0" }
+    let matched = regexp.find(expression, subject, 0) ?? return ExprValue { text: "" when grouped else "0" }
     if !grouped {
-        return ExprValue { s: "{state.encoding.count(subject[..matched.end])}" }
+        return ExprValue { text: "{state.encoding.count(subject[..matched.end])}" }
     }
-    let first = regexp.groups(expression, subject, matched)[1] ?? return ExprValue { s: "" }
-    ExprValue { s: subject[first.start..first.end] }
+    let first = regexp.groups(expression, subject, matched)[1] ?? return ExprValue { text: "" }
+    ExprValue { text: subject[first.start..first.end] }
 }
 
 fn expr_take(state: *ExprState, after: str) -> ExprValue {
-    if state.i >= state.args.len {
+    if state.index >= state.args.len {
         return state.expr_fail("syntax error: missing argument after {shell_quote_always(after)}", 2)
     }
-    let argument = state.args[state.i]
-    state.i += 1
-    ExprValue { s: argument }
+    let argument = state.args[state.index]
+    state.index += 1
+    ExprValue { text: argument }
 }
 
 fn expr_primary(state: *ExprState) -> ExprValue {
-    if state.i >= state.args.len {
-        let after = state.args[state.i - 1] when state.i > 0 else ""
+    if state.index >= state.args.len {
+        let after = state.args[state.index - 1] when state.index > 0 else ""
         return state.expr_fail("syntax error: missing argument after {shell_quote_always(after)}", 2)
     }
-    let tok = state.args[state.i]
-    state.i += 1
+    let tok = state.args[state.index]
+    state.index += 1
     match tok {
         "(" => {
             let inner = state.expr_or()
@@ -248,43 +248,43 @@ fn expr_primary(state: *ExprState) -> ExprValue {
                 return inner
             }
             if expr_peek(state) != ")" {
-                let where = "instead of {shell_quote_always(state.args[state.i])}" when state.i < state.args.len else "after {shell_quote_always(state.args[state.i - 1])}"
+                let where = "instead of {shell_quote_always(state.args[state.index])}" when state.index < state.args.len else "after {shell_quote_always(state.args[state.index - 1])}"
                 return state.expr_fail("syntax error: expecting ')' {where}", 2)
             }
-            state.i += 1
+            state.index += 1
             inner
         }
         ")" => state.expr_fail("syntax error: unexpected ')'", 2)
         "+" => state.expr_take(tok)
         "length" => {
             let operand = state.expr_primary()
-            ExprValue { s: "{state.encoding.count(operand.s)}" }
+            ExprValue { text: "{state.encoding.count(operand.text)}" }
         }
         "match" => {
             let subject = state.expr_primary()
             let pattern = state.expr_primary()
-            state.expr_regex(subject.s, pattern.s)
+            state.expr_regex(subject.text, pattern.text)
         }
         "index" => {
             let subject = state.expr_primary()
             let wanted = state.expr_primary()
-            for offset, letter in state.encoding.split(subject.s) {
-                if state.encoding.is_among(letter, 0, wanted.s) {
-                    return ExprValue { s: "{offset + 1}" }
+            for offset, letter in state.encoding.split(subject.text) {
+                if state.encoding.is_among(letter, 0, wanted.text) {
+                    return ExprValue { text: "{offset + 1}" }
                 }
             }
-            ExprValue { s: "0" }
+            ExprValue { text: "0" }
         }
         "substr" => {
             let subject = state.expr_primary()
             let pos = expr_count(state.expr_primary())
             let len = expr_count(state.expr_primary())
             if pos < 1 || len < 1 {
-                return ExprValue { s: "" }
+                return ExprValue { text: "" }
             }
-            let rest = subject.s[state.encoding.offset_of(subject.s, pos - 1)..]
-            ExprValue { s: rest[..state.encoding.offset_of(rest, len)] }
+            let rest = subject.text[state.encoding.offset_of(subject.text, pos - 1)..]
+            ExprValue { text: rest[..state.encoding.offset_of(rest, len)] }
         }
-        _ => ExprValue { s: tok }
+        _ => ExprValue { text: tok }
     }
 }

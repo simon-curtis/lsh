@@ -271,8 +271,8 @@ fn tr_expand(set: TrSet, target: i64) -> u8[] {
 fn tr_stream(utility: *Tool, map: u8[], deleted: bool[], squeezable: bool[], squeeze: bool) {
     let buf = io.buffer(65536)
     var last = -1
-    for !utility.o.failed {
-        let length = utility.read_chunk("standard input", utility.x.stdin, buf)
+    for !utility.output.failed {
+        let length = utility.read_chunk("standard input", utility.context.stdin, buf)
         if length == 0 {
             return
         }
@@ -288,6 +288,6 @@ fn tr_stream(utility: *Tool, map: u8[], deleted: bool[], squeezable: bool[], squ
             last = i64(mapped)
             out.push(mapped)
         }
-        utility.o.put_bytes(out)
+        utility.output.put_bytes(out)
     }
 }

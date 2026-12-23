@@ -39,7 +39,7 @@ fn basename_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     for name in names {
-        utility.o.put(strip_suffix(base_name(name), suffix) + end)
+        utility.output.put(strip_suffix(base_name(name), suffix) + end)
     }
     utility.finish()
 }
@@ -78,7 +78,7 @@ fn dirname_main(context: host.Io, args: str[]) -> i64 {
         return utility.bad_usage(1)
     }
     for path in parsed.operands {
-        utility.o.put(dir_name(path) + end)
+        utility.output.put(dir_name(path) + end)
     }
     utility.finish()
 }

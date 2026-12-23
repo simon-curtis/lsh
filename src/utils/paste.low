@@ -60,24 +60,24 @@ fn paste_main(context: host.Io, args: str[]) -> i64 {
             continue
         }
         let src = utility.open_source(path) ?? return utility.finish()
-        readers.push(reader(context, src.fd, end))
+        readers.push(reader(context, src.descriptor, end))
     }
     if serial {
         for line_reader in readers {
             var index = 0
-            for !utility.o.failed {
+            for !utility.output.failed {
                 let line = line_reader.next_line() ?? break
                 if index > 0 {
-                    utility.o.put(delims[(index - 1) % delims.len])
+                    utility.output.put(delims[(index - 1) % delims.len])
                 }
-                utility.o.put(line.text)
+                utility.output.put(line.text)
                 index += 1
             }
-            utility.o.put_bytes([end])
+            utility.output.put_bytes([end])
         }
         return utility.finish()
     }
-    for !utility.o.failed {
+    for !utility.output.failed {
         var any = false
         var row = ""
         for index, line_reader in readers {
@@ -95,8 +95,8 @@ fn paste_main(context: host.Io, args: str[]) -> i64 {
         if !any {
             break
         }
-        utility.o.put(row)
-        utility.o.put_bytes([end])
+        utility.output.put(row)
+        utility.output.put_bytes([end])
     }
     utility.finish()
 }
@@ -190,13 +190,13 @@ fn comm_main(context: host.Io, args: str[]) -> i64 {
         }
         counts[column] += 1
         if show[column] {
-            utility.o.put(lead[column] + line)
-            utility.o.put_bytes([end])
+            utility.output.put(lead[column] + line)
+            utility.output.put_bytes([end])
         }
     }
     if total {
-        utility.o.put("{counts[0]}{delim}{counts[1]}{delim}{counts[2]}{delim}total")
-        utility.o.put_bytes([end])
+        utility.output.put("{counts[0]}{delim}{counts[1]}{delim}{counts[2]}{delim}total")
+        utility.output.put_bytes([end])
     }
     if disorder[0] || disorder[1] {
         utility.warn("input is not in sorted order")

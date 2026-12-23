@@ -24,7 +24,7 @@ fn windows_table() -> [str: fn(host.Io, str[]) -> i64] {
 
 fn hostname_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "hostname")
-    utility.o.line(os.hostname() or "localhost")
+    utility.output.line(os.hostname() or "localhost")
     utility.finish()
 }
 
@@ -43,11 +43,11 @@ fn locale_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "locale")
     let _ = utility.options(args[1..], Spec { shorts: "aAmv", longs: ["all-locales/a"] }) ?? return utility.bad_usage(1)
     let lang = context.env["LANG"] ?? ""
-    utility.o.line("LANG={lang}")
+    utility.output.line("LANG={lang}")
     for category in ["LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES"] {
-        utility.o.line("{category}=\"{locale_of(context, category)}\"")
+        utility.output.line("{category}=\"{locale_of(context, category)}\"")
     }
-    utility.o.line("LC_ALL={context.env["LC_ALL"] ?? ""}")
+    utility.output.line("LC_ALL={context.env["LC_ALL"] ?? ""}")
     utility.finish()
 }
 
@@ -68,7 +68,7 @@ fn clear_main(context: host.Io, args: str[]) -> i64 {
     for opt in parsed.list {
         match opt.key {
             "V" => {
-                utility.o.line("lsh clear")
+                utility.output.line("lsh clear")
                 return utility.finish()
             }
             "x" => {
@@ -77,14 +77,14 @@ fn clear_main(context: host.Io, args: str[]) -> i64 {
             _ => {}
         }
     }
-    utility.o.put(clear_text(scrollback))
+    utility.output.put(clear_text(scrollback))
     utility.finish()
 }
 
 /// Resets the terminal to its initial state.
 fn reset_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "reset")
-    utility.o.put("\x1bc")
+    utility.output.put("\x1bc")
     utility.finish()
 }
 
@@ -100,7 +100,7 @@ fn tput_main(context: host.Io, args: str[]) -> i64 {
                 from_input = true
             }
             "V" => {
-                utility.o.line("lsh tput")
+                utility.output.line("lsh tput")
                 return utility.finish()
             }
             "x" => {
@@ -145,29 +145,29 @@ fn put_capabilities(utility: *Tool, words: str[], scrollback: bool) {
 fn put_capability(utility: *Tool, name: str, parameters: i64[], scrollback: bool) {
     match fixed_strings()[name] {
         some(sequence) => {
-            utility.o.put(sequence)
+            utility.output.put(sequence)
             return
         }
         none => {}
     }
     match name {
-        "setaf" => utility.o.put(color(parameters[0], 3, 9, 38))
-        "setab" => utility.o.put(color(parameters[0], 4, 10, 48))
-        "cup" => utility.o.put("\x1b[{parameters[0] + 1};{parameters[1] + 1}H")
-        "csr" => utility.o.put("\x1b[{parameters[0] + 1};{parameters[1] + 1}r")
-        "hpa" => utility.o.put("\x1b[{parameters[0] + 1}G")
-        "vpa" => utility.o.put("\x1b[{parameters[0] + 1}d")
-        "clear" => utility.o.put(clear_text(scrollback))
-        "cols" => utility.o.line("{utility.screen_size().columns}")
-        "lines" => utility.o.line("{utility.screen_size().rows}")
-        "colors" => utility.o.line("256")
-        "it" => utility.o.line("8")
-        "pairs" => utility.o.line("65536")
-        "longname" => utility.o.put("xterm with 256 colors")
+        "setaf" => utility.output.put(color(parameters[0], 3, 9, 38))
+        "setab" => utility.output.put(color(parameters[0], 4, 10, 48))
+        "cup" => utility.output.put("\x1b[{parameters[0] + 1};{parameters[1] + 1}H")
+        "csr" => utility.output.put("\x1b[{parameters[0] + 1};{parameters[1] + 1}r")
+        "hpa" => utility.output.put("\x1b[{parameters[0] + 1}G")
+        "vpa" => utility.output.put("\x1b[{parameters[0] + 1}d")
+        "clear" => utility.output.put(clear_text(scrollback))
+        "cols" => utility.output.line("{utility.screen_size().columns}")
+        "lines" => utility.output.line("{utility.screen_size().rows}")
+        "colors" => utility.output.line("256")
+        "it" => utility.output.line("8")
+        "pairs" => utility.output.line("65536")
+        "longname" => utility.output.put("xterm with 256 colors")
         _ => {
             match counted_moves()[name] {
                 some(letter) => {
-                    utility.o.put("\x1b[{parameters[0]}{letter}")
+                    utility.output.put("\x1b[{parameters[0]}{letter}")
                     return
                 }
                 none => {}
@@ -179,7 +179,7 @@ fn put_capability(utility: *Tool, name: str, parameters: i64[], scrollback: bool
                 utility.status = 1
                 return
             }
-            host.complain(utility.x, "tput", "unknown terminfo capability '{name}'")
+            host.complain(utility.context, "tput", "unknown terminfo capability '{name}'")
             utility.status = 4
         }
     }
@@ -207,15 +207,15 @@ fn color(number: i64, base: i64, bright: i64, extended: i64) -> str {
 /// The columns and rows of the terminal: `COLUMNS` and `LINES` where set, then the console on standard output, error or input, then 80 by 24.
 fn screen_size(utility: *Tool) -> term.Size {
     var size = term.Size { columns: 80, rows: 24 }
-    for descriptor in [utility.x.stdout, utility.x.stderr, utility.x.stdin] {
+    for descriptor in [utility.context.stdout, utility.context.stderr, utility.context.stdin] {
         let measured = term.size(descriptor) or continue
         if measured.columns > 0 {
             size = measured
             break
         }
     }
-    size.columns = text.parse_int(utility.x.env["COLUMNS"] ?? "") or size.columns
-    size.rows = text.parse_int(utility.x.env["LINES"] ?? "") or size.rows
+    size.columns = text.parse_int(utility.context.env["COLUMNS"] ?? "") or size.columns
+    size.rows = text.parse_int(utility.context.env["LINES"] ?? "") or size.rows
     size
 }
 
@@ -369,11 +369,11 @@ fn start_command(utility: *Tool, argv: str[]) -> *process.ChildHandle? {
         shell_args.push(argument)
     }
     var cmd = process.command(self, shell_args)
-    cmd.env = some(utility.x.env)
-    cmd.dir = host.native(utility.x, utility.x.cwd)
-    cmd.stdin = process.Stdio.Descriptor(utility.x.stdin)
-    cmd.stdout = process.Stdio.Descriptor(utility.x.stdout)
-    cmd.stderr = process.Stdio.Descriptor(utility.x.stderr)
+    cmd.env = some(utility.context.env)
+    cmd.dir = host.native(utility.context, utility.context.cwd)
+    cmd.stdin = process.Stdio.Descriptor(utility.context.stdin)
+    cmd.stdout = process.Stdio.Descriptor(utility.context.stdout)
+    cmd.stderr = process.Stdio.Descriptor(utility.context.stderr)
     cmd.group = true
     let child = process.start_handle(cmd) catch {
         failure => {

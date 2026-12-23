@@ -85,12 +85,12 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
                 return utility.finish()
             }
         }
-        utility.o = host.out(handle.fd)
-        utility.uniq_run(config, input, src.fd)
-        utility.o.flush()
+        utility.output = host.out(handle.fd)
+        utility.uniq_run(config, input, src.descriptor)
+        utility.output.flush()
         sys.close_on(handle)
     } else {
-        utility.uniq_run(config, input, src.fd)
+        utility.uniq_run(config, input, src.descriptor)
     }
     close_source(src)
     utility.finish()
@@ -140,11 +140,11 @@ fn uniq_key(config: UniqConfig, line: str) -> str {
 }
 
 fn uniq_run(utility: *Tool, config: UniqConfig, path: str, descriptor: i64) {
-    let line_reader = reader(utility.x, descriptor, config.delim)
+    let line_reader = reader(utility.context, descriptor, config.delim)
     var group: str[] = []
     var key = ""
     var shown = 0
-    for !utility.o.failed {
+    for !utility.output.failed {
         let line = line_reader.next_line() ?? break
         let candidate = uniq_key(config, line.text)
         if group.len > 0 && candidate == key {
@@ -157,7 +157,7 @@ fn uniq_run(utility: *Tool, config: UniqConfig, path: str, descriptor: i64) {
     }
     shown += utility.uniq_group(config, group, shown)
     if shown > 0 && (config.grouping == "append" || config.grouping == "both") {
-        utility.o.put(str([config.delim]))
+        utility.output.put(str([config.delim]))
     }
     utility.report_failure(path, line_reader)
 }
@@ -170,7 +170,7 @@ fn uniq_group(utility: *Tool, config: UniqConfig, group: str[], shown: i64) -> i
     let dup = group.len > 1
     if config.grouping.len > 0 {
         if shown > 0 || config.grouping == "prepend" || config.grouping == "both" {
-            utility.o.put(str([config.delim]))
+            utility.output.put(str([config.delim]))
         }
         for line in group {
             utility.put_record(line, config.delim)
@@ -182,7 +182,7 @@ fn uniq_group(utility: *Tool, config: UniqConfig, group: str[], shown: i64) -> i
             return 0
         }
         if shown > 0 && config.all_method == "separate" || config.all_method == "prepend" {
-            utility.o.put(str([config.delim]))
+            utility.output.put(str([config.delim]))
         }
         for line in group {
             utility.put_record(line, config.delim)
@@ -193,7 +193,7 @@ fn uniq_group(utility: *Tool, config: UniqConfig, group: str[], shown: i64) -> i
         return 0
     }
     if config.count {
-        utility.o.put("{group.len,7} ")
+        utility.output.put("{group.len,7} ")
     }
     utility.put_record(group[0], config.delim)
     1

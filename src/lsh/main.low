@@ -38,7 +38,7 @@ fn run() {
     let session = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env))
     var command: str? = none
     var read_stdin = false
-    let start = new(shell.Startup { login: args[0].len > 0 && args[0][0] == '-', profile: true, rc: true, rcfile: "" })
+    let start = new(shell.Startup { login: args[0].len > 0 && args[0][0] == '-', profile: true, interactive: true, rcfile: "" })
     var index = 1
     for index < args.len {
         let argument = args[index]
@@ -56,7 +56,7 @@ fn run() {
         if argument == "--norc" || argument == "--noprofile" || argument == "--login" || argument == "--posix" || argument == "--rcfile" || argument == "--init-file" {
             match argument {
                 "--norc" => {
-                    start.rc = false
+                    start.interactive = false
                 }
                 "--noprofile" => {
                     start.profile = false

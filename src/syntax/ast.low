@@ -7,7 +7,7 @@ pub enum Part {
     /// The parts inside `"..."`.
     Double(parts: Part[])
     /// `$name` or `${...}`.
-    Param(p: *Param)
+    Param(param: *Param)
     /// `$(...)` or a backquoted command.
     Command(body: *List)
     /// `$((...))`, kept as text because it expands before it is parsed.
@@ -41,11 +41,11 @@ pub enum Op {
     Replace(all: bool, anchor: u8, pattern: Word, with: Word)
     Slice(offset: Word, length: Word?)
     Case(mode: CaseMode, all: bool, pattern: Word?)
-    Transform(op: u8)
+    Transform(operator: u8)
     /// `${!prefix*}` and `${!prefix@}`.
-    Names(at: bool)
+    Names(separate: bool)
     /// `${!a[@]}` and `${!a[*]}`.
-    Keys(at: bool)
+    Keys(separate: bool)
     /// A `${...}` that does not parse, which fails when it expands.
     Bad(text: str)
 }
@@ -55,7 +55,7 @@ pub struct Param {
     /// The subscript of `a[...]`, or `none`. `@` and `*` are words of one literal part.
     pub index: Word?
     pub indirect: bool
-    pub op: Op
+    pub operator: Op
     /// Written `$name` without braces, so brace expansion can join the name to the letters after it.
     pub bare: bool = false
 }
@@ -94,10 +94,10 @@ pub struct Heredoc {
 
 pub struct Redir {
     /// The descriptor written before the operator, or -1 for the operator's default.
-    pub fd: i64
+    pub descriptor: i64
     /// The name of `{name}>`, which receives a fresh descriptor.
     pub name: str
-    pub op: RedirOp
+    pub operator: RedirOp
     pub target: Word
     pub here: *Heredoc?
 }
@@ -110,7 +110,7 @@ pub struct Assign {
     /// The elements of `name=(...)`, or `none` for a scalar.
     pub array: Element[]?
     /// For an argument of a declaration command, the number of words before it.
-    pub at: i64 = 0
+    pub position: i64 = 0
 }
 
 pub struct Element {
@@ -141,12 +141,12 @@ pub struct Arm {
 }
 
 pub enum Cond {
-    Word(w: Word)
-    Unary(op: str, arg: Word)
-    Binary(op: str, left: Word, right: Word)
-    Not(c: *Cond)
-    And(a: *Cond, b: *Cond)
-    Or(a: *Cond, b: *Cond)
+    Word(word: Word)
+    Unary(operator: str, arg: Word)
+    Binary(operator: str, left: Word, right: Word)
+    Not(operand: *Cond)
+    And(left: *Cond, right: *Cond)
+    Or(left: *Cond, right: *Cond)
 }
 
 pub enum Compound {
@@ -162,7 +162,7 @@ pub enum Compound {
     ArithFor(init: Word, test: Word, step: Word, body: *List, line: i64)
     Case(subject: Word, arms: Arm[])
     Arith(expr: Word, line: i64)
-    Test(c: *Cond, line: i64)
+    Test(cond: *Cond, line: i64)
 }
 
 pub struct Function {
@@ -173,9 +173,9 @@ pub struct Function {
 }
 
 pub enum Command {
-    Simple(s: *Simple)
-    Compound(c: *Compound, redirs: Redir[])
-    Define(f: *Function)
+    Simple(simple: *Simple)
+    Compound(compound: *Compound, redirs: Redir[])
+    Define(function: *Function)
 }
 
 pub struct Pipeline {

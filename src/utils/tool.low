@@ -8,21 +8,21 @@ import std/text
 
 /// One running utility: its streams, its name for messages, its buffered output and the status it will return.
 struct Tool {
-    x: host.Io
+    context: host.Io
     name: str
-    o: *host.Out
+    output: *host.Out
     status: i64
     /// The tool met an option it lacks and hands the command to the real program.
     passed: bool = false
 }
 
 fn tool(context: host.Io, name: str) -> *Tool {
-    new(Tool { x: context, name, o: host.out_for(context, context.stdout), status: 0 })
+    new(Tool { context, name, output: host.out_for(context, context.stdout), status: 0 })
 }
 
 /// What the locale that `utility` runs in takes for a character.
 fn encoding(utility: *Tool) -> chars.Encoding {
-    chars.encoding_of(utility.x.env)
+    chars.encoding_of(utility.context.env)
 }
 
 /// Reports `message` as `name: message`, after the output written so far, and marks the run as failed.
@@ -33,13 +33,13 @@ fn warn(utility: *Tool, message: str) {
 
 /// Reports `message` as `name: message` after the output written so far, leaving the status alone.
 fn note(utility: *Tool, message: str) {
-    utility.o.flush()
-    host.complain(utility.x, utility.name, message)
+    utility.output.flush()
+    host.complain(utility.context, utility.name, message)
 }
 
 /// Reports a bad option, or, when the real program can run in the tool's place, marks the command as passed on without a word.
 fn refuse(utility: *Tool, message: str) {
-    if utility.x.may_pass {
+    if utility.context.may_pass {
         utility.passed = true
         return
     }
@@ -58,9 +58,9 @@ fn wants_color(utility: *Tool, parsed: Opts, bare: str) -> bool {
         "always" => true
         "yes" => true
         "force" => true
-        "auto" => sys.is_terminal(utility.x.stdout)
-        "tty" => sys.is_terminal(utility.x.stdout)
-        "if-tty" => sys.is_terminal(utility.x.stdout)
+        "auto" => sys.is_terminal(utility.context.stdout)
+        "tty" => sys.is_terminal(utility.context.stdout)
+        "if-tty" => sys.is_terminal(utility.context.stdout)
         _ => false
     }
 }
@@ -71,8 +71,8 @@ fn give_up(utility: *Tool, status: i64) -> i64 {
 }
 
 fn finish(utility: *Tool) -> i64 {
-    utility.o.flush()
-    if utility.o.failed && utility.status == 0 {
+    utility.output.flush()
+    if utility.output.failed && utility.status == 0 {
         return utility.write_failure(1)
     }
     utility.status
@@ -80,10 +80,10 @@ fn finish(utility: *Tool) -> i64 {
 
 /// The status for output that could not be written: 141 for a pipe whose reader has gone, as SIGPIPE gives a process, and `status` for any other failure.
 fn write_failure(utility: *Tool, status: i64) -> i64 {
-    if utility.o.interrupted {
+    if utility.output.interrupted {
         return 130
     }
-    141 when utility.o.broken else status
+    141 when utility.output.broken else status
 }
 
 struct Opt {
@@ -262,47 +262,47 @@ fn bad_usage(utility: *Tool, status: i64) -> i64 {
     if utility.passed {
         return host.passed_on
     }
-    sys.write_all(utility.x.stderr, bytes("Try '{utility.name} --help' for more information.\n")) or {}
-    utility.o.flush()
+    sys.write_all(utility.context.stderr, bytes("Try '{utility.name} --help' for more information.\n")) or {}
+    utility.output.flush()
     status
 }
 
 /// An open input: standard input for `-`, otherwise a file the tool closes.
 struct Source {
-    fd: i64
+    descriptor: i64
     handle: sys.FdHandle?
 }
 
 fn open_source(utility: *Tool, path: str) -> Source? {
     if path == "-" {
-        return Source { fd: utility.x.stdin, handle: none }
+        return Source { descriptor: utility.context.stdin, handle: none }
     }
     utility.open_file(path)
 }
 
 /// Opens the file `path`, taking `-` as a file name too.
 fn open_file(utility: *Tool, path: str) -> Source? {
-    match host.shared_stream(utility.x, path) {
+    match host.shared_stream(utility.context, path) {
         some(descriptor) => {
             if descriptor < 0 {
                 utility.warn("{path}: No such file or directory")
                 return none
             }
-            return Source { fd: descriptor, handle: none }
+            return Source { descriptor, handle: none }
         }
         none => {}
     }
     match host.open_device(path) {
-        some(descriptor) => return Source { fd: descriptor, handle: some(sys.wrap(descriptor)) }
+        some(descriptor) => return Source { descriptor, handle: some(sys.wrap(descriptor)) }
         none => {}
     }
-    let handle = sys.open(host.native(utility.x, path), sys.Open.Read, 0) catch {
+    let handle = sys.open(host.native(utility.context, path), sys.Open.Read, 0) catch {
         failure => {
             utility.warn("{path}: {host.reason(failure)}")
             return none
         }
     }
-    Source { fd: handle.fd, handle: handle }
+    Source { descriptor: handle.fd, handle }
 }
 
 fn close_source(source: Source) {
@@ -314,7 +314,7 @@ fn close_source(source: Source) {
 
 /// Reads all of `path`, or standard input for `-`, reporting a failure as `name: path: reason`.
 fn slurp(utility: *Tool, path: str) -> str? {
-    let data = host.read_input(utility.x, path) catch {
+    let data = host.read_input(utility.context, path) catch {
         failure => {
             utility.warn("{path}: {host.reason(failure)}")
             return none
@@ -346,8 +346,8 @@ struct Line {
 
 /// Reads records from a descriptor one at a time, so a utility can stop early on an endless input.
 struct Reader {
-    x: host.Io
-    fd: i64
+    context: host.Io
+    descriptor: i64
     delim: u8
     buf: u8[]
     start: i64
@@ -357,7 +357,7 @@ struct Reader {
 }
 
 fn reader(context: host.Io, descriptor: i64, delim: u8) -> *Reader {
-    new(Reader { x: context, fd: descriptor, delim, buf: io.buffer(65536), start: 0, end: 0, eof: false, failure: none })
+    new(Reader { context, descriptor, delim, buf: io.buffer(65536), start: 0, end: 0, eof: false, failure: none })
 }
 
 fn next_line(line_reader: *Reader) -> Line? {
@@ -396,7 +396,7 @@ fn refill(line_reader: *Reader) {
         let _ = io.copy(grown, line_reader.buf)
         line_reader.buf = grown
     }
-    let count = host.read(line_reader.x, line_reader.fd, line_reader.buf[line_reader.end..]) catch {
+    let count = host.read(line_reader.context, line_reader.descriptor, line_reader.buf[line_reader.end..]) catch {
         Aborted => 0
         failure => {
             line_reader.failure = failure
@@ -411,7 +411,7 @@ fn refill(line_reader: *Reader) {
 
 /// Reads up to `buf.len` bytes, returning 0 at the end or on a failure it reports.
 fn read_chunk(utility: *Tool, path: str, descriptor: i64, buf: u8[]) -> i64 {
-    host.read(utility.x, descriptor, buf) catch {
+    host.read(utility.context, descriptor, buf) catch {
         Aborted => 0
         failure => {
             utility.warn("{path}: {host.reason(failure)}")
@@ -428,8 +428,8 @@ fn report_failure(utility: *Tool, path: str, line_reader: *Reader) {
 }
 
 fn put_record(utility: *Tool, record: str, delim: u8) {
-    utility.o.put(record)
-    utility.o.put_bytes([delim])
+    utility.output.put(record)
+    utility.output.put_bytes([delim])
 }
 
 /// A decimal integer with an optional sign, or `none`.

@@ -8,14 +8,14 @@ const remembered_processes: i64 = 32768
 
 /// A background process that ended and left the job table, whose status `wait` can still give.
 pub struct Ended {
-    id: i64
+    process_id: i64
     status: i64
 }
 
 /// What `wait` found: a status, and the process it is the status of or 0.
 struct Waited {
     status: i64
-    id: i64 = 0
+    process_id: i64 = 0
     /// The id starts as a number and is none, so `wait` looks at no more of them.
     malformed: bool = false
 }
@@ -44,7 +44,7 @@ fn wait(shell: *Shell, argv: str[]) -> i64 {
     if interrupted || shell.flow != Flow.Normal {
         return shell.status
     }
-    if options.variable.len > 0 && waited.id > 0 && !shell.assign_target(options.variable, "{waited.id}") {
+    if options.variable.len > 0 && waited.process_id > 0 && !shell.assign_target(options.variable, "{waited.process_id}") {
         return 1
     }
     waited.status
@@ -123,7 +123,7 @@ fn wait_as(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
 fn wait_all(shell: *Shell) -> Waited {
     var awaited = shell.own_jobs()
     for job in shell.tasks.unlisted {
-        if job.id == shell.tasks.last_job && !job.disowned {
+        if job.process_id == shell.tasks.last_job && !job.disowned {
             awaited.push(job)
         }
     }
@@ -145,7 +145,7 @@ fn wait_for(shell: *Shell, name: str, force: bool) -> Waited {
             if job.status != none {
                 shell.drop_job(job)
             }
-            return Waited { status, id: job.id }
+            return Waited { status, process_id: job.process_id }
         }
         none => {}
     }
@@ -153,15 +153,15 @@ fn wait_for(shell: *Shell, name: str, force: bool) -> Waited {
         shell.error("wait: {name}: no such job")
         return Waited { status: 127 }
     }
-    let id = text.parse_int(name) or -1
-    if id < 0 {
+    let process_id = text.parse_int(name) or -1
+    if process_id < 0 {
         shell.error("wait: `{name}': not a pid or valid job spec")
         return Waited { status: 1, malformed: name.len > 0 && is_digit(name[0]) }
     }
-    match shell.ended_process(id) {
-        some(ended) => Waited { status: ended.status, id }
+    match shell.ended_process(process_id) {
+        some(ended) => Waited { status: ended.status, process_id }
         none => {
-            shell.error("wait: pid {id} is not a child of this shell")
+            shell.error("wait: pid {process_id} is not a child of this shell")
             Waited { status: 127 }
         }
     }
@@ -179,7 +179,7 @@ fn wait_next(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
             none => {}
         }
         match shell.ended_process(text.parse_int(name) or -1) {
-            some(ended) => return Waited { status: ended.status, id: ended.id }
+            some(ended) => return Waited { status: ended.status, process_id: ended.process_id }
             none => shell.reject_id(name)
         }
     }
@@ -194,7 +194,7 @@ fn wait_next(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
             match job.status {
                 some(status) => {
                     shell.drop_job(job)
-                    return Waited { status, id: job.id }
+                    return Waited { status, process_id: job.process_id }
                 }
                 none => {
                     pending = pending || options.force || !g_stopped(job)
@@ -216,8 +216,8 @@ fn reject_id(shell: *Shell, name: str) {
         shell.error("wait: {name}: no such job")
         return
     }
-    let id = text.parse_int(name) or -1
-    if id < 0 {
+    let process_id = text.parse_int(name) or -1
+    if process_id < 0 {
         shell.error("wait: warning: {name}: job specification requires leading `%'")
     }
     shell.error("wait: `{name}': not a pid or valid job spec")
@@ -275,9 +275,9 @@ fn child_job(shell: *Shell, name: str) -> *Job? {
         }
         none => {}
     }
-    let id = text.parse_int(name) or return none
+    let process_id = text.parse_int(name) or return none
     for job in shell.tasks.unlisted {
-        if job.id == id {
+        if job.process_id == process_id {
             return some(job)
         }
     }
@@ -304,10 +304,10 @@ fn substitutions_running(shell: *Shell) -> *Job[] {
     running
 }
 
-fn ended_process(shell: *Shell, id: i64) -> Ended? {
+fn ended_process(shell: *Shell, process_id: i64) -> Ended? {
     var index = shell.tasks.ended.len - 1
     for index >= 0 {
-        if shell.tasks.ended[index].id == id {
+        if shell.tasks.ended[index].process_id == process_id {
             return some(shell.tasks.ended[index])
         }
         index -= 1
@@ -341,7 +341,7 @@ pub fn keep_status(shell: *Shell, job: *Job) {
     if shell.tasks.ended.len >= remembered_processes {
         shell.tasks.ended = shell.tasks.ended[remembered_processes / 2..]
     }
-    shell.tasks.ended.push(Ended { id: job.id, status })
+    shell.tasks.ended.push(Ended { process_id: job.process_id, status })
 }
 
 /// Makes the process substitution that `child` runs the process `$!` names, and returns where its status goes.
@@ -352,8 +352,8 @@ pub fn note_substitution(shell: *Shell, child: *Shell) -> chan[i64] {
             shell.drop_job(earlier)
         }
     }
-    let job = new(Job { id: child.tasks.id, done: chan[i64](1), status: none, command: "" })
+    let job = new(Job { process_id: child.tasks.process_id, done: chan[i64](1), status: none, command: "" })
     shell.tasks.unlisted.push(job)
-    shell.tasks.last_job = job.id
+    shell.tasks.last_job = job.process_id
     job.done
 }

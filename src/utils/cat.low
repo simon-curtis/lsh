@@ -66,12 +66,12 @@ fn cat_main(context: host.Io, args: str[]) -> i64 {
     for path in files {
         let src = utility.open_source(path) ?? continue
         if plain {
-            utility.cat_copy(path, src.fd)
+            utility.cat_copy(path, src.descriptor)
         } else {
-            utility.cat_lines(settings, state, path, src.fd)
+            utility.cat_lines(settings, state, path, src.descriptor)
         }
         close_source(src)
-        if utility.o.failed {
+        if utility.output.failed {
             break
         }
     }
@@ -79,21 +79,21 @@ fn cat_main(context: host.Io, args: str[]) -> i64 {
 }
 
 fn cat_copy(utility: *Tool, path: str, descriptor: i64) {
-    utility.o.flush()
+    utility.output.flush()
     let buf = io.buffer(65536)
-    for !utility.o.failed {
+    for !utility.output.failed {
         let count = utility.read_chunk(path, descriptor, buf)
         if count == 0 {
             return
         }
-        utility.o.put_bytes(buf[..count])
-        utility.o.flush()
+        utility.output.put_bytes(buf[..count])
+        utility.output.flush()
     }
 }
 
 fn cat_lines(utility: *Tool, settings: CatOptions, state: *CatState, path: str, descriptor: i64) {
-    let line_reader = reader(utility.x, descriptor, '\n')
-    for !utility.o.failed {
+    let line_reader = reader(utility.context, descriptor, '\n')
+    for !utility.output.failed {
         let line = line_reader.next_line() ?? break
         let blank = line.text.len == 0 && state.fresh
         if blank {
@@ -106,14 +106,14 @@ fn cat_lines(utility: *Tool, settings: CatOptions, state: *CatState, path: str, 
         }
         if state.fresh && (settings.nonblank && !blank || settings.number && !settings.nonblank) {
             state.line += 1
-            utility.o.put("{state.line,6}\t")
+            utility.output.put("{state.line,6}\t")
         }
-        utility.o.put(cat_visible(settings, line.text))
+        utility.output.put(cat_visible(settings, line.text))
         if line.ended {
             if settings.ends {
-                utility.o.put("$")
+                utility.output.put("$")
             }
-            utility.o.put("\n")
+            utility.output.put("\n")
         }
         state.fresh = line.ended
     }

@@ -93,61 +93,61 @@ pub fn compile_any(sources: str[], options: Options) -> *Regex ! Error {
 }
 
 /// The number of groups in the pattern.
-pub fn group_count(re: *Regex) -> i64 {
-    re.groups
+pub fn group_count(regex: *Regex) -> i64 {
+    regex.groups
 }
 
 /// Whether the pattern matches anywhere in `input`.
-pub fn is_match(re: *Regex, input: str) -> bool {
-    match re.literal {
+pub fn is_match(regex: *Regex, input: str) -> bool {
+    match regex.literal {
         some(literal) => return text.contains(input, literal)
         none => {}
     }
-    if re.referenced.len > 0 {
-        return re.find_with_references(input, 0) != none
+    if regex.referenced.len > 0 {
+        return regex.find_with_references(input, 0) != none
     }
-    re.forward().scan_forward(input, 0, !re.anchored, true) >= 0
+    regex.forward().scan_forward(input, 0, !regex.anchored, true) >= 0
 }
 
 /// The leftmost longest match in `input` that starts at or after `from`.
-pub fn find(re: *Regex, input: str, from: i64) -> Match? {
-    match re.literal {
+pub fn find(regex: *Regex, input: str, from: i64) -> Match? {
+    match regex.literal {
         some(literal) => {
             let found = text.index(input[from..], literal)
             return Match { start: from + found, end: from + found + literal.len } when found >= 0
         }
         none => {}
     }
-    if re.referenced.len > 0 {
-        return re.find_with_references(input, from)
+    if regex.referenced.len > 0 {
+        return regex.find_with_references(input, from)
     }
-    let end = re.forward().scan_forward(input, from, !re.anchored, false)
+    let end = regex.forward().scan_forward(input, from, !regex.anchored, false)
     if end < 0 {
         return none
     }
-    Match { start: from when re.anchored else re.backward().scan_backward(input, from, end), end }
+    Match { start: from when regex.anchored else regex.backward().scan_backward(input, from, end), end }
 }
 
 /// The matches in `input` from left to right. An empty match right after another match does not count.
 pub struct Matches {
-    re: *Regex
+    regex: *Regex
     input: str
     from: i64 = 0
     last_end: i64 = -1
 }
 
-pub fn matches(re: *Regex, input: str) -> *Matches {
-    new(Matches { re, input })
+pub fn matches(regex: *Regex, input: str) -> *Matches {
+    new(Matches { regex, input })
 }
 
 pub fn next(scan: *Matches) -> Match? {
     for scan.from <= scan.input.len {
-        let found = scan.re.find(scan.input, scan.from) ?? break
+        let found = scan.regex.find(scan.input, scan.from) ?? break
         let touches = found.start == found.end && found.start == scan.last_end
         scan.last_end = found.end
         scan.from = found.end
         if found.start == found.end {
-            scan.from += scan.re.encoding.letter_at(scan.input, found.end).width when found.end < scan.input.len else 1
+            scan.from += scan.regex.encoding.letter_at(scan.input, found.end).width when found.end < scan.input.len else 1
         }
         if !touches {
             return found
@@ -158,8 +158,8 @@ pub fn next(scan: *Matches) -> Match? {
 }
 
 /// Every match in `input`, as `next` gives them.
-pub fn find_all(re: *Regex, input: str) -> Match[] {
-    let scan = matches(re, input)
+pub fn find_all(regex: *Regex, input: str) -> Match[] {
+    let scan = matches(regex, input)
     var all: Match[] = []
     for {
         all.push(scan.next() ?? break)
@@ -168,13 +168,13 @@ pub fn find_all(re: *Regex, input: str) -> Match[] {
 }
 
 /// The text of each group of `found`, a match in `input`: the whole match first, and `none` for a group that took no part.
-pub fn groups(re: *Regex, input: str, found: Match) -> Span?[] {
+pub fn groups(regex: *Regex, input: str, found: Match) -> Span?[] {
     var spans: Span?[] = [Span { start: found.start, end: found.end }]
-    if re.groups == 0 {
+    if regex.groups == 0 {
         return spans
     }
-    let slots = found.slots when found.slots.len > 0 else re.trace_groups(input, found.start, found.end)
-    for number in 1..re.groups + 1 {
+    let slots = found.slots when found.slots.len > 0 else regex.trace_groups(input, found.start, found.end)
+    for number in 1..regex.groups + 1 {
         let start = slots[2 * number]
         let end = slots[2 * number + 1]
         spans.push(Span { start, end } when start >= 0 && end >= 0)
@@ -182,68 +182,68 @@ pub fn groups(re: *Regex, input: str, found: Match) -> Span?[] {
     spans
 }
 
-fn assembled(re: *Regex, purpose: Purpose) -> *Program {
-    assemble(re.root, re.sets, re.ignore_case, re.encoding, purpose)
+fn assembled(regex: *Regex, purpose: Purpose) -> *Program {
+    assemble(regex.root, regex.sets, regex.ignore_case, regex.encoding, purpose)
 }
 
 /// The program that finds the groups of a match.
-fn program(re: *Regex) -> *Program {
-    re.grouping ?? {
-        let made = re.assembled(Purpose.Forward)
-        re.grouping = made
+fn program(regex: *Regex) -> *Program {
+    regex.grouping ?? {
+        let made = regex.assembled(Purpose.Forward)
+        regex.grouping = made
         made
     }
 }
 
-fn forward(re: *Regex) -> *Automaton {
-    re.forwards ?? {
-        let machine = automaton(re.assembled(Purpose.Outline))
-        re.forwards = machine
+fn forward(regex: *Regex) -> *Automaton {
+    regex.forwards ?? {
+        let machine = automaton(regex.assembled(Purpose.Outline))
+        regex.forwards = machine
         machine
     }
 }
 
-fn backward(re: *Regex) -> *Automaton {
-    re.backwards ?? {
-        let machine = automaton(re.assembled(Purpose.Backward))
-        re.backwards = machine
+fn backward(regex: *Regex) -> *Automaton {
+    regex.backwards ?? {
+        let machine = automaton(regex.assembled(Purpose.Backward))
+        regex.backwards = machine
         machine
     }
 }
 
-fn blank_distances(re: *Regex, count: i64) -> i32[] {
-    let distances = re.distances
+fn blank_distances(regex: *Regex, count: i64) -> i32[] {
+    let distances = regex.distances
     for index in 0..math.min(count, distances.len) {
         distances[index] = -1
     }
-    for re.distances.len < count {
-        re.distances.push(-1)
+    for regex.distances.len < count {
+        regex.distances.push(-1)
     }
-    re.distances
+    regex.distances
 }
 
 /// The steps that lead to each step without taking a character.
-fn sources(re: *Regex) -> i64[][] {
-    if re.step_sources.len > 0 {
-        return re.step_sources
+fn sources(regex: *Regex) -> i64[][] {
+    if regex.step_sources.len > 0 {
+        return regex.step_sources
     }
-    let steps = re.program().steps
+    let steps = regex.program().steps
     for _ in steps {
-        re.step_sources.push([])
+        regex.step_sources.push([])
     }
     for step, action in steps {
         match action {
             Take(_) => {}
             Accept => {}
-            Jump(target) => re.step_sources[target].push(step)
+            Jump(target) => regex.step_sources[target].push(step)
             Fork(other) => {
-                re.step_sources[step + 1].push(step)
-                re.step_sources[other].push(step)
+                regex.step_sources[step + 1].push(step)
+                regex.step_sources[other].push(step)
             }
-            _ => re.step_sources[step + 1].push(step)
+            _ => regex.step_sources[step + 1].push(step)
         }
     }
-    re.step_sources
+    regex.step_sources
 }
 
 fn literal_text(parser: *Parser, node: Node) -> str? {

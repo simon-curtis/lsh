@@ -252,7 +252,7 @@ fn printf(shell: *Shell, argv: str[]) -> i64 {
         shell.error("printf: usage: printf [-v var] format [arguments]")
         return 2
     }
-    let formatter = new(Formatter { sh: shell, args: args[1..], next: 0, status: 0, stop: false, out: [] })
+    let formatter = new(Formatter { shell, args: args[1..], next: 0, status: 0, stop: false, out: [] })
     let format = args[0]
     for {
         let before = formatter.next
@@ -273,7 +273,7 @@ fn printf(shell: *Shell, argv: str[]) -> i64 {
 }
 
 struct Formatter {
-    sh: *Shell
+    shell: *Shell
     args: str[]
     next: i64
     status: i64
@@ -411,7 +411,7 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         }
     }
     if directive.width > largest_width || directive.precision > largest_width {
-        formatter.sh.error("printf: Value too large for defined data type")
+        formatter.shell.error("printf: Value too large for defined data type")
         formatter.status = 1
         formatter.stop = true
         return format.len
@@ -439,7 +439,7 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         _ => format[index]
     }
     let wide = conv != format[index] || (long && (conv == 's' || conv == 'c'))
-    directive.wide = wide && formatter.sh.encoding() == chars.Encoding.Utf8
+    directive.wide = wide && formatter.shell.encoding() == chars.Encoding.Utf8
     formatter.convert(conv, directive)
     index + 1
 }
@@ -451,9 +451,9 @@ fn time_arg(formatter: *Formatter, format: str) -> str {
     if epoch == -1 {
         epoch = time.now()
     } else if epoch == -2 {
-        epoch = formatter.sh.invocation.started
+        epoch = formatter.shell.invocation.started
     }
-    utils.format_time(formatter.sh.io(), format, epoch)
+    utils.format_time(formatter.shell.io(), format, epoch)
 }
 
 fn int_arg(formatter: *Formatter) -> i64 {
@@ -519,7 +519,7 @@ fn read_number(formatter: *Formatter, argument: str) -> Number {
         if argument.len == 1 {
             return Number { magnitude: 0 }
         }
-        let code = formatter.sh.encoding_of_text(argument).letter_at(argument, 1).code
+        let code = formatter.shell.encoding_of_text(argument).letter_at(argument, 1).code
         return Number { magnitude: u64(code - chars.raw_base when code >= chars.raw_base else code) }
     }
     var body = text.trim_start(argument)
@@ -554,7 +554,7 @@ fn read_number(formatter: *Formatter, argument: str) -> Number {
         number.magnitude = number.magnitude * base + u64(digit)
     }
     if length == 0 || length < body.len {
-        formatter.sh.error("printf: {argument}: invalid {kind}")
+        formatter.shell.error("printf: {argument}: invalid {kind}")
         formatter.status = 1
         number.invalid = true
     }
@@ -565,7 +565,7 @@ fn out_of_range(formatter: *Formatter, argument: str, number: Number) {
     if number.invalid {
         return
     }
-    formatter.sh.error("printf: {argument}: Numerical result out of range")
+    formatter.shell.error("printf: {argument}: Numerical result out of range")
     formatter.status = 1
 }
 
@@ -579,7 +579,7 @@ fn to_float(formatter: *Formatter, argument: str) -> f64 {
     }
     text.parse_float(trimmed) catch {
         _ => {
-            formatter.sh.error("printf: {argument}: invalid number")
+            formatter.shell.error("printf: {argument}: invalid number")
             formatter.status = 1
             0.0
         }
@@ -674,7 +674,7 @@ fn convert(formatter: *Formatter, conv: u8, directive: Spec) {
         'g' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
         'G' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
         _ => {
-            formatter.sh.error("printf: `{text.from_char(u32(conv))}': invalid format character")
+            formatter.shell.error("printf: `{text.from_char(u32(conv))}': invalid format character")
             formatter.status = 1
             formatter.stop = true
         }
@@ -1671,12 +1671,12 @@ struct ReadOptions {
     count: i64
     exact: bool
     prompt: str
-    fd: i64
+    descriptor: i64
     timeout: f64
 }
 
 fn read(shell: *Shell, argv: str[]) -> i64 {
-    var options = ReadOptions { raw: false, array: "", delim: '\n', count: -1, exact: false, prompt: "", fd: 0, timeout: -1.0 }
+    var options = ReadOptions { raw: false, array: "", delim: '\n', count: -1, exact: false, prompt: "", descriptor: 0, timeout: -1.0 }
     var index = 1
     for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
         let argument = argv[index]
@@ -1718,7 +1718,7 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
                     options.prompt = value
                 }
                 'u' => {
-                    options.fd = text.parse_int(value) or 0
+                    options.descriptor = text.parse_int(value) or 0
                 }
                 't' => {
                     options.timeout = text.parse_float(value) or 0.0
@@ -1732,9 +1732,9 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
         index += 1
     }
     let names = argv[index..]
-    let descriptor = shell.fd(options.fd)
+    let descriptor = shell.fd(options.descriptor)
     if descriptor < 0 {
-        shell.error("read: {options.fd}: invalid file descriptor: Bad file descriptor")
+        shell.error("read: {options.descriptor}: invalid file descriptor: Bad file descriptor")
         return 1
     }
     if options.prompt.len > 0 && sys.is_terminal(shell.fd(0)) {
@@ -2353,7 +2353,7 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
         }
         var found = false
         for job in shell.tasks.jobs {
-            if job.id == pid && !job.is_over() {
+            if job.process_id == pid && !job.is_over() {
                 found = true
                 let _ = job.signal_job(signal_number(sig))
             }

@@ -106,7 +106,7 @@ fn close(marks: *Registers, number: i64, position: i64, optional: bool) {
 
 /// A match whose groups are being found.
 struct Trace {
-    re: *Regex
+    regex: *Regex
     program: *Program
     machine: *Automaton
     input: str
@@ -127,12 +127,12 @@ struct Trace {
 const most_distances = 4000000
 
 /// The slots of each group of the match `start..end`.
-fn trace_groups(re: *Regex, input: str, start: i64, end: i64) -> i64[] {
-    let program = re.program()
-    let trace = new(Trace { re, program, machine: re.forward(), input, window: math.max(most_distances / program.steps.len, 1) })
+fn trace_groups(regex: *Regex, input: str, start: i64, end: i64) -> i64[] {
+    let program = regex.program()
+    let trace = new(Trace { regex, program, machine: regex.forward(), input, window: math.max(most_distances / program.steps.len, 1) })
     var position = start
     for position < end {
-        let letter = re.encoding.letter_at(input, position)
+        let letter = regex.encoding.letter_at(input, position)
         trace.stops.push(position)
         let known = i64(trace.machine.ascii[input[position]])
         trace.letters.push(trace.machine.sort_letter(letter) when known < 0 else known)
@@ -140,7 +140,7 @@ fn trace_groups(re: *Regex, input: str, start: i64, end: i64) -> i64[] {
     }
     trace.stops.push(end)
     trace.find_distances()
-    trace.walk(registers(re.groups, false))
+    trace.walk(registers(regex.groups, false))
 }
 
 fn index_of(trace: *Trace, stop: i64, step: i64) -> i64 {
@@ -165,10 +165,10 @@ fn find_distances(trace: *Trace) {
 
 /// Finds the distances at the window of stops from `first` on, given the steps that lead out of it. Returns the steps that lead into it.
 fn fill_window(trace: *Trace, first: i64, exits: i64[]) -> i64[] {
-    let sources = trace.re.sources()
+    let sources = trace.regex.sources()
     let end = math.min(first + trace.window, trace.stops.len)
     let width = trace.program.steps.len
-    let distances = trace.re.blank_distances((end - first) * width)
+    let distances = trace.regex.blank_distances((end - first) * width)
     trace.first = first
     trace.distances = distances
     var pending = exits
@@ -207,8 +207,8 @@ fn fill_window(trace: *Trace, first: i64, exits: i64[]) -> i64[] {
 
 /// The steps that take a character of the group `letters`.
 fn takers(trace: *Trace, letters: i64) -> i64[] {
-    for trace.re.taking.len <= letters {
-        let accepted = trace.machine.letters[trace.re.taking.len].accepted
+    for trace.regex.taking.len <= letters {
+        let accepted = trace.machine.letters[trace.regex.taking.len].accepted
         var steps: i64[] = []
         for step, action in trace.program.steps {
             match action {
@@ -220,15 +220,15 @@ fn takers(trace: *Trace, letters: i64) -> i64[] {
                 _ => {}
             }
         }
-        trace.re.taking.push(steps)
+        trace.regex.taking.push(steps)
     }
-    trace.re.taking[letters]
+    trace.regex.taking[letters]
 }
 
 /// Whether the way past `step` is open at `stop`.
 fn passes(trace: *Trace, step: i64, stop: i64) -> bool {
     match trace.program.steps[step] {
-        Check(edge) => trace.re.encoding.edge_holds(trace.input, edge, trace.stops[stop])
+        Check(edge) => trace.regex.encoding.edge_holds(trace.input, edge, trace.stops[stop])
         _ => true
     }
 }

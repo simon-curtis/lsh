@@ -6,8 +6,8 @@ import std/text
 
 /// Records read from one descriptor. The text read so far is one string, so each record is a slice of it.
 struct AwkReader {
-    x: host.Io
-    fd: i64
+    context: host.Io
+    descriptor: i64
     handle: sys.FdHandle?
     data: str
     pos: i64
@@ -20,7 +20,7 @@ struct AwkReader {
 
 /// An output of `print` and `printf`: standard output (`kind` s), standard error (e), a file (f), or a command (p) whose input collects in a temporary file until it closes.
 struct AwkStream {
-    o: *host.Out
+    output: *host.Out
     kind: u8
     handle: sys.FdHandle?
     temp: str
@@ -28,7 +28,7 @@ struct AwkStream {
 }
 
 fn awk_reader(context: host.Io, descriptor: i64, handle: sys.FdHandle?) -> *AwkReader {
-    new(AwkReader { x: context, fd: descriptor, handle, data: "", pos: 0, eof: false, chunk: io.buffer(65536), temp: "", status: 0 })
+    new(AwkReader { context, descriptor, handle, data: "", pos: 0, eof: false, chunk: io.buffer(65536), temp: "", status: 0 })
 }
 
 /// Reads more input after the unread rest. Returns false at the end.
@@ -36,7 +36,7 @@ fn ar_fill(line_reader: *AwkReader) -> bool {
     if line_reader.eof {
         return false
     }
-    let length = host.read(line_reader.x, line_reader.fd, line_reader.chunk) or 0
+    let length = host.read(line_reader.context, line_reader.descriptor, line_reader.chunk) or 0
     if length == 0 {
         line_reader.eof = true
         return false
@@ -77,9 +77,9 @@ fn ak_read_record(awk: *Awk, line_reader: *AwkReader) -> str? {
 }
 
 fn ak_read_delimited(awk: *Awk, line_reader: *AwkReader) -> str? {
-    match awk.format.rs.len {
+    match awk.format.record_separator.len {
         0 => awk.ak_read_paragraph(line_reader)
-        1 => awk.ak_read_until(line_reader, awk.format.rs[0])
+        1 => awk.ak_read_until(line_reader, awk.format.record_separator[0])
         _ => {
             match awk.format.rs_re {
                 some(pattern) => awk.ak_read_regex(line_reader, pattern)
@@ -213,13 +213,13 @@ fn ak_open_output(awk: *Awk, kind: u8, name: str) -> *AwkStream? {
             return awk.stderr_stream
         }
         let how = sys.Open.Append when kind == 'a' else sys.Open.Truncate
-        let handle = sys.open(host.native(awk.t.x, name), how, 0o666) catch {
+        let handle = sys.open(host.native(awk.utility.context, name), how, 0o666) catch {
             failure => {
                 awk.ak_fatal("can't redirect to `{name}' ({host.reason(failure)})")
                 return none
             }
         }
-        return new(AwkStream { o: host.out(handle.fd), kind: 'f', handle, temp: "", cmd: "" })
+        return new(AwkStream { output: host.out(handle.fd), kind: 'f', handle, temp: "", cmd: "" })
     }
     let temp = awk.ak_temp_name()
     let handle = sys.open(temp, sys.Open.Truncate, 0o600) catch {
@@ -228,14 +228,14 @@ fn ak_open_output(awk: *Awk, kind: u8, name: str) -> *AwkStream? {
             return none
         }
     }
-    new(AwkStream { o: host.out(handle.fd), kind: 'p', handle, temp, cmd: name })
+    new(AwkStream { output: host.out(handle.fd), kind: 'p', handle, temp, cmd: name })
 }
 
 /// A path for a temporary file, under `TMPDIR` or `/tmp`, as the operating system names it.
 fn ak_temp_name(awk: *Awk) -> str {
-    let dir = text.trim_suffix(awk.t.x.env["TMPDIR"] ?? "/tmp", "/")
+    let dir = text.trim_suffix(awk.utility.context.env["TMPDIR"] ?? "/tmp", "/")
     let suffix = text.encode_hex(sys.random_bytes(8) or [1, 2, 3, 4, 5, 6, 7, 8])
-    host.native(awk.t.x, "{dir}/lsh-awk-{suffix}")
+    host.native(awk.utility.context, "{dir}/lsh-awk-{suffix}")
 }
 
 /// Runs `cmd` through `sh -c` with the given standard input and output, after flushing every output.
@@ -245,17 +245,17 @@ fn ak_shell(awk: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
 }
 
 fn ak_command(awk: *Awk, cmd: str, stdin: i64, stdout: i64) -> i64 {
-    var child = awk.t.x
+    var child = awk.utility.context
     child.stdin = stdin
     child.stdout = stdout
     child.run(child, ["sh", "-c", cmd])
 }
 
 fn ak_flush_all(awk: *Awk) {
-    awk.t.o.flush()
-    awk.stderr_stream.o.flush()
+    awk.utility.output.flush()
+    awk.stderr_stream.output.flush()
     for _, stream in awk.outs {
-        stream.o.flush()
+        stream.output.flush()
     }
 }
 
@@ -267,7 +267,7 @@ fn ak_close_stream(awk: *Awk, stream: *AwkStream) -> i64 {
 
 /// Closes an output without flushing the others first, as gawk does for every output at exit before it flushes standard output.
 fn ak_finish_stream(awk: *Awk, stream: *AwkStream) -> i64 {
-    stream.o.flush()
+    stream.output.flush()
     let handle = stream.handle ?? return 0
     sys.close_on(handle)
     stream.handle = none
@@ -277,7 +277,7 @@ fn ak_finish_stream(awk: *Awk, stream: *AwkStream) -> i64 {
     let input = sys.open(stream.temp, sys.Open.Read, 0) catch {
         _ => return -1
     }
-    let status = awk.ak_command(stream.cmd, input.fd, awk.t.x.stdout)
+    let status = awk.ak_command(stream.cmd, input.fd, awk.utility.context.stdout)
     sys.close_on(input)
     sys.unlink(stream.temp) or {}
     status
@@ -288,12 +288,12 @@ fn ak_input_file(awk: *Awk, name: str) -> *AwkReader? {
         some(existing) => return existing
         none => {}
     }
-    var line_reader = awk_reader(awk.t.x, awk.t.x.stdin, none)
+    var line_reader = awk_reader(awk.utility.context, awk.utility.context.stdin, none)
     if name != "-" && name != "/dev/stdin" {
-        let handle = sys.open(host.native(awk.t.x, name), sys.Open.Read, 0) catch {
+        let handle = sys.open(host.native(awk.utility.context, name), sys.Open.Read, 0) catch {
             _ => return none
         }
-        line_reader = awk_reader(awk.t.x, handle.fd, handle)
+        line_reader = awk_reader(awk.utility.context, handle.fd, handle)
     }
     awk.ins[name] = line_reader
     line_reader
@@ -309,7 +309,7 @@ fn ak_input_command(awk: *Awk, cmd: str) -> *AwkReader? {
     let output = sys.open(temp, sys.Open.Truncate, 0o600) catch {
         _ => return none
     }
-    let status = awk.ak_shell(cmd, awk.t.x.stdin, output.fd)
+    let status = awk.ak_shell(cmd, awk.utility.context.stdin, output.fd)
     sys.close_on(output)
     let handle = sys.open(temp, sys.Open.Read, 0) catch {
         _ => {
@@ -317,7 +317,7 @@ fn ak_input_command(awk: *Awk, cmd: str) -> *AwkReader? {
             return none
         }
     }
-    let line_reader = awk_reader(awk.t.x, handle.fd, handle)
+    let line_reader = awk_reader(awk.utility.context, handle.fd, handle)
     line_reader.temp = temp
     line_reader.status = status
     awk.ins[cmd] = line_reader
@@ -386,6 +386,6 @@ fn ak_close_all(awk: *Awk) {
         some(line_reader) => line_reader.ar_close()
         none => {}
     }
-    awk.t.o.flush()
-    awk.stderr_stream.o.flush()
+    awk.utility.output.flush()
+    awk.stderr_stream.output.flush()
 }

@@ -43,17 +43,17 @@ fn mkdir_main(context: host.Io, args: str[]) -> i64 {
 }
 
 fn make_dir(utility: *Tool, path: str, mode: i64, verbose: bool) -> bool {
-    sys.mkdir(host.native(utility.x, path), 0o777) catch {
+    sys.mkdir(host.native(utility.context, path), 0o777) catch {
         failure => {
             utility.warn("cannot create directory {shell_quote_always(path)}: {host.reason(failure)}")
             return false
         }
     }
     if mode >= 0 {
-        sys.chmod(host.native(utility.x, path), mode) or {}
+        sys.chmod(host.native(utility.context, path), mode) or {}
     }
     if verbose {
-        utility.o.line("mkdir: created directory {shell_quote_always(path)}")
+        utility.output.line("mkdir: created directory {shell_quote_always(path)}")
     }
     true
 }
@@ -118,7 +118,7 @@ fn rmdir_main(context: host.Io, args: str[]) -> i64 {
         var directory = path
         for {
             if verbose {
-                utility.o.line("rmdir: removing directory, {shell_quote_always(directory)}")
+                utility.output.line("rmdir: removing directory, {shell_quote_always(directory)}")
             }
             sys.rmdir(host.native(context, directory)) catch {
                 failure => {
@@ -227,7 +227,7 @@ fn rm_main(context: host.Io, args: str[]) -> i64 {
             }
         }
         if verbose {
-            utility.o.line("removed {shell_quote_always(path)}")
+            utility.output.line("removed {shell_quote_always(path)}")
         }
     }
     utility.finish()

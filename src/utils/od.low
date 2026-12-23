@@ -190,7 +190,7 @@ fn od_dump(utility: *Tool, settings: OdOptions, data: u8[], first: i64) {
         let block = data[position..end]
         if !settings.verbose && block.len == settings.per_line && previous == some(str(block)) {
             if !starred {
-                utility.o.line("*")
+                utility.output.line("*")
                 starred = true
             }
             position = end
@@ -214,12 +214,12 @@ fn od_dump(utility: *Tool, settings: OdOptions, data: u8[], first: i64) {
                 remaining = next
                 field_index += 1
             }
-            utility.o.line(line)
+            utility.output.line(line)
         }
         position = end
     }
     if settings.radix != 'n' {
-        utility.o.line(od_address(settings.radix, first + data.len))
+        utility.output.line(od_address(settings.radix, first + data.len))
     }
 }
 

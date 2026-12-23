@@ -986,7 +986,7 @@ fn simple(parser: *Parser) -> Command ! Problem {
                         assigns.push(assign)
                     } else {
                         var declaration = assign
-                        declaration.at = words.len
+                        declaration.position = words.len
                         decls.push(declaration)
                     }
                     continue
@@ -1185,11 +1185,11 @@ fn redirection(parser: *Parser) -> Redir? ! Problem {
         let quoted = !all_lit(delimiter_word)
         let heredoc = new(Heredoc { delimiter: delimiter_text(delimiter_word), strip, expand: !quoted, body: Word { parts: [] } })
         parser.pending.push(heredoc)
-        return Redir { fd: descriptor, name: var_name, op: operator, target: delimiter_word, here: some(heredoc) }
+        return Redir { descriptor, name: var_name, operator, target: delimiter_word, here: some(heredoc) }
     }
     parser.skip_blanks()
     let target = parser.word(Mode.Bare)? ?? fail parser.redirection_problem()
-    Redir { fd: descriptor, name: var_name, op: operator, target, here: none }
+    Redir { descriptor, name: var_name, operator, target, here: none }
 }
 
 fn all_lit(word: Word) -> bool {
@@ -1664,11 +1664,11 @@ fn dollar_or_backquote(parser: *Parser, quoted: bool) -> Part ! Problem {
         for parser.pos < parser.src.len && is_name_char(parser.peek()) {
             parser.pos += 1
         }
-        return Part.Param(new(Param { name: parser.src[start..parser.pos], index: none, indirect: false, op: Op.Plain, bare: true }))
+        return Part.Param(new(Param { name: parser.src[start..parser.pos], index: none, indirect: false, operator: Op.Plain, bare: true }))
     }
     if (next_byte >= '0' && next_byte <= '9') || next_byte == '@' || next_byte == '*' || next_byte == '#' || next_byte == '?' || next_byte == '-' || next_byte == '$' || next_byte == '!' {
         parser.pos += 2
-        return Part.Param(new(Param { name: parser.src[parser.pos - 1..parser.pos], index: none, indirect: false, op: Op.Plain }))
+        return Part.Param(new(Param { name: parser.src[parser.pos - 1..parser.pos], index: none, indirect: false, operator: Op.Plain }))
     }
     parser.pos += 1
     Part.Quoted("$") when quoted else Part.Lit("$")
@@ -1738,7 +1738,7 @@ fn braced(parser: *Parser, quoted: bool) -> Part ! Problem {
         }
         if parser.peek() == '}' && !is_empty(index) {
             parser.pos += 1
-            return Part.Param(new(Param { name, index, indirect: false, op: Op.Length }))
+            return Part.Param(new(Param { name, index, indirect: false, operator: Op.Length }))
         }
         parser.pos = save
     }
@@ -1760,7 +1760,7 @@ fn braced(parser: *Parser, quoted: bool) -> Part ! Problem {
     }
     parser.pos += 1
     let final_indirect = indirect && !is_names_op(operator)
-    Part.Param(new(Param { name, index, indirect: final_indirect, op: operator }))
+    Part.Param(new(Param { name, index, indirect: final_indirect, operator }))
 }
 
 /// Whether `index` is the empty subscript of `${a[]}`.
@@ -1790,7 +1790,7 @@ fn bad_param(parser: *Parser, start: i64) -> Part ! Problem {
         } else if byte == '}' {
             if depth == 0 {
                 let text = "${{" + parser.src[start..parser.pos]
-                return Part.Param(new(Param { name: "", index: none, indirect: false, op: Op.Bad(text) }))
+                return Part.Param(new(Param { name: "", index: none, indirect: false, operator: Op.Bad(text) }))
             }
             depth -= 1
         }

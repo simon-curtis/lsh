@@ -343,19 +343,19 @@ fn sort_emit(utility: *Tool, config: SortConfig, entries: SortEntry[]) {
 }
 
 fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output: str) {
-    let handle = sys.open(host.native(utility.x, output), sys.Open.Truncate, 0o666) catch {
+    let handle = sys.open(host.native(utility.context, output), sys.Open.Truncate, 0o666) catch {
         failure => {
             utility.warn("open failed: {output}: {host.reason(failure)}")
             utility.status = 2
             return
         }
     }
-    let saved = utility.o
-    utility.o = host.out(handle.fd)
+    let saved = utility.output
+    utility.output = host.out(handle.fd)
     utility.sort_emit(config, entries)
-    utility.o.flush()
+    utility.output.flush()
     sys.close_on(handle)
-    utility.o = saved
+    utility.output = saved
 }
 
 fn sort_check(utility: *Tool, config: SortConfig, files: str[], quiet: bool) -> i64 {
@@ -371,7 +371,7 @@ fn sort_check(utility: *Tool, config: SortConfig, files: str[], quiet: bool) -> 
             if !quiet {
                 utility.note("{files[0]}:{index + 1}: disorder: {lines[index]}")
             }
-            utility.o.flush()
+            utility.output.flush()
             return 1
         }
     }

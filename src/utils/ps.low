@@ -180,15 +180,15 @@ fn has_list(request: Request) -> bool {
 
 /// Reports a mistake as procps `ps` does, with its usage hint and status 1.
 fn ps_error(utility: *Tool, message: str) -> i64 {
-    utility.o.flush()
+    utility.output.flush()
     let hint = "\nUsage:\n ps [options]\n\n Try 'ps --help <simple|list|output|threads|misc|all>'\n  or 'ps --help <s|l|o|t|m|a>'\n for additional help text.\n\nFor more details see ps(1).\n"
-    sys.write_all(utility.x.stderr, bytes("error: {message}\n{hint}")) or {}
+    sys.write_all(utility.context.stderr, bytes("error: {message}\n{hint}")) or {}
     utility.give_up(1)
 }
 
 /// Hands an option this tool lacks to the real program, or reports it as procps would where there is none.
 fn ps_unsupported(utility: *Tool, option: str) -> i64 {
-    if utility.x.may_pass {
+    if utility.context.may_pass {
         return host.passed_on
     }
     utility.ps_error("unsupported option {option}")
@@ -717,15 +717,15 @@ fn line_limit(utility: *Tool, request: Request) -> i64 {
     if request.width > 0 {
         return request.width
     }
-    if request.wide >= 2 || !sys.is_terminal(utility.x.stdout) {
+    if request.wide >= 2 || !sys.is_terminal(utility.context.stdout) {
         return 0
     }
-    let columns = (sys.window_size(utility.x.stdout) or sys.WindowSize { columns: 80, rows: 24 }).columns
+    let columns = (sys.window_size(utility.context.stdout) or sys.WindowSize { columns: 80, rows: 24 }).columns
     columns when request.wide == 0 || columns > 132 else 132
 }
 
 fn emit(utility: *Tool, line: str, limit: i64) {
-    utility.o.line(clip(line, limit) when limit > 0 else line)
+    utility.output.line(clip(line, limit) when limit > 0 else line)
 }
 
 fn needs_users(request: Request) -> bool {
@@ -751,7 +751,7 @@ fn ps_main(context: host.Io, args: str[]) -> i64 {
         if context.may_pass {
             return host.passed_on
         }
-        utility.o.put(ps_help)
+        utility.output.put(ps_help)
         return utility.finish()
     }
     if stop.option.len > 0 {

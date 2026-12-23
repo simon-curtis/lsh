@@ -75,8 +75,8 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     if group == none && shell.fds[0] == some(0) {
         child.quiet_stdin()
     }
-    let job = shell.add_job(and_or_text(command), group, child.tasks.id)
-    shell.tasks.last_job = job.id
+    let job = shell.add_job(and_or_text(command), group, child.tasks.process_id)
+    shell.tasks.last_job = job.process_id
     child.run_inside(job)
     child.tasks.held = child.hold_fds()
     let lone = lone_command(body)
@@ -86,7 +86,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
         shell.await_start(job)
     }
     if shell.tasks.runs_jobs {
-        sys.write_all(shell.fd(2), bytes("[{job.number}] {job.id}\n")) or {}
+        sys.write_all(shell.fd(2), bytes("[{job.number}] {job.process_id}\n")) or {}
     }
     shell.status = 0
 }
@@ -469,7 +469,7 @@ fn replace_only(variable: *Var, status: i64) -> bool {
 }
 
 struct Stage {
-    sh: *Shell
+    shell: *Shell
     command: syntax.Command
     /// Pipe ends this stage owns and closes when it ends.
     ends: i64[]
@@ -510,7 +510,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         }
         let done = chan[i64](1)
         dones.push(done)
-        spawn (Stage { sh: child, command: command, ends }).run_stage(done)
+        spawn (Stage { shell: child, command, ends }).run_stage(done)
     }
     var last = 0
     if last_here {
@@ -545,16 +545,16 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
 }
 
 fn run_stage(stage: Stage, done: chan[i64]) {
-    let _ = stage.sh.run_command(stage.command)
-    if stage.sh.flow == Flow.Exit {
-        stage.sh.flow = Flow.Normal
+    let _ = stage.shell.run_command(stage.command)
+    if stage.shell.flow == Flow.Exit {
+        stage.shell.flow = Flow.Normal
     }
-    stage.sh.run_exit_trap()
+    stage.shell.run_exit_trap()
     for descriptor in stage.ends {
-        stage.sh.close_fd(descriptor)
+        stage.shell.close_fd(descriptor)
     }
-    stage.sh.trapping.children.parent.count_end()
-    done <- stage.sh.status
+    stage.shell.trapping.children.parent.count_end()
+    done <- stage.shell.status
 }
 
 /// Runs one command in the current shell, then ends the process substitutions it made.
@@ -822,10 +822,10 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     child.opts.interactive = false
     child.fds[0] = input.first
     child.fds[1] = output.second
-    let job = shell.add_job("coproc {name}", none, child.tasks.id)
-    shell.tasks.last_job = job.id
+    let job = shell.add_job("coproc {name}", none, child.tasks.process_id)
+    shell.tasks.last_job = job.process_id
     child.run_inside(job)
-    let identifier = job.id
+    let identifier = job.process_id
     spawn child.run_coproc(*body, job.done)
     let read_end = shell.free_fd(60)
     shell.fds[read_end] = output.first
@@ -1096,12 +1096,12 @@ fn open_path(shell: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
 }
 
 fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
-    var slot = redir.fd
+    var slot = redir.descriptor
     if slot < 0 {
-        slot = 0 when redir.op == syntax.RedirOp.In || redir.op == syntax.RedirOp.ReadWrite || redir.op == syntax.RedirOp.DupIn || redir.op == syntax.RedirOp.Here || redir.op == syntax.RedirOp.String else 1
+        slot = 0 when redir.operator == syntax.RedirOp.In || redir.operator == syntax.RedirOp.ReadWrite || redir.operator == syntax.RedirOp.DupIn || redir.operator == syntax.RedirOp.Here || redir.operator == syntax.RedirOp.String else 1
     }
     if redir.name.len > 0 {
-        if (redir.op == syntax.RedirOp.DupIn || redir.op == syntax.RedirOp.DupOut) && syntax.plain_text(redir.target) == "-" {
+        if (redir.operator == syntax.RedirOp.DupIn || redir.operator == syntax.RedirOp.DupOut) && syntax.plain_text(redir.target) == "-" {
             let held = shell.expand_one(syntax.expandable("${{" + redir.name + "}}") or fail fault("{redir.name}: bad variable name"))?
             let descriptor: i64 = text.parse_int(held) or fail fault("{redir.name}: ambiguous redirect")
             shell.close_named(descriptor)
@@ -1113,7 +1113,7 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
         }
         slot = free
     }
-    match redir.op {
+    match redir.operator {
         Here => {
             let heredoc = redir.here ?? fail fault("missing here-document")
             let body = shell.expand_heredoc(heredoc)?
@@ -1133,7 +1133,7 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
         DupOut => shell.duplicate(redir, slot, mut saved)?
         _ => {
             let target = shell.redirect_target(redir.target)?
-            if (redir.op == syntax.RedirOp.Out || redir.op == syntax.RedirOp.Both) && shell.opts.noclobber {
+            if (redir.operator == syntax.RedirOp.Out || redir.operator == syntax.RedirOp.Both) && shell.opts.noclobber {
                 let stat: sys.Stat? = host.stat(shell.io_quick(), target, true) or none
                 match stat {
                     some(info) => {
@@ -1144,7 +1144,7 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
                     none => {}
                 }
             }
-            let how = match redir.op {
+            let how = match redir.operator {
                 In => sys.Open.Read
                 Append => sys.Open.Append
                 BothAppend => sys.Open.Append
@@ -1152,7 +1152,7 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
                 _ => sys.Open.Truncate
             }
             let descriptor = shell.open_redirect(target, how, mut saved)?
-            if redir.op == syntax.RedirOp.Both || redir.op == syntax.RedirOp.BothAppend {
+            if redir.operator == syntax.RedirOp.Both || redir.operator == syntax.RedirOp.BothAppend {
                 saved.remember(shell, 1)
                 saved.remember(shell, 2)
                 shell.fds[1] = descriptor
@@ -1216,7 +1216,7 @@ fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! 
             }
         }
         none => {
-            if redir.op == syntax.RedirOp.DupIn {
+            if redir.operator == syntax.RedirOp.DupIn {
                 fail fault("{target}: ambiguous redirect")
             }
             let descriptor = shell.open_redirect(target, sys.Open.Truncate, mut saved)?
@@ -1277,7 +1277,7 @@ fn read_only_redirect(body: *syntax.List) -> syntax.Word? {
     }
     match pipeline.commands[0] {
         Simple(simple) => {
-            if simple.words.len == 0 && simple.assigns.len == 0 && simple.redirs.len == 1 && simple.redirs[0].op == syntax.RedirOp.In && simple.redirs[0].fd <= 0 {
+            if simple.words.len == 0 && simple.assigns.len == 0 && simple.redirs.len == 1 && simple.redirs[0].operator == syntax.RedirOp.In && simple.redirs[0].descriptor <= 0 {
                 return some(simple.redirs[0].target)
             }
             none

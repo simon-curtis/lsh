@@ -3,8 +3,8 @@ import host
 import std/text
 
 struct Range {
-    lo: i64
-    hi: i64
+    first: i64
+    last: i64
 }
 
 enum CutMode {
@@ -65,12 +65,12 @@ fn cut_list(list: str, fields: bool) -> CutList {
         if upper < lower {
             return cut_problem("invalid decreasing range")
         }
-        ranges.push(Range { lo: lower, hi: upper })
+        ranges.push(Range { first: lower, last: upper })
     }
     for index in 1..ranges.len {
         let current = ranges[index]
         var position = index - 1
-        for position >= 0 && ranges[position].lo > current.lo {
+        for position >= 0 && ranges[position].first > current.first {
             ranges[position + 1] = ranges[position]
             position -= 1
         }
@@ -78,9 +78,9 @@ fn cut_list(list: str, fields: bool) -> CutList {
     }
     var merged: Range[] = []
     for range in ranges {
-        if merged.len > 0 && range.lo <= merged[merged.len - 1].hi + 1 {
-            if range.hi > merged[merged.len - 1].hi {
-                merged[merged.len - 1].hi = range.hi
+        if merged.len > 0 && range.first <= merged[merged.len - 1].last + 1 {
+            if range.last > merged[merged.len - 1].last {
+                merged[merged.len - 1].last = range.last
             }
         } else {
             merged.push(range)
@@ -93,13 +93,13 @@ fn complement_ranges(ranges: Range[]) -> Range[] {
     var out: Range[] = []
     var next = 1
     for range in ranges {
-        if range.lo > next {
-            out.push(Range { lo: next, hi: range.lo - 1 })
+        if range.first > next {
+            out.push(Range { first: next, last: range.first - 1 })
         }
-        next = range.hi + 1 when range.hi < unbounded else unbounded
+        next = range.last + 1 when range.last < unbounded else unbounded
     }
     if next < unbounded {
-        out.push(Range { lo: next, hi: unbounded })
+        out.push(Range { first: next, last: unbounded })
     }
     out
 }
@@ -155,8 +155,8 @@ fn cut_main(context: host.Io, args: str[]) -> i64 {
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     for path in files {
         let src = utility.open_source(path) ?? continue
-        let line_reader = reader(context, src.fd, config.end)
-        for !utility.o.failed {
+        let line_reader = reader(context, src.descriptor, config.end)
+        for !utility.output.failed {
             let line = line_reader.next_line() ?? break
             match config.mode {
                 Bytes => utility.cut_bytes(config, line.text)
@@ -188,17 +188,17 @@ fn cut_select(mut config: CutConfig, utility: *Tool, mode: CutMode, list: str) -
 fn cut_bytes(utility: *Tool, config: CutConfig, line: str) {
     var first = true
     for range in config.ranges {
-        if range.lo > line.len {
+        if range.first > line.len {
             break
         }
-        let upper = range.hi when range.hi < line.len else line.len
+        let upper = range.last when range.last < line.len else line.len
         if !first {
-            utility.o.put(config.output ?? "")
+            utility.output.put(config.output ?? "")
         }
         first = false
-        utility.o.put(line[range.lo - 1..upper])
+        utility.output.put(line[range.first - 1..upper])
     }
-    utility.o.put_bytes([config.end])
+    utility.output.put_bytes([config.end])
 }
 
 fn cut_characters(utility: *Tool, config: CutConfig, line: str) {
@@ -210,27 +210,27 @@ fn cut_characters(utility: *Tool, config: CutConfig, line: str) {
     var passed = 0
     var first = true
     for range in config.ranges {
-        rest = rest[config.encoding.offset_of(rest, range.lo - 1 - passed)..]
+        rest = rest[config.encoding.offset_of(rest, range.first - 1 - passed)..]
         if rest.len == 0 {
             break
         }
         if !first {
-            utility.o.put(config.output ?? "")
+            utility.output.put(config.output ?? "")
         }
         first = false
-        let taken = config.encoding.offset_of(rest, range.hi - range.lo + 1)
-        utility.o.put(rest[..taken])
+        let taken = config.encoding.offset_of(rest, range.last - range.first + 1)
+        utility.output.put(rest[..taken])
         rest = rest[taken..]
-        passed = range.hi
+        passed = range.last
     }
-    utility.o.put_bytes([config.end])
+    utility.output.put_bytes([config.end])
 }
 
 fn cut_fields(utility: *Tool, config: CutConfig, line: str) {
     if text.index(line, config.delim) < 0 {
         if !config.only_delimited {
-            utility.o.put(line)
-            utility.o.put_bytes([config.end])
+            utility.output.put(line)
+            utility.output.put_bytes([config.end])
         }
         return
     }
@@ -238,17 +238,17 @@ fn cut_fields(utility: *Tool, config: CutConfig, line: str) {
     let joiner = config.output ?? config.delim
     var first = true
     for range in config.ranges {
-        if range.lo > fields.len {
+        if range.first > fields.len {
             break
         }
-        let upper = range.hi when range.hi < fields.len else fields.len
-        for index in range.lo - 1..upper {
+        let upper = range.last when range.last < fields.len else fields.len
+        for index in range.first - 1..upper {
             if !first {
-                utility.o.put(joiner)
+                utility.output.put(joiner)
             }
             first = false
-            utility.o.put(fields[index])
+            utility.output.put(fields[index])
         }
     }
-    utility.o.put_bytes([config.end])
+    utility.output.put_bytes([config.end])
 }

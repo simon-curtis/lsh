@@ -156,49 +156,49 @@ fn seq_wide(utility: *Tool, numbers: big.Int[], separator: str, equal: bool) {
     let width = math.max(big.to_str(first, 10).len, big.to_str(last, 10).len) when equal else 0
     var current = first
     var started = false
-    for big.cmp(current, last) * big.sign(step) <= 0 && !utility.o.failed {
+    for big.cmp(current, last) * big.sign(step) <= 0 && !utility.output.failed {
         if started {
-            utility.o.put(separator)
+            utility.output.put(separator)
         }
         started = true
-        utility.o.put(zero_pad(big.to_str(current, 10), width))
+        utility.output.put(zero_pad(big.to_str(current, 10), width))
         current = big.add(current, step)
     }
     if started {
-        utility.o.put("\n")
+        utility.output.put("\n")
     }
 }
 
 fn seq_integers(utility: *Tool, first: i64, step: i64, last: i64, separator: str, width: i64) {
     var current = first
     var started = false
-    for (step > 0 && current <= last || step < 0 && current >= last) && !utility.o.failed {
+    for (step > 0 && current <= last || step < 0 && current >= last) && !utility.output.failed {
         if started {
-            utility.o.put(separator)
+            utility.output.put(separator)
         }
         started = true
-        utility.o.put(zero_pad("{current}", width))
+        utility.output.put(zero_pad("{current}", width))
         current = math.checked_add(current, step) ?? break
     }
     if started {
-        utility.o.put("\n")
+        utility.output.put("\n")
     }
 }
 
 fn seq_floats(utility: *Tool, first: f64, step: f64, last: f64, separator: str, show: fn(f64) -> str) {
     var index = 0
-    for !utility.o.failed {
+    for !utility.output.failed {
         let current = first + f64(index) * step
         if step > 0.0 && current > last || step < 0.0 && current < last {
             break
         }
         if index > 0 {
-            utility.o.put(separator)
+            utility.output.put(separator)
         }
-        utility.o.put(show(current))
+        utility.output.put(show(current))
         index += 1
     }
     if index > 0 {
-        utility.o.put("\n")
+        utility.output.put("\n")
     }
 }

@@ -92,9 +92,9 @@ fn put_header(utility: *Tool, frame: Framing, path: str, first: bool) {
         return
     }
     if !first {
-        utility.o.put("\n")
+        utility.output.put("\n")
     }
-    utility.o.put("==> {shell_quote(display_name(path))} <==\n")
+    utility.output.put("==> {shell_quote(display_name(path))} <==\n")
 }
 
 fn head_main(context: host.Io, args: str[]) -> i64 {
@@ -126,11 +126,11 @@ fn head_main(context: host.Io, args: str[]) -> i64 {
         let src = utility.open_source(path) ?? continue
         utility.put_header(frame, path, index == 0)
         if span.all_but {
-            utility.head_all_but(span, frame, path, src.fd)
+            utility.head_all_but(span, frame, path, src.descriptor)
         } else if span.bytes {
-            utility.head_bytes(span.count, path, src.fd)
+            utility.head_bytes(span.count, path, src.descriptor)
         } else {
-            utility.head_lines(span.count, frame.delim, path, src.fd)
+            utility.head_lines(span.count, frame.delim, path, src.descriptor)
         }
         close_source(src)
     }
@@ -141,7 +141,7 @@ fn head_main(context: host.Io, args: str[]) -> i64 {
 fn head_lines(utility: *Tool, count: i64, delim: u8, path: str, descriptor: i64) {
     let buf = io.buffer(65536)
     var left = count
-    for left > 0 && !utility.o.failed {
+    for left > 0 && !utility.output.failed {
         let length = utility.read_chunk(path, descriptor, buf)
         if length == 0 {
             return
@@ -156,7 +156,7 @@ fn head_lines(utility: *Tool, count: i64, delim: u8, path: str, descriptor: i64)
                 }
             }
         }
-        utility.o.put_bytes(buf[..used])
+        utility.output.put_bytes(buf[..used])
         if used < length {
             let _ = sys.seek(descriptor, used - length, sys.Seek.FromCurrent) or 0
         }
@@ -166,13 +166,13 @@ fn head_lines(utility: *Tool, count: i64, delim: u8, path: str, descriptor: i64)
 fn head_bytes(utility: *Tool, count: i64, path: str, descriptor: i64) {
     let buf = io.buffer(65536)
     var left = count
-    for left > 0 && !utility.o.failed {
+    for left > 0 && !utility.output.failed {
         let want = left when left < buf.len else buf.len
         let length = utility.read_chunk(path, descriptor, buf[..want])
         if length == 0 {
             return
         }
-        utility.o.put_bytes(buf[..length])
+        utility.output.put_bytes(buf[..length])
         left -= length
     }
 }
@@ -180,7 +180,7 @@ fn head_bytes(utility: *Tool, count: i64, path: str, descriptor: i64) {
 fn head_all_but(utility: *Tool, span: Span, frame: Framing, path: str, descriptor: i64) {
     let data = utility.whole(path, descriptor) ?? return
     if span.bytes {
-        utility.o.put(data[..(data.len - span.count) when data.len > span.count else 0])
+        utility.output.put(data[..(data.len - span.count) when data.len > span.count else 0])
         return
     }
     let starts = line_starts(data, frame.delim)
@@ -189,7 +189,7 @@ fn head_all_but(utility: *Tool, span: Span, frame: Framing, path: str, descripto
         return
     }
     let end = starts[keep] when keep < starts.len else data.len
-    utility.o.put(data[..end])
+    utility.output.put(data[..end])
 }
 
 /// The offset where each record of `data` starts.
@@ -208,7 +208,7 @@ fn line_starts(data: str, delim: u8) -> i64[] {
 }
 
 fn whole(utility: *Tool, path: str, descriptor: i64) -> str? {
-    let data = host.read_stream(utility.x, descriptor) catch {
+    let data = host.read_stream(utility.context, descriptor) catch {
         failure => {
             utility.warn("{path}: {host.reason(failure)}")
             return none
@@ -245,10 +245,10 @@ fn tail_main(context: host.Io, args: str[]) -> i64 {
     for index, path in files {
         let src = utility.open_source(path) ?? continue
         utility.put_header(frame, path, index == 0)
-        let data = utility.whole(path, src.fd)
+        let data = utility.whole(path, src.descriptor)
         close_source(src)
         let content = data ?? continue
-        utility.o.put(tail_part(span, frame.delim, content))
+        utility.output.put(tail_part(span, frame.delim, content))
     }
     utility.finish()
 }

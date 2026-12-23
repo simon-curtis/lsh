@@ -137,8 +137,8 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
 }
 
 fn inside(utility: *Tool, child: str, parent: str) -> bool {
-    let absolute_child = host.absolute(utility.x, child)
-    let absolute_parent = host.absolute(utility.x, parent)
+    let absolute_child = host.absolute(utility.context, child)
+    let absolute_parent = host.absolute(utility.context, parent)
     absolute_child == absolute_parent || text.starts_with(absolute_child, absolute_parent + "/")
 }
 
@@ -171,7 +171,7 @@ fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bo
         none => {}
     }
     if stat.kind == sys.Kind.Symlink {
-        let target = sys.readlink(host.native(utility.x, src)) catch {
+        let target = sys.readlink(host.native(utility.context, src)) catch {
             failure => {
                 utility.warn("cannot read symbolic link {shell_quote_always(src)}: {host.reason(failure)}")
                 return
@@ -191,7 +191,7 @@ fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bo
 
 fn copy_report(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
     if settings.verbose {
-        utility.o.line("{shell_quote_always(src)} -> {shell_quote_always(dst)}")
+        utility.output.line("{shell_quote_always(src)} -> {shell_quote_always(dst)}")
     }
 }
 
@@ -201,7 +201,7 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
         return
     }
     if settings.remove_first {
-        sys.unlink(host.native(utility.x, dst)) or {}
+        sys.unlink(host.native(utility.context, dst)) or {}
     }
     copy_bytes(utility, src, dst, stat.mode) catch {
         failure => {
@@ -209,7 +209,7 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
                 utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(failure)}")
                 return
             }
-            sys.unlink(host.native(utility.x, dst)) or {}
+            sys.unlink(host.native(utility.context, dst)) or {}
             copy_bytes(utility, src, dst, stat.mode) catch {
                 again => {
                     utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(again)}")
@@ -250,7 +250,7 @@ fn copy_link(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
 }
 
 fn copy_attributes(utility: *Tool, dst: str, stat: sys.Stat) {
-    let native = host.native(utility.x, dst)
+    let native = host.native(utility.context, dst)
     sys.chmod(native, stat.mode) or {}
     sys.set_times(native, stat.accessed, stat.modified, true) or {}
 }
@@ -272,7 +272,7 @@ fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, sta
             }
         }
         none => {
-            sys.mkdir(host.native(utility.x, dst), stat.mode | 0o700) catch {
+            sys.mkdir(host.native(utility.context, dst), stat.mode | 0o700) catch {
                 failure => {
                     utility.warn("cannot create directory {shell_quote_always(dst)}: {host.reason(failure)}")
                     return
@@ -293,7 +293,7 @@ fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, sta
     if settings.preserve {
         copy_attributes(utility, dst, stat)
     } else if existing == none {
-        sys.chmod(host.native(utility.x, dst), stat.mode & ~current_umask()) or {}
+        sys.chmod(host.native(utility.context, dst), stat.mode & ~current_umask()) or {}
     }
 }
 
@@ -376,14 +376,14 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
         return
     }
     if host.windows && stat.kind == sys.Kind.Dir && existing != none {
-        sys.rmdir(host.native(utility.x, dst)) catch {
+        sys.rmdir(host.native(utility.context, dst)) catch {
             failure => {
                 utility.warn("cannot move {shell_quote_always(src)} to {shell_quote_always(dst)}: {host.reason(failure)}")
                 return
             }
         }
     }
-    sys.rename(host.native(utility.x, src), host.native(utility.x, dst)) catch {
+    sys.rename(host.native(utility.context, src), host.native(utility.context, dst)) catch {
         failure => {
             if settings.no_copy || !move_across(failure) {
                 utility.warn("cannot move {shell_quote_always(src)} to {shell_quote_always(dst)}: {host.reason(failure)}")
@@ -397,7 +397,7 @@ fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
         }
     }
     if settings.verbose {
-        utility.o.line("renamed {shell_quote_always(src)} -> {shell_quote_always(dst)}")
+        utility.output.line("renamed {shell_quote_always(src)} -> {shell_quote_always(dst)}")
     }
 }
 

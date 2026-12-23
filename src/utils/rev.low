@@ -10,12 +10,12 @@ fn rev_main(context: host.Io, args: str[]) -> i64 {
     for path in files {
         let opened = utility.open_source(path) when from_stdin else utility.open_file(path)
         let src = opened ?? continue
-        let line_reader = reader(context, src.fd, '\n')
-        for !utility.o.failed {
+        let line_reader = reader(context, src.descriptor, '\n')
+        for !utility.output.failed {
             let line = line_reader.next_line() ?? break
-            utility.o.put(text.reverse(line.text) when utf8 else reverse_bytes(line.text))
+            utility.output.put(text.reverse(line.text) when utf8 else reverse_bytes(line.text))
             if line.ended {
-                utility.o.put("\n")
+                utility.output.put("\n")
             }
         }
         utility.report_failure(path, line_reader)
@@ -59,7 +59,7 @@ fn tac_main(context: host.Io, args: str[]) -> i64 {
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     for path in files {
         let data = utility.slurp(path) ?? continue
-        utility.o.put(tac_text(data, separator, before))
+        utility.output.put(tac_text(data, separator, before))
     }
     utility.finish()
 }

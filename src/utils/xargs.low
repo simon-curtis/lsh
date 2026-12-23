@@ -67,8 +67,8 @@ fn xargs_split(feed: *XargsInput, line: str, whole: bool) -> str[] {
 
 /// Reads input items one record at a time, so a command can run before the input ends.
 struct XargsInput {
-    r: *Reader
-    o: XargsOptions
+    reader: *Reader
+    options: XargsOptions
     pending: XargsItem[]
     done: bool
     problem: str
@@ -79,15 +79,15 @@ fn xargs_next(feed: *XargsInput) -> XargsItem? {
         if feed.done {
             return none
         }
-        let line = feed.r.next_line() ?? {
+        let line = feed.reader.next_line() ?? {
             feed.done = true
             return none
         }
-        if feed.o.delim != none {
+        if feed.options.delim != none {
             feed.pending.push(XargsItem { text: line.text, line_end: true })
             continue
         }
-        let whole = feed.o.replace.len > 0
+        let whole = feed.options.replace.len > 0
         let body = text.trim_start(line.text) when whole else line.text
         let items = feed.xargs_split(body, whole)
         let continued = !whole && body.len > 0 && (body[body.len - 1] == ' ' || body[body.len - 1] == '\t')
@@ -97,7 +97,7 @@ fn xargs_next(feed: *XargsInput) -> XargsItem? {
     }
     let item = feed.pending[0]
     feed.pending = feed.pending[1..]
-    if feed.o.eof.len > 0 && feed.o.delim == none && item.text == feed.o.eof {
+    if feed.options.eof.len > 0 && feed.options.delim == none && item.text == feed.options.eof {
         feed.done = true
         feed.pending = []
         return none
@@ -196,7 +196,7 @@ fn xargs_main(context: host.Io, args: str[]) -> i64 {
     let command = parsed.operands when parsed.operands.len > 0 else ["echo"]
     let src = utility.open_source(file) ?? return utility.give_up(1)
     defer close_source(src)
-    let feed = new(XargsInput { r: reader(context, src.fd, settings.delim ?? '\n'), o: settings, pending: [], done: false, problem: "" })
+    let feed = new(XargsInput { reader: reader(context, src.descriptor, settings.delim ?? '\n'), options: settings, pending: [], done: false, problem: "" })
     let null_path = "NUL" when host.windows else "/dev/null"
     let null_input = sys.open(null_path, sys.Open.Read, 0) catch {
         failure => {
@@ -207,7 +207,7 @@ fn xargs_main(context: host.Io, args: str[]) -> i64 {
     defer sys.close_on(null_input)
     var child = context
     child.stdin = null_input.fd when file == "-" else context.stdin
-    utility.o.flush()
+    utility.output.flush()
     let status = utility.xargs_batches(feed, settings, command, child)
     if feed.problem.len > 0 {
         utility.warn(feed.problem)
@@ -276,7 +276,7 @@ fn xargs_batches(utility: *Tool, feed: *XargsInput, settings: XargsOptions, comm
         ran = true
         let argv = xargs_command(settings, command, batch)
         if settings.trace {
-            sys.write_all(utility.x.stderr, bytes(text.join(argv, " ") + "\n")) or {}
+            sys.write_all(utility.context.stderr, bytes(text.join(argv, " ") + "\n")) or {}
         }
         let code = child.run(child, argv)
         if code == 255 {

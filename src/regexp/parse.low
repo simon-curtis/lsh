@@ -136,11 +136,11 @@ fn at_end(parser: *Parser) -> bool {
 
 /// Whether the operator `symbol` comes next, which a basic pattern writes as `\symbol`.
 fn sees(parser: *Parser, symbol: u8) -> bool {
-    let at = parser.position
+    let start = parser.position
     if parser.extended {
-        return at < parser.source.len && parser.source[at] == symbol
+        return start < parser.source.len && parser.source[start] == symbol
     }
-    at + 1 < parser.source.len && parser.source[at] == '\\' && parser.source[at + 1] == symbol
+    start + 1 < parser.source.len && parser.source[start] == '\\' && parser.source[start + 1] == symbol
 }
 
 fn operator_width(parser: *Parser) -> i64 {
@@ -412,11 +412,11 @@ struct ByteEscape {
 }
 
 fn byte_escape(parser: *Parser) -> ByteEscape {
-    let at = parser.position
-    if at + 1 >= parser.source.len || parser.source[at] != '\\' {
+    let start = parser.position
+    if start + 1 >= parser.source.len || parser.source[start] != '\\' {
         return ByteEscape { byte: 0, width: 0 }
     }
-    match parser.source[at + 1] {
+    match parser.source[start + 1] {
         'a' => ByteEscape { byte: 7, width: 2 }
         'f' => ByteEscape { byte: 12, width: 2 }
         'n' => ByteEscape { byte: '\n', width: 2 }
@@ -427,10 +427,10 @@ fn byte_escape(parser: *Parser) -> ByteEscape {
         'o' => parser.numbered_byte(8, 3)
         'd' => parser.numbered_byte(10, 3)
         'c' => {
-            if at + 2 >= parser.source.len {
+            if start + 2 >= parser.source.len {
                 return ByteEscape { byte: 0, width: 0 }
             }
-            ByteEscape { byte: text.upper_byte(parser.source[at + 2]) ^ 64, width: 3 }
+            ByteEscape { byte: text.upper_byte(parser.source[start + 2]) ^ 64, width: 3 }
         }
         _ => ByteEscape { byte: 0, width: 0 }
     }
@@ -532,18 +532,18 @@ fn parse_bracket(parser: *Parser) -> Node ! Error {
 
 /// Whether a hyphen comes next that does not end the brackets.
 fn sees_range(parser: *Parser) -> bool {
-    let at = parser.position
-    at + 1 < parser.source.len && parser.source[at] == '-' && parser.source[at + 1] != ']'
+    let start = parser.position
+    start + 1 < parser.source.len && parser.source[start] == '-' && parser.source[start + 1] != ']'
 }
 
 fn parse_element(parser: *Parser) -> Element ! Error {
-    let at = parser.position
-    if at + 1 < parser.source.len {
-        let following = parser.source[at + 1]
-        if parser.source[at] == '[' && (following == ':' || following == '=' || following == '.') {
+    let start = parser.position
+    if start + 1 < parser.source.len {
+        let following = parser.source[start + 1]
+        if parser.source[start] == '[' && (following == ':' || following == '=' || following == '.') {
             return parser.parse_named_element(following)?
         }
-        if parser.source[at] == '\\' && parser.grammar == Grammar.Awk {
+        if parser.source[start] == '\\' && parser.grammar == Grammar.Awk {
             parser.position += 2
             return Element {
                 code: match following {
@@ -562,7 +562,7 @@ fn parse_element(parser: *Parser) -> Element ! Error {
     if parser.at_end() {
         fail Error.Invalid(open_bracket)
     }
-    let letter = parser.encoding.letter_at(parser.source, at)
+    let letter = parser.encoding.letter_at(parser.source, start)
     parser.position += letter.width
     Element { code: letter.code }
 }

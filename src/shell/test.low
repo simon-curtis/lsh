@@ -232,7 +232,7 @@ pub fn test_builtin(shell: *Shell, argv: str[]) -> i64 {
         }
         args = args[..args.len - 1]
     }
-    let tester = new(Tester { sh: shell, args, pos: 0 })
+    let tester = new(Tester { shell, args, pos: 0 })
     let succeeded = tester.by_count(args.len) catch {
         failure => {
             match failure {
@@ -246,7 +246,7 @@ pub fn test_builtin(shell: *Shell, argv: str[]) -> i64 {
 }
 
 struct Tester {
-    sh: *Shell
+    shell: *Shell
     args: str[]
     pos: i64
 }
@@ -261,7 +261,7 @@ fn by_count(tester: *Tester, count: i64) -> bool ! Fault {
                 return words[1].len == 0
             }
             if is_unary_op(words[0]) {
-                return tester.sh.unary_test(words[0], words[1])
+                return tester.shell.unary_test(words[0], words[1])
             }
             fail fault("{words[0]}: unary operator expected")
         }
@@ -355,7 +355,7 @@ fn primary(tester: *Tester) -> bool ! Fault {
         return value
     }
     if is_unary_op(word) && tester.pos + 1 < tester.args.len {
-        let value = tester.sh.unary_test(word, tester.args[tester.pos + 1])
+        let value = tester.shell.unary_test(word, tester.args[tester.pos + 1])
         tester.pos += 2
         return value
     }
@@ -383,6 +383,6 @@ fn binary(tester: *Tester, left: str, operator: str, right: str) -> bool ! Fault
         "-le" => integer(left)? <= integer(right)?
         "-gt" => integer(left)? > integer(right)?
         "-ge" => integer(left)? >= integer(right)?
-        _ => tester.sh.file_compare(operator, left, right)
+        _ => tester.shell.file_compare(operator, left, right)
     }
 }

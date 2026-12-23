@@ -7,7 +7,7 @@ import std/unicode
 import syntax
 
 pub enum Value {
-    Scalar(s: str)
+    Scalar(text: str)
     /// A scalar that arithmetic wrote, which becomes text where it is read as text.
     Number(number: i64)
     Indexed(items: [i64: str])
@@ -156,8 +156,8 @@ pub fn set_array(variable: *Var, items: [i64: str]) {
 
 pub enum Flow {
     Normal
-    Break(n: i64)
-    Continue(n: i64)
+    Break(levels: i64)
+    Continue(levels: i64)
     Return
     Exit
     /// Ctrl+C at an interactive prompt abandons the command.
@@ -206,7 +206,7 @@ pub struct Deferred {
 }
 
 pub struct Job {
-    pub id: i64
+    pub process_id: i64
     pub done: chan[i64]
     pub status: i64?
     pub command: str
@@ -399,7 +399,7 @@ pub struct Tasks {
     /// The process id of the last background job, which `$!` gives, or 0.
     pub last_job: i64 = 0
     /// The number that stands for this subshell's process id.
-    pub id: i64 = 0
+    pub process_id: i64 = 0
     /// How many such numbers are taken, counted for the whole process.
     pub taken: atomic.Int
     pub owned: i64[]
@@ -528,7 +528,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.opts = new(*shell.opts)
     child.invocation = new(*shell.invocation)
     child.tasks = new(*shell.tasks)
-    child.tasks.id = highest_pid + 1 + atomic.add_int(shell.tasks.taken, 1)
+    child.tasks.process_id = highest_pid + 1 + atomic.add_int(shell.tasks.taken, 1)
     child.session = new(*shell.session)
     child.trapping = new(*shell.trapping)
     child.trapping.children = children_of(shell.trapping.children.counted)

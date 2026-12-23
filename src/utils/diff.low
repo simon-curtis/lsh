@@ -252,7 +252,7 @@ fn diff_entry(utility: *Tool, settings: DiffOptions, first: str, second: str, na
     let first_path = join_path(first, name)
     let second_path = join_path(second, name)
     if !(in_a && in_b) && !settings.new_file {
-        utility.o.line("Only in {first when in_a else second}: {name}")
+        utility.output.line("Only in {first when in_a else second}: {name}")
         return 1
     }
     let first_directory = in_a && is_directory(utility, first_path)
@@ -260,7 +260,7 @@ fn diff_entry(utility: *Tool, settings: DiffOptions, first: str, second: str, na
     if in_a && in_b && first_directory != second_directory {
         let first_kind = "directory" when first_directory else "regular file"
         let second_kind = "directory" when second_directory else "regular file"
-        utility.o.line("File {first_path} is a {first_kind} while file {second_path} is a {second_kind}")
+        utility.output.line("File {first_path} is a {first_kind} while file {second_path} is a {second_kind}")
         return 1
     }
     if !(first_directory || second_directory) {
@@ -270,10 +270,10 @@ fn diff_entry(utility: *Tool, settings: DiffOptions, first: str, second: str, na
         return utility.diff_dirs(settings, first_path, second_path)
     }
     if in_a && in_b {
-        utility.o.line("Common subdirectories: {first_path} and {second_path}")
+        utility.output.line("Common subdirectories: {first_path} and {second_path}")
         return 0
     }
-    utility.o.line("Only in {first when in_a else second}: {name}")
+    utility.output.line("Only in {first when in_a else second}: {name}")
     1
 }
 
@@ -293,7 +293,7 @@ fn diff_modified(utility: *Tool, path: str) -> i64 {
 /// The file name and modification time a unified or context header shows.
 fn diff_title(utility: *Tool, path: str) -> str {
     let stamp = time.now() when path == "-" else diff_modified(utility, path)
-    let broken = broken_in(date_zone(utility.x, false), stamp)
+    let broken = broken_in(date_zone(utility.context, false), stamp)
     "{path}\t" + strftime("%Y-%m-%d %H:%M:%S.000000000 %z", broken)
 }
 
@@ -302,12 +302,12 @@ fn diff_files(utility: *Tool, settings: DiffOptions, first: str, second: str, ne
     let second_data = utility.diff_read(settings, second) ?? return 2
     if first_data == second_data {
         if settings.report_same {
-            utility.o.line("Files {first} and {second} are identical")
+            utility.output.line("Files {first} and {second} are identical")
         }
         return 0
     }
     if !settings.text && (text.index_byte(first_data, 0) >= 0 || text.index_byte(second_data, 0) >= 0) {
-        utility.o.line("Binary files {first} and {second} differ")
+        utility.output.line("Binary files {first} and {second} differ")
         return 1
     }
     let before = diff.lines(first_data)
@@ -317,11 +317,11 @@ fn diff_files(utility: *Tool, settings: DiffOptions, first: str, second: str, ne
         return 0
     }
     if settings.format == Brief {
-        utility.o.line("Files {first} and {second} differ")
+        utility.output.line("Files {first} and {second} differ")
         return 1
     }
     if nested {
-        utility.o.line("diff {settings.switches}{first} {second}")
+        utility.output.line("diff {settings.switches}{first} {second}")
     }
     let left = DiffSide { title: settings.labels[0] when settings.labels.len > 0 else diff_title(utility, first), lines: before }
     let right = DiffSide { title: settings.labels[1] when settings.labels.len > 1 else diff_title(utility, second), lines: after }
@@ -513,9 +513,9 @@ fn diff_script(removed: bool[], added: bool[]) -> diff.Edit[] {
 
 fn diff_put(utility: *Tool, mark: str, line: str) {
     if text.ends_with(line, "\n") {
-        utility.o.put(mark + line)
+        utility.output.put(mark + line)
     } else {
-        utility.o.put(mark + line + "\n\\ No newline at end of file\n")
+        utility.output.put(mark + line + "\n\\ No newline at end of file\n")
     }
 }
 
@@ -531,14 +531,14 @@ fn diff_normal(utility: *Tool, left: DiffSide, right: DiffSide, edits: diff.Edit
         let old = diff_range(hunk.old_start, hunk.old_count, ",")
         let new_range = diff_range(hunk.new_start, hunk.new_count, ",")
         let operator = "a" when hunk.old_count == 0 else ("d" when hunk.new_count == 0 else "c")
-        utility.o.line("{old}{operator}{new_range}")
+        utility.output.line("{old}{operator}{new_range}")
         for edit in hunk.edits {
             if edit.op == diff.Op.Delete {
                 utility.diff_put("< ", left.lines[edit.old_at])
             }
         }
         if hunk.old_count > 0 && hunk.new_count > 0 {
-            utility.o.line("---")
+            utility.output.line("---")
         }
         for edit in hunk.edits {
             if edit.op == diff.Op.Insert {
@@ -549,10 +549,10 @@ fn diff_normal(utility: *Tool, left: DiffSide, right: DiffSide, edits: diff.Edit
 }
 
 fn diff_unified(utility: *Tool, settings: DiffOptions, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
-    utility.o.line("--- {left.title}")
-    utility.o.line("+++ {right.title}")
+    utility.output.line("--- {left.title}")
+    utility.output.line("+++ {right.title}")
     for hunk in diff.hunks(edits, settings.context) {
-        utility.o.line(diff.hunk_header(hunk) + function_before(settings, left, hunk.old_start))
+        utility.output.line(diff.hunk_header(hunk) + function_before(settings, left, hunk.old_start))
         for edit in hunk.edits {
             match edit.op {
                 Equal => utility.diff_put(" ", left.lines[edit.old_at])
@@ -564,12 +564,12 @@ fn diff_unified(utility: *Tool, settings: DiffOptions, left: DiffSide, right: Di
 }
 
 fn diff_context(utility: *Tool, settings: DiffOptions, left: DiffSide, right: DiffSide, edits: diff.Edit[]) {
-    utility.o.line("*** {left.title}")
-    utility.o.line("--- {right.title}")
+    utility.output.line("*** {left.title}")
+    utility.output.line("--- {right.title}")
     for hunk in diff.hunks(edits, settings.context) {
-        utility.o.line("***************" + function_before(settings, left, hunk.old_start))
+        utility.output.line("***************" + function_before(settings, left, hunk.old_start))
         let marks = diff_marks(hunk.edits)
-        utility.o.line("*** {diff_range(hunk.old_start, hunk.old_count, ",")} ****")
+        utility.output.line("*** {diff_range(hunk.old_start, hunk.old_count, ",")} ****")
         if hunk.old_count > 0 && diff_has(hunk.edits, diff.Op.Delete) {
             for index, edit in hunk.edits {
                 if edit.op != diff.Op.Insert {
@@ -577,7 +577,7 @@ fn diff_context(utility: *Tool, settings: DiffOptions, left: DiffSide, right: Di
                 }
             }
         }
-        utility.o.line("--- {diff_range(hunk.new_start, hunk.new_count, ",")} ----")
+        utility.output.line("--- {diff_range(hunk.new_start, hunk.new_count, ",")} ----")
         if hunk.new_count > 0 && diff_has(hunk.edits, diff.Op.Insert) {
             for index, edit in hunk.edits {
                 if edit.op != diff.Op.Delete {

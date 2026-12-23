@@ -66,7 +66,7 @@ fn wc_main(context: host.Io, args: str[]) -> i64 {
     var total = Counts {}
     for path in files {
         let src = utility.open_source(path) ?? continue
-        let counts = utility.wc_count(path, src.fd, utf8)
+        let counts = utility.wc_count(path, src.descriptor, utf8)
         close_source(src)
         total.lines += counts.lines
         total.words += counts.words
@@ -117,9 +117,9 @@ fn wc_width(utility: *Tool, show: WcShow, files: str[]) -> i64 {
 
 fn stat_input(utility: *Tool, path: str) -> sys.Stat? {
     if path == "-" {
-        return sys.fstat(utility.x.stdin) or none
+        return sys.fstat(utility.context.stdin) or none
     }
-    host.stat(utility.x, path, true) or none
+    host.stat(utility.context, path, true) or none
 }
 
 fn wc_count(utility: *Tool, path: str, descriptor: i64, utf8: bool) -> Counts {
@@ -186,5 +186,5 @@ fn wc_put(utility: *Tool, show: WcShow, width: i64, counts: Counts, name: str) {
     if name.len > 0 {
         fields.push(name)
     }
-    utility.o.line(text.join(fields, " "))
+    utility.output.line(text.join(fields, " "))
 }

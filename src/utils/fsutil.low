@@ -83,15 +83,15 @@ fn mode_value(spec: str, base: i64, dir: bool) -> i64? {
 }
 
 fn lstat_of(utility: *Tool, path: str) -> sys.Stat ! io.Error {
-    host.stat(utility.x, path, false)?
+    host.stat(utility.context, path, false)?
 }
 
 fn stat_with(utility: *Tool, path: str, follow: bool) -> sys.Stat ! io.Error {
-    host.stat(utility.x, path, follow)?
+    host.stat(utility.context, path, follow)?
 }
 
 fn stat_of(utility: *Tool, path: str) -> sys.Stat ! io.Error {
-    host.stat(utility.x, path, true)?
+    host.stat(utility.context, path, true)?
 }
 
 fn is_directory(utility: *Tool, path: str) -> bool {
@@ -106,7 +106,7 @@ fn exists(utility: *Tool, path: str) -> bool {
 
 fn child_names(utility: *Tool, path: str) -> str[] ! io.Error {
     var names: str[] = []
-    for entry in sys.list_dir(host.native_dir(utility.x, path))? {
+    for entry in sys.list_dir(host.native_dir(utility.context, path))? {
         if entry.name != "." && entry.name != ".." {
             names.push(entry.name)
         }
@@ -117,7 +117,7 @@ fn child_names(utility: *Tool, path: str) -> str[] ! io.Error {
 
 /// The entries of the directory `path` in the order `child_names` gives their names.
 fn child_entries(utility: *Tool, path: str) -> sys.DirEntry[] ! io.Error {
-    var entries = host.list(utility.x, path)?
+    var entries = host.list(utility.context, path)?
     slices.sort_by(mut entries, fn(left: sys.DirEntry, right: sys.DirEntry) -> bool { left.name < right.name })
     entries
 }
@@ -131,14 +131,14 @@ fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
         }
     }
     if info.kind != sys.Kind.Dir {
-        sys.unlink(host.native(utility.x, path)) catch {
+        sys.unlink(host.native(utility.context, path)) catch {
             failure => {
                 utility.warn("cannot remove '{path}': {host.reason(failure)}")
                 return false
             }
         }
         if verbose {
-            utility.o.line("removed {shell_quote_always(path)}")
+            utility.output.line("removed {shell_quote_always(path)}")
         }
         return true
     }
@@ -163,23 +163,23 @@ fn remove_tree(utility: *Tool, path: str, verbose: bool) -> bool {
 
 /// Removes the empty directory `path`, reporting `reported` in place of the error when it fails, as rm reports the error that stopped it listing the directory.
 fn remove_dir_entry(utility: *Tool, path: str, verbose: bool, reported: io.Error?) -> bool {
-    sys.rmdir(host.native(utility.x, path)) catch {
+    sys.rmdir(host.native(utility.context, path)) catch {
         failure => {
             utility.warn("cannot remove '{path}': {host.reason(reported ?? failure)}")
             return false
         }
     }
     if verbose {
-        utility.o.line("removed directory {shell_quote_always(path)}")
+        utility.output.line("removed directory {shell_quote_always(path)}")
     }
     true
 }
 
 /// Copies the bytes of the regular file `from` to `destination`, creating `destination` with `mode` or truncating it.
 fn copy_bytes(utility: *Tool, from: str, destination: str, mode: i64) ! io.Error {
-    let source = sys.open(host.native(utility.x, from), sys.Open.Read, 0)?
+    let source = sys.open(host.native(utility.context, from), sys.Open.Read, 0)?
     defer sys.close_on(source)
-    let dest = sys.open(host.native(utility.x, destination), sys.Open.Truncate, mode)?
+    let dest = sys.open(host.native(utility.context, destination), sys.Open.Truncate, mode)?
     defer sys.close_on(dest)
     let buf = io.buffer(65536)
     for {

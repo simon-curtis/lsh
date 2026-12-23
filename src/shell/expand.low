@@ -537,7 +537,7 @@ fn lookup_param(shell: *Shell, param: *syntax.Param) -> Got ! Fault {
         }
     }
     if param.indirect {
-        let target = shell.lookup_param(new(syntax.Param { name: param.name, index: param.index, indirect: false, op: syntax.Op.Plain }))?
+        let target = shell.lookup_param(new(syntax.Param { name: param.name, index: param.index, indirect: false, operator: syntax.Op.Plain }))?
         let ref = target.vals[0] when target.vals.len > 0 else ""
         if ref.len == 0 {
             fail Fault.Error("{param.name}: invalid indirect expansion", 1, false)
@@ -555,7 +555,7 @@ fn lookup_param(shell: *Shell, param: *syntax.Param) -> Got ! Fault {
         }
     }
     match index {
-        some(subscript) => shell.lookup_element(name, subscript, is_length(param.op))
+        some(subscript) => shell.lookup_element(name, subscript, is_length(param.operator))
         none => shell.lookup_name(name)
     }
 }
@@ -669,9 +669,9 @@ pub fn abandoning(shell: *Shell, failure: Fault) -> Fault {
 fn flags(shell: *Shell) -> str {
     let options = shell.opts
     var out = ""
-    for flag in [Flag { on: options.allexport, c: "a" }, Flag { on: options.errexit, c: "e" }, Flag { on: options.noglob, c: "f" }, Flag { on: true, c: "h" }, Flag { on: options.interactive, c: "i" }, Flag { on: options.monitor, c: "m" }, Flag { on: options.noexec, c: "n" }, Flag { on: options.nounset, c: "u" }, Flag { on: options.verbose, c: "v" }, Flag { on: options.xtrace, c: "x" }, Flag { on: true, c: "B" }, Flag { on: options.noclobber, c: "C" }, Flag { on: options.errtrace, c: "E" }, Flag { on: options.histexpand, c: "H" }] {
-        if flag.on {
-            out += flag.c
+    for flag in [Flag { set: options.allexport, letter: "a" }, Flag { set: options.errexit, letter: "e" }, Flag { set: options.noglob, letter: "f" }, Flag { set: true, letter: "h" }, Flag { set: options.interactive, letter: "i" }, Flag { set: options.monitor, letter: "m" }, Flag { set: options.noexec, letter: "n" }, Flag { set: options.nounset, letter: "u" }, Flag { set: options.verbose, letter: "v" }, Flag { set: options.xtrace, letter: "x" }, Flag { set: true, letter: "B" }, Flag { set: options.noclobber, letter: "C" }, Flag { set: options.errtrace, letter: "E" }, Flag { set: options.histexpand, letter: "H" }] {
+        if flag.set {
+            out += flag.letter
         }
     }
     if shell.invocation.reading != 0 {
@@ -681,8 +681,8 @@ fn flags(shell: *Shell) -> str {
 }
 
 struct Flag {
-    on: bool
-    c: str
+    set: bool
+    letter: str
 }
 
 fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bool) ! Fault {
@@ -693,13 +693,13 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         }
         none => {}
     }
-    match param.op {
+    match param.operator {
         Bad(substitution) => fail shell.abandoning(fault("{substitution}: bad substitution"))
         _ => {}
     }
     let got = shell.lookup_param(param)?
     let label = param.name
-    match param.op {
+    match param.operator {
         Plain => {
             if !got.isset && shell.opts.nounset && !got.multi {
                 fail Fault.Error("{label}: unbound variable", 1, true)
@@ -758,10 +758,10 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             }
             builder.emit_list(got, quoted)
         }
-        Prefix(_, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
-        Suffix(_, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
-        Replace(_, _, _, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
-        Case(_, _, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
+        Prefix(_, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
+        Suffix(_, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
+        Replace(_, _, _, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
+        Case(_, _, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
         Slice(offset_word, length_word) => {
             if !got.isset && !got.multi && shell.opts.nounset {
                 fail Fault.Error("{param.name}: unbound variable", 1, true)
@@ -869,7 +869,7 @@ fn scalar_text(shell: *Shell, param: *syntax.Param) -> str? ! Fault {
     if param.indirect || param.index != none || param.name.len == 0 || !syntax.is_name_start(param.name[0]) {
         return none
     }
-    let edits = match param.op {
+    let edits = match param.operator {
         Plain => false
         Prefix(_, _) => true
         Suffix(_, _) => true
@@ -889,7 +889,7 @@ fn scalar_text(shell: *Shell, param: *syntax.Param) -> str? ! Fault {
     if !edits {
         return some(value)
     }
-    some(shell.edit(param.op)?(value))
+    some(shell.edit(param.operator)?(value))
 }
 
 /// The text of a word that is one scalar parameter, bare or in double quotes.
@@ -1393,10 +1393,10 @@ pub fn brace_expand(word: syntax.Word) -> syntax.Word[] {
         match part {
             Lit(literal) => {
                 for index in 0..literal.len {
-                    atoms.push(Atom { c: literal[index], part: none })
+                    atoms.push(Atom { byte: literal[index], part: none })
                 }
             }
-            _ => atoms.push(Atom { c: 0, part: some(part) })
+            _ => atoms.push(Atom { byte: 0, part: some(part) })
         }
     }
     var out: syntax.Word[] = []
@@ -1407,12 +1407,12 @@ pub fn brace_expand(word: syntax.Word) -> syntax.Word[] {
 }
 
 struct Atom {
-    c: u8
+    byte: u8
     part: syntax.Part?
 }
 
 fn is_char(atom: Atom, byte: u8) -> bool {
-    atom.part == none && atom.c == byte
+    atom.part == none && atom.byte == byte
 }
 
 fn regroup(atoms: Atom[]) -> syntax.Part[] {
@@ -1428,8 +1428,8 @@ fn regroup(atoms: Atom[]) -> syntax.Part[] {
                 out.push(part)
             }
             none => {
-                if lit.len > 0 || !syntax.is_name_char(atom.c) || !out.extend_bare(atom.c) {
-                    lit.push(atom.c)
+                if lit.len > 0 || !syntax.is_name_char(atom.byte) || !out.extend_bare(atom.byte) {
+                    lit.push(atom.byte)
                 }
             }
         }
@@ -1450,7 +1450,7 @@ fn extend_bare(mut out: syntax.Part[], byte: u8) -> bool {
             if !param.bare {
                 return false
             }
-            out[out.len - 1] = syntax.Part.Param(new(syntax.Param { name: param.name + str([byte]), index: none, indirect: false, op: syntax.Op.Plain, bare: true }))
+            out[out.len - 1] = syntax.Part.Param(new(syntax.Param { name: param.name + str([byte]), index: none, indirect: false, operator: syntax.Op.Plain, bare: true }))
             true
         }
         _ => false
@@ -1537,14 +1537,14 @@ fn brace_body(atoms: Atom[], open: i64) -> Alternatives? {
         if atom.part != none {
             return none
         }
-        inner.push(atom.c)
+        inner.push(atom.byte)
     }
     let seq = sequence(str(inner)) ?? return none
     var items: Atom[][] = []
     for element in seq {
         var item: Atom[] = []
         for index in 0..element.len {
-            item.push(Atom { c: element[index], part: none })
+            item.push(Atom { byte: element[index], part: none })
         }
         items.push(item)
     }

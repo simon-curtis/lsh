@@ -54,7 +54,7 @@ fn uname_main(context: host.Io, args: str[]) -> i64 {
         }
         fields.push(value)
     }
-    utility.o.line(text.join(fields, " "))
+    utility.output.line(text.join(fields, " "))
     utility.finish()
 }
 
@@ -115,11 +115,11 @@ fn env_main(context: host.Io, args: str[]) -> i64 {
     let command = ops[index..]
     if command.len == 0 {
         for key, value in env {
-            utility.o.put("{key}={value}{end}")
+            utility.output.put("{key}={value}{end}")
         }
         return utility.finish()
     }
-    utility.o.flush()
+    utility.output.flush()
     var child = context
     child.env = env
     if dir.len > 0 {
@@ -138,21 +138,21 @@ fn printenv_main(context: host.Io, args: str[]) -> i64 {
     let end = "\0" when parsed.list.len > 0 else "\n"
     if parsed.operands.len == 0 {
         for key, value in context.env {
-            utility.o.put("{key}={value}{end}")
+            utility.output.put("{key}={value}{end}")
         }
         return utility.finish()
     }
     var missing = false
     for name in parsed.operands {
         match context.env[name] {
-            some(value) => utility.o.put(value + end)
+            some(value) => utility.output.put(value + end)
             none => {
                 missing = true
             }
         }
     }
-    utility.o.flush()
-    if utility.o.failed {
+    utility.output.flush()
+    if utility.output.failed {
         return utility.write_failure(1)
     }
     1 when missing else 0
@@ -273,7 +273,7 @@ fn which_main(context: host.Io, args: str[]) -> i64 {
             utility.note("no {name} in ({context.env["PATH"] ?? ""})")
         }
         for executable in found {
-            utility.o.line(executable)
+            utility.output.line(executable)
         }
     }
     utility.give_up(missing)
@@ -349,9 +349,9 @@ fn digest_main(context: host.Io, args: str[]) -> i64 {
         let name = text.replace(text.replace(path, "\\", "\\\\"), "\n", "\\n") when escaped else path
         let mark = "\\" when escaped else ""
         if tag {
-            utility.o.put("{mark}{label} ({name}) = {sum}{end}")
+            utility.output.put("{mark}{label} ({name}) = {sum}{end}")
         } else {
-            utility.o.put(mark + sum + (" *" when binary else "  ") + name + end)
+            utility.output.put(mark + sum + (" *" when binary else "  ") + name + end)
         }
     }
     utility.finish()
@@ -363,7 +363,7 @@ fn file_digest(utility: *Tool, algorithm: hash.Algorithm, path: str) -> str? {
     let buf = io.buffer(65536)
     var succeeded = true
     for {
-        let count = host.read(utility.x, src.fd, buf) catch {
+        let count = host.read(utility.context, src.descriptor, buf) catch {
             failure => {
                 utility.warn("{path}: {host.reason(failure)}")
                 succeeded = false
@@ -423,7 +423,7 @@ fn digest_check(utility: *Tool, algorithm: hash.Algorithm, label: str, list: str
         let sum = utility.file_digest(algorithm, entry.name) ?? {
             unreadable += 1
             if !how.status_only {
-                utility.o.line("{entry.name}: FAILED open or read")
+                utility.output.line("{entry.name}: FAILED open or read")
             }
             utility.status = saved
             continue
@@ -434,7 +434,7 @@ fn digest_check(utility: *Tool, algorithm: hash.Algorithm, label: str, list: str
             bad += 1
         }
         if !how.status_only && !(how.quiet && succeeded) {
-            utility.o.line("{entry.name}: {"OK" when succeeded else "FAILED"}")
+            utility.output.line("{entry.name}: {"OK" when succeeded else "FAILED"}")
         }
     }
     if !how.status_only {
@@ -524,14 +524,14 @@ fn cmp_main(context: host.Io, args: str[]) -> i64 {
             if show_bytes {
                 message += " is {octal_byte(left[index])} {cmp_char(left[index])} {octal_byte(right[index])} {cmp_char(right[index])}"
             }
-            utility.o.line(message)
+            utility.output.line(message)
             return utility.give_up(1)
         }
         let position = text.pad_left("{index + 1}", width, ' ')
         if show_bytes {
-            utility.o.line("{position} {octal_byte(left[index])} {text.pad_right(cmp_char(left[index]), 4, ' ')} {octal_byte(right[index])} {cmp_char(right[index])}")
+            utility.output.line("{position} {octal_byte(left[index])} {text.pad_right(cmp_char(left[index]), 4, ' ')} {octal_byte(right[index])} {cmp_char(right[index])}")
         } else {
-            utility.o.line("{position} {octal_byte(left[index])} {octal_byte(right[index])}")
+            utility.output.line("{position} {octal_byte(left[index])} {octal_byte(right[index])}")
         }
     }
     let shorter = limit < 0 || count < limit

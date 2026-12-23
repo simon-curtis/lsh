@@ -42,14 +42,14 @@ fn listing(utility: *Tool, path: str) -> i64 {
             return utility.finish()
         }
     }
-    let local = date_zone(utility.x, false)
+    let local = date_zone(utility.context, false)
     var specials = ["."]
-    if !is_root(host.absolute(utility.x, path)) {
+    if !is_root(host.absolute(utility.context, path)) {
         specials.push("..")
     }
     for special in specials {
         match listed(utility, join_path(path, special), special) {
-            some(row) => utility.o.line(listed_line(row, local))
+            some(row) => utility.output.line(listed_line(row, local))
             none => {}
         }
     }
@@ -67,7 +67,7 @@ fn listing(utility: *Tool, path: str) -> i64 {
         var sorted = rows
         slices.sort_stable_by(mut sorted, fn(left: Listed, right: Listed) -> bool { left.name < right.name })
         for row in sorted {
-            utility.o.line(listed_line(row, local))
+            utility.output.line(listed_line(row, local))
         }
     }
     utility.finish()
@@ -79,7 +79,7 @@ fn is_root(full: str) -> bool {
 
 fn listed(utility: *Tool, path: str, name: str) -> Listed? {
     let own = lstat_of(utility, path) or return none
-    let attributes = host.file_attributes(host.native(utility.x, path))
+    let attributes = host.file_attributes(host.native(utility.context, path))
     let link = own.kind == sys.Kind.Symlink || attributes & attribute_reparse_point != 0
     let directory = own.kind == sys.Kind.Dir || attributes & attribute_directory != 0 || link && is_directory(utility, path)
     some(Listed { name, directory, link, size: own.size, modified: own.modified, attributes })

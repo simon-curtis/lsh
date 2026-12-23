@@ -11,9 +11,9 @@ fn yes_main(context: host.Io, args: str[]) -> i64 {
     for block.len < 8192 {
         block += word + "\n"
     }
-    for !utility.o.failed {
-        utility.o.put(block)
-        utility.o.flush()
+    for !utility.output.failed {
+        utility.output.put(block)
+        utility.output.flush()
     }
     utility.write_failure(1)
 }
