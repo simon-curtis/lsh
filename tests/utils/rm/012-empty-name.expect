@@ -1,0 +1,9 @@
+status 0
+rm: cannot remove '': No such file or directory
+rc=1
+rm: cannot remove '': No such file or directory
+rc=1
+rc=0
+rm: unrecognized --preserve-root argument: 'some'
+rc=1
+rc=0

@@ -1,0 +1,25 @@
+status 0
+rc=2
+sed: can't read : No such file or directory
+rc=2
+sed: can't read : No such file or directory
+rc=2
+sed: couldn't edit d: not a regular file
+rc=4
+sed: -e expression #1, char 2: missing filename in r/R/w/W commands
+rc=1
+sed: -e expression #1, char 1: missing filename in r/R/w/W commands
+rc=1
+sed: -e expression #1, char 2: missing filename in r/R/w/W commands
+rc=1
+sed: -e expression #1, char 1: missing filename in r/R/w/W commands
+rc=1
+sed: -e expression #1, char 7: missing filename in r/R/w/W commands
+rc=1
+one
+.:
+a
+d
+
+..:
+box

@@ -315,8 +315,11 @@ pub fn absolute(context: Io, path: str) -> str {
     clean("{context.cwd}/{path}")
 }
 
-/// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does. On Windows a path under `/proc` opens a file lsh writes as it is asked for.
+/// The path the operating system opens for the shell path `path`, relative to the working directory. On Linux the kernel resolves `..`, so it follows a symbolic link to a directory as a POSIX shell does. The empty path stays empty, which names no file. On Windows a path under `/proc` opens a file lsh writes as it is asked for.
 pub fn native(context: Io, path: str) -> str {
+    if path.len == 0 {
+        return path
+    }
     if !windows {
         match stream_of(context, path) {
             some(descriptor) => return "/proc/self/fd/{descriptor}"
@@ -325,7 +328,7 @@ pub fn native(context: Io, path: str) -> str {
         if is_absolute(path) || context.cwd.len == 0 {
             return path
         }
-        return context.cwd when path.len == 0 else "{context.cwd}/{path}"
+        return "{context.cwd}/{path}"
     }
     let full = absolute(context, path)
     if full == "/proc" || text.starts_with(full, "/proc/") {
@@ -376,7 +379,7 @@ pub fn current_drive(context: Io) -> str {
 
 /// The path the operating system lists for the directory `path`, as `native` gives it. On Windows a directory under `/proc`, and `/dev` and `/dev/fd`, get their entries first.
 pub fn native_dir(context: Io, path: str) -> str {
-    if windows {
+    if windows && path.len > 0 {
         let full = absolute(context, path)
         if full == "/proc" || text.starts_with(full, "/proc/") {
             return proc_path(full, true)

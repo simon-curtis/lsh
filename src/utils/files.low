@@ -99,6 +99,10 @@ fn settle_mode(utility: *Tool, path: str, native: str, wanted: AdjustedMode) -> 
 /// Makes `path` and the directories it lacks above it, which the owner can always write in and search.
 fn make_parents(utility: *Tool, path: str, mode: AdjustedMode?, verbose: bool) {
     let mask = utility.context.mask
+    if path.len == 0 {
+        let _ = utility.make_new_dir(path, mode, verbose)
+        return
+    }
     var prefix = ""
     let parts = text.split(path, '/')
     let volume = filepath.volume(path)
@@ -389,10 +393,11 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
     }
     for path in parsed.operands {
         let native = host.native(context, path)
-        if !exists(utility, path) && follow {
-            if !create {
-                continue
-            }
+        let missing = !exists(utility, path)
+        if missing && !create {
+            continue
+        }
+        if missing && follow {
             let handle = context.mask.create(native, sys.Open.Update, 0o666) catch {
                 failure => {
                     utility.warn("cannot touch {shell_quote_always(path)}: {host.reason(failure)}")

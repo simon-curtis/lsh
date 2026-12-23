@@ -74,7 +74,7 @@ fn env_main(context: host.Io, args: str[]) -> i64 {
     var clear = false
     var unset: str[] = []
     var end = "\n"
-    var dir = ""
+    var dir: str? = none
     var split: str[] = []
     for opt in parsed.list {
         match opt.key {
@@ -86,7 +86,7 @@ fn env_main(context: host.Io, args: str[]) -> i64 {
                 end = "\0"
             }
             "C" => {
-                dir = opt.value
+                dir = some(opt.value)
             }
             "S" => {
                 split = text.fields(opt.value)
@@ -122,12 +122,15 @@ fn env_main(context: host.Io, args: str[]) -> i64 {
     utility.output.flush()
     var child = context
     child.env = env
-    if dir.len > 0 {
-        if !is_directory(utility, dir) {
-            utility.warn("cannot change directory to {shell_quote_always(dir)}: No such file or directory")
-            return utility.give_up(125)
+    match dir {
+        some(chosen) => {
+            if !is_directory(utility, chosen) {
+                utility.warn("cannot change directory to {shell_quote_always(chosen)}: No such file or directory")
+                return utility.give_up(125)
+            }
+            child.cwd = host.absolute(context, chosen)
         }
-        child.cwd = host.absolute(context, dir)
+        none => {}
     }
     context.run(child, command)
 }

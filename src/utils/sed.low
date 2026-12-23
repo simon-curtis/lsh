@@ -195,6 +195,15 @@ fn sp_label(parser: *SedParser, stops: str) -> str {
     text.trim(parser.source[start..parser.index])
 }
 
+/// The file name that ends the command of `r`, `R`, `w` or `W`.
+fn sp_file_name(parser: *SedParser) -> str {
+    let name = parser.sp_rest_of_line()
+    if name.len == 0 {
+        parser.sp_fail("missing filename in r/R/w/W commands")
+    }
+    name
+}
+
 fn sp_rest_of_line(parser: *SedParser) -> str {
     parser.sp_spaces()
     let start = parser.index
@@ -305,7 +314,7 @@ fn sp_substitute(parser: *SedParser, mut cmd: SedCmd) {
         }
         if flag == 'w' {
             parser.index += 1
-            cmd.write = parser.sp_rest_of_line()
+            cmd.write = parser.sp_file_name()
             break
         }
         if flag == 'g' {
@@ -421,16 +430,16 @@ fn sp_command(parser: *SedParser) {
             cmd.text = parser.sp_text()
         }
         'r' => {
-            cmd.text = parser.sp_rest_of_line()
+            cmd.text = parser.sp_file_name()
         }
         'R' => {
-            cmd.text = parser.sp_rest_of_line()
+            cmd.text = parser.sp_file_name()
         }
         'w' => {
-            cmd.text = parser.sp_rest_of_line()
+            cmd.text = parser.sp_file_name()
         }
         'W' => {
-            cmd.text = parser.sp_rest_of_line()
+            cmd.text = parser.sp_file_name()
         }
         's' => parser.sp_substitute(mut cmd)
         'y' => parser.sp_transliterate(mut cmd)
@@ -720,6 +729,12 @@ fn sed_in_place(sed: *Sed, path: str, suffix: str, delim: u8) {
             return
         }
     }
+    if info.kind != sys.Kind.Regular {
+        utility.warn("couldn't edit {path}: not a regular file")
+        sed.exit = 4
+        sed.quit = true
+        return
+    }
     let temp = target + ".sed" + text.encode_hex(sys.random_bytes(4) or [0, 0, 0, 0])
     let handle = sys.open(temp, sys.Open.Fresh, info.mode) catch {
         failure => {
@@ -741,7 +756,10 @@ fn sed_in_place(sed: *Sed, path: str, suffix: str, delim: u8) {
         sys.rename(target, host.native(utility.context, backup)) or {}
     }
     sys.rename(temp, target) catch {
-        failure => utility.warn("cannot rename {temp}: {host.reason(failure)}")
+        failure => {
+            utility.warn("cannot rename {temp}: {host.reason(failure)}")
+            sys.unlink(temp) or {}
+        }
     }
 }
 

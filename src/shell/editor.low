@@ -1166,7 +1166,7 @@ fn command_names(shell: *Shell, prefix: str) -> str[] {
         if is_tool_dir(dir) {
             continue
         }
-        for entry in file.list(host.native_dir(shell.io_quick(), dir)) or [] {
+        for entry in file.list(host.native_dir(shell.io_quick(), dir when dir.len > 0 else ".")) or [] {
             add(program_name(entry))
         }
     }

@@ -1,0 +1,30 @@
+status 0
+cp: target directory '': No such file or directory
+rc=1
+cp: target directory '': No such file or directory
+rc=1
+cp: target '': No such file or directory
+rc=1
+cp: target 'missing': No such file or directory
+rc=1
+cp: target 'b': Not a directory
+rc=1
+cp: target directory 'missing': No such file or directory
+rc=1
+cp: target directory 'a': Not a directory
+rc=1
+cp: cannot stat '': No such file or directory
+rc=1
+cp: cannot create regular file '': No such file or directory
+rc=1
+cp: extra operand 'd'
+Try 'cp --help' for more information.
+rc=1
+one
+two
+.:
+a
+b
+d
+
+./d:

@@ -1,0 +1,18 @@
+status 0
+mkdir: cannot create directory '': No such file or directory
+rc=1
+mkdir: cannot create directory '': No such file or directory
+rc=1
+mkdir: cannot create directory '': No such file or directory
+rc=1
+mkdir: cannot create directory '': No such file or directory
+rc=1
+mkdir: cannot create directory '': No such file or directory
+rc=1
+.:
+x
+
+./x:
+y
+
+./x/y:

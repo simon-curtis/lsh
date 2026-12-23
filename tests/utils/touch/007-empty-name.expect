@@ -1,0 +1,9 @@
+status 0
+touch: cannot touch '': No such file or directory
+rc=1
+touch: setting times of '': No such file or directory
+rc=1
+rc=0
+rc=0
+rc=0
+1000000000

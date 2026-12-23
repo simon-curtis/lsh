@@ -173,7 +173,7 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
     var keys: SortKey[] = []
     var tab = -1
     var check = ""
-    var output = ""
+    var output: str? = none
     var merge = false
     var random_source = false
     var config = SortConfig { keys: [], tab: -1, reverse: false, unique: false, stable: false, delim: '\n', collate: host.collating_locale(host.collation_of(context.env)) }
@@ -203,7 +203,7 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
                 merge = true
             }
             "o" => {
-                output = opt.value
+                output = some(opt.value)
             }
             "s" => {
                 config.stable = true
@@ -293,11 +293,10 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
         }
         slices.sort_stable_by(mut entries, fn(left: SortEntry, right: SortEntry) -> bool { sort_compare(cfg, left, right) < 0 })
     }
-    if output.len > 0 {
-        utility.sort_to_file(cfg, entries, output)
-        return utility.finish()
+    match output {
+        some(path) => utility.sort_to_file(cfg, entries, path)
+        none => utility.sort_emit(cfg, entries)
     }
-    utility.sort_emit(cfg, entries)
     utility.finish()
 }
 
@@ -345,7 +344,7 @@ fn sort_emit(utility: *Tool, config: SortConfig, entries: SortEntry[]) {
 fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output: str) {
     let handle = utility.context.mask.create(host.native(utility.context, output), sys.Open.Truncate, 0o666) catch {
         failure => {
-            utility.warn("open failed: {output}: {host.reason(failure)}")
+            utility.warn("open failed: {shell_quote(output)}: {host.reason(failure)}")
             utility.status = 2
             return
         }

@@ -179,7 +179,7 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var utc = false
     var when_given: str? = none
-    var reference = ""
+    var reference: str? = none
     var format = "%a %b %e %H:%M:%S %Z %Y"
     for opt in parsed.list {
         match opt.key {
@@ -190,7 +190,7 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
                 when_given = opt.value
             }
             "r" => {
-                reference = opt.value
+                reference = some(opt.value)
             }
             "f" => return utility.unsupported(opt.key, 1)
             "set" => return utility.unsupported(opt.key, 1)
@@ -234,14 +234,17 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
         }
         none => {}
     }
-    if reference.len > 0 {
-        let stat = stat_of(utility, reference) catch {
-            failure => {
-                utility.warn("{reference}: {host.reason(failure)}")
-                return utility.finish()
+    match reference {
+        some(model) => {
+            let stat = stat_of(utility, model) catch {
+                failure => {
+                    utility.warn("{shell_quote(model)}: {host.reason(failure)}")
+                    return utility.finish()
+                }
             }
+            epoch = stat.modified
         }
-        epoch = stat.modified
+        none => {}
     }
     let broken = broken_in(date_zone(context, utc), epoch)
     utility.output.line(strftime(format, broken))

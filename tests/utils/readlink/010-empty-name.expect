@@ -1,0 +1,11 @@
+status 1
+rc=1
+readlink: '': No such file or directory
+rc=1
+readlink: '': No such file or directory
+rc=1
+readlink: '': No such file or directory
+rc=1
+readlink: '': No such file or directory
+rc=1
+readlink: 'no such': No such file or directory

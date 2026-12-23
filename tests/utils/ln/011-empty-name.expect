@@ -1,0 +1,31 @@
+status 0
+ln: failed to access '': No such file or directory
+rc=1
+ln: failed to access '': No such file or directory
+rc=1
+ln: target 'a' is not a directory
+rc=1
+ln: target '': No such file or directory
+rc=1
+ln: failed to access '': No such file or directory
+rc=1
+ln: failed to create symbolic link 'x' -> '': No such file or directory
+rc=1
+ln: failed to create symbolic link 'x' -> '': No such file or directory
+rc=1
+ln: failed to create symbolic link 'a' -> '': No such file or directory
+rc=1
+ln: failed to create symbolic link '': No such file or directory
+rc=1
+ln: failed to create symbolic link '': No such file or directory
+rc=1
+ln: failed to access 'missing': No such file or directory
+rc=1
+one
+two
+.:
+a
+b
+d
+
+./d:

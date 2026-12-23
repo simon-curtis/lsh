@@ -37,7 +37,7 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
                 verbose = true
             }
             "t" => {
-                settings.target_dir = opt.value
+                settings.target_dir = some(opt.value)
             }
             "T" => {
                 settings.no_target_dir = true
@@ -53,16 +53,19 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
         return utility.give_up(1)
     }
     var operands = parsed.operands
-    if operands.len == 1 && settings.target_dir.len == 0 {
+    if operands.len == 1 && settings.target_dir == none {
         operands.push(".")
     }
     if no_deref && operands.len == 2 && is_link(utility, operands[1]) {
         settings.no_target_dir = true
     }
-    let pairs = utility.destinations(settings, operands) ?? return utility.bad_usage(1)
+    let pairs = utility.destinations(settings, operands) ?? return utility.finish()
     for pair in pairs {
         let target = pair[0]
         let link = pair[1]
+        if !utility.can_link(target, link, symbolic) {
+            continue
+        }
         if exists(utility, link) {
             if !force {
                 utility.warn("failed to create {"symbolic " when symbolic else "hard "}link {shell_quote_always(link)}: File exists")
@@ -97,6 +100,23 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     utility.finish()
+}
+
+/// Whether `target` names something a link can lead to, reporting why it does not. A symbolic link may lead to a missing file but not to the empty name.
+fn can_link(utility: *Tool, target: str, link: str, symbolic: bool) -> bool {
+    if symbolic {
+        if target.len == 0 {
+            utility.warn("failed to create symbolic link {shell_quote_always(link)} -> '': {host.reason(io.Error.NotFound)}")
+        }
+        return target.len > 0
+    }
+    let _ = lstat_of(utility, target) catch {
+        failure => {
+            utility.warn("failed to access {shell_quote_always(target)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    true
 }
 
 /// `target` written relative to the directory that will hold `link`, both resolved as `realpath -m` does.
@@ -405,6 +425,9 @@ enum Canon {
 
 /// The absolute shell path of `path` with every symbolic link resolved. `Existing` needs every part to exist, `Parents` all but the last, `Missing` none.
 fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.Error {
+    if path.len == 0 {
+        fail io.Error.NotFound
+    }
     var pending: str[] = []
     let start = host.shell_path(path, utility.context.mounts) when host.is_absolute(path) else utility.context.cwd + "/" + path
     for part in text.split(start, '/') {
@@ -525,7 +548,7 @@ fn readlink_main(context: host.Io, args: str[]) -> i64 {
             failure => {
                 utility.status = 1
                 if verbose {
-                    host.complain(context, "readlink", "{path}: {host.reason(failure)}")
+                    host.complain(context, "readlink", "{shell_quote(path)}: {host.reason(failure)}")
                 }
                 continue
             }
@@ -550,8 +573,8 @@ fn realpath_main(context: host.Io, args: str[]) -> i64 {
     var resolve = true
     var quiet = false
     var end = "\n"
-    var relative = ""
-    var limit = ""
+    var relative: str? = none
+    var limit: str? = none
     for opt in parsed.list {
         match opt.key {
             "e" => {
@@ -570,10 +593,10 @@ fn realpath_main(context: host.Io, args: str[]) -> i64 {
                 end = "\0"
             }
             "relative-to" => {
-                relative = opt.value
+                relative = some(opt.value)
             }
             "relative-base" => {
-                limit = opt.value
+                limit = some(opt.value)
             }
             _ => {}
         }
@@ -582,14 +605,14 @@ fn realpath_main(context: host.Io, args: str[]) -> i64 {
         utility.warn("missing operand")
         return utility.bad_usage(1)
     }
-    let base = utility.realpath_dir(relative when relative.len > 0 else limit, need, resolve) ?? return utility.finish()
+    let base = utility.realpath_dir(relative ?? limit, need, resolve) ?? return utility.finish()
     let bound = utility.realpath_dir(limit, need, resolve) ?? return utility.finish()
     let relate = base.len > 0 && (bound.len == 0 || under(base, bound))
     for path in parsed.operands {
         let full = canonical(utility, path, need, resolve) catch {
             failure => {
                 if !quiet {
-                    utility.warn("{path}: {host.reason(failure)}")
+                    utility.warn("{shell_quote(path)}: {host.reason(failure)}")
                 }
                 utility.status = 1
                 continue
@@ -602,13 +625,11 @@ fn realpath_main(context: host.Io, args: str[]) -> i64 {
 }
 
 /// The canonical form of a `--relative-to` or `--relative-base` directory, empty when none was given.
-fn realpath_dir(utility: *Tool, dir: str, need: Canon, resolve: bool) -> str? {
-    if dir.len == 0 {
-        return ""
-    }
-    canonical(utility, dir, need, resolve) catch {
+fn realpath_dir(utility: *Tool, dir: str?, need: Canon, resolve: bool) -> str? {
+    let named = dir ?? return some("")
+    canonical(utility, named, need, resolve) catch {
         failure => {
-            utility.warn("{dir}: {host.reason(failure)}")
+            utility.warn("{shell_quote(named)}: {host.reason(failure)}")
             none
         }
     }

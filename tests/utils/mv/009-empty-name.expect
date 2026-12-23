@@ -1,0 +1,21 @@
+status 0
+mv: target directory '': No such file or directory
+rc=1
+mv: target directory '': No such file or directory
+rc=1
+mv: target '': No such file or directory
+rc=1
+mv: target 'missing': No such file or directory
+rc=1
+mv: target directory 'a': Not a directory
+rc=1
+mv: cannot stat '': No such file or directory
+rc=1
+one
+two
+.:
+a
+b
+d
+
+./d:
