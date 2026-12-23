@@ -1001,6 +1001,7 @@ fn return_builtin(shell: *Shell, argv: str[]) -> i64 {
     }
     let code = shell.number_arg(argv, shell.status) ?? 2
     shell.trapping.before_return = shell.status
+    shell.trapping.names_status = argv.len > 1
     shell.status = code & 255
     shell.flow = Flow.Return
     shell.status

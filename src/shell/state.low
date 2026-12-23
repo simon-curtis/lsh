@@ -530,6 +530,8 @@ pub struct Trapping {
     pub running: str[] = []
     /// The status before `return`, which the RETURN trap sees.
     pub before_return: i64 = 0
+    /// Whether the last `return` named a status, which a trap then gives to the function it leaves.
+    pub names_status: bool = false
     /// The status the shell ends with while its EXIT trap runs.
     pub leaving: i64? = none
     /// The signals that were ignored when the shell started, as a bit for each, once a script has asked. No trap changes them.

@@ -196,6 +196,10 @@ pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
         if (and && status != 0) || (!and && status == 0) {
             continue
         }
+        if shell.takes_signals() {
+            shell.status = status
+            shell.poll_signals()
+        }
         shell.run_child_trap()
         if shell.flow != Flow.Normal {
             status = shell.status
@@ -346,7 +350,7 @@ pub fn run_trap(shell: *Shell, action: str, origin: str, signal: i64) -> i64 {
     shell.trapping.signal = outer
     shell.lineno = line
     if shell.flow != Flow.Exit {
-        shell.status = saved
+        shell.status = shell.status when shell.flow == Flow.Return && shell.trapping.names_status else saved
         *shell.pipestatus_var() = *statuses
     }
     result
@@ -2131,6 +2135,11 @@ fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extr
     context.may_pass = true
     let status = shell.run_aside(utility, context, argv)
     if status != host.passed_on {
+        if status == 130 && shell.is_inner() && context.stopped() {
+            shell.status = status
+            shell.interrupt_subshell()
+            return shell.status
+        }
         return status
     }
     match shell.real_program(argv) {
@@ -2768,6 +2777,7 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
         some(group) => return shell.run_in_job(group, cmd, argv[0])
         none => {}
     }
+    let interrupts = atomic.load_int(shell.interrupts)
     let child = shell.start_aside(cmd) catch {
         failure => {
             match missing_interpreter(program) {
@@ -2787,7 +2797,13 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
     }
     match exit {
         Exited(code) => code
-        Signaled(sig) => 128 + signals.number(sig)
+        Signaled(sig) => {
+            shell.status = 128 + signals.number(sig)
+            if sig == signals.Signal.Interrupt {
+                shell.catch_interrupt(interrupts)
+            }
+            shell.status
+        }
     }
 }
 

@@ -1714,11 +1714,11 @@ fn forward(shell: *Shell, arrivals: chan[signals.Signal]) {
     for which in arrivals {
         let number = signals.number(which)
         if shell.outlives(number) {
+            shell.trapping.pending <- trap_name(which)
+            shell.trapping.rouse()
             if which == signals.Signal.Interrupt {
                 let _ = atomic.add_int(shell.interrupts, 1)
             }
-            shell.trapping.pending <- trap_name(which)
-            shell.trapping.rouse()
             continue
         }
         if ending || (atomic.load_int(shell.trapping.ending.state) == state_over && which != signals.Signal.Hangup) {
@@ -1730,6 +1730,37 @@ fn forward(shell: *Shell, arrivals: chan[signals.Signal]) {
             spawn shell.trapping.ending.end_by_signal(number)
         }
     }
+}
+
+/// Waits after SIGINT ended a program until the shell has taken the same signal, which Ctrl+C sends to both, so that it counts for that program and not for the next command. `seen` counts the interrupts before the program started. A signal that reached the program alone ends the wait after a moment. The signal ends a subshell that has no trap of its own for it.
+fn catch_interrupt(shell: *Shell, seen: i64) {
+    let inner = shell.is_inner()
+    for _ in 0..200 {
+        if atomic.load_int(shell.interrupts) != seen {
+            if inner {
+                shell.interrupt_subshell()
+            }
+            return
+        }
+        if shell.trapping.traps["INT"] == some("") || !inner && atomic.load_int(shell.trapping.ending.state) != state_running {
+            return
+        }
+        time.sleep_for(duration.milliseconds(1))
+    }
+}
+
+/// Whether this is a subshell that shares its process group with the shell around it, so Ctrl+C reaches both.
+fn is_inner(shell: *Shell) -> bool {
+    shell.subshell > 0 && !shell.leads_job()
+}
+
+/// Runs the trap that this subshell has for SIGINT, or ends the subshell without one.
+fn interrupt_subshell(shell: *Shell) {
+    let action = shell.trapping.traps["INT"] ?? {
+        shell.flow = Flow.Exit
+        return
+    }
+    shell.run_trap(action, "trap", 2)
 }
 
 /// Whether the shell goes on after the signal `number`: it has a trap, or bash ignores it.

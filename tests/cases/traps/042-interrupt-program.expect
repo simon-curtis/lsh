@@ -1,0 +1,65 @@
+status 0
+      4 end
+      4 ready
+      4 trapped
+      4 two
+ready
+trapped
+two
+end
+      4 130
+      4 ready
+      4 trapped
+      4 two
+ready
+trapped
+130
+two
+      4  130
+      4 ready
+      4 trapped
+      4 two
+ready
+trapped
+ 130
+two
+      4 ready
+      4 trapped
+      4 two
+ready
+trapped
+two
+      4 no 130
+      4 ready
+      4 trapped
+ready
+trapped
+no 130
+      4 0
+      4 inner
+      4 on
+      4 ready
+      4 trapped
+ready
+inner
+on
+trapped
+0
+      4 130
+      4 on
+      4 ready
+      4 trapped
+ready
+trapped
+130
+on
+      4 3
+      4 ready
+      4 trapped
+ready
+trapped
+3
+      4 bye
+      4 ready
+ready
+bye
