@@ -306,6 +306,7 @@ fn warn_unread(utility: *Tool, path: str, failure: io.Error) {
         "uniq" => "error reading {shell_quote_always(path)}: {reason}"
         "tac" => "{message_name(display_name(path))}: read error: {reason}"
         "wc" => "{message_name(display_name(path))}: {reason}"
+        "od" => "{message_name(display_name(path))}: {reason}"
         "tr" => "read error: {reason}"
         "tee" => "read error: {reason}"
         "rev" => "fgetwc() failed: {reason}"

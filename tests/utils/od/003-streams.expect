@@ -1,0 +1,38 @@
+status 0
+od: gone: No such file or directory
+0000004   b   c
+0000006
+1
+0000000 061141 000143
+0000003
+0
+0000002   c   a
+0000004
+0
+0000000
+0
+od: gone: No such file or directory
+1
+od: cannot skip past end of combined input
+1
+0000003
+0
+0000000   y  \n   y  \n   y  \n   y  \n   y  \n   y  \n   y  \n   y  \n
+0000020   y  \n   y  \n   y  \n   y  \n   y  \n   y  \n   y  \n   y  \n
+0000000   y  \n   y  \n   y
+0000005
+   1  \n
+   3  \n   4
+
+5
+6
+7
+8
+9
+0000000 0000 0000 0000 0000 0000 0000 0000 0000
+*
+0303240
+0000000  \0  \0  \0  \0  \0  \0  \0  \0  \0  \0  \0  \0  \0  \0  \0  \0
+*
+0210560   e   n   d  \n
+0210564

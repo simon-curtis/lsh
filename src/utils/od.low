@@ -1,4 +1,5 @@
 import host
+import std/io
 import std/text
 
 /// One output format of `od`: the type letter, the bytes each field covers and the width of a field.
@@ -23,21 +24,20 @@ fn od_main(context: host.Io, args: str[]) -> i64 {
     let spec = Spec { shorts: "A:t:w::j:N:vbcdilosx", longs: ["address-radix=/A", "format=/t", "width?/w", "skip-bytes=/j", "read-bytes=/N", "output-duplicates/v"] }
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     let settings = utility.od_options(parsed) ?? return utility.finish()
-    var data: u8[] = []
+    let dump = utility.od_dump(settings)
+    let names = parsed.operands when parsed.operands.len > 0 else ["-"]
     var read_any = false
-    for name in (parsed.operands when parsed.operands.len > 0 else ["-"]) {
-        let body = utility.slurp(name) ?? continue
-        read_any = true
-        for byte in bytes(body) {
-            data.push(byte)
+    for index, name in names {
+        if index > 0 && dump.left == 0 {
+            break
         }
+        let source = utility.open_source(name) ?? continue
+        read_any = dump.read(name, source.descriptor) || read_any
+        close_source(source)
     }
-    if !read_any {
-        return utility.finish()
+    if read_any {
+        dump.close()
     }
-    let start = settings.skip when settings.skip < data.len else data.len
-    let end = data.len when settings.limit < 0 || start + settings.limit > data.len else start + settings.limit
-    utility.od_dump(settings, data[start..end], start)
     utility.finish()
 }
 
@@ -173,7 +173,24 @@ fn od_address(radix: u8, offset: i64) -> str {
     }
 }
 
-fn od_dump(utility: *Tool, settings: OdOptions, data: u8[], first: i64) {
+/// A dump in progress, which writes each line as soon as its bytes are read.
+struct OdDump {
+    utility: *Tool
+    settings: OdOptions
+    line_width: i64
+    margin: i64
+    /// The offset in the input of the first byte of `pending`.
+    position: i64
+    pending: u8[]
+    /// The bytes still to skip.
+    skip: i64
+    /// The bytes still to dump, or -1 for all of them.
+    left: i64
+    previous: str?
+    starred: bool
+}
+
+fn od_dump(utility: *Tool, settings: OdOptions) -> *OdDump {
     var line_width = 0
     for format in settings.formats {
         let width = (format.width + 1) * (settings.per_line / format.size)
@@ -182,44 +199,95 @@ fn od_dump(utility: *Tool, settings: OdOptions, data: u8[], first: i64) {
         }
     }
     let margin = 0 when settings.radix == 'n' else od_address(settings.radix, 0).len
-    var position = 0
-    var previous: str? = none
-    var starred = false
-    for position < data.len {
-        let end = position + settings.per_line when position + settings.per_line < data.len else data.len
-        let block = data[position..end]
-        if !settings.verbose && block.len == settings.per_line && previous == some(str(block)) {
-            if !starred {
-                utility.output.line("*")
-                starred = true
+    new(OdDump { utility, settings, line_width, margin, position: settings.skip, pending: [], skip: settings.skip, left: settings.limit, previous: none, starred: false })
+}
+
+/// Takes from the open file `name` no more than the dump needs, so the next program to read the file goes on from there. Returns false when it cannot be read at all.
+fn read(dump: *OdDump, name: str, descriptor: i64) -> bool {
+    var taken = 0
+    let buf = io.buffer(65536)
+    for !dump.utility.output.failed {
+        let want = dump.skip when dump.skip > 0 else dump.left
+        let count = host.read(dump.utility.context, descriptor, buf[..want] when want >= 0 && want < buf.len else buf[..]) catch {
+            Aborted => 0
+            failure => {
+                dump.utility.warn_unread(name, failure)
+                return taken > 0
             }
-            position = end
+        }
+        if count == 0 {
+            return true
+        }
+        taken += count
+        if dump.skip > 0 {
+            dump.skip -= count
             continue
         }
-        starred = false
-        previous = some(str(block))
-        for format_index, format in settings.formats {
-            var line = ""
-            if settings.radix != 'n' {
-                line = od_address(settings.radix, first + position) when format_index == 0 else text.repeat(" ", margin)
-            }
-            let fields = settings.per_line / format.size
-            let pad = line_width - format.width * fields
-            var remaining = pad
-            var field_index = 0
-            for field_index * format.size < block.len {
-                let next = pad * (fields - field_index - 1) / fields
-                let shown = od_field(format, block, field_index * format.size)
-                line += text.pad_left(shown, remaining - next + format.width, ' ')
-                remaining = next
-                field_index += 1
-            }
-            utility.output.line(line)
+        if dump.left > 0 {
+            dump.left -= count
         }
-        position = end
+        dump.take(buf[..count])
     }
-    if settings.radix != 'n' {
-        utility.output.line(od_address(settings.radix, first + data.len))
+    true
+}
+
+/// Writes the lines that `data` fills and keeps the rest for the next one.
+fn take(dump: *OdDump, data: u8[]) {
+    let per_line = dump.settings.per_line
+    for byte in data {
+        dump.pending.push(byte)
+        if dump.pending.len == per_line {
+            dump.write_block(dump.pending)
+            dump.pending = []
+        }
+    }
+}
+
+/// Writes the last line, which may be short, and the offset of the end.
+fn close(dump: *OdDump) {
+    if dump.skip > 0 {
+        dump.utility.warn("cannot skip past end of combined input")
+        return
+    }
+    if dump.pending.len > 0 {
+        dump.write_block(dump.pending)
+    }
+    if dump.settings.radix != 'n' {
+        dump.utility.output.line(od_address(dump.settings.radix, dump.position))
+    }
+}
+
+fn write_block(dump: *OdDump, block: u8[]) {
+    let settings = dump.settings
+    let start = dump.position
+    dump.position += block.len
+    let content = str(block)
+    if !settings.verbose && block.len == settings.per_line && dump.previous == some(content) {
+        if !dump.starred {
+            dump.utility.output.line("*")
+            dump.starred = true
+        }
+        return
+    }
+    dump.starred = false
+    dump.previous = some(content)
+    for format_index, format in settings.formats {
+        var line = ""
+        if settings.radix != 'n' {
+            line = od_address(settings.radix, start) when format_index == 0 else text.repeat(" ", dump.margin)
+        }
+        let fields = settings.per_line / format.size
+        let pad = dump.line_width - format.width * fields
+        var remaining = pad
+        var field_index = 0
+        for field_index * format.size < block.len {
+            let next = pad * (fields - field_index - 1) / fields
+            let shown = od_field(format, block, field_index * format.size)
+            line += text.pad_left(shown, remaining - next + format.width, ' ')
+            remaining = next
+            field_index += 1
+        }
+        dump.utility.output.line(line)
     }
 }
 
