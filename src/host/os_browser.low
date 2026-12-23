@@ -4,6 +4,10 @@ pub fn bad_format(code: i64) -> bool {
     false
 }
 
+pub fn in_windows_dir(path: str) -> bool {
+    false
+}
+
 pub fn groups() -> str[] {
     []
 }

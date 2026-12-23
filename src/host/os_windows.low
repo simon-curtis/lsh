@@ -1,8 +1,10 @@
 import std/io
 import std/sys
+import std/text
 
 extern "kernel32" {
     fn GetUserDefaultLocaleName(name: ptr, size: i32) -> i32
+    fn GetSystemWindowsDirectoryW(path: ptr, size: u32) -> u32
 }
 
 pub const windows = true
@@ -10,6 +12,16 @@ pub const windows = true
 /// Whether the system error `code` says a file is not in a format the system can run.
 pub fn bad_format(code: i64) -> bool {
     code == 193 || code == 216
+}
+
+/// Whether the resolved path `path` is in the Windows directory, which holds `System32` and `SysWOW64`.
+pub fn in_windows_dir(path: str) -> bool {
+    let buf = io.buffer(522)
+    let pointer = pin(buf)
+    let length = GetSystemWindowsDirectoryW(pointer, 261)
+    unpin(pointer)
+    let dir = narrow(buf, i64(length)) + "/"
+    text.starts_with(text.lower(text.replace(path, "\\", "/")), text.lower(text.replace(dir, "\\", "/")))
 }
 
 /// The group ids of this process, which Windows does not give as numbers.

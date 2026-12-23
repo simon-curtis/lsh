@@ -1727,7 +1727,7 @@ fn utils_enabled(shell: *Shell) -> bool {
     shell.get("LSH_UTILS") != some("0")
 }
 
-/// Runs the in-process tool `utility`, or on Linux the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it. On Windows the tool is the program, so it reports the option itself.
+/// Runs the in-process tool `utility`, or the real program of that name when the tool meets an option it lacks and the program exists. In a Linux job the real program runs, so Ctrl+Z can stop it.
 fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extra: [str: str]) -> i64 {
     if !host.windows && shell.tasks.job != none && shell.find_program(argv[0]) != none {
         return shell.run_external(argv, extra)
@@ -1741,15 +1741,54 @@ fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extr
     if status != host.passed_on {
         return status
     }
-    if shell.can_hand_off(argv[0]) {
-        return shell.run_external(argv, extra)
+    match shell.real_program(argv) {
+        some(path) => return shell.run_found(argv, extra, path)
+        none => {}
     }
     context.may_pass = false
     utility(context, argv)
 }
 
-fn can_hand_off(shell: *Shell, name: str) -> bool {
-    !host.windows && shell.find_program(name) != none
+/// The real program that can run `argv` in a tool's place, or none. On Windows it is an executable, since a script may call the tool again. It is not lsh by another name or a program of Windows itself, such as `sort.exe`.
+fn real_program(shell: *Shell, argv: str[]) -> str? {
+    if !host.windows {
+        return shell.find_program(argv[0])
+    }
+    if !slices.all(argv[1..], fn(argument: str) -> bool { shell.converts_surely(argument) }) {
+        return none
+    }
+    let name = text.trim_suffix(base_name(argv[0]), ".exe")
+    slices.find(shell.search_paths(name, true), fn(path: str) -> bool { shell.is_real_tool(path) })
+}
+
+fn is_real_tool(shell: *Shell, path: str) -> bool {
+    let lower = text.lower(path)
+    if !text.ends_with(lower, ".exe") && !text.ends_with(lower, ".com") {
+        return false
+    }
+    let resolved = file.realpath(path) or return false
+    let found = sys.stat(path, true) or return false
+    let own = sys.stat(host.native(shell.io_quick(), shell.invocation.self_path), true) or return false
+    !(found.device == own.device && found.inode == own.inode) && !host.in_windows_dir(resolved)
+}
+
+/// Whether `argument` reaches a Windows program with its meaning kept. `/x/` can be a pattern that conversion would make `C:/x/`, so an argument it changes has to name a file, or a new one in a directory below the root of a drive.
+fn converts_surely(shell: *Shell, argument: str) -> bool {
+    let mounts = shell.invocation.mounts
+    if converted_argument(argument, shell.environment(), mounts, shell.drive) == argument {
+        return true
+    }
+    if text.starts_with(argument, "//") {
+        return false
+    }
+    for part in text.split(argument[text.index_byte(argument, '/')..], ':') {
+        let path = text.trim_suffix(host.to_windows(part, mounts, shell.drive), "/")
+        let slash = text.last_index_byte(path, '/')
+        if path != "NUL" && !(slash > 0 && file.exists(path)) && !(slash > 2 && file.exists(path[..slash])) {
+            return false
+        }
+    }
+    true
 }
 
 pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -> i64 {
