@@ -1,0 +1,106 @@
+status 0
+C.UTF-8 [[=e=]]
+e 
+e 
+1
+C.UTF-8 [[=é=]]
+grep: Invalid collation character 
+sed: -e expression #1, char 10: Invalid collation character 
+2
+C.UTF-8 [^[=e=]]
+é E É x ø o ß æ a ² 2 - b ⓔ 
+é E É x ø o ß æ a ² 2 - b ⓔ 
+0
+C.UTF-8 [[.é.]]
+grep: Invalid collation character 
+sed: -e expression #1, char 10: Invalid collation character 
+2
+C.UTF-8 [[.e.]]
+e 
+e 
+1
+C.UTF-8 [[=ee=]]
+grep: Invalid collation character 
+sed: -e expression #1, char 10: Invalid collation character 
+2
+C.UTF-8 [[=ø=]x]
+grep: Invalid collation character 
+sed: -e expression #1, char 11: Invalid collation character 
+2
+C.UTF-8 [[=2=]]
+2 
+2 
+1
+C.UTF-8 [a-[=c=]]
+grep: Invalid range end 
+sed: -e expression #1, char 11: Invalid range end 
+2
+C.UTF-8 [[=a=]-c]
+grep: Invalid range end 
+sed: -e expression #1, char 11: Invalid range end 
+2
+C.UTF-8 [[==]]
+grep: Invalid collation character 
+sed: -e expression #1, char 8: Invalid collation character 
+2
+C.UTF-8 [[=e=][:digit:]]
+e 2 
+e 2 
+1
+C.UTF-8 ^[[=E=]]$
+E 
+E 
+1
+en_US.UTF-8 [[=e=]]
+e é E É ⓔ 
+e é E É ⓔ 
+0
+en_US.UTF-8 [[=é=]]
+e é E É ⓔ 
+e é E É ⓔ 
+0
+en_US.UTF-8 [^[=e=]]
+x ø o ß æ a ² 2 - b 
+x ø o ß æ a ² 2 - b 
+1
+en_US.UTF-8 [[.é.]]
+grep: Invalid collation character 
+sed: -e expression #1, char 10: Invalid collation character 
+2
+en_US.UTF-8 [[.e.]]
+e 
+e 
+1
+en_US.UTF-8 [[=ee=]]
+grep: Invalid collation character 
+sed: -e expression #1, char 10: Invalid collation character 
+2
+en_US.UTF-8 [[=ø=]x]
+x ø o 
+x ø o 
+1
+en_US.UTF-8 [[=2=]]
+² 2 
+² 2 
+1
+en_US.UTF-8 [a-[=c=]]
+grep: Invalid range end 
+sed: -e expression #1, char 11: Invalid range end 
+2
+en_US.UTF-8 [[=a=]-c]
+grep: Invalid range end 
+sed: -e expression #1, char 11: Invalid range end 
+2
+en_US.UTF-8 [[==]]
+grep: Invalid collation character 
+sed: -e expression #1, char 8: Invalid collation character 
+2
+en_US.UTF-8 [[=e=][:digit:]]
+e é E É 2 ⓔ 
+e é E É 2 ⓔ 
+0
+en_US.UTF-8 ^[[=E=]]$
+e é E É ⓔ 
+e é E É ⓔ 
+0
+e é E É ⓔ e é E É ø ⓔ 

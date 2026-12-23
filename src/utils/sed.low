@@ -55,6 +55,7 @@ struct SedProgram {
 struct SedParser {
     source: str
     index: i64
+    collates: bool
     extended: bool
     /// Whether commands that read, write or run other files are refused.
     sandbox: bool
@@ -134,6 +135,7 @@ fn sp_regex(parser: *SedParser, source: str, flags: str) -> i64 {
         ignore_case: text.contains(flags, "I")
         multiline: text.contains(flags, "M")
         encoding: parser.encoding
+        collates: parser.collates
     }
     let compiled = regexp.compile(source, options) catch {
         Invalid(message) => {
@@ -490,8 +492,8 @@ fn sp_command(parser: *SedParser) {
     }
 }
 
-fn sed_parse(script: str, extended: bool, sandbox: bool, encoding: chars.Encoding) -> SedProgram {
-    let parser = new(SedParser { source: script, index: 0, extended, sandbox, encoding, sed: SedProgram { cmds: [], regexes: [], quiet: false, problem: "" }, blocks: [] })
+fn sed_parse(script: str, extended: bool, sandbox: bool, encoding: chars.Encoding, collates: bool) -> SedProgram {
+    let parser = new(SedParser { source: script, index: 0, extended, sandbox, encoding, collates, sed: SedProgram { cmds: [], regexes: [], quiet: false, problem: "" }, blocks: [] })
     for !sp_eof(parser) && parser.sed.problem.len == 0 {
         let byte = sp_peek(parser)
         if byte == ' ' || byte == '\t' || byte == '\n' || byte == ';' {
@@ -688,7 +690,7 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         quiet = true
     }
     let encoding = utility.encoding()
-    var prog = sed_parse(script, extended, sandbox, encoding)
+    var prog = sed_parse(script, extended, sandbox, encoding, utility.collates())
     if prog.problem.len > 0 {
         utility.warn(prog.problem)
         return utility.give_up(1)

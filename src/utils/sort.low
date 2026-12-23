@@ -177,7 +177,7 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
     var output: str? = none
     var merge = false
     var random_source = false
-    var config = SortConfig { keys: [], tab: -1, reverse: false, unique: false, stable: false, delim: '\n', collate: host.collating_locale(host.collation_of(context.env)) }
+    var config = SortConfig { keys: [], tab: -1, reverse: false, unique: false, stable: false, delim: '\n', collate: utility.collates() }
     for opt in parsed.list {
         match opt.key {
             "k" => {

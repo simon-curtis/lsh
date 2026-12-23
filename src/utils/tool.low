@@ -26,6 +26,11 @@ fn encoding(utility: *Tool) -> chars.Encoding {
     chars.encoding_of(utility.context.env)
 }
 
+/// Whether the locale that `utility` runs in sorts by the rules of a language.
+fn collates(utility: *Tool) -> bool {
+    host.collating_locale(host.collation_of(utility.context.env))
+}
+
 /// Reports `message` as `name: message`, after the output written so far, and marks the run as failed.
 fn warn(utility: *Tool, message: str) {
     utility.note(message)

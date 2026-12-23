@@ -15,6 +15,8 @@ pub struct Options {
     pub whole: bool = false
     /// Whether a match must not touch other word characters.
     pub words: bool = false
+    /// Whether the locale sorts by the rules of a language, where `[=e=]` accepts every form of the letter, such as `É`.
+    pub collates: bool = false
 }
 
 /// A POSIX regular expression ready to match: the match that starts first wins, and of those the longest.
@@ -59,7 +61,7 @@ pub fn compile(source: str, options: Options) -> *Regex ! Error {
 
 /// Compiles a pattern that matches what any of `sources` does. Each numbers its back-references from its own first group.
 pub fn compile_any(sources: str[], options: Options) -> *Regex ! Error {
-    let parser = new(Parser { grammar: options.grammar, extended: is_extended(options.grammar), encoding: options.encoding, multiline: options.multiline })
+    let parser = new(Parser { grammar: options.grammar, extended: is_extended(options.grammar), encoding: options.encoding, multiline: options.multiline, collates: options.collates })
     var branches: Node[] = []
     for source in sources {
         branches.push(parser.parse(source)?)
@@ -251,7 +253,7 @@ fn literal_text(parser: *Parser, node: Node) -> str? {
         Empty => ""
         Chars(set) => {
             let only = parser.sets[set]
-            if only.negated || only.classes.len + only.excluded.len > 0 || only.ranges.len != 1 {
+            if only.negated || only.classes.len + only.excluded.len + only.bases.len > 0 || only.ranges.len != 1 {
                 return none
             }
             let range = only.ranges[0]

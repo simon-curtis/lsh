@@ -78,6 +78,7 @@ struct Parser {
     grammar: Grammar
     extended: bool
     multiline: bool
+    collates: bool
     encoding: chars.Encoding
     sets: CharSet[] = []
     groups: i64 = 0
@@ -490,6 +491,8 @@ fn at_letter_end(parser: *Parser, spelled: u8[]) -> bool {
 struct Element {
     code: i64
     class: chars.Class? = none
+    /// Written as `[=a=]`.
+    equivalence: bool = false
 }
 
 fn parse_bracket(parser: *Parser) -> Node ! Error {
@@ -523,6 +526,13 @@ fn parse_bracket(parser: *Parser) -> Node ! Error {
             }
             none => {}
         }
+        if low.equivalence && parser.sees_range() && parser.grammar != Grammar.Awk {
+            fail Error.Invalid(bad_range)
+        }
+        if low.equivalence && parser.collates && !parser.sees_range() {
+            set.bases.push(chars.base_letter(low.code))
+            continue
+        }
         if !parser.sees_range() {
             if !parser.encoding.is_stray(low.code) {
                 set.ranges.push(Range { low: low.code, high: low.code })
@@ -532,7 +542,7 @@ fn parse_bracket(parser: *Parser) -> Node ! Error {
         parser.position += 1
         let high = parser.parse_element()?
         let range = Range { low: parser.range_end(low.code)?, high: parser.range_end(high.code)? }
-        if high.class != none || range.high < range.low {
+        if high.class != none || high.equivalence || range.high < range.low {
             fail Error.Invalid(bad_range)
         }
         set.ranges.push(range)
@@ -603,8 +613,13 @@ fn parse_named_element(parser: *Parser, kind: u8) -> Element ! Error {
     if kind == ':' {
         return Element { code: 0, class: chars.class_named(name) ?? fail Error.Invalid("Invalid character class name") }
     }
-    if name.len != 1 {
+    let equivalence = kind == '='
+    if name.len == 0 || name.len > 1 && !(parser.collates && (equivalence || parser.grammar == Grammar.Awk)) {
         fail Error.Invalid(bad_collation)
     }
-    Element { code: i64(name[0]) }
+    let letter = parser.encoding.letter_at(name, 0)
+    if letter.width < name.len {
+        fail Error.Invalid(bad_collation)
+    }
+    Element { code: letter.code, equivalence }
 }

@@ -13,6 +13,7 @@ struct ExprValue {
 struct ExprState {
     args: str[]
     encoding: chars.Encoding
+    collates: bool
     index: i64
     problem: str
     status: i64
@@ -75,7 +76,7 @@ fn expr_main(context: host.Io, args: str[]) -> i64 {
         utility.warn("missing operand")
         return utility.bad_usage(2)
     }
-    let state = new(ExprState { args: rest, encoding: utility.encoding(), index: 0, problem: "", status: 0 })
+    let state = new(ExprState { args: rest, encoding: utility.encoding(), collates: utility.collates(), index: 0, problem: "", status: 0 })
     let result = state.expr_or()
     if state.problem.len == 0 && state.index < rest.len {
         let _ = state.expr_fail("syntax error: unexpected argument {shell_quote_always(rest[state.index])}", 2)
@@ -213,7 +214,7 @@ fn expr_match(state: *ExprState) -> ExprValue {
 }
 
 fn expr_regex(state: *ExprState, subject: str, pattern: str) -> ExprValue {
-    let expression = regexp.compile(pattern, regexp.Options { grammar: Basic, encoding: state.encoding, starts: true }) catch {
+    let expression = regexp.compile(pattern, regexp.Options { grammar: Basic, encoding: state.encoding, collates: state.collates, starts: true }) catch {
         Invalid(message) => return state.expr_fail(message, 2)
     }
     let grouped = regexp.group_count(expression) > 0

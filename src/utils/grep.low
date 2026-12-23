@@ -297,7 +297,7 @@ fn grep_matcher(utility: *Tool, config: GrepConfig) -> Matcher? {
         Extended => regexp.Grammar.Extended
         _ => regexp.Grammar.Basic
     }
-    let options = regexp.Options { grammar, encoding: utility.encoding(), ignore_case: config.ignore_case, whole: config.lines, words: config.words }
+    let options = regexp.Options { grammar, encoding: utility.encoding(), collates: utility.collates(), ignore_case: config.ignore_case, whole: config.lines, words: config.words }
     let compiled = regexp.compile_any(config.patterns, options) catch {
         Invalid(message) => {
             utility.warn(message)

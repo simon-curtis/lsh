@@ -387,28 +387,130 @@ pub fn in_class(class: Class, code: i64) -> bool {
     if code >= raw_base {
         return false
     }
-    let rune = u32(code)
-    let alphanumeric = unicode.is_letter(rune) || unicode.is_number(rune) || unicode.is_mark(rune)
-    let no_break = code == 0xa0 || code == 0x2007 || code == 0x202f
+    let category = unicode.category(u32(code))
     match class {
-        Alpha => alphanumeric
+        Alpha => is_alphabetic(code, category)
         Digit => false
-        Alnum => alphanumeric
-        Upper => unicode.is_upper(rune)
-        Lower => unicode.is_lower(rune)
-        Space => unicode.is_space(rune) && !no_break
-        Blank => unicode.is_space(rune) && !no_break && code != 0x85 && code != 0x2028 && code != 0x2029
-        Punct => !alphanumeric && !unicode.is_space(rune) && !unicode.is_control(rune)
-        Print => !unicode.is_control(rune)
-        Graph => !unicode.is_control(rune) && !unicode.is_space(rune)
-        Cntrl => unicode.is_control(rune) || code == 0x2028 || code == 0x2029
+        Alnum => is_alphabetic(code, category)
+        Upper => category == UppercaseLetter || category == TitlecaseLetter || is_within(code, other_capitals)
+        Lower => category == LowercaseLetter && code != 0x295 || category == TitlecaseLetter && !is_within(code, greek_titles) || is_within(code, other_small_letters)
+        Space => is_break(code, category)
+        Blank => category == SpaceSeparator && !is_no_break(code)
+        Punct => is_shown(category) && !is_alphabetic(code, category) && !is_break(code, category)
+        Print => is_shown(category)
+        Graph => is_shown(category) && !is_break(code, category)
+        Cntrl => !is_shown(category) && category != Unassigned
         Xdigit => false
-        Word => alphanumeric
+        Word => is_alphabetic(code, category)
     }
+}
+
+/// Capitals that are no capital letters by category, as the first and last of each range: Roman numerals and letters in circles and squares.
+const other_capitals = "\u{2160}\u{216f}\u{24b6}\u{24cf}\u{1f130}\u{1f149}\u{1f150}\u{1f169}\u{1f170}\u{1f189}"
+
+/// Small letters that are none by category: Roman numerals, letters in circles, and raised or lowered letters.
+const other_small_letters = "\u{aa}\u{aa}\u{ba}\u{ba}\u{2b0}\u{2b8}\u{2c0}\u{2c1}\u{2e0}\u{2e4}\u{345}\u{345}\u{37a}\u{37a}\u{10fc}\u{10fc}\u{1d2c}\u{1d6a}\u{1d78}\u{1d78}\u{1d9b}\u{1dbf}\u{2071}\u{2071}\u{207f}\u{207f}\u{2090}\u{209c}\u{2170}\u{217f}\u{24d0}\u{24e9}\u{2c7c}\u{2c7d}\u{a69c}\u{a69d}\u{a770}\u{a770}\u{a7f2}\u{a7f4}\u{a7f8}\u{a7f9}\u{ab5c}\u{ab5f}\u{ab69}\u{ab69}\u{10780}\u{10780}\u{10783}\u{10785}\u{10787}\u{107b0}\u{107b2}\u{107ba}\u{1e030}\u{1e06d}"
+
+/// Greek capitals with a small iota beside them, which are capitals alone, unlike `ǅ`.
+const greek_titles = "\u{1f88}\u{1f8f}\u{1f98}\u{1f9f}\u{1fa8}\u{1faf}\u{1fbc}\u{1fbc}\u{1fcc}\u{1fcc}\u{1ffc}\u{1ffc}"
+
+/// Letters in circles and squares.
+const framed_letters = "\u{24b6}\u{24e9}\u{1f130}\u{1f149}\u{1f150}\u{1f169}\u{1f170}\u{1f189}"
+
+/// Marks that combine above or below a letter and spell a vowel.
+const vowel_marks = "\u{345}\u{345}\u{363}\u{36f}\u{5b0}\u{5bd}\u{5bf}\u{5bf}\u{5c1}\u{5c2}\u{5c4}\u{5c5}\u{5c7}\u{5c7}\u{610}\u{61a}\u{64b}\u{657}\u{659}\u{65f}\u{670}\u{670}\u{6d6}\u{6dc}\u{6e1}\u{6e4}\u{6e7}\u{6e8}\u{6ed}\u{6ed}\u{711}\u{711}\u{730}\u{73f}\u{816}\u{817}\u{81b}\u{823}\u{825}\u{827}\u{829}\u{82c}\u{897}\u{897}\u{8d4}\u{8df}\u{8e3}\u{8e9}\u{8f0}\u{8ff}\u{c55}\u{c56}\u{e38}\u{e3a}\u{eb8}\u{eb9}\u{f71}\u{f72}\u{f74}\u{f74}\u{f7a}\u{f7d}\u{f80}\u{f80}\u{f82}\u{f83}\u{108d}\u{108d}\u{18a9}\u{18a9}\u{1a17}\u{1a18}\u{1abf}\u{1ac0}\u{1acc}\u{1ace}\u{1dd3}\u{1df4}\u{2de0}\u{2dff}\u{a674}\u{a67b}\u{a69e}\u{a69f}\u{aab0}\u{aab0}\u{aab2}\u{aab4}\u{aab7}\u{aab8}\u{aabe}\u{aabe}\u{fb1e}\u{fb1e}\u{10376}\u{1037a}\u{10a0d}\u{10a0d}\u{10a0f}\u{10a0f}\u{10d24}\u{10d27}\u{10d69}\u{10d69}\u{10eab}\u{10eac}\u{11100}\u{11102}\u{16ff0}\u{16ff1}\u{1bc9e}\u{1bc9e}\u{1e000}\u{1e006}\u{1e008}\u{1e018}\u{1e01b}\u{1e021}\u{1e023}\u{1e024}\u{1e026}\u{1e02a}\u{1e08f}\u{1e08f}\u{1e947}\u{1e947}"
+
+/// Marks that do not combine and spell nothing, such as variation selectors, musical signs and signs of SignWriting.
+const silent_marks = "\u{34f}\u{34f}\u{afd}\u{aff}\u{b55}\u{b55}\u{e47}\u{e47}\u{e4c}\u{e4c}\u{e4e}\u{e4e}\u{ecc}\u{ecc}\u{ece}\u{ece}\u{f3e}\u{f3f}\u{17b4}\u{17b5}\u{17c9}\u{17d1}\u{17d3}\u{17d3}\u{180b}\u{180d}\u{180f}\u{180f}\u{1ce1}\u{1ce1}\u{1cf7}\u{1cf7}\u{abec}\u{abec}\u{fe00}\u{fe0f}\u{111c9}\u{111c9}\u{111cb}\u{111cc}\u{113d2}\u{113d2}\u{113e1}\u{113e2}\u{11a33}\u{11a33}\u{11a98}\u{11a98}\u{11f5a}\u{11f5a}\u{13440}\u{13440}\u{13447}\u{13455}\u{16fe4}\u{16fe4}\u{1bc9d}\u{1bc9d}\u{1cf00}\u{1cf46}\u{1da00}\u{1daaf}\u{e0100}\u{e01ef}"
+
+/// Whether `code` lies in one of `ranges`, which lists the first and last character of each.
+fn is_within(code: i64, ranges: str) -> bool {
+    var position = 0
+    for position < ranges.len {
+        let first = Encoding.Utf8.letter_at(ranges, position)
+        let last = Encoding.Utf8.letter_at(ranges, position + first.width)
+        if code >= first.code && code <= last.code {
+            return true
+        }
+        position += first.width + last.width
+    }
+    false
+}
+
+/// Whether glibc takes `code` for a letter: letters, digits outside ASCII, letter numbers, letters in circles and squares, and marks that spell vowels.
+fn is_alphabetic(code: i64, category: unicode.Category) -> bool {
+    match category {
+        UppercaseLetter => true
+        LowercaseLetter => true
+        TitlecaseLetter => true
+        ModifierLetter => true
+        OtherLetter => true
+        DecimalNumber => true
+        LetterNumber => true
+        OtherSymbol => is_within(code, framed_letters)
+        NonspacingMark => is_vowel_mark(code)
+        SpacingMark => is_vowel_mark(code)
+        _ => false
+    }
+}
+
+fn is_vowel_mark(code: i64) -> bool {
+    unicode.combining_class(u32(code)) == 0 && !is_within(code, silent_marks) || is_within(code, vowel_marks)
+}
+
+fn is_shown(category: unicode.Category) -> bool {
+    category != Unassigned && category != Control && category != LineSeparator && category != ParagraphSeparator && category != Surrogate
+}
+
+fn is_no_break(code: i64) -> bool {
+    code == 0xA0 || code == 0x2007 || code == 0x202F
+}
+
+fn is_break(code: i64, category: unicode.Category) -> bool {
+    category == SpaceSeparator && !is_no_break(code) || category == LineSeparator || category == ParagraphSeparator
 }
 
 pub fn is_word(code: i64) -> bool {
     in_class(Class.Word, code)
+}
+
+/// The small letter or the digit that `code` is a form of, with its accents, case and frame left out, as glibc's language locales class characters for `[=e=]`. A character that is a form of no other stands for itself.
+pub fn base_letter(code: i64) -> i64 {
+    if code < 128 || code >= raw_base {
+        return lower_code(code)
+    }
+    match code {
+        0xD0 => return 'd'
+        0xF0 => return 'd'
+        0x110 => return 'd'
+        0x111 => return 'd'
+        0x126 => return 'h'
+        0x127 => return 'h'
+        0x13F => return 'l'
+        0x140 => return 'l'
+        0x141 => return 'l'
+        0x142 => return 'l'
+        0xD8 => return 'o'
+        0xF8 => return 'o'
+        0x1FE => return 'o'
+        0x1FF => return 'o'
+        0x419 => return 0x439
+        0x439 => return code
+        _ => {}
+    }
+    let parts = unicode.nfkd(spell(code))
+    var base = code
+    var letters = 0
+    var position = 0
+    for position < parts.len {
+        let letter = Encoding.Utf8.letter_at(parts, position)
+        position += letter.width
+        if letter.code != '(' && letter.code != ')' && !unicode.is_mark(u32(letter.code)) {
+            base = letter.code
+            letters += 1
+        }
+    }
+    lower_code(base when letters == 1 else code)
 }
 
 pub fn lower_code(code: i64) -> i64 {

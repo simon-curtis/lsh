@@ -11,6 +11,8 @@ struct CharSet {
     ranges: Range[] = []
     classes: chars.Class[] = []
     excluded: chars.Class[] = []
+    /// The letters of which it accepts every form.
+    bases: i64[] = []
     /// Whether it accepts every byte that is not part of a character. Otherwise it accepts only those that `ranges` lists.
     stray_bytes: bool = false
 }
@@ -24,6 +26,14 @@ fn lists(set: CharSet, code: i64) -> bool {
     for class in set.classes {
         if chars.in_class(class, code) {
             return true
+        }
+    }
+    if set.bases.len > 0 {
+        let base = chars.base_letter(code)
+        for wanted in set.bases {
+            if wanted == base {
+                return true
+            }
         }
     }
     for class in set.excluded {

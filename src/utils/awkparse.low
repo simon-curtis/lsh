@@ -1752,5 +1752,5 @@ fn awk_plain_text(encoding: chars.Encoding, src: str) -> str? {
 }
 
 fn awk_compile(encoding: chars.Encoding, source: str, ignore_case: bool) -> *regexp.Regex ! regexp.Error {
-    regexp.compile(awk_regex_text(source), regexp.Options { grammar: Awk, encoding, ignore_case })?
+    regexp.compile(awk_regex_text(source), regexp.Options { grammar: Awk, encoding, collates: encoding == Utf8, ignore_case })?
 }

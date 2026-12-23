@@ -213,7 +213,7 @@ fn ls_entry(utility: *Tool, name: str, path: str, stat: sys.Stat) -> LsEntry {
     if stat.kind == sys.Kind.Symlink {
         target = host.readlink(utility.context, path) or ""
     }
-    let key = host.collation_key(name) when host.collating_locale(host.collation_of(utility.context.env)) else name
+    let key = host.collation_key(name) when utility.collates() else name
     LsEntry { name, path, stat, target, key }
 }
 

@@ -21,12 +21,13 @@ const most_patterns = 256
 /// Compiles the right side of `=~`, or finds it among the patterns compiled before.
 fn pattern(shell: *Shell, source: str) -> *regexp.Regex ! regexp.Error {
     let encoding = shell.encoding()
-    let name = "{shell.opts.nocasematch} {encoding == Utf8} {source}"
+    let collates = shell.collating()
+    let name = "{shell.opts.nocasematch} {encoding == Utf8} {collates} {source}"
     match shell.patterns[name] {
         some(known) => return known
         none => {}
     }
-    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, encoding, ignore_case: shell.opts.nocasematch })?
+    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, encoding, collates, ignore_case: shell.opts.nocasematch })?
     if shell.patterns.len >= most_patterns {
         shell.patterns = [:]
     }
