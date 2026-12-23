@@ -90,6 +90,9 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
         utility.uniq_run(config, input, src.descriptor)
         utility.output.flush()
         sys.close_on(handle)
+        if utility.output.failed && !utility.output.interrupted {
+            utility.warn("write error: {utility.output.reason_of()}")
+        }
     } else {
         utility.uniq_run(config, input, src.descriptor)
     }

@@ -269,6 +269,10 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
         config.salt = crypto.random(16)
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
+    if check.len > 0 && output != none {
+        utility.warn("options '-{"C" when check == "quiet" else "c"}o' are incompatible")
+        return utility.give_up(2)
+    }
     if check.len > 0 {
         return utility.sort_check(config, files, check == "quiet")
     }
@@ -353,8 +357,13 @@ fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output
     utility.output = host.out(handle.fd)
     utility.sort_emit(config, entries)
     utility.output.flush()
+    let written = utility.output
     sys.close_on(handle)
     utility.output = saved
+    if written.failed && !written.interrupted {
+        utility.warn("write failed: {shell_quote(output)}: {written.reason_of()}")
+        utility.status = 2
+    }
 }
 
 fn sort_check(utility: *Tool, config: SortConfig, files: str[], quiet: bool) -> i64 {
