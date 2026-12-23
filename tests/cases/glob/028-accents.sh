@@ -38,12 +38,12 @@ check is é '?'
 LC_ALL=C.UTF-8
 dir=$(mktemp -d)
 cd "$dir"
-touch é É àb a ab
+touch é Ü àb a ab
 echo ?
 echo [[:lower:]]
 echo [é]* [!a-z]*
 echo *[!a]
 shopt -s nocaseglob
-echo [é]
+echo [éü]
 cd /
 rm -r "$dir"

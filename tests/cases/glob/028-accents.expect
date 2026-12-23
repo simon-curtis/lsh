@@ -25,8 +25,8 @@ yes: is é ??
 no: is é [[:alpha:]]*
 two bytes
 yes: is é ?
-a É é
+a Ü é
 a é
-é É àb é
-ab É àb é
-É é
+é Ü àb é
+ab Ü àb é
+Ü é

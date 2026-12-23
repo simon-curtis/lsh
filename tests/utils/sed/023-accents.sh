@@ -14,13 +14,13 @@ printf 'aébéc\nxyz\n' | cut -dé -sf1,3 --output-delimiter=,
 seq 6 | paste -d'é,' - - -
 dir=$(mktemp -d)
 cd "$dir"
-touch é É ab
+touch é Ü ab
 find . -name '?' | sort
-find . -iname 'é' | sort
+find . -iname 'é' -o -iname 'ü' | sort
 find . -name '[[:upper:]]'
 find . -iname '[[:lower:]]' | sort
-mkdir ü
-echo hi > ü/é.t
+mkdir ö
+echo hi > ö/é.t
 grep -r --include='?.t' hi .
 cd /
 rm -r "$dir"
