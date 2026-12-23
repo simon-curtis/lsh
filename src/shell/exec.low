@@ -1168,13 +1168,30 @@ fn expand_heredoc(shell: *Shell, heredoc: *syntax.Heredoc) -> str ! Fault {
     shell.expand_one(heredoc.body)
 }
 
-/// Returns a descriptor that reads `body`. A green thread writes it into a pipe.
+/// Returns a descriptor that reads `body`: a file in memory, or where there is none a pipe that a green thread writes.
 fn feed(body: str) -> i64 ! Fault {
+    match memory_file_of(body) {
+        some(descriptor) => return descriptor
+        none => {}
+    }
     let pair = sys.pipe(false) catch {
         failure => fail fault("pipe: {host.reason(failure)}")
     }
     spawn feed_pipe(pair.second, body)
     pair.first
+}
+
+fn memory_file_of(body: str) -> i64? {
+    let descriptor = sys.memory_file("here-document") or return none
+    sys.write_all(descriptor, bytes(body)) or {
+        sys.close_fd(descriptor)
+        return none
+    }
+    let _ = sys.seek(descriptor, 0, sys.Seek.FromStart) or {
+        sys.close_fd(descriptor)
+        return none
+    }
+    some(descriptor)
 }
 
 fn feed_pipe(descriptor: i64, body: str) {

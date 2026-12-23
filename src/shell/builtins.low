@@ -1627,6 +1627,55 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
     0 when line.complete else 1
 }
 
+/// The bytes of a descriptor that other commands go on reading: a file is read in blocks and sought back to the first byte not used, anything else is read a byte at a time.
+struct Input {
+    shell: *Shell
+    descriptor: i64
+    block: u8[]
+    filled: i64
+    used: i64
+}
+
+fn input(shell: *Shell, descriptor: i64) -> *Input {
+    let seekable = (sys.seek(descriptor, 0, sys.Seek.FromCurrent) or -1) >= 0
+    new(Input { shell, descriptor, block: io.buffer(512 when seekable else 1), filled: 0, used: 0 })
+}
+
+fn next_input(input: *Input) -> u8? {
+    if input.used == input.filled {
+        input.filled = input.shell.read_input(input.descriptor, input.block)
+        input.used = 0
+        if input.filled == 0 {
+            return none
+        }
+    }
+    let byte = input.block[input.used]
+    input.used += 1
+    some(byte)
+}
+
+fn give_back(input: *Input) {
+    if input.used < input.filled {
+        let _ = sys.seek(input.descriptor, input.used - input.filled, sys.Seek.FromCurrent) or 0
+    }
+}
+
+/// The next `count` lines of `descriptor`, each up to and with its `delim`.
+fn read_lines(shell: *Shell, descriptor: i64, count: i64, delim: u8) -> u8[] {
+    let input = shell.input(descriptor)
+    defer input.give_back()
+    var data: u8[] = []
+    var left = count
+    for left > 0 {
+        let byte = input.next_input() ?? return data
+        data.push(byte)
+        if byte == delim {
+            left -= 1
+        }
+    }
+    data
+}
+
 struct Line {
     chars: u8[]
     escaped: bool[]
@@ -1636,17 +1685,14 @@ struct Line {
 fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line {
     var chars: u8[] = []
     var escaped: bool[] = []
-    let one = io.buffer(1)
+    let input = shell.input(descriptor)
+    defer input.give_back()
     var pending_escape = false
     for {
         if options.count >= 0 && chars.len >= options.count {
             return Line { chars, escaped, complete: true }
         }
-        let count = shell.read_input(descriptor, one)
-        if count == 0 {
-            return Line { chars, escaped, complete: false }
-        }
-        let byte = one[0]
+        let byte = input.next_input() ?? return Line { chars, escaped, complete: false }
         if pending_escape {
             pending_escape = false
             if byte == '\n' {
@@ -1757,7 +1803,8 @@ fn mapfile(shell: *Shell, argv: str[]) -> i64 {
         argument_index += 1
     }
     let name = argv[argument_index] when argument_index < argv.len else "MAPFILE"
-    let data = host.read_all(shell.fd(fd_number)) or []
+    let descriptor = shell.fd(fd_number)
+    let data = shell.read_lines(descriptor, skip + count, delim) when count > 0 else host.read_all(descriptor) or []
     var items: [i64: str] = [:]
     let variable = shell.var_for(name)
     if keep {
