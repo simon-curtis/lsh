@@ -1,0 +1,58 @@
+status 0
+declare -- value
+declare -- list
+declare -- map
+declare -- number
+declare -- upper
+declare -x exported
+declare -- ref
+declare -- none
+in z new 2 cd
+nested 
+localvar_inherit    	on
+declare -- value="outer"
+declare -a list=([0]="a" [1]="b" [2]="c")
+declare -A map=([key]="text" )
+declare -i number="5"
+declare -u upper="AB"
+declare -x exported="yes"
+declare -- ref="target"
+declare -- none
+in a z c new 7 CD
+nested in
+outernew a b c d 5 AB
+declare -a value=([0]="x")
+declare -- number="5"
+1
+1
+declare -a list=([0]="a" [1]="b" [2]="c")
+declare -A map=([key]="text" )
+declare -a value=([0]="outer")
+outer
+nested given
+declare -x value="given"
+declare -a list=([0]="a" [1]="b" [2]="c")
+declare -A map=([key]="text" )
+declare -x number="7"
+declare -u upper="AB"
+declare -x exported="yes"
+declare -- ref="target"
+declare -- none
+in a z c new 72 CD
+nested in
+outer321
+outer32
+outer3
+outer1
+nested 
+outer a b c []
+declare -i number="5"
+declare -- value="outer"
+declare -a list=([0]="a" [1]="b" [2]="c")
+declare -A map=([key]="text" )
+declare -i number="5"
+declare -u upper="AB"
+declare -x exported="yes"
+declare -- target="aim"
+1 1
+1 1

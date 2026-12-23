@@ -241,8 +241,8 @@ fn settle_given(shell: *Shell, name: str) {
     variable.unset = false
 }
 
-/// Makes or finds `name` in the innermost function scope. It starts with the value given to a command around it, as by `X=2 f`. None when it would hide a read-only global, which bash refuses.
-pub fn local(shell: *Shell, name: str) -> *Var? {
+/// Makes or finds `name` in the innermost function scope. It starts with the value given to a command around it, as by `X=2 f`, and `inherits` starts it as a copy of any other variable it hides. None when it would hide a read-only global, which bash refuses.
+pub fn local(shell: *Shell, name: str, inherits: bool) -> *Var? {
     if shell.frames.len == 0 {
         return shell.global_var(name)
     }
@@ -264,16 +264,21 @@ pub fn local(shell: *Shell, name: str) -> *Var? {
     if outer.readonly && shell.holder(name) == none {
         return none
     }
-    let variable = outer.cover()
+    let variable = outer.cover(inherits)
     variable.local = true
     frame.vars[name] = variable
     variable
 }
 
 /// A new variable that hides `outer`.
-fn cover(outer: *Var) -> *Var {
+fn cover(outer: *Var, inherits: bool) -> *Var {
     if outer.temporary && !outer.unset {
         return new(Var { value: Value.Scalar(scalar_of(outer)), exported: outer.exported })
     }
-    new(Var { value: Value.Scalar(""), unset: true, exported: outer.exported })
+    if !inherits {
+        return new(Var { value: Value.Scalar(""), unset: true, exported: outer.exported })
+    }
+    let variable = copy_var(outer)
+    variable.nameref = false
+    variable
 }

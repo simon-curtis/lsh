@@ -197,6 +197,7 @@ pub struct Options {
     pub lastpipe: bool = false
     pub xpg_echo: bool = false
     pub inherit_errexit: bool = false
+    pub localvar_inherit: bool = false
     pub histexpand: bool = false
     pub history: bool = false
     pub interactive: bool = false

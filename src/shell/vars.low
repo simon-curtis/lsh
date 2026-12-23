@@ -372,6 +372,7 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         }
         return 0
     }
+    let inherits = has('I') || shell.opts.localvar_inherit
     let keeps = !in_function && !has('g') && (has('x') || has('r'))
     var status = 0
     var assigns: syntax.Assign[] = []
@@ -397,7 +398,7 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
             shell.settle_given(name)
         }
         let emptied = in_function && (has('a') || has('A')) && shell.is_given(name)
-        let variable = shell.declared_var(name, in_function, has('g'), has('n')) ?? {
+        let variable = shell.declared_var(name, in_function, has('g'), has('n'), inherits) ?? {
             shell.error("{command}: {name}: readonly variable")
             status = 1
             continue
@@ -425,7 +426,7 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         if keeps {
             shell.settle_given(assignment.name)
         }
-        let variable = shell.declared_var(assignment.name, in_function, has('g'), has('n')) ?? {
+        let variable = shell.declared_var(assignment.name, in_function, has('g'), has('n'), inherits) ?? {
             shell.error("{command}: {assignment.name}: readonly variable")
             status = 1
             continue
@@ -488,9 +489,9 @@ fn conversion_error(variable: *Var, enabled: str) -> str? {
 }
 
 /// The variable that a declaration of `name` is about, made when there is none, or none when a local would hide a read-only global.
-fn declared_var(shell: *Shell, name: str, in_function: bool, global: bool, reference: bool) -> *Var? {
+fn declared_var(shell: *Shell, name: str, in_function: bool, global: bool, reference: bool, inherits: bool) -> *Var? {
     if in_function {
-        return shell.local(name)
+        return shell.local(name, inherits)
     }
     if global {
         let target = shell.resolve(name)

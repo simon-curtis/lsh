@@ -1420,6 +1420,7 @@ fn shopt_value(shell: *Shell, name: str) -> bool? {
         "lastpipe" => shell.opts.lastpipe
         "xpg_echo" => shell.opts.xpg_echo
         "inherit_errexit" => shell.opts.inherit_errexit
+        "localvar_inherit" => shell.opts.localvar_inherit
         "patsub_replacement" => shell.opts.patsub_replacement
         "login_shell" => shell.invocation.login
         _ => shell.shopts[name] ?? shopt_default(name)
@@ -1463,6 +1464,9 @@ pub fn set_shopt(shell: *Shell, name: str, enabled: bool) -> bool {
         }
         "inherit_errexit" => {
             shell.opts.inherit_errexit = enabled
+        }
+        "localvar_inherit" => {
+            shell.opts.localvar_inherit = enabled
         }
         "hostcomplete" => {
             shell.shopts[name] = enabled
