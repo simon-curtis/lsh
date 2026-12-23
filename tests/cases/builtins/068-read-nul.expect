@@ -1,0 +1,11 @@
+status 0
+   0       [   a   b       ]  \n
+   0       [   a   b       ]   [   ]  \n
+   0       [   a   b       ]  \n
+   0       [   a   b       ]   [   ]  \n
+   0       [   a   b       ]  \n
+   0       [   a   b   ]   [   ]  \n
+   0       [   a   b       c       d   ]  \n
+   0       [   a   b   ]   [   c       d   ]  \n
+   0       [   a   b       c   ]  \n
+   0       [   a   ]   [   b   ]  \n

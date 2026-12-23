@@ -1708,8 +1708,9 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
     shell.return_terminal()
     let data = str(line.data)
     let escaped = line.escaped
+    let whole = [data] when data.len > 0 else []
     if options.array.len > 0 {
-        let fields = shell.split_read(data, escaped, -1)
+        let fields = whole when options.exact else shell.split_read(data, escaped, -1)
         let variable = shell.var_for(options.array)
         if variable.readonly {
             shell.error("{options.array}: readonly variable")
@@ -1722,7 +1723,7 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
         let _ = shell.set("REPLY", data)
         return 0 when line.complete else 1
     }
-    let fields = shell.split_read(data, escaped, names.len)
+    let fields = whole when options.exact else shell.split_read(data, escaped, names.len)
     for field_index, name in names {
         let value = fields[field_index] when field_index < fields.len else ""
         if !shell.assign_target(name, value) {
@@ -1799,30 +1800,30 @@ fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line {
         if options.count >= 0 && taken >= options.count && missing == 0 {
             return Line { data, escaped, complete: true }
         }
-        let byte = input.next_input() ?? return Line { data, escaped, complete: false }
-        if pending_escape {
-            pending_escape = false
-            if byte == '\n' {
-                continue
-            }
+        let byte = input.next_input() ?? return Line { data, escaped, complete: options.count > 0 && taken >= options.count }
+        if missing > 0 && byte != 0 {
             data.push(byte)
-            escaped.push(true)
-            taken += 1
+            escaped.push(false)
+            missing = missing - 1 when byte & 0xC0 == 0x80 else 0
             continue
         }
-        if !options.exact && i64(byte) == options.delim {
+        let literal = pending_escape
+        pending_escape = false
+        if literal && byte == '\n' {
+            continue
+        }
+        if !literal && !options.exact && i64(byte) == options.delim {
             return Line { data, escaped, complete: true }
         }
-        if byte == '\\' && !options.raw {
+        if byte == 0 {
+            continue
+        }
+        if !literal && !options.raw && byte == '\\' {
             pending_escape = true
             continue
         }
         data.push(byte)
-        escaped.push(false)
-        if missing > 0 && byte & 0xC0 == 0x80 {
-            missing -= 1
-            continue
-        }
+        escaped.push(literal)
         taken += 1
         missing = encoding.trailing(byte)
     }
