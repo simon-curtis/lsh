@@ -222,6 +222,10 @@ pub fn expand_one(shell: *Shell, word: syntax.Word) -> str ! Fault {
         some(content) => return content
         none => {}
     }
+    match shell.lone_scalar(word)? {
+        some(content) => return content
+        none => {}
+    }
     let assembly = shell.text_builder(false)
     shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     join_fields(assembly.finish())
@@ -241,6 +245,10 @@ pub fn expand_unglobbed(shell: *Shell, word: syntax.Word) -> str[] ! Fault {
 /// Expands the value of an assignment, where a tilde after `:` also expands.
 pub fn expand_value(shell: *Shell, word: syntax.Word) -> str ! Fault {
     match plain_text(word, true) {
+        some(content) => return content
+        none => {}
+    }
+    match shell.lone_scalar(word)? {
         some(content) => return content
         none => {}
     }
@@ -633,6 +641,13 @@ struct Flag {
 }
 
 fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bool) ! Fault {
+    match shell.scalar_text(param)? {
+        some(value) => {
+            builder.emit(value, quoted)
+            return
+        }
+        none => {}
+    }
     match param.op {
         Bad(substitution) => fail Fault.Error("{substitution}: bad substitution", 1, true)
         _ => {}
@@ -696,26 +711,10 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             }
             builder.emit_list(got, quoted)
         }
-        Prefix(longest, word) => {
-            let pat = shell.expand_pattern(word)?
-            builder.emit_list(got.map_vals(fn(value: str) -> str { trim_prefix(shell, value, pat, longest) }), quoted)
-        }
-        Suffix(longest, word) => {
-            let pat = shell.expand_pattern(word)?
-            builder.emit_list(got.map_vals(fn(value: str) -> str { trim_suffix(shell, value, pat, longest) }), quoted)
-        }
-        Replace(all, anchor, pattern_word, with_word) => {
-            let pat = shell.expand_pattern(pattern_word)?
-            let with = shell.expand_pattern(with_word)?
-            builder.emit_list(got.map_vals(fn(value: str) -> str { replace(shell, value, pat, with, all, anchor) }), quoted)
-        }
-        Case(mode, all, pattern_word) => {
-            let pat = match pattern_word {
-                some(word) => shell.expand_pattern(word)?
-                none => "?"
-            }
-            builder.emit_list(got.map_vals(fn(value: str) -> str { change_case(shell, value, pat, mode, all) }), quoted)
-        }
+        Prefix(_, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
+        Suffix(_, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
+        Replace(_, _, _, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
+        Case(_, _, _) => builder.emit_list(got.map_vals(shell.edit(param.op)?), quoted)
         Slice(offset_word, length_word) => {
             if !got.isset && !got.multi && shell.opts.nounset {
                 fail Fault.Error("{param.name}: unbound variable", 1, true)
@@ -788,6 +787,81 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             }
             builder.emit_list(Got { vals: key_list, multi: true, star: !at_sign, isset: true }, quoted)
         }
+    }
+}
+
+/// What `operator` does to each value of a parameter: trimming, replacing, changing case, or nothing.
+fn edit(shell: *Shell, operator: syntax.Op) -> (fn(str) -> str) ! Fault {
+    match operator {
+        Prefix(longest, word) => {
+            let pat = shell.expand_pattern(word)?
+            fn(value: str) -> str { trim_prefix(shell, value, pat, longest) }
+        }
+        Suffix(longest, word) => {
+            let pat = shell.expand_pattern(word)?
+            fn(value: str) -> str { trim_suffix(shell, value, pat, longest) }
+        }
+        Replace(all, anchor, pattern_word, with_word) => {
+            let pat = shell.expand_pattern(pattern_word)?
+            let with = shell.expand_pattern(with_word)?
+            fn(value: str) -> str { replace(shell, value, pat, with, all, anchor) }
+        }
+        Case(mode, all, pattern_word) => {
+            let pat = match pattern_word {
+                some(word) => shell.expand_pattern(word)?
+                none => "?"
+            }
+            fn(value: str) -> str { change_case(shell, value, pat, mode, all) }
+        }
+        _ => fn(value: str) -> str { value }
+    }
+}
+
+/// The value of a named parameter that is a set scalar, when its operator only edits text.
+fn scalar_text(shell: *Shell, param: *syntax.Param) -> str? ! Fault {
+    if param.indirect || param.index != none || param.name.len == 0 || !syntax.is_name_start(param.name[0]) {
+        return none
+    }
+    let edits = match param.op {
+        Plain => false
+        Prefix(_, _) => true
+        Suffix(_, _) => true
+        Replace(_, _, _, _) => true
+        Case(_, _, _) => true
+        _ => return none
+    }
+    let variable = shell.lookup(param.name) ?? return none
+    if variable.unset {
+        return none
+    }
+    let value = match variable.value {
+        Scalar(content) => content
+        Number(number) => "{number}"
+        _ => return none
+    }
+    if !edits {
+        return some(value)
+    }
+    some(shell.edit(param.op)?(value))
+}
+
+/// The text of a word that is one scalar parameter, bare or in double quotes.
+fn lone_scalar(shell: *Shell, word: syntax.Word) -> str? ! Fault {
+    if word.parts.len != 1 {
+        return none
+    }
+    match word.parts[0] {
+        Param(param) => shell.scalar_text(param)?
+        Double(inner) => {
+            if inner.len != 1 {
+                return none
+            }
+            match inner[0] {
+                Param(param) => shell.scalar_text(param)?
+                _ => none
+            }
+        }
+        _ => none
     }
 }
 
