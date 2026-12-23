@@ -12,7 +12,9 @@ import syntax
 pub fn assign(shell: *Shell, assignment: syntax.Assign, local: bool) ! Fault {
     let target = shell.local(assignment.name) when local else shell.var_for(assignment.name)
     shell.assign_into(target, assignment)?
-    shell.forget_paths_on(shell.resolve(assignment.name))
+    if shell.hash.len > 0 {
+        shell.forget_paths_on(shell.resolve(assignment.name))
+    }
     if local && shell.frames.len == 0 {
         shell.globals[assignment.name] = target
     }
