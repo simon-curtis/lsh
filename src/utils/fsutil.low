@@ -203,9 +203,9 @@ fn child_entries(utility: *Tool, path: str) -> sys.DirEntry[] ! io.Error {
     entries
 }
 
-/// Whether `path`, a file with the attributes `status`, is `root`, the root directory, by whatever name. On Windows the top of any drive counts too.
+/// Whether `path`, a file with the attributes `status`, is `root`, the root directory, by whatever name. On Windows the top of any drive counts too, and a drive that does not number its files gives each the inode 0.
 fn is_root_directory(utility: *Tool, path: str, status: sys.Stat, root: sys.Stat) -> bool {
-    if status.device == root.device && status.inode == root.inode {
+    if status.inode != 0 && status.inode == root.inode && status.device == root.device {
         return true
     }
     host.windows && is_root(host.clean(host.shell_path(host.absolute(utility.context, path), utility.context.mounts)))
