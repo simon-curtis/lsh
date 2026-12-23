@@ -115,3 +115,10 @@ pub fn seekable(descriptor: i64) -> bool {
 fn make_symlink(target: str, path: str, directory: bool) ! io.Error {
     sys.symlink(target, path)?
 }
+
+pub const shows_keys = true
+
+/// The settings as they are, since this system has no terminal.
+pub fn reading_settings(before: sys.Termios, keys: bool, silent: bool) -> sys.Termios {
+    before
+}

@@ -1,0 +1,252 @@
+import host
+import std/atomic
+import std/io
+import std/sys
+import std/time
+import std/time/duration
+
+/// The bytes of a descriptor that other commands go on reading: a file is read in blocks and sought back to the first byte not used, anything else is read a byte at a time.
+struct Input {
+    shell: *Shell
+    descriptor: i64
+    block: u8[]
+    filled: i64 = 0
+    used: i64 = 0
+    /// When to give up waiting, on the monotonic clock, or `none` to wait without limit. A file never makes its reader wait.
+    deadline: i64? = none
+    terminal: bool = false
+    /// Something else than input may end the wait for it, so the reader looks for that meanwhile.
+    watched: bool = false
+    /// How many interrupts had arrived when the read began.
+    interrupts: i64 = 0
+    /// What the read changes in the settings of the terminal.
+    grip: *Grip? = none
+    /// The terminal does not show the keys it hands over, so the shell does.
+    shows: bool = false
+    /// The line comes from the editor, for `read -e`.
+    question: *Question? = none
+}
+
+fn input(shell: *Shell, descriptor: i64, timeout: i64?) -> *Input {
+    if host.seekable(descriptor) {
+        return new(Input { shell, descriptor, block: io.buffer(512) })
+    }
+    let input = new(Input { shell, descriptor, block: io.buffer(1), terminal: sys.is_terminal(descriptor), interrupts: atomic.load_int(shell.interrupts) })
+    match timeout {
+        some(limit) => {
+            input.deadline = some(time.monotonic() + limit * 1000)
+        }
+        none => {}
+    }
+    input.watched = timeout != none || (input.terminal && shell.may_be_disturbed())
+    input
+}
+
+/// Whether a signal can do something else than end the process, or another job can have the terminal, while the shell waits for a key.
+fn may_be_disturbed(shell: *Shell) -> bool {
+    shell.tasks.control != none || shell.tasks.inside != none || (shell.takes_signals() && shell.trapping.traps.len > 0)
+}
+
+/// The next byte, or `none` at the end. Fails with `TimedOut` once the deadline has passed. The caller of an input that is not watched stands aside, as `begin` does.
+fn next_input(input: *Input) -> u8? ! io.Error {
+    if input.used == input.filled {
+        input.filled = input.refill()?
+        input.used = 0
+        if input.filled == 0 {
+            return none
+        }
+    }
+    let byte = input.block[input.used]
+    input.used += 1
+    some(byte)
+}
+
+/// Whether the terminal hands over each key at once.
+fn hands_over_keys(input: *Input) -> bool {
+    (input.grip ?? return false).keys
+}
+
+/// Reads more into the block and returns how much. A Windows console ends a line with `\r\n` and sends `\r` for the Enter key, both of which become `\n`.
+fn refill(input: *Input) -> i64 ! io.Error {
+    match input.question {
+        some(question) => return input.ask(question)
+        none => {}
+    }
+    let count = input.read_watched()? when input.watched else sys.read(input.descriptor, input.block)?
+    if input.deadline != none && !input.hands_over_keys() && host.reads_whole_lines(input.descriptor) {
+        input.deadline = none
+    }
+    if host.windows && input.terminal && input.block[0] == '\r' && count > 0 {
+        if !input.hands_over_keys() {
+            return input.refill()
+        }
+        input.block[0] = '\n'
+    }
+    if input.shows && count > 0 {
+        input.show_key(input.block[0])
+    }
+    count
+}
+
+/// Shows `byte` as a terminal would, on the terminal that shows prompts.
+fn show_key(input: *Input, byte: u8) {
+    let shown = "\r\n" when byte == '\n' else ("^" + str([byte ^ 0x40]) when byte < 0x20 || byte == 0x7F else str([byte]))
+    input.shell.tell(input.shell.fd(2), shown)
+}
+
+/// Lets a signal end the shell while the caller reads from an input that is not watched. Returns what `step_back` takes.
+fn begin(input: *Input) -> bool {
+    !input.watched && input.shell.step_aside()
+}
+
+/// Ends the read: puts the terminal back and leaves the bytes not used to the next reader.
+fn end_input(input: *Input) {
+    match input.grip {
+        some(grip) => input.shell.tasks.terminals.loosen(grip, false)
+        none => {}
+    }
+    input.shell.return_terminal()
+    if input.used < input.filled && input.question == none {
+        let _ = sys.seek(input.descriptor, input.used - input.filled, sys.Seek.FromCurrent) or 0
+    }
+}
+
+/// Reads once a byte has come. When the input is the terminal and a job holds it, the shell takes it first, since only the foreground process group can read it, and `return_terminal` gives it back.
+fn read_watched(input: *Input) -> i64 ! io.Error {
+    if !input.await_input()? {
+        return 0
+    }
+    let shell = input.shell
+    if input.terminal {
+        shell.borrow_terminal()
+    }
+    shell.read_blocking(input.descriptor, input.block)
+}
+
+/// Reads from `descriptor`, letting a signal end the shell while nothing comes.
+fn read_blocking(shell: *Shell, descriptor: i64, buf: u8[]) -> i64 ! io.Error {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    sys.read(descriptor, buf)
+}
+
+fn borrow_terminal(shell: *Shell) {
+    let control = shell.tasks.control ?? return
+    let holder = sys.foreground_group(control.tty) or control.group
+    if holder != control.group {
+        sys.set_foreground_group(control.tty, control.group) or {}
+        control.lent = holder
+    }
+}
+
+/// Gives the terminal back to the job `borrow_terminal` took it from.
+fn return_terminal(shell: *Shell) {
+    let control = shell.tasks.control ?? return
+    if control.lent > 0 {
+        sys.set_foreground_group(control.tty, control.lent) or {}
+        control.lent = 0
+    }
+}
+
+/// The longest pause between two looks at whether input has arrived, in nanoseconds.
+const longest_pause = 20000000
+
+/// Waits until there is input and returns true, or returns false when a signal ends the read. Fails with `TimedOut` once the deadline has passed.
+fn await_input(input: *Input) -> bool ! io.Error {
+    var pause = 1000000
+    for {
+        let front = input.is_in_front()
+        let ready = front && (sys.readable_now(input.descriptor) when input.deadline == none else host.input_ready(input.descriptor))
+        if ready && input.time_left() > 0 {
+            return true
+        }
+        if input.is_cut_short() {
+            return false
+        }
+        input.rest(pause)?
+        pause = pause * 2 when pause * 2 < longest_pause else longest_pause
+    }
+}
+
+/// Waits until the terminal has the settings the read wants, and returns whether it has. A job in the background waits until `fg` brings it to the prompt.
+fn await_grip(input: *Input) -> bool ! io.Error {
+    for !input.is_in_front() {
+        if input.is_cut_short() {
+            return false
+        }
+        input.rest(longest_pause)?
+    }
+    true
+}
+
+/// Whether the read may use its input now. The terminal belongs to the job at the prompt, whose read sets it as it needs.
+fn is_in_front(input: *Input) -> bool {
+    if !input.terminal {
+        return true
+    }
+    let shell = input.shell
+    match input.grip {
+        some(grip) => {
+            shell.tasks.terminals.tighten(grip)
+            grip.in_front()
+        }
+        none => shell.has_prompt()
+    }
+}
+
+/// Whether the shell runs in the job at the prompt, or in none.
+fn has_prompt(shell: *Shell) -> bool {
+    let control = shell.tasks.control ?? return true
+    shell.tasks.job == none || control.front == shell.tasks.job
+}
+
+fn time_left(input: *Input) -> i64 {
+    (input.deadline ?? return longest_pause) - time.monotonic()
+}
+
+/// Pauses for `pause` nanoseconds, or until the deadline, after which it fails with `TimedOut`.
+fn rest(input: *Input, pause: i64) ! io.Error {
+    let left = input.time_left()
+    if left <= 0 {
+        fail io.Error.TimedOut
+    }
+    let stepped = input.shell.step_aside()
+    time.sleep_for(duration.nanoseconds(pause when pause < left else left))
+    input.shell.step_back(stepped)
+}
+
+/// Runs the traps of signals that arrived, as bash does while `read` waits, and returns whether one of them or Ctrl+C ends the read.
+fn is_cut_short(input: *Input) -> bool {
+    let shell = input.shell
+    if shell.takes_signals() {
+        shell.poll_signals()
+        if shell.flow != Flow.Normal {
+            return true
+        }
+    }
+    let arrived = atomic.load_int(shell.interrupts)
+    if arrived == input.interrupts {
+        return false
+    }
+    input.interrupts = arrived
+    shell.subshell > 0 || shell.trapping.traps["INT"] == none
+}
+
+/// The next `count` lines of `descriptor`, each up to and with its `delim`.
+fn read_lines(shell: *Shell, descriptor: i64, count: i64, delim: u8) -> u8[] {
+    let input = shell.input(descriptor, none)
+    defer input.end_input()
+    let stepped = input.begin()
+    defer shell.step_back(stepped)
+    var data: u8[] = []
+    var left = count
+    for left > 0 {
+        let next = input.next_input() or none
+        let byte = next ?? return data
+        data.push(byte)
+        if byte == delim {
+            left -= 1
+        }
+    }
+    data
+}

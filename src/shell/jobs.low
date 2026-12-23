@@ -344,6 +344,7 @@ pub fn run_job(shell: *Shell, control: *Control, pipeline: syntax.Pipeline) -> i
     let status = shell.run_timed(pipeline)
     shell.tasks.job = outer
     control.front = outer_front
+    shell.tasks.terminals.loosen_job(some(group))
     if group.pgid == 0 {
         return status
     }
@@ -362,9 +363,16 @@ pub fn run_job(shell: *Shell, control: *Control, pipeline: syntax.Pipeline) -> i
     if group.signaled() {
         sys.set_termios(control.tty, control.modes, false) or {}
     } else {
-        control.modes = sys.termios(control.tty) or control.modes
+        control.note_modes(shell.tasks.terminals)
     }
     status
+}
+
+/// Keeps the terminal settings that a job at the prompt left, which are the ones to restore from now on.
+fn note_modes(control: *Control, terminals: *Terminals) {
+    if terminals.is_untouched() {
+        control.modes = sys.termios(control.tty) or control.modes
+    }
 }
 
 fn pipeline_text(pipeline: syntax.Pipeline) -> str {
@@ -831,6 +839,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
         }
     }
     control.front = outer_front
+    shell.tasks.terminals.loosen_job(job.group)
     sys.set_foreground_group(control.tty, control.group) or {}
     match job.group {
         some(group) => {
@@ -840,7 +849,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
             if group.stopped() || group.signaled() {
                 sys.set_termios(control.tty, control.modes, false) or {}
             } else {
-                control.modes = sys.termios(control.tty) or control.modes
+                control.note_modes(shell.tasks.terminals)
             }
         }
         none => {}
@@ -1102,70 +1111,6 @@ pub fn await_start(shell: *Shell, job: *Job) {
     if group.pgid > 0 {
         job.process_id = group.pgid
         shell.tasks.last_job = group.pgid
-    }
-}
-
-/// Reads from `descriptor` for a command running inside the shell, and fails with `TimedOut` when `deadline` on the monotonic clock passes first. When `descriptor` is the terminal and a job holds it, the shell takes it first, since only the foreground process group can read it, and `return_terminal` gives it back.
-pub fn read_input(shell: *Shell, descriptor: i64, buf: u8[], deadline: i64?) -> i64 ! io.Error {
-    let control = shell.tasks.control ?? {
-        if deadline != none && !shell.await_input(descriptor, deadline)? {
-            return 0
-        }
-        return shell.read_blocking(descriptor, buf)
-    }
-    let terminal = sys.is_terminal(descriptor)
-    if (terminal || deadline != none) && !shell.await_input(descriptor, deadline)? {
-        return 0
-    }
-    if terminal {
-        let holder = sys.foreground_group(control.tty) or control.group
-        if holder != control.group {
-            sys.set_foreground_group(control.tty, control.group) or {}
-            control.lent = holder
-        }
-    }
-    shell.read_blocking(descriptor, buf)
-}
-
-/// The longest pause between two looks at whether input has arrived, in nanoseconds.
-const longest_pause = 20000000
-
-/// Waits until `descriptor` has input and returns true, or returns false when Ctrl+C arrives. Fails with `TimedOut` once `deadline` has passed.
-fn await_input(shell: *Shell, descriptor: i64, deadline: i64?) -> bool ! io.Error {
-    let seen = atomic.load_int(shell.interrupts)
-    var pause = longest_pause when deadline == none else 1000000
-    for {
-        let ready = sys.readable_now(descriptor) when deadline == none else host.input_ready(descriptor)
-        let left = (deadline ?? time.monotonic() + longest_pause) - time.monotonic()
-        if ready && left > 0 {
-            return true
-        }
-        if atomic.load_int(shell.interrupts) != seen {
-            return false
-        }
-        if left <= 0 {
-            fail io.Error.TimedOut
-        }
-        let stepped = shell.step_aside()
-        time.sleep_for(duration.nanoseconds(pause when pause < left else left))
-        shell.step_back(stepped)
-        pause = pause * 2 when pause * 2 < longest_pause else longest_pause
-    }
-}
-
-/// Reads from `descriptor`, letting a signal end the shell while nothing comes.
-fn read_blocking(shell: *Shell, descriptor: i64, buf: u8[]) -> i64 ! io.Error {
-    let stepped = shell.step_aside()
-    defer shell.step_back(stepped)
-    sys.read(descriptor, buf)
-}
-
-/// Gives the terminal back to the job `read_input` took it from.
-pub fn return_terminal(shell: *Shell) {
-    let control = shell.tasks.control ?? return
-    if control.lent > 0 {
-        sys.set_foreground_group(control.tty, control.lent) or {}
-        control.lent = 0
     }
 }
 

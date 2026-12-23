@@ -145,3 +145,23 @@ pub fn restore_code_pages(pages: CodePages) {
         let _ = SetConsoleCP(pages.input)
     }
 }
+
+/// Whether a console shows each key it hands over at once. It shows only what it hands over a line at a time.
+pub const shows_keys = false
+
+const whole_lines = 0x2
+const show_input = 0x4
+const keys_as_sequences = 0x200
+
+/// A copy of the console settings `before` for a `read`. With `keys` the console hands over each key at once, with a sequence for one such as an arrow, and with `silent` it does not show a line as it is typed. Ctrl+C goes on interrupting.
+pub fn reading_settings(before: sys.Termios, keys: bool, silent: bool) -> sys.Termios {
+    edited_settings(before, fn(settings: u8[]) {
+        var mode = io.le32(settings, 0)
+        if keys {
+            mode = mode & ~(whole_lines | show_input) | keys_as_sequences
+        } else if silent {
+            mode = mode & ~show_input
+        }
+        io.set_le32(settings, 0, mode)
+    })
+}

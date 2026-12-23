@@ -106,7 +106,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, `kill` and `pkill` send `HUP`, `INT`, `QUIT`, `USR1`, `USR2`, `ALRM` and `TERM` to another lsh that has a trap for the signal, or for `EXIT` except with `QUIT`, and its traps run. A signal ends any other program at once. So does `kill` at the prompt for a job started there.
 - On Windows, `ps` with no selecting option lists the shell and the processes it started, and theirs, where procps lists the processes of the terminal. It carries out `-A`, `-e`, `-a`, `-d`, `-N`, `-C`, `-p`, `-q`, `-s`, `-u`, `-U`, `--ppid`, `-f`, `-o`, `-h`, `-w`, `--sort` and `--no-headers`, and the BSD `a`, `x`, `u`, `p`, `q`, `U`, `o`, `k`, `h` and `w`, which may follow a `-` as in `-aux`. A user is the account name without its domain, matched ignoring case: the owner of a process Windows lets lsh open, and otherwise the account a Windows service runs as, such as `SYSTEM` or `LOCAL SERVICE`, for a process that runs services. Without administrator rights Windows names no owner for its own processes such as `csrss`, so those show `?`. As with `pgrep`, the user id `-1` matches every process. `TTY` is `?`, `UID` is `-1`, `SESS` is the Windows session, and `STAT` is `R` while a thread runs or is ready to, `T` when every thread is suspended, and `S` otherwise.
 - On Windows, a pipe or socket reports as a pipe and a console or `NUL` as a character device, so `test -S` and `test -b` are never true.
-- On Windows, `read -t` at the console counts the time to the first key press. From then on `read -t 0` reports input, and a read waits for Enter however long that takes.
+- On Windows, `read -t` at the console counts the time to the first key press. From then on `read -t 0` reports input, and a read of a whole line waits for Enter however long that takes. With `-n`, `-N`, `-d` or `-e` each key counts.
 - A character is what the first set of `LC_ALL`, `LC_CTYPE` and `LANG` makes it: UTF-8 when it names UTF-8, else one byte, as in bash and the GNU tools. `$'\u00e9'` always writes UTF-8, and `printf %q` and `${x@Q}` never escape accented letters.
 - A regular expression that takes more than 200,000 steps, about one for each character it lists with its repeats written out, is refused with `Regular expression too big`. Groups may nest as deep as that allows, which is deeper than bash and the GNU tools take.
 - `grep -P` has its own matcher for PCRE2's syntax, without script runs, `(?r)`, `(*NOTEMPTY)`, `(*LIMIT_MATCH=n)` and its relatives, and Unicode properties such as `\p{Emoji}` that are neither a category nor a script. `\p{Greek}` holds the characters whose own script is Greek, and not those that Greek shares with other scripts. A pattern that backtracks a lot may exceed the limit on a line slightly shorter or longer than GNU `grep`'s does.
@@ -114,12 +114,13 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Linux, text in a language locale such as `en_GB.UTF-8` sorts by glibc's rules. lsh matches GNU `sort` on ordinary names, but some strings dense with punctuation and `$` sort differently.
 - On Windows, lsh watches the console for Ctrl+Z. A program that reads console input itself can take the key first, so it may not stop. `kill -STOP %n` stops it.
 - On Windows, a job started in the background ignores Ctrl+C after `fg`, and `suspend` reports that it cannot suspend.
-- A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
+- A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped. A `read` in it that would use the terminal waits until `fg`, where bash stops the job.
 - A `CHLD` trap runs for a background job that ends but not for one that stops, where bash under `set -m` runs it for both. A trap that is one `( ... )` runs once for each child, where bash runs it again after every command that follows.
 - A signal that `kill` sends to `$$` from a subshell ends the whole shell, at once while it waits and otherwise after the command it runs, so the rest of that subshell does not run, where bash's subshell process goes on.
 - A signal that ends the shell also ends the shell scripts it runs inside its own process, after their `EXIT` traps, where bash's child process goes on.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
+- `read -e` has the keys of the prompt's editor and completes file names on Tab. `-E` does the same.
 - `declare -f` cannot keep some spellings the parser does not record. Backquotes print as `$(...)`, and quoting such as `\x` against `'x'` is chosen per character.
 
 ## Tests
@@ -141,6 +142,7 @@ A test that relies on something a machine may lack declares it in the comments a
 | `symlink-parents` | resolve `..` after a symbolic link to the parent of the link's target |
 | `case-names` | keep names that differ only by case apart |
 | `special-names` | allow `*` and `\` in a file name |
+| `terminal` | run `script` of util-linux, which gives a command a terminal of its own |
 
 Declare a need only for what the test cannot check without it, and keep the rest in a test of its own that runs everywhere. Windows keeps a read-only flag, so modes `444` and `644` work there without `file-modes`.
 

@@ -1,0 +1,146 @@
+import host
+import std/atomic
+import std/slices
+import std/sync
+import std/sys
+
+/// The settings that reads have given terminals, shared by every shell of the process.
+pub struct Terminals {
+    lock: sync.Mutex
+    /// The newest last.
+    grips: *Grip[] = []
+    /// The process ends, so nothing changes a terminal again.
+    closed: bool = false
+    /// Set once every signal that ends the process puts the terminals back first.
+    guarded: atomic.Flag
+}
+
+/// What one read changes in the settings of its terminal while it waits.
+struct Grip {
+    descriptor: i64
+    keys: bool
+    silent: bool
+    control: *Control?
+    /// The job that reads, which changes the terminal only while it is the one at the prompt.
+    job: *Group?
+    /// The settings to put back, shared by the grips on one terminal.
+    before: *sys.Termios? = none
+    during: sys.Termios? = none
+    /// The read has yet to get the terminal, or its job has lost it.
+    waiting: bool = true
+}
+
+pub fn new_terminals() -> *Terminals {
+    new(Terminals { lock: sync.mutex(), guarded: atomic.flag() })
+}
+
+/// Makes the signals that would end the process at once go through the shell, as bash does before it changes a terminal.
+fn guard_terminals(shell: *Shell) {
+    if atomic.set(shell.tasks.terminals.guarded) {
+        shell.process_shell().watch_signals(["HUP", "INT", "QUIT", "USR1", "USR2", "ALRM", "TERM"])
+    }
+}
+
+/// The shell that the process was started as.
+fn process_shell(shell: *Shell) -> *Shell {
+    let root = shell.root ?? shell
+    let outer = root.trapping.ending.outer ?? return root.trapping.ending.shells[0]
+    outer.process_shell()
+}
+
+/// Whether the job of `grip` is the one at the prompt.
+fn in_front(grip: *Grip) -> bool {
+    let control = grip.control ?? return true
+    grip.job == none || control.front == grip.job
+}
+
+/// Gives `settings` to the terminal of `grip`. Only the foreground process group may do that, so the shell takes the place of a job that holds the terminal meanwhile.
+fn give_settings(grip: *Grip, settings: sys.Termios) {
+    let control = grip.control ?? {
+        sys.set_termios(grip.descriptor, settings, false) or {}
+        return
+    }
+    let holder = sys.foreground_group(control.tty) or control.group
+    if holder != control.group {
+        sys.set_foreground_group(control.tty, control.group) or {}
+    }
+    sys.set_termios(grip.descriptor, settings, false) or {}
+    if holder != control.group {
+        sys.set_foreground_group(control.tty, holder) or {}
+    }
+}
+
+/// Changes the terminal of `grip` if it waits for that and its job is at the prompt.
+fn tighten(terminals: *Terminals, grip: *Grip) {
+    sync.lock(terminals.lock)
+    defer sync.unlock(terminals.lock)
+    if !grip.waiting || terminals.closed || !grip.in_front() {
+        return
+    }
+    let found = sys.termios(grip.descriptor) or return
+    var before = new(found)
+    for other in terminals.grips {
+        if host.same_settings(other.during ?? continue, found) {
+            before = other.before ?? before
+        }
+    }
+    grip.before = some(before)
+    let during = host.reading_settings(*before, grip.keys, grip.silent)
+    grip.during = some(during)
+    grip.waiting = false
+    grip.give_settings(during)
+    terminals.grips.push(grip)
+}
+
+/// Gives the terminal of `grip` the settings of the newest other read of it, or else those it had before. `waiting` says that the read goes on without the terminal.
+fn loosen(terminals: *Terminals, grip: *Grip, waiting: bool) {
+    sync.lock(terminals.lock)
+    defer sync.unlock(terminals.lock)
+    if !slices.contains(terminals.grips, grip) {
+        return
+    }
+    terminals.grips = slices.filter(terminals.grips, fn(other) other != grip)
+    grip.waiting = waiting
+    let before = grip.before ?? return
+    var settings = *before
+    for other in terminals.grips {
+        if other.before == grip.before {
+            settings = other.during ?? settings
+        }
+    }
+    grip.give_settings(settings)
+}
+
+/// Puts back what the reads of `job` changed, once the job is not at the prompt any more. They change it again if the job comes back.
+fn loosen_job(terminals: *Terminals, job: *Group?) {
+    for grip in terminals.held() {
+        if job != none && grip.job == job {
+            terminals.loosen(grip, true)
+        }
+    }
+}
+
+fn held(terminals: *Terminals) -> *Grip[] {
+    sync.lock(terminals.lock)
+    defer sync.unlock(terminals.lock)
+    terminals.grips
+}
+
+/// Whether no read has changed a terminal, so its settings are those that programs left.
+fn is_untouched(terminals: *Terminals) -> bool {
+    terminals.held().len == 0
+}
+
+/// Puts every terminal back, for good when `ending` says that the process ends next.
+pub fn put_back(terminals: *Terminals, ending: bool) {
+    sync.lock(terminals.lock)
+    defer sync.unlock(terminals.lock)
+    terminals.closed = terminals.closed || ending
+    for grip in terminals.grips {
+        match grip.before {
+            some(before) => grip.give_settings(*before)
+            none => {}
+        }
+    }
+    terminals.grips = []
+}

@@ -104,8 +104,7 @@ fn run_input(session: *shell.Shell, line: CommandLine) {
     session.startup(line.start)
     if session.opts.interactive {
         shell.interactive(session)
-        host.clear_temp()
-        os.exit(session.status)
+        session.quit(session.status)
         return
     }
     let stepped = session.step_aside()
@@ -133,8 +132,7 @@ fn run_script(session: *shell.Shell, line: CommandLine) {
                 }
                 NotScript(problem) => host.complain(session.io_quick(), script, "{script}: {problem}")
             }
-            host.clear_temp()
-            os.exit(status)
+            session.quit(status)
             return
         }
     }
@@ -197,6 +195,5 @@ fn finish(session: *shell.Shell, source: str) {
     session.flow = shell.Flow.Normal
     session.claim_end()
     session.run_exit_trap()
-    host.clear_temp()
-    os.exit(session.status)
+    session.quit(session.status)
 }

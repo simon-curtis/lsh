@@ -204,3 +204,37 @@ pub fn reads_whole_lines(descriptor: i64) -> bool {
 fn make_symlink(target: str, path: str, directory: bool) ! io.Error {
     sys.symlink(target, path)?
 }
+
+/// Whether a terminal shows each key it hands over at once, unless told not to.
+pub const shows_keys = true
+
+const input_flags = 0
+const output_flags = 4
+const local_flags = 12
+const control_chars = 17
+const time_index = 5
+const least_index = 6
+const newline_to_return = 0x40
+const return_to_newline = 0x100
+const show_newline_as_pair = 0x5
+const signal_keys = 0x8001
+const whole_lines = 0x2
+const show_input = 0x68
+
+/// A copy of the terminal settings `before` for a `read`, as bash makes them. With `keys` the terminal hands over each key at once, and with `silent` it does not show them. Ctrl+C and Ctrl+Z go on sending their signals.
+pub fn reading_settings(before: sys.Termios, keys: bool, silent: bool) -> sys.Termios {
+    edited_settings(before, fn(settings: u8[]) {
+        var local = io.le32(settings, local_flags)
+        if silent {
+            local = local & ~show_input
+        }
+        if keys {
+            local = local & ~whole_lines | signal_keys
+            io.set_le32(settings, input_flags, io.le32(settings, input_flags) & ~newline_to_return | return_to_newline)
+            io.set_le32(settings, output_flags, io.le32(settings, output_flags) | show_newline_as_pair)
+            settings[control_chars + time_index] = 0
+            settings[control_chars + least_index] = 1
+        }
+        io.set_le32(settings, local_flags, local)
+    })
+}

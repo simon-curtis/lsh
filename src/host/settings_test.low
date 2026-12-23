@@ -1,0 +1,35 @@
+import std/io
+import std/sys
+import std/term
+import std/testing
+
+fn test_reading_settings_change_a_real_terminal(test: *testing.T) {
+    if windows {
+        return
+    }
+    using pty = term.open_pty() or return test.fatal("no pseudo-terminal")
+    let slave = pty.handle.slave
+    let before = sys.termios(slave) or return test.fatal("no settings")
+    let quiet = reading_settings(before, true, true)
+    test.is_true(sys.is_raw(quiet))
+    test.is_false(sys.is_raw(before))
+    test.is_false(same_settings(before, quiet))
+    sys.set_termios(slave, quiet, false) or return test.fatal("not applied")
+    test.is_true(same_settings(sys.termios(slave) or before, quiet))
+    sys.write_all(pty.handle.master, bytes("a")) or {}
+    let byte = io.buffer(1)
+    test.equal(sys.read(slave, byte) or 0, 1)
+    test.equal(byte[0], 'a')
+    sys.set_termios(slave, before, false) or {}
+    test.is_true(same_settings(sys.termios(slave) or quiet, before))
+}
+
+fn test_a_silent_line_stays_a_line(test: *testing.T) {
+    if windows {
+        return
+    }
+    using pty = term.open_pty() or return test.fatal("no pseudo-terminal")
+    let before = sys.termios(pty.handle.slave) or return test.fatal("no settings")
+    test.is_false(sys.is_raw(reading_settings(before, false, true)))
+    test.is_true(same_settings(reading_settings(before, false, false), before))
+}

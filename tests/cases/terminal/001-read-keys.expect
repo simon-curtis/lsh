@@ -1,0 +1,35 @@
+status 0
+silent
+password? [abc]
+icanon 
+echo 
+one key
+key? a[a]
+icanon 
+echo 
+one silent key
+key? [a]
+icanon 
+echo 
+exact
+keys? a^J[a
+]
+icanon 
+echo 
+delimiter
+keys? ab:[ab]
+icanon 
+echo 
+two bytes
+key? é[1]
+icanon 
+echo 
+another descriptor
+keys? [abc]
+icanon 
+echo 
+redirected
+key? a[a]
+piped
+icanon 
+echo 

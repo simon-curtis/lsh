@@ -838,23 +838,10 @@ fn run_select(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.Lis
     status
 }
 
+/// The line typed at the menu of `select`, which reads it as `read` does, or none when the input or the time ends first.
 fn read_menu_line(shell: *Shell) -> str? {
-    defer shell.return_terminal()
-    let one: u8[] = [0]
-    var line: u8[] = []
-    for {
-        let count = shell.read_input(shell.fd(0), one, none) or 0
-        if count == 0 {
-            if line.len == 0 {
-                return none
-            }
-            return str(line)
-        }
-        if one[0] == '\n' {
-            return str(line)
-        }
-        line.push(one[0])
-    }
+    let line = shell.read_line(shell.fd(0), ReadOptions { timeout: shell.default_timeout() }) or return none
+    some(str(line.data)) when line.status == 0 else none
 }
 
 /// Starts `body` as a coprocess: `name[0]` reads its output, `name[1]` writes its input, and `name_PID` is the job `wait` takes.
@@ -2217,6 +2204,7 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     child.invocation.pid = shell.invocation.pid
     child.tasks.inline = true
     child.tasks.inside = shell.tasks.inside
+    child.tasks.terminals = shell.tasks.terminals
     child.interrupts = shell.interrupts
     shell.adopt(child)
     let _ = child.run_source(src)

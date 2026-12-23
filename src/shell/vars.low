@@ -2,6 +2,7 @@ import host
 import signals = std/os/signal
 import std/atomic
 import std/os
+import std/sync
 import std/sys
 import std/slices
 import std/text
@@ -973,9 +974,9 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> 
         status: 0, flow: Flow.Normal, subshell: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0,
         exiting: false, sources: 0, seed: none, interrupts: atomic.int(0)
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now(), counted_from: time.now() -% seconds })
-        tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds() })
+        tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds(), terminals: new_terminals() })
         session: new(Session {})
-        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watched: [], trapped: atomic.int(0), ending: new_ending(atomic.int(0)), killed: false, children: children_of(atomic.int(uncounted)) })
+        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watching: sync.mutex(), watched: [], trapped: atomic.int(0), ending: new_ending(atomic.int(0)), killed: false, children: children_of(atomic.int(uncounted)) })
         process_subs: new(ProcessSubs {})
     })
     shell.trapping.ending.shells = [shell]
@@ -1088,6 +1089,8 @@ pub fn note_trap(shell: *Shell, name: str, set: bool) {
 
 /// Starts forwarding the operating system signals behind the traps `names` to the shell, each one once. A script leaves alone the signals it was started with ignored, as `nohup` does with HUP.
 pub fn watch_signals(shell: *Shell, names: str[]) {
+    sync.lock(shell.trapping.watching)
+    defer sync.unlock(shell.trapping.watching)
     var fresh: signals.Signal[] = []
     for name in names {
         if !shell.trapping.watched.contains(name) {
@@ -1136,6 +1139,7 @@ fn forward(shell: *Shell, arrivals: chan[signals.Signal]) {
             continue
         }
         if ending || (atomic.load_int(shell.trapping.ending.state) == state_over && which != signals.Signal.Hangup) {
+            shell.tasks.terminals.put_back(true)
             die_of(number)
         }
         ending = true
@@ -1233,6 +1237,8 @@ fn end_by_signal(ending: *Ending, number: i64) {
     if number == 2 && ending.outer == none {
         let _ = atomic.add_int(ending.shells[0].interrupts, 1)
     }
+    let terminals = ending.shells[0].tasks.terminals
+    terminals.put_back(false)
     var index = ending.shells.len - 1
     for index >= 0 {
         ending.shells[index].finish_for_signal(number)
@@ -1251,6 +1257,7 @@ fn end_by_signal(ending: *Ending, number: i64) {
     for atomic.load_int(ending.enders) > 0 {
         time.sleep_for(duration.milliseconds(5))
     }
+    terminals.put_back(true)
     host.clear_temp()
     die_of(number)
 }

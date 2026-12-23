@@ -1,0 +1,33 @@
+import std/slices
+import std/sys
+
+/// A copy of `before` that `edit` has changed in the system's own form. `sys.Termios` changes nothing but every setting at once, for raw mode, so `edit` gets a view of the copy's bytes.
+fn edited_settings(before: sys.Termios, edit: fn(u8[])) -> sys.Termios {
+    let copy = new(sys.raw_mode(before))
+    let original = settings_of(before)
+    let place = pin(copy)
+    let settings = settings_at(place)
+    for index, byte in original {
+        settings[index] = byte
+    }
+    edit(settings)
+    unpin(place)
+    *copy
+}
+
+pub fn same_settings(left: sys.Termios, right: sys.Termios) -> bool {
+    slices.equal(settings_of(left), settings_of(right))
+}
+
+fn settings_of(settings: sys.Termios) -> u8[] {
+    let place = pin(new(settings))
+    defer unpin(place)
+    slices.concat(settings_at(place), [])
+}
+
+/// The bytes of the `sys.Termios` at `place`, which is one slice: an address, then a length.
+fn settings_at(place: ptr) -> u8[] {
+    let address: ptr[ptr[u8]] = place
+    let words: ptr[i64] = place
+    view(load(address), view(words, 2)[1])
+}

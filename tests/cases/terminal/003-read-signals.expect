@@ -1,0 +1,31 @@
+status 0
+Ctrl+C ends the shell, whose EXIT trap has its terminal back
+keys? icanon 
+echo 
+130
+icanon 
+echo 
+without a trap
+keys? 130
+icanon 
+echo 
+by another signal
+keys? icanon 
+echo 
+143
+icanon 
+echo 
+a trap runs while read waits
+key? trapped
+142
+icanon 
+echo 
+a trap ends the shell
+line? trapped
+3
+icanon 
+echo 
+the EXIT trap reads a key
+line? 142
+icanon 
+echo 

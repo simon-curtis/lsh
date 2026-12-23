@@ -1,0 +1,31 @@
+status 0
+backspace and end of file are characters while keys come one by one
+keys? $'a\177\004b'
+icanon 
+echo 
+they edit a silent line
+line? ab
+icanon 
+echo 
+end of file
+line? 1 []
+icanon 
+echo 
+typed ahead
+key? [a] [bc] [def] [ghi]
+icanon 
+echo 
+out of time
+keys? 142 [ab]
+icanon 
+echo 
+out of time by TMOUT
+line? 142 []
+icanon 
+echo 
+function, subshell and command substitution
+line? [a]
+[b]
+[c]
+icanon 
+echo 

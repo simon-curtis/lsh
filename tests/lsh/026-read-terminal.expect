@@ -1,0 +1,29 @@
+status 0
+a trap reads while read waits
+key? then? 142
+142
+icanon 
+echo 
+two reads of one terminal
+key? 142
+icanon 
+echo 
+the shell ends while a job reads
+ends? 
+icanon 
+echo 
+a signal ends the shell from a subshell
+line? bye
+143
+icanon 
+echo 
+a killed job lets go of the terminal
+143
+line? abc
+[abc]
+icanon 
+echo 
+the editor
+line? [ab cz]
+icanon 
+echo 

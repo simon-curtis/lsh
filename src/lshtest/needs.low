@@ -1,5 +1,6 @@
 import std/file
 import std/io
+import std/process
 import std/slices
 import std/sys
 import std/text
@@ -21,6 +22,7 @@ fn known_needs() -> Need[] {
         Need { name: "symlink-parents", lack: "`..` after a symbolic link does not lead to the parent of the link's target here", tried: follows_parents },
         Need { name: "case-names", lack: "names that differ only by case are one file here", tried: tells_case_apart },
         Need { name: "special-names", lack: "a file name cannot hold `*` or `\\` here", tried: allows_special_names },
+        Need { name: "terminal", lack: "`script` of util-linux, which gives a case a terminal, does not run here", tried: gives_terminal },
     ]
 }
 
@@ -107,6 +109,11 @@ fn tells_case_apart(dir: str) -> bool {
 
 fn allows_special_names(dir: str) -> bool {
     holds_names(dir, ["*", "back\\slash"])
+}
+
+fn gives_terminal(dir: str) -> bool {
+    let run = process.run(process.command("script", ["-qec", "test -t 0", "/dev/null"]), []) or return false
+    run.status == process.Exit.Exited(0)
 }
 
 fn holds_names(dir: str, names: str[]) -> bool {

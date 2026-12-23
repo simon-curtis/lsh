@@ -2,6 +2,7 @@ import chars
 import host
 import regexp
 import std/atomic
+import std/sync
 import std/text
 import syntax
 
@@ -415,6 +416,7 @@ pub struct Tasks {
     pub taken: atomic.Int
     pub owned: i64[]
     pub holds: *Holds
+    pub terminals: *Terminals
     /// The descriptors this background job holds open, as `hold_fds` gave them.
     pub held: i64[] = []
     /// The background job this shell runs in.
@@ -465,6 +467,8 @@ pub struct Trapping {
     pub wake: chan[bool]
     /// `wait` waits, until a trap other than CHLD's runs.
     pub waiting: bool = false
+    pub watching: sync.Mutex
+    /// The signals that `watch_signals` forwards, which `watching` guards.
     pub watched: str[]
     /// The signals that have a trap, one bit each, for the task that receives them.
     pub trapped: atomic.Int

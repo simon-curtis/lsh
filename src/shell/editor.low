@@ -1,6 +1,7 @@
 import host
 import std/base64
 import std/file
+import std/io
 import std/slices
 import std/sys
 import std/term
@@ -16,7 +17,6 @@ struct Editor {
     prompt: str
     prompt_width: i64
     columns: i64
-    rows: i64
     /// The screen row of the cursor, counted from the row the prompt's last line starts on.
     row: i64
     line: u8[]
@@ -51,6 +51,34 @@ struct Editor {
     menu: *Menu = new(Menu {})
     /// Where the selection started, which runs from there to the cursor, or -1.
     anchor: i64 = -1
+    /// The `read -e` whose line this is, in place of a command line.
+    input: *Input? = none
+}
+
+/// What the `read -e` that uses the editor asks for.
+fn question(editor: *Editor) -> *Question? {
+    (editor.input ?? return none).question
+}
+
+/// Reads one key press from where the line comes from.
+fn read_key(editor: *Editor) -> Press? {
+    match editor.input {
+        some(input) => read_press(input.descriptor)
+        none => read_press(0)
+    }
+}
+
+/// What `read -e` asks for.
+struct Question {
+    prompt: str
+    /// The text the line starts with.
+    initial: str
+    /// The characters after which the line ends, or -1.
+    count: i64
+    /// The byte that ends the line.
+    delim: i64
+    exact: bool
+    silent: bool
 }
 
 /// The completions Tab lists below the line, empty while none are listed.
@@ -102,15 +130,73 @@ pub fn edit_line(shell: *Shell, report: str, prompt: str, refresh: Refresh?) -> 
         }
         return shell.read_plain(report + prompt)
     }
-    let split = last_index(prompt, '\n') + 1
-    let size = term.size(2) or term.Size { columns: 80, rows: 24 }
-    let tail = prompt[split..]
-    let editor = new(Editor { shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, rows: size.rows when size.rows > 0 else 24, row: 0, line: [], cursor: 0, shown: shell.session.history.len, draft: "", refresh })
+    let editor = shell.new_editor(prompt)
+    editor.refresh = refresh
     defer editor.end_refresh()
     editor.ahead = report + rows_text(editor.lead)
     editor.redraw()
+    editor.take_line() or Read.End
+}
+
+fn new_editor(shell: *Shell, prompt: str) -> *Editor {
+    let split = last_index(prompt, '\n') + 1
+    let size = term.size(2) or term.Size { columns: 80, rows: 24 }
+    let tail = prompt[split..]
+    new(Editor { shell, lead: visible(prompt[..split]), prompt: visible(tail), prompt_width: prompt_width(tail), columns: size.columns when size.columns > 0 else 80, row: 0, line: [], cursor: 0, shown: shell.session.history.len, draft: "" })
+}
+
+/// Fills the block of `input` with the line typed as the answer to `question`, and returns its length, which is 0 at the end of the input. A line that goes on after a backslash asks again without the prompt.
+fn ask(input: *Input, question: *Question) -> i64 ! io.Error {
+    let editor = input.shell.new_editor(question.prompt)
+    editor.input = some(input)
+    if question.silent {
+        input.shell.tell(input.shell.fd(2), question.prompt)
+    }
+    editor.ahead = rows_text(editor.lead) + ("\x1b7" when editor.follows_text() else "")
+    editor.insert(question.initial)
+    editor.redraw()
+    question.prompt = ""
+    question.initial = ""
+    match editor.take_line()? {
+        Line(typed) => {
+            input.block = bytes(typed)
+            if !question.exact {
+                input.block.push(u8(question.delim))
+            }
+        }
+        _ => {
+            input.block = []
+        }
+    }
+    input.block.len
+}
+
+/// Whether `key` ends the answer to `question`.
+fn ends_with(question: *Question, key: term.Key) -> bool {
+    match key {
+        Enter => question.delim == '\n'
+        Char(char) => i64(char) == question.delim
+        Ctrl(char) => i64(char) & 0x1F == question.delim
+        _ => false
+    }
+}
+
+/// Whether the line holds as many characters as the read takes.
+fn is_full(editor: *Editor) -> bool {
+    let question = editor.question() ?? return false
+    question.count > 0 && text.char_count(str(editor.line)) >= question.count
+}
+
+/// Acts on keys until one ends the line. Fails with `TimedOut` when a `read -e` runs out of time.
+fn take_line(editor: *Editor) -> Read ! io.Error {
     var queued: term.Key? = none
+    var pressed = false
     for {
+        if pressed && editor.is_full() {
+            editor.newline()
+            return Read.Line(str(editor.line))
+        }
+        pressed = true
         var press = Press { key: term.Key.Unknown }
         match queued {
             some(queued_key) => {
@@ -118,14 +204,26 @@ pub fn edit_line(shell: *Shell, report: str, prompt: str, refresh: Refresh?) -> 
                 queued = none
             }
             none => {
-                press = editor.next_key() ?? {
-                    editor.close_hints()
-                    editor.newline()
-                    return Read.End
+                press = editor.next_key()? ?? {
+                    return editor.end_line()
                 }
             }
         }
         let key = press.key
+        match editor.question() {
+            some(question) => {
+                if !editor.menu.open() && question.ends_with(key) {
+                    editor.newline()
+                    return Read.Line(str(editor.line))
+                }
+                if key == term.Key.Enter && !editor.menu.open() {
+                    editor.insert("\r")
+                    editor.redraw()
+                    continue
+                }
+            }
+            none => {}
+        }
         if editor.menu.open() && !steers_menu(key) {
             editor.close_hints()
         }
@@ -159,9 +257,7 @@ pub fn edit_line(shell: *Shell, report: str, prompt: str, refresh: Refresh?) -> 
                 match char {
                     'd' => {
                         if editor.line.len == 0 {
-                            editor.close_hints()
-                            editor.newline()
-                            return Read.End
+                            return editor.end_line()
                         }
                         editor.delete_forward()
                     }
@@ -223,6 +319,15 @@ pub fn edit_line(shell: *Shell, report: str, prompt: str, refresh: Refresh?) -> 
         editor.browsed = false
         editor.redraw()
     }
+}
+
+/// Ends the line for good at the end of the input. Only the prompt moves on to a new row for it.
+fn end_line(editor: *Editor) -> Read {
+    editor.close_hints()
+    if editor.question() == none {
+        editor.newline()
+    }
+    Read.End
 }
 
 /// Acts on a key that is not a character. `held` is where the selection started before this key, or -1.
@@ -333,12 +438,23 @@ fn copy(editor: *Editor, anchor: i64) {
 
 /// The line as drawn, with its syntax coloured and the selection shown.
 fn painted_line(editor: *Editor) -> str {
+    if editor.question() != none {
+        return str(editor.line)
+    }
     let span = editor.span(editor.cursor when editor.anchor < 0 else editor.anchor)
     highlight(str(editor.line), span.from, span.until)
 }
 
 /// The next key, redrawing the prompt meanwhile if `git status` answers before a key comes.
-fn next_key(editor: *Editor) -> Press? {
+fn next_key(editor: *Editor) -> Press? ! io.Error {
+    match editor.input {
+        some(input) => {
+            if !input.await_input()? {
+                return none
+            }
+        }
+        none => {}
+    }
     for {
         let active = editor.refresh ?? break
         if host.key_waiting() {
@@ -357,7 +473,7 @@ fn next_key(editor: *Editor) -> Press? {
     }
     let stepped = editor.shell.step_aside()
     defer editor.shell.step_back(stepped)
-    read_press(0)
+    editor.read_key()
 }
 
 fn end_refresh(editor: *Editor) {
@@ -399,6 +515,9 @@ fn rows_text(lead: str) -> str {
 }
 
 fn update_hints(editor: *Editor) {
+    if editor.question() != none {
+        return
+    }
     let typed = str(editor.line)
     editor.picked = -1
     editor.hint_first = 0
@@ -459,7 +578,8 @@ fn menu_rows(editor: *Editor, line_rows: i64) -> str[] {
     var out: str[] = []
     let width = editor.columns - 1
     let total = editor.menu.items.len
-    var visible = editor.rows - line_rows - 1
+    let size = term.size(2) or term.Size { columns: 80, rows: 24 }
+    var visible = (size.rows when size.rows > 0 else 24) - line_rows - 1
     if visible > most_menu_rows {
         visible = most_menu_rows
     }
@@ -708,7 +828,7 @@ fn search(editor: *Editor) -> term.Key? {
         editor.prompt = "{label}`{query}': "
         editor.prompt_width = term.visible_width(editor.prompt)
         editor.redraw()
-        let press = read_press(0) ?? return some(term.Key.Enter)
+        let press = editor.read_key() ?? return some(term.Key.Enter)
         let key = press.key
         let from = match key {
             Char(char) => {
@@ -767,11 +887,32 @@ fn search(editor: *Editor) -> term.Key? {
 }
 
 fn show(editor: *Editor, content: str) {
+    match editor.question() {
+        some(question) => {
+            if question.silent {
+                return
+            }
+        }
+        none => {}
+    }
     editor.shell.tell(editor.shell.fd(2), content)
+}
+
+/// Whether the line starts where the cursor was, since `read -e` got no prompt and a command may have written one.
+fn follows_text(editor: *Editor) -> bool {
+    editor.question() != none && editor.prompt.len == 0
 }
 
 /// Moves the cursor past the end of the line and onto a new row.
 fn newline(editor: *Editor) {
+    if editor.follows_text() {
+        if editor.cursor < editor.line.len {
+            editor.cursor = editor.line.len
+            editor.redraw()
+        }
+        editor.show("\n")
+        return
+    }
     editor.to_end()
     editor.show("\r\n")
 }
@@ -793,6 +934,14 @@ fn end_column(editor: *Editor) -> i64 {
 fn redraw(editor: *Editor) {
     var output = editor.ahead
     editor.ahead = ""
+    if editor.follows_text() {
+        output += "\x1b8" + str(editor.line) + "\x1b[J"
+        if editor.cursor < editor.line.len {
+            output += "\x1b8" + str(editor.line[..editor.cursor])
+        }
+        editor.show(output)
+        return
+    }
     if editor.row > 0 {
         output += "\x1b[{editor.row}A"
     }
@@ -947,6 +1096,10 @@ fn complete_word(editor: *Editor) {
     let cword = words.len - 1
     let word = words[cword]
     let plain = dequote(word)
+    if editor.question() != none {
+        editor.offer(word, shell.file_names(plain, false), false, true, "paths")
+        return
+    }
     if cword == 0 {
         let path = text.index_byte(plain, '/') >= 0
         editor.offer(word, shell.file_names(plain, false) when path else shell.command_names(plain), false, path, "paths" when path else "commands")
@@ -998,6 +1151,9 @@ fn offer(editor: *Editor, word: str, found: str[], nospace: bool, filenames: boo
     let common = common_prefix(unique)
     if common.len > dequote(word).len {
         editor.replace_word(word, quote_name(common) when filenames else common)
+        return
+    }
+    if editor.follows_text() {
         return
     }
     var shown: str[] = []

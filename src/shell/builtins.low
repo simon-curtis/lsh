@@ -1751,6 +1751,15 @@ struct ReadOptions {
     descriptor: i64 = 0
     /// Microseconds to wait for the whole line, or `none` without a limit.
     timeout: i64? = none
+    silent: bool = false
+    /// The terminal's line comes from the editor, which starts with `initial`.
+    edits: bool = false
+    initial: str = ""
+}
+
+/// Whether the read ends elsewhere than at the end of a line, so it takes each key as it comes.
+fn takes_keys(options: ReadOptions) -> bool {
+    options.count > 0 || options.delim != '\n'
 }
 
 /// The status of a `read` that ran out of time, which names `SIGALRM`.
@@ -1771,6 +1780,8 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
             offset += 1
             if text.index_byte("rseE", letter) >= 0 {
                 options.raw = options.raw || letter == 'r'
+                options.silent = options.silent || letter == 's'
+                options.edits = options.edits || letter == 'e' || letter == 'E'
                 continue
             }
             var value = argument[offset..]
@@ -1798,22 +1809,17 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
         return 1
     }
     if options.timeout == none {
-        options.timeout = parse_timeout(shell.get_or("TMOUT", ""))
-        if options.timeout == some(0) {
-            options.timeout = none
-        }
-    }
-    if options.prompt.len > 0 && sys.is_terminal(descriptor) {
-        shell.tell(shell.fd(2), options.prompt)
+        options.timeout = shell.default_timeout()
     }
     let line = shell.read_line(descriptor, options) catch {
         failure => {
-            shell.return_terminal()
             shell.error("read: {options.descriptor}: read error: {"Bad file descriptor" when descriptor < 0 else host.reason(failure)}")
             return 1
         }
     }
-    shell.return_terminal()
+    if shell.flow != Flow.Normal {
+        return shell.status
+    }
     let cutter = shell.cutter(line, options.exact)
     match options.array {
         some(array) => return line.status when shell.fill_array(array, cutter.words()) else 1
@@ -1829,6 +1835,12 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
         }
     }
     line.status
+}
+
+/// How long `TMOUT` lets a read wait, in microseconds, or `none` without a limit.
+fn default_timeout(shell: *Shell) -> i64? {
+    let limit = parse_timeout(shell.get_or("TMOUT", "")) ?? 0
+    some(limit) when limit > 0 else none
 }
 
 /// Sets the option `letter` of `read` to `value`, and returns what is wrong with the value, or `none`.
@@ -1849,6 +1861,9 @@ fn read_option_problem(shell: *Shell, mut options: ReadOptions, letter: u8, valu
         }
         'p' => {
             options.prompt = value
+        }
+        'i' => {
+            options.initial = value
         }
         'u' => {
             options.descriptor = parse_count(value) ?? return some("{value}: invalid file descriptor specification")
@@ -1949,68 +1964,36 @@ fn fill_elements(shell: *Shell, name: str, words: str[]) ! Fault {
     }
 }
 
-/// The bytes of a descriptor that other commands go on reading: a file is read in blocks and sought back to the first byte not used, anything else is read a byte at a time.
-struct Input {
-    shell: *Shell
-    descriptor: i64
-    block: u8[]
-    filled: i64 = 0
-    used: i64 = 0
-    /// When to give up waiting, on the monotonic clock, or `none` to wait without limit. A file never makes its reader wait.
-    deadline: i64? = none
-}
-
-fn input(shell: *Shell, descriptor: i64, timeout: i64?) -> *Input {
-    if host.seekable(descriptor) {
-        return new(Input { shell, descriptor, block: io.buffer(512) })
+/// Makes the terminal behind `input` ready for a read with `options` and shows the prompt. Returns false when a signal ends the read first.
+fn prepare(input: *Input, options: ReadOptions) -> bool ! io.Error {
+    if !input.terminal {
+        return true
     }
-    let limit = timeout ?? return new(Input { shell, descriptor, block: io.buffer(1) })
-    new(Input { shell, descriptor, block: io.buffer(1), deadline: some(time.monotonic() + limit * 1000) })
-}
-
-/// The next byte, or `none` at the end. Fails with `TimedOut` once the deadline has passed.
-fn next_input(input: *Input) -> u8? ! io.Error {
-    if input.used == input.filled {
-        input.filled = input.shell.read_input(input.descriptor, input.block, input.deadline)?
-        input.used = 0
-        if input.filled == 0 {
-            return none
-        }
-        if input.deadline != none && host.reads_whole_lines(input.descriptor) {
-            input.deadline = none
+    let shell = input.shell
+    let keys = options.takes_keys() || options.edits
+    if keys || options.silent {
+        shell.guard_terminals()
+        let silent = options.silent || options.edits
+        input.grip = some(new(Grip { descriptor: input.descriptor, keys, silent, control: shell.tasks.control, job: shell.tasks.job }))
+        input.shows = keys && !silent && !host.shows_keys
+        input.watched = input.watched || options.edits
+        if !input.await_grip()? {
+            return false
         }
     }
-    let byte = input.block[input.used]
-    input.used += 1
-    some(byte)
-}
-
-fn give_back(input: *Input) {
-    if input.used < input.filled {
-        let _ = sys.seek(input.descriptor, input.used - input.filled, sys.Seek.FromCurrent) or 0
+    if options.edits {
+        input.question = some(new(Question { prompt: options.prompt, initial: options.initial, count: options.count, delim: options.delim, exact: options.exact, silent: options.silent }))
+        return true
     }
-}
-
-/// The next `count` lines of `descriptor`, each up to and with its `delim`.
-fn read_lines(shell: *Shell, descriptor: i64, count: i64, delim: u8) -> u8[] {
-    let input = shell.input(descriptor, none)
-    defer input.give_back()
-    var data: u8[] = []
-    var left = count
-    for left > 0 {
-        let next = input.next_input() or none
-        let byte = next ?? return data
-        data.push(byte)
-        if byte == delim {
-            left -= 1
-        }
+    if options.prompt.len > 0 {
+        shell.tell(shell.fd(2), options.prompt)
     }
-    data
+    true
 }
 
 struct Line {
     data: u8[]
-    /// Which bytes of `data` a backslash protects from splitting.
+    /// Which bytes of `data` a backslash protects from splitting, up to the last of them.
     escaped: bool[]
     /// 0 when the line is complete, 1 when the input ended first, or `timed_out`.
     status: i64
@@ -2023,9 +2006,15 @@ fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line ! io.
         return line
     }
     let input = shell.input(descriptor, options.timeout)
-    defer input.give_back()
+    defer input.end_input()
+    if !input.prepare(options)? {
+        line.status = 1
+        return line
+    }
     var pending_escape = false
     let encoding = shell.encoding() when options.count > 0 else chars.Encoding.Bytes
+    let stepped = input.begin()
+    defer shell.step_back(stepped)
     var taken = 0
     var missing = 0
     for options.count < 0 || taken < options.count || missing > 0 {
@@ -2042,7 +2031,6 @@ fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line ! io.
         }
         if missing > 0 && byte != 0 {
             line.data.push(byte)
-            line.escaped.push(false)
             missing = missing - 1 when byte & 0xC0 == 0x80 else 0
             continue
         }
@@ -2057,8 +2045,13 @@ fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line ! io.
         if byte == 0 {
             continue
         }
+        if literal {
+            for line.escaped.len < line.data.len {
+                line.escaped.push(false)
+            }
+            line.escaped.push(true)
+        }
         line.data.push(byte)
-        line.escaped.push(literal)
         taken += 1
         missing = encoding.trailing(byte)
     }
@@ -2079,8 +2072,12 @@ fn cutter(shell: *Shell, line: Line, exact: bool) -> *Cutter {
     new(Cutter { line: str(line.data), escaped: line.escaped, ifs, encoding: shell.encoding_of_text(ifs) })
 }
 
+fn is_protected(cutter: *Cutter, position: i64) -> bool {
+    position < cutter.escaped.len && cutter.escaped[position]
+}
+
 fn is_separator(cutter: *Cutter, position: i64) -> bool {
-    position < cutter.line.len && !cutter.escaped[position] && cutter.encoding.is_among(cutter.line, position, cutter.ifs)
+    position < cutter.line.len && !cutter.is_protected(position) && cutter.encoding.is_among(cutter.line, position, cutter.ifs)
 }
 
 fn is_space(cutter: *Cutter, position: i64) -> bool {
@@ -2663,9 +2660,9 @@ fn signal_self(shell: *Shell, sig: str) {
     if shell.root == none {
         shell.claim_end()
     } else if !root.claim_from_subshell(signal_number(sig)) {
-        host.clear_temp()
-        os.exit(status)
+        shell.quit(status)
     }
+    shell.tasks.terminals.put_back(false)
     if sig == "KILL" {
         root.trapping.traps.delete("EXIT")
     }
@@ -2675,6 +2672,12 @@ fn signal_self(shell: *Shell, sig: str) {
     } else {
         root.run_exit_trap()
     }
+    shell.quit(status)
+}
+
+/// Ends the process with `status`, leaving the terminals and the temporary directory as they were found.
+pub fn quit(shell: *Shell, status: i64) {
+    shell.tasks.terminals.put_back(true)
     host.clear_temp()
     os.exit(status)
 }
