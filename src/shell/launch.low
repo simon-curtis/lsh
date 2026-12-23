@@ -1,0 +1,191 @@
+import host
+import std/sys
+import std/text
+import utils
+
+/// The function that runs in place of a command that is not found.
+const missing_handler = "command_not_found_handle"
+
+/// Runs `command_not_found_handle` in a subshell for the command `argv`, which is not in `PATH`, or reports that it is not found. A command that is missing while the handler runs is only reported, so that a handler cannot call itself without end.
+fn run_missing(shell: *Shell, argv: str[]) -> i64 {
+    let handler = shell.functions[missing_handler]
+    if handler == none || shell.tasks.for_tool || shell.is_calling(missing_handler) {
+        shell.error("{argv[0]}: command not found")
+        return 127
+    }
+    let definition = handler ?? return 127
+    let child = shell.fork_state()
+    child.enter_subshell(true)
+    child.trapping.parent_traps = [:]
+    var whole: str[] = [missing_handler]
+    for word in argv {
+        whole.push(word)
+    }
+    let stepped = shell.step_aside()
+    let _ = child.call_function(definition, whole, [:])
+    if child.flow == Flow.Exit {
+        child.flow = Flow.Normal
+    }
+    child.run_exit_trap()
+    child.close_owned()
+    shell.step_back(stepped)
+    child.status
+}
+
+/// Whether the function `name` is running.
+fn is_calling(shell: *Shell, name: str) -> bool {
+    for frame in shell.frames {
+        if frame.name == name {
+            return true
+        }
+    }
+    false
+}
+
+/// The file called `name` in a directory of `PATH` that the user may not run, by which bash explains why the command does not start.
+fn unrunnable_program(shell: *Shell, name: str) -> str? {
+    if host.windows || name.len == 0 {
+        return none
+    }
+    for dir in path_entries(shell.get_or("PATH", "")) {
+        let path = "{dir when dir.len > 0 else "."}/{name}"
+        if is_file(host.native(shell.io_quick(), path)) {
+            return path
+        }
+    }
+    none
+}
+
+/// The interpreter that the script at the native path `path` names and that does not exist.
+fn missing_interpreter(path: str) -> str? {
+    let content = file_text(path) ?? return none
+    if !text.starts_with(content, "#!") {
+        return none
+    }
+    let newline = text.index_byte(content, '\n')
+    let words = text.fields(content[2..newline when newline >= 0 else content.len])
+    if words.len == 0 || is_file(words[0]) {
+        return none
+    }
+    words[0]
+}
+
+struct ExecOptions {
+    /// `-a`: the name the program is given as its own.
+    name: str? = none
+    /// `-c`: the program starts without an environment.
+    bare: bool = false
+    /// `-l`: the name starts with `-`, as that of a login shell does.
+    login: bool = false
+    words: str[] = []
+}
+
+fn exec_options(argv: str[]) -> ExecOptions {
+    var options = ExecOptions {}
+    var index = 1
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
+        let argument = argv[index]
+        index += 1
+        if argument == "--" {
+            break
+        }
+        for offset in 1..argument.len {
+            match argument[offset] {
+                'c' => {
+                    options.bare = true
+                }
+                'l' => {
+                    options.login = true
+                }
+                _ => {
+                    let attached = argument[offset + 1..]
+                    options.name = some(attached when attached.len > 0 else argv[index])
+                    index += 0 when attached.len > 0 else 1
+                    break
+                }
+            }
+        }
+    }
+    options.words = argv[index..]
+    options
+}
+
+fn exec(shell: *Shell, argv: str[]) -> i64 {
+    let options = exec_options(argv)
+    if options.words.len == 0 {
+        return 0
+    }
+    let program = options.words[0]
+    match shell.exec_problem(program) {
+        some(problem) => return shell.fail_exec(problem)
+        none => {}
+    }
+    if options.bare {
+        shell.hide_environment()
+    }
+    if options.name != none || options.login {
+        shell.tasks.shown_name = ("-" when options.login else "") + (options.name ?? program)
+    }
+    shell.trapping.clear_trap("EXIT")
+    shell.tasks.becomes_program = shell.tasks.becomes_program || shell.leads_job()
+    let status = shell.run_program(options.words, [:])
+    shell.status = status
+    shell.flow = Flow.Exit
+    status
+}
+
+/// Why `exec` cannot run a program.
+struct ExecProblem {
+    message: str
+    status: i64
+}
+
+fn exec_problem(shell: *Shell, name: str) -> ExecProblem? {
+    if host.windows && is_posix_shell(name) {
+        return none
+    }
+    if text.index_byte(name, '/') < 0 && text.index_byte(name, '\\') < 0 {
+        if (shell.utils_enabled() && utils.find(name) != none) || shell.has_tool(name) || shell.find_program(name) != none {
+            return none
+        }
+        return ExecProblem { message: "exec: {name}: not found", status: 127 }
+    }
+    if host.windows {
+        return none
+    }
+    let path = host.absolute(shell.io_quick(), name)
+    let info = host.stat(shell.io_quick(), name, true) catch {
+        failure => return ExecProblem { message: "{path}: {host.reason(failure)}", status: 127 }
+    }
+    if info.kind == sys.Kind.Dir {
+        return ExecProblem { message: "{path}: Is a directory", status: 126 }
+    }
+    if !sys.access(host.native(shell.io_quick(), name), sys.Access.Executable) {
+        return ExecProblem { message: "{path}: Permission denied", status: 126 }
+    }
+    none
+}
+
+/// Reports `problem`, which ends a subshell, and any other shell unless it is interactive or `execfail` is set.
+fn fail_exec(shell: *Shell, problem: ExecProblem) -> i64 {
+    shell.error(problem.message)
+    if shell.subshell > 0 || (!shell.opts.interactive && shell.shopt_value("execfail") != some(true)) {
+        shell.flow = Flow.Exit
+    }
+    shell.status = problem.status
+    problem.status
+}
+
+/// Takes the export attribute from every variable and function.
+fn hide_environment(shell: *Shell) {
+    for name in shell.environment() {
+        match shell.lookup(name) {
+            some(variable) => {
+                variable.exported = false
+            }
+            none => {}
+        }
+    }
+    shell.exported_functions = [:]
+    shell.invocation.inherited = [:]
+}

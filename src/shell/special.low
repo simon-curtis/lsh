@@ -193,6 +193,9 @@ fn shopts_on(shell: *Shell) -> *Var {
 
 /// Turns on the options that `SHELLOPTS` and `BASHOPTS` list in the environment `env`, and goes on exporting each.
 fn inherit_options(shell: *Shell, env: [str: str]) {
+    if shell.is_posix() {
+        shell.follow_posix(true)
+    }
     for name in ["SHELLOPTS", "BASHOPTS"] {
         let given = env[name] ?? continue
         for option in text.split(given, ':') {
@@ -236,6 +239,7 @@ fn add_aliases(shell: *Shell, given: [str: str]) {
     }
 }
 
+/// Whether `name` holds no character that ends or quotes a word.
 fn is_alias_name(name: str) -> bool {
     for byte in bytes(name) {
         if text.index_byte(" \t\n;&|()<>'\"\\$`/", byte) >= 0 {

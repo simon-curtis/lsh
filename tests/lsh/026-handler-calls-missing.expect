@@ -1,0 +1,6 @@
+status 0
+handling outer-missing
+inner-missing: command not found
+inner status 127
+inner-missing: command not found
+3

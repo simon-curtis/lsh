@@ -98,6 +98,7 @@ fn run_debug_trap(shell: *Shell) -> bool {
     }
     shell.status = 0
     if result == 2 && (shell.frames.len > 0 || shell.sources > 0) {
+        trapping.before_return = status
         shell.status = 2
         shell.flow = Flow.Return
     }
@@ -111,7 +112,7 @@ fn suspend_debug(shell: *Shell, traced: bool) -> str? {
         return none
     }
     let action = trapping.traps["DEBUG"]
-    trapping.traps.delete("DEBUG")
+    trapping.clear_trap("DEBUG")
     trapping.debugging = false
     action
 }
@@ -120,7 +121,7 @@ fn suspend_debug(shell: *Shell, traced: bool) -> str? {
 fn resume_debug(shell: *Shell, suspended: str?) {
     let action = suspended ?? return
     if shell.trapping.traps["DEBUG"] == none {
-        shell.trapping.traps["DEBUG"] = action
+        shell.trapping.set_trap("DEBUG", action)
         shell.trapping.debugging = true
     }
 }

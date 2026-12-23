@@ -794,6 +794,7 @@ fn declare_value(shell: *Shell, declaring: Declaring, given_assignment: syntax.A
             shell.error(message)
             return 1
         }
+        Left => fail Fault.Left
     }
     if !declaring.enables('n') {
         shell.note_change(name when declaring.in_function else shell.resolve(name))
@@ -1433,19 +1434,20 @@ fn compute(shell: *Shell, name: str) -> *Var? {
         "_" => scalar(shell.last_arg)
         "BASH_SOURCE" => {
             let items: [i64: str] = [:]
+            let calls = shell.calls()
             if shell.files.len == 0 {
                 return new(Var { value: Value.Indexed(items) })
             }
-            if shell.frames.len == 0 {
+            if calls.len == 0 {
                 for index, file in shell.files {
                     items[shell.files.len - 1 - index] = file
                 }
                 return new(Var { value: Value.Indexed(items) })
             }
             var position: i64 = 0
-            var index = shell.frames.len - 1
+            var index = calls.len - 1
             for index >= 0 {
-                items[position] = shell.frames[index].file
+                items[position] = calls[index].file
                 position += 1
                 index -= 1
             }
@@ -1454,10 +1456,11 @@ fn compute(shell: *Shell, name: str) -> *Var? {
         }
         "BASH_LINENO" => {
             let items: [i64: str] = [:]
+            let calls = shell.calls()
             var position: i64 = 0
-            var index = shell.frames.len - 1
+            var index = calls.len - 1
             for index >= 0 {
-                items[position] = "{shell.frames[index].line}"
+                items[position] = "{calls[index].line}"
                 position += 1
                 index -= 1
             }
@@ -1468,13 +1471,14 @@ fn compute(shell: *Shell, name: str) -> *Var? {
         }
         "FUNCNAME" => {
             let items: [i64: str] = [:]
-            if shell.frames.len == 0 {
+            let calls = shell.calls()
+            if calls.len == 0 {
                 return new(Var { value: Value.Indexed(items), unset: true })
             }
             var position: i64 = 0
-            var index = shell.frames.len - 1
+            var index = calls.len - 1
             for index >= 0 {
-                items[position] = shell.frames[index].name
+                items[position] = calls[index].name
                 position += 1
                 index -= 1
             }
@@ -1505,6 +1509,9 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> 
             continue
         }
         if name != key && env[name] != none {
+            continue
+        }
+        if lists_options(name) {
             continue
         }
         if can_be_ordinary(name) {
@@ -1582,6 +1589,7 @@ fn login_shell(self_path: str) -> str {
     user.shell
 }
 
+/// Sets the options that `SHELLOPTS`, `BASHOPTS` and `POSIXLY_CORRECT` name in the environment, and passes the lists on.
 fn set_option_defaults(shell: *Shell) {
     if !host.windows {
         return

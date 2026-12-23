@@ -3,6 +3,7 @@ import host
 import std/io
 import std/os
 import std/sys
+import std/slices
 import std/text
 import std/time
 import std/unicode
@@ -116,7 +117,7 @@ fn is_keyword(name: str) -> bool {
 fn out(shell: *Shell, content: str) -> i64 {
     let descriptor = shell.fd(1)
     if descriptor < 0 {
-        shell.error("write error: Bad file descriptor")
+        shell.error("{shell.builtin_name}: write error: Bad file descriptor")
         return 1
     }
     let stepped = shell.step_aside()
@@ -132,7 +133,7 @@ fn out(shell: *Shell, content: str) -> i64 {
             if failure == io.Error.BrokenPipe {
                 return shell.broken_pipe()
             }
-            shell.error("write error: {host.reason(failure)}")
+            shell.error("{shell.builtin_name}: write error: {host.reason(failure)}")
             1
         }
         none => 0
@@ -223,16 +224,7 @@ fn echo_escapes(input: str, mut buf: u8[]) -> bool {
             return true
         }
         if following == '0' {
-            var value: i64 = 0
-            var position = index + 2
-            var count = 0
-            for position < input.len && count < 3 && input[position] >= '0' && input[position] <= '7' {
-                value = value * 8 + i64(input[position] - '0')
-                position += 1
-                count += 1
-            }
-            buf.push(u8(value))
-            index = position
+            index = octal_escape(input, index + 2, mut buf)
             continue
         }
         if following >= '1' && following <= '7' {
@@ -246,21 +238,40 @@ fn echo_escapes(input: str, mut buf: u8[]) -> bool {
     false
 }
 
+/// Appends the byte of up to three octal digits at `position` of `input`, and returns where they end.
+fn octal_escape(input: str, position: i64, mut buf: u8[]) -> i64 {
+    var value: i64 = 0
+    var index = position
+    for index < input.len && index < position + 3 && input[index] >= '0' && input[index] <= '7' {
+        value = value * 8 + i64(input[index] - '0')
+        index += 1
+    }
+    buf.push(u8(value & 255))
+    index
+}
+
 fn printf(shell: *Shell, argv: str[]) -> i64 {
     var args = argv[1..]
     var target = ""
     if args.len >= 2 && args[0] == "-v" {
         target = args[1]
         args = args[2..]
+    } else if args.len > 0 && args[0].len > 2 && text.starts_with(args[0], "-v") {
+        target = args[0][2..]
+        args = args[1..]
+    }
+    if target.len > 0 && !is_target(target) {
+        shell.error("printf: `{target}': not a valid identifier")
+        return 2
     }
     if args.len > 0 && args[0] == "--" {
         args = args[1..]
     }
     if args.len == 0 {
-        shell.error("printf: usage: printf [-v var] format [arguments]")
+        shell.tell(shell.fd(2), "printf: usage: printf [-v var] format [arguments]\n")
         return 2
     }
-    let formatter = new(Formatter { shell, args: args[1..], next: 0, status: 0, stop: false, out: [] })
+    let formatter = new(Formatter { shell, args: args[1..], next: 0, status: 0, stop: false, out: [], stores: target.len > 0 })
     let format = args[0]
     for {
         let before = formatter.next
@@ -270,7 +281,7 @@ fn printf(shell: *Shell, argv: str[]) -> i64 {
         }
     }
     let result = str(formatter.out)
-    if target.len > 0 {
+    if formatter.stores {
         if !shell.assign_target("printf", target, result) {
             return 1
         }
@@ -280,6 +291,18 @@ fn printf(shell: *Shell, argv: str[]) -> i64 {
     formatter.status when written == 0 else written
 }
 
+/// Reports a problem and fails the command. The lines before it come out first, since bash writes its output line by line.
+fn complain(formatter: *Formatter, problem: str) {
+    let line_end = text.last_index_byte(str(formatter.out), '\n') + 1
+    if line_end > 0 && !formatter.stores {
+        let _ = formatter.shell.out(str(formatter.out[..line_end]))
+        formatter.written += line_end
+        formatter.out = formatter.out[line_end..]
+    }
+    formatter.shell.error("printf: {problem}")
+    formatter.status = 1
+}
+
 struct Formatter {
     shell: *Shell
     args: str[]
@@ -287,6 +310,10 @@ struct Formatter {
     status: i64
     stop: bool
     out: u8[]
+    /// The output goes to a variable.
+    stores: bool
+    /// How many bytes of output have left `out`.
+    written: i64 = 0
 }
 
 fn put(formatter: *Formatter, content: str) {
@@ -312,11 +339,7 @@ fn once(formatter: *Formatter, format: str) {
         }
         let byte = format[index]
         if byte == '\\' {
-            var tmp: u8[] = []
-            index = printf_escape(format, index + 1, mut tmp)
-            for decoded in tmp {
-                formatter.out.push(decoded)
-            }
+            index = formatter.escaped(format, index + 1)
             continue
         }
         if byte != '%' {
@@ -333,27 +356,57 @@ fn once(formatter: *Formatter, format: str) {
     }
 }
 
-fn printf_escape(input: str, position: i64, mut out: u8[]) -> i64 {
-    if position < input.len && input[position] >= '0' && input[position] <= '7' {
-        var value: i64 = 0
-        var cursor = position
-        var count = 0
-        if input[cursor] == '0' {
-            cursor += 1
+/// Writes what the escape at `position` in the format stands for, and returns where it ends.
+fn escaped(formatter: *Formatter, format: str, position: i64) -> i64 {
+    let byte = format[position] when position < format.len else 0
+    match byte {
+        '"' => formatter.out.push('"')
+        '\'' => formatter.out.push('\'')
+        'c' => formatter.put("\\c")
+        '%' => {
+            formatter.out.push('\\')
+            return position
         }
-        for cursor < input.len && count < 3 && input[cursor] >= '0' && input[cursor] <= '7' {
-            value = value * 8 + i64(input[cursor] - '0')
-            cursor += 1
-            count += 1
+        _ => {
+            var decoded: u8[] = []
+            let end = formatter.decode_escape(format, position, mut decoded)
+            formatter.put(str(decoded))
+            return end
         }
-        out.push(u8(value))
-        return cursor
     }
-    if position < input.len && (input[position] == '"' || input[position] == '\'') {
-        out.push(input[position])
-        return position + 1
+    position + 1
+}
+
+/// Appends what the escape at `position` of `input` stands for, and returns where it ends.
+fn decode_escape(formatter: *Formatter, input: str, position: i64, mut buf: u8[]) -> i64 {
+    let byte = input[position] when position < input.len else 0
+    let digit = text.hex_digit(input[position + 1]) when position + 1 < input.len else -1
+    if (byte == 'x' || byte == 'u' || byte == 'U') && digit < 0 {
+        formatter.shell.error("printf: missing {"hex digit" when byte == 'x' else "unicode digit"} for \\{input[position..position + 1]}")
     }
-    syntax.escape(input, position, mut out, false)
+    syntax.escape(input, position, mut buf, false)
+}
+
+/// The argument of `%b` with its escapes decoded. `\c` ends all output.
+fn decoded(formatter: *Formatter, argument: str) -> str {
+    var buf: u8[] = []
+    var index = 0
+    for index < argument.len {
+        let byte = argument[index]
+        let following = argument[index + 1] when index + 1 < argument.len else 0
+        if byte != '\\' {
+            buf.push(byte)
+            index += 1
+        } else if following == 'c' {
+            formatter.stop = true
+            break
+        } else if following == '0' {
+            index = octal_escape(argument, index + 2, mut buf)
+        } else {
+            index = formatter.decode_escape(argument, index + 1, mut buf)
+        }
+    }
+    str(buf)
 }
 
 struct Spec {
@@ -364,6 +417,8 @@ struct Spec {
     alt: bool
     width: i64
     precision: i64
+    /// Digits before the point come in groups of three.
+    separate: bool = false
     /// The width and precision count characters.
     wide: bool = false
 }
@@ -387,6 +442,9 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
             }
             '#' => {
                 directive.alt = true
+            }
+            '\'' => {
+                directive.separate = formatter.shell.groups_digits()
             }
             _ => break
         }
@@ -419,8 +477,7 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         }
     }
     if directive.width > largest_width || directive.precision > largest_width {
-        formatter.shell.error("printf: Value too large for defined data type")
-        formatter.status = 1
+        formatter.complain("Value too large for defined data type")
         formatter.stop = true
         return format.len
     }
@@ -431,6 +488,10 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
             formatter.put_text(shown, directive)
             return close + 2
         }
+        let unknown = format[close + 1..close + 2] when close > index && close + 1 < format.len else "\x00"
+        formatter.shell.error("printf: warning: `{unknown}': invalid time format specification")
+        formatter.out.push('%')
+        return index
     }
     var long = false
     for index < format.len && text.index_byte("hlLjzt", format[index]) >= 0 {
@@ -438,7 +499,8 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         index += 1
     }
     if index >= format.len {
-        formatter.put("%" + format[start..])
+        formatter.complain("`%{format[start..]}': missing format character")
+        formatter.stop = true
         return index
     }
     let conv: u8 = match format[index] {
@@ -461,7 +523,7 @@ fn time_arg(formatter: *Formatter, format: str) -> str {
     } else if epoch == -2 {
         epoch = formatter.shell.invocation.started
     }
-    utils.format_time(formatter.shell.io(), format, epoch)
+    utils.format_time(formatter.shell.io(), format when format.len > 0 else "%X", epoch)
 }
 
 fn int_arg(formatter: *Formatter) -> i64 {
@@ -536,14 +598,11 @@ fn read_number(formatter: *Formatter, argument: str) -> Number {
         body = body[1..]
     }
     var base: u64 = 10
-    var kind = "number"
     if body.len > 1 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X') {
         base = 16
-        kind = "hex number"
         body = body[2..]
     } else if body.len > 1 && body[0] == '0' {
         base = 8
-        kind = "octal number"
     }
     let limit: u64 = 0xffffffffffffffff
     var number = Number { magnitude: 0, negative }
@@ -562,8 +621,7 @@ fn read_number(formatter: *Formatter, argument: str) -> Number {
         number.magnitude = number.magnitude * base + u64(digit)
     }
     if length == 0 || length < body.len {
-        formatter.shell.error("printf: {argument}: invalid {kind}")
-        formatter.status = 1
+        formatter.complain("{argument}: invalid {number_kind(argument)}")
         number.invalid = true
     }
     number
@@ -573,25 +631,42 @@ fn out_of_range(formatter: *Formatter, argument: str, number: Number) {
     if number.invalid {
         return
     }
-    formatter.shell.error("printf: {argument}: Numerical result out of range")
-    formatter.status = 1
+    formatter.complain("{argument}: Numerical result out of range")
 }
 
-fn to_float(formatter: *Formatter, argument: str) -> f64 {
-    let trimmed = text.trim(argument)
-    if trimmed.len == 0 {
-        return 0.0
+/// The value of `argument` as far as it is a number, or the code of the character after a quote.
+fn to_float(formatter: *Formatter, argument: str) -> Extended {
+    if argument.len > 0 && (argument[0] == '\'' || argument[0] == '"') {
+        return read_extended("{formatter.to_int(argument)}").value
     }
-    if trimmed.len >= 2 && (trimmed[0] == '\'' || trimmed[0] == '"') {
-        return f64(formatter.to_int(trimmed))
+    let number = text.trim_start(argument)
+    let reading = read_extended(number)
+    if reading.length < number.len || number.len == 0 {
+        formatter.complain("{argument}: invalid {number_kind(argument)}")
+    } else if reading.out_of_range {
+        formatter.complain("{argument}: Numerical result out of range")
     }
-    text.parse_float(trimmed) catch {
-        _ => {
-            formatter.shell.error("printf: {argument}: invalid number")
-            formatter.status = 1
-            0.0
+    reading.value
+}
+
+/// Stores how many bytes are written so far in the variable the argument names.
+fn store_count(formatter: *Formatter) {
+    let name = formatter.take_arg() ?? return
+    if !formatter.shell.assign_target("printf", name, "{formatter.written + formatter.out.len}") {
+        formatter.status = 1
+        formatter.stop = true
+    }
+}
+
+/// Whether the locale of numbers puts a comma between thousands. The C locale does not.
+fn groups_digits(shell: *Shell) -> bool {
+    for name in ["LC_ALL", "LC_NUMERIC", "LANG"] {
+        let locale = shell.get_or(name, "")
+        if locale.len > 0 {
+            return text.starts_with(locale, "en_")
         }
     }
+    false
 }
 
 /// Writes `content` cut to the precision and padded to the width. Bytes that are not characters take up room in a wide field but are not written.
@@ -648,15 +723,12 @@ fn pad(directive: Spec, content: str, numeric: bool) -> str {
 fn convert(formatter: *Formatter, conv: u8, directive: Spec) {
     match conv {
         's' => formatter.put_text(formatter.take_arg() ?? "", directive)
-        'b' => {
+        'b' => formatter.put_text(formatter.decoded(formatter.take_arg() ?? ""), directive)
+        'n' => formatter.store_count()
+        'q' => {
             let argument = formatter.take_arg() ?? ""
-            var buf: u8[] = []
-            if echo_escapes(argument, mut buf) {
-                formatter.stop = true
-            }
-            formatter.put_text(str(buf), directive)
+            formatter.put_text(shell_quote(argument) when directive.alt else backslash_quote(argument), directive)
         }
-        'q' => formatter.put_text(backslash_quote(formatter.take_arg() ?? ""), directive)
         'Q' => {
             let argument = formatter.take_arg() ?? ""
             formatter.put(directive.pad(backslash_quote(directive.clipped(argument)), false))
@@ -675,22 +747,20 @@ fn convert(formatter: *Formatter, conv: u8, directive: Spec) {
         'o' => formatter.put(directive.pad(unsigned_text(formatter.unsigned_arg(), 8, false, directive), directive.precision < 0))
         'x' => formatter.put(directive.pad(unsigned_text(formatter.unsigned_arg(), 16, false, directive), directive.precision < 0))
         'X' => formatter.put(directive.pad(unsigned_text(formatter.unsigned_arg(), 16, true, directive), directive.precision < 0))
-        'f' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
-        'F' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
-        'e' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
-        'E' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
-        'g' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
-        'G' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
         _ => {
-            formatter.shell.error("printf: `{text.from_char(u32(conv))}': invalid format character")
-            formatter.status = 1
+            if text.index_byte("aAeEfFgG", conv) >= 0 {
+                let value = formatter.float_arg()
+                formatter.put(directive.pad(float_text(value, conv, directive), value.kind == Range.Finite))
+                return
+            }
+            formatter.complain("`{text.from_char(u32(conv))}': invalid format character")
             formatter.stop = true
         }
     }
 }
 
-fn float_arg(formatter: *Formatter) -> f64 {
-    let argument = formatter.take_arg() ?? return 0.0
+fn float_arg(formatter: *Formatter) -> Extended {
+    let argument = formatter.take_arg() ?? return Extended {}
     formatter.to_float(argument)
 }
 
@@ -706,14 +776,18 @@ fn signed_text(value: i64, directive: Spec) -> str {
         sign = " "
     }
     if directive.precision >= 0 {
-        for digits.len < directive.precision {
-            digits = "0" + digits
-        }
         if directive.precision == 0 && value == 0 {
             digits = ""
         }
     }
-    sign + digits
+    sign + directive.filled_digits(digits)
+}
+
+/// `digits` with zeros up to the precision, and in groups when the directive asks for them. The zeros stay out of the groups.
+fn filled_digits(directive: Spec, digits: str) -> str {
+    let shown = grouped(digits) when directive.separate else digits
+    let missing = directive.precision - digits.len
+    text.repeat("0", missing) + shown when missing > 0 else shown
 }
 
 fn unsigned_text(value: u64, base: i64, upper: bool, directive: Spec) -> str {
@@ -733,12 +807,7 @@ fn unsigned_text(value: u64, base: i64, upper: bool, directive: Spec) -> str {
         out.push(digits[index])
         index -= 1
     }
-    var result = str(out)
-    if directive.precision >= 0 {
-        for result.len < directive.precision {
-            result = "0" + result
-        }
-    }
+    var result = directive.filled_digits(str(out)) when base != 16 else text.pad_left(str(out), directive.precision, '0')
     if directive.alt && value != 0 {
         if base == 16 {
             result = ("0X" when upper else "0x") + result
@@ -749,103 +818,41 @@ fn unsigned_text(value: u64, base: i64, upper: bool, directive: Spec) -> str {
     result
 }
 
-fn float_text(value: f64, conv: u8, directive: Spec) -> str {
+fn float_text(value: Extended, conv: u8, directive: Spec) -> str {
+    let sign = "-" when value.negative else ("+" when directive.plus else (" " when directive.space else ""))
+    let lower = text.lower_byte(conv)
     let precision = directive.precision when directive.precision >= 0 else 6
-    var sign = ""
-    var absolute = value
-    if absolute < 0.0 || (absolute == 0.0 && 1.0 / absolute < 0.0) {
-        sign = "-"
-        absolute = -absolute
-    } else if directive.plus {
-        sign = "+"
-    } else if directive.space {
-        sign = " "
-    }
-    if absolute != absolute {
-        return sign + "nan"
-    }
-    if absolute > 1.7976931348623157e308 {
-        return sign + "inf"
-    }
-    let upper = conv == 'E' || conv == 'G' || conv == 'F'
-    var body = ""
-    if conv == 'f' || conv == 'F' {
-        body = text.fixed(absolute, precision)
-    } else if conv == 'e' || conv == 'E' {
-        body = exponent_text(absolute, precision)
-    } else {
-        let significant = precision when precision > 0 else 1
-        let exponent = decimal_exponent(absolute, significant)
-        if exponent < -4 || exponent >= significant {
-            body = exponent_text(absolute, significant - 1)
-            if !directive.alt {
-                body = strip_exponent_zeros(body)
-            }
-        } else {
-            body = text.fixed(absolute, significant - 1 - exponent)
-            if !directive.alt {
-                body = strip_zeros(body)
-            }
+    let body = match value.kind {
+        Infinite => "inf"
+        NotNumber => "nan"
+        Finite => match lower {
+            'a' => value.hexadecimal(directive.precision, directive.alt)
+            'f' => value.positional_text(precision, directive.alt)
+            'e' => value.scientific(precision).exponent_text(directive.alt)
+            _ => value.general(precision when precision > 0 else 1, directive.alt)
         }
     }
-    if upper {
-        body = text.upper(body)
-    }
-    sign + body
+    let shown = grouped(body) when directive.separate && (lower == 'f' || lower == 'g') else body
+    sign + (shown when lower == conv else text.upper(shown))
 }
 
-/// The exponent `value` has after rounding to `digits` significant digits.
-fn decimal_exponent(value: f64, digits: i64) -> i64 {
-    if value == 0.0 {
-        return 0
+/// `number` with a comma between each three digits before the point.
+fn grouped(number: str) -> str {
+    var end = 0
+    for end < number.len && number[end] >= '0' && number[end] <= '9' {
+        end += 1
     }
-    let shown = exponent_text(value, digits - 1)
-    let position = text.index_byte(shown, 'e')
-    text.parse_int(shown[position + 1..]) or 0
-}
-
-fn exponent_text(value: f64, precision: i64) -> str {
-    if value == 0.0 {
-        return text.fixed(0.0, precision) + "e+00"
+    if end < number.len && number[end] == 'e' {
+        return number
     }
-    var exponent: i64 = 0
-    var mantissa = value
-    for mantissa >= 10.0 {
-        mantissa = mantissa / 10.0
-        exponent += 1
+    var out = ""
+    for index in 0..end {
+        if index > 0 && (end - index) % 3 == 0 {
+            out += ","
+        }
+        out += number[index..index + 1]
     }
-    for mantissa < 1.0 {
-        mantissa = mantissa * 10.0
-        exponent -= 1
-    }
-    var digits = text.fixed(mantissa, precision)
-    if text.starts_with(digits, "10") {
-        mantissa = mantissa / 10.0
-        exponent += 1
-        digits = text.fixed(mantissa, precision)
-    }
-    let exponent_digits = "{-exponent when exponent < 0 else exponent}"
-    let padded = "0" + exponent_digits when exponent_digits.len < 2 else exponent_digits
-    digits + ("e-" when exponent < 0 else "e+") + padded
-}
-
-fn strip_zeros(input: str) -> str {
-    if text.index_byte(input, '.') < 0 {
-        return input
-    }
-    var end = input.len
-    for end > 0 && input[end - 1] == '0' {
-        end -= 1
-    }
-    if end > 0 && input[end - 1] == '.' {
-        end -= 1
-    }
-    input[..end]
-}
-
-fn strip_exponent_zeros(input: str) -> str {
-    let position = text.index_byte(input, 'e')
-    strip_zeros(input[..position]) + input[position..]
+    out + number[end..]
 }
 
 /// Quotes `input` with backslashes, as `printf %q` does.
@@ -958,91 +965,9 @@ fn evaluated(shell: *Shell, command: str, name: str, value: str) -> str ! Fault 
     "{number}"
 }
 
-fn cd(shell: *Shell, argv: str[]) -> i64 {
-    var args = argv[1..]
-    for args.len > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "-e" || args[0] == "--") {
-        let done = args[0] == "--"
-        args = args[1..]
-        if done {
-            break
-        }
-    }
-    var dir = ""
-    var show = false
-    if args.len == 0 {
-        dir = shell.get("HOME") ?? {
-            shell.error("cd: HOME not set")
-            return 1
-        }
-    } else if args[0] == "-" {
-        dir = shell.get("OLDPWD") ?? {
-            shell.error("cd: OLDPWD not set")
-            return 1
-        }
-        show = true
-    } else {
-        dir = args[0]
-    }
-    if host.windows {
-        dir = host.from_windows(dir)
-    }
-    var target = host.absolute(shell.io_quick(), dir)
-    let relative = dir.len > 0 && dir[0] != '/' && !text.starts_with(dir, "./") && !text.starts_with(dir, "../") && dir != "." && dir != ".."
-    if relative && !show {
-        match shell.get("CDPATH") {
-            some(cdpath) => {
-                for base in text.split(cdpath, ':') {
-                    if base.len == 0 {
-                        continue
-                    }
-                    let candidate = host.clean("{base}/{dir}")
-                    if shell.is_directory(candidate) {
-                        target = candidate
-                        show = true
-                        break
-                    }
-                }
-            }
-            none => {}
-        }
-    }
-    if !shell.is_directory(target) && args.len == 1 && !show {
-        match shell.directory_alias(args[0]) {
-            some(alias) => {
-                dir = alias
-                target = host.absolute(shell.io_quick(), alias)
-                show = true
-            }
-            none => {}
-        }
-    }
-    if !shell.is_directory(target) {
-        let info: sys.Stat? = host.stat(shell.io_quick(), target, true) or none
-        let reason = "Not a directory" when info != none else "No such file or directory"
-        shell.error("cd: {dir}: {reason}")
-        return 1
-    }
-    shell.change_directory(target)
-    if show {
-        return shell.out(target + "\n")
-    }
-    0
-}
-
 fn is_directory(shell: *Shell, path: str) -> bool {
     let info = host.stat(shell.io_quick(), path, true) or return false
     info.kind == sys.Kind.Dir
-}
-
-fn change_directory(shell: *Shell, target: str) {
-    let _ = shell.set("OLDPWD", shell.cwd)
-    shell.cwd = target
-    shell.drive = host.drive_of(target, shell.invocation.mounts) ?? shell.drive
-    shell.set("PWD", target)
-}
-
-fn pwd(shell: *Shell, argv: str[]) -> i64 {
-    shell.out(shell.cwd + "\n")
 }
 
 fn number_arg(shell: *Shell, argv: str[], fallback: i64) -> i64? {
@@ -1066,7 +991,11 @@ fn exit_builtin(shell: *Shell, argv: str[]) -> i64 {
     if shell.keeps_stopped_jobs() {
         return 1
     }
-    let code = shell.number_arg(argv, shell.status) ?? 2
+    if argv.len > 2 {
+        shell.error("{argv[0]}: too many arguments")
+        return shell.discard()
+    }
+    let code = shell.number_arg(argv, shell.status) ?? return 2
     shell.status = code & 255
     shell.flow = Flow.Exit
     shell.status
@@ -1077,7 +1006,12 @@ fn return_builtin(shell: *Shell, argv: str[]) -> i64 {
         shell.error("return: can only `return' from a function or sourced script")
         return 2
     }
+    if argv.len > 2 {
+        shell.error("return: too many arguments")
+        return shell.discard()
+    }
     let code = shell.number_arg(argv, shell.status) ?? 2
+    shell.trapping.before_return = shell.status
     shell.status = code & 255
     shell.flow = Flow.Return
     shell.status
@@ -1123,9 +1057,16 @@ fn discard(shell: *Shell) -> i64 {
 }
 
 fn shift(shell: *Shell, argv: str[]) -> i64 {
-    let count = shell.number_arg(argv, 1) ?? return 1
+    let count = shell.number_arg(argv, 1) ?? return 2
     let args = shell.positional()
+    if argv.len > 2 {
+        shell.error("shift: too many arguments")
+        return shell.discard()
+    }
     if count < 0 || count > args.len {
+        if count < 0 || shell.shopt_value("shift_verbose") == some(true) {
+            shell.error("shift: {argv[1] when argv.len > 1 else ""}: shift count out of range")
+        }
         return 1
     }
     shell.set_positional(args[count..])
@@ -1143,6 +1084,7 @@ pub fn option_value(shell: *Shell, name: str) -> bool? {
         "pipefail" => shell.opts.pipefail
         "errtrace" => shell.opts.errtrace
         "functrace" => shell.opts.functrace
+        "physical" => shell.opts.physical
         "noglob" => shell.opts.noglob
         "noclobber" => shell.opts.noclobber
         "xtrace" => shell.opts.xtrace
@@ -1152,17 +1094,19 @@ pub fn option_value(shell: *Shell, name: str) -> bool? {
         "histexpand" => shell.opts.histexpand
         "history" => shell.opts.history
         "monitor" => shell.opts.monitor
-        "braceexpand" => true
-        "hashall" => true
-        "interactive-comments" => true
-        _ => {
-            for known in option_names() {
-                if known == name {
-                    return false
-                }
-            }
-            none
-        }
+        "braceexpand" => shell.opts.braceexpand
+        "hashall" => shell.opts.hashall
+        "interactive-comments" => shell.opts.interactive_comments
+        "onecmd" => shell.opts.onecmd
+        "emacs" => shell.opts.emacs
+        "vi" => shell.opts.vi
+        "keyword" => shell.opts.keyword
+        "nolog" => shell.opts.nolog
+        "notify" => shell.opts.notify
+        "privileged" => shell.opts.privileged
+        "posix" => shell.is_posix()
+        "ignoreeof" => shell.get("IGNOREEOF") != none
+        _ => none
     }
 }
 
@@ -1182,6 +1126,9 @@ pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
         }
         "functrace" => {
             shell.opts.functrace = enabled
+        }
+        "physical" => {
+            shell.opts.physical = enabled
         }
         "noglob" => {
             shell.opts.noglob = enabled
@@ -1210,11 +1157,72 @@ pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
         "monitor" => {
             shell.opts.monitor = enabled
         }
+        "braceexpand" => {
+            shell.opts.braceexpand = enabled
+        }
+        "hashall" => {
+            shell.opts.hashall = enabled
+        }
+        "interactive-comments" => {
+            shell.opts.interactive_comments = enabled
+        }
+        "onecmd" => {
+            shell.opts.onecmd = enabled
+        }
+        "emacs" => {
+            shell.opts.emacs = enabled
+            shell.opts.vi = shell.opts.vi && !enabled
+        }
+        "vi" => {
+            shell.opts.vi = enabled
+            shell.opts.emacs = shell.opts.emacs && !enabled
+        }
+        "keyword" => {
+            shell.opts.keyword = enabled
+        }
+        "nolog" => {
+            shell.opts.nolog = enabled
+        }
+        "notify" => {
+            shell.opts.notify = enabled
+        }
+        "privileged" => {
+            shell.opts.privileged = enabled
+        }
+        "posix" => {
+            if shell.is_posix() == enabled || shell.choose_variable("POSIXLY_CORRECT", "y", enabled) {
+                shell.follow_posix(enabled)
+            }
+        }
+        "ignoreeof" => {
+            let _ = shell.choose_variable("IGNOREEOF", "10", enabled)
+        }
         _ => {
-            return shell.option_value(name) != none
+            return false
         }
     }
     true
+}
+
+/// Whether the shell is in POSIX mode, which is the case while `POSIXLY_CORRECT` is set.
+pub fn is_posix(shell: *Shell) -> bool {
+    shell.get("POSIXLY_CORRECT") != none
+}
+
+/// Sets the options that POSIX mode turns on, and gives them back their defaults as it ends.
+fn follow_posix(shell: *Shell, enabled: bool) {
+    shell.opts.expand_aliases = enabled || shell.opts.interactive
+    shell.opts.inherit_errexit = shell.opts.inherit_errexit || enabled
+    shell.shopts["shift_verbose"] = enabled
+}
+
+/// Gives the variable `name`, which stands for an option, the value `value`, or unsets it, and returns whether it could.
+fn choose_variable(shell: *Shell, name: str, value: str, enabled: bool) -> bool {
+    let changed = shell.set(name, value) when enabled else shell.unset(name)
+    if !changed {
+        shell.error("{name}: readonly variable")
+    }
+    changed
 }
 
 pub fn letter_option(letter: u8) -> str {
@@ -1242,9 +1250,32 @@ pub fn letter_option(letter: u8) -> str {
     }
 }
 
+/// The first option among the arguments of `set` that it does not have.
+fn unknown_option(argv: str[]) -> str? {
+    for index in 1..argv.len {
+        let argument = argv[index]
+        if argument == "--" || argument == "-" || argument.len < 2 || (argument[0] != '-' && argument[0] != '+') {
+            if argv[index - 1].len > 1 && text.ends_with(argv[index - 1], "o") && (argv[index - 1][0] == '-' || argv[index - 1][0] == '+') {
+                continue
+            }
+            return none
+        }
+        for offset in 1..argument.len {
+            if argument[offset] != 'o' && letter_option(argument[offset]).len == 0 {
+                return argument[..1] + argument[offset..offset + 1]
+            }
+        }
+    }
+    none
+}
+
 fn set_builtin(shell: *Shell, argv: str[]) -> i64 {
     if argv.len == 1 {
         return shell.print_variables()
+    }
+    match unknown_option(argv) {
+        some(option) => return shell.bad_option("set", "{option}: invalid option")
+        none => {}
     }
     var index = 1
     var positional = false
@@ -1258,8 +1289,8 @@ fn set_builtin(shell: *Shell, argv: str[]) -> i64 {
         if argument == "-" {
             shell.opts.xtrace = false
             shell.opts.verbose = false
-            positional = true
             index += 1
+            positional = index < argv.len
             break
         }
         if argument.len < 2 || (argument[0] != '-' && argument[0] != '+') {
@@ -1270,22 +1301,18 @@ fn set_builtin(shell: *Shell, argv: str[]) -> i64 {
         for offset in 1..argument.len {
             let letter = argument[offset]
             if letter == 'o' {
-                index += 1
-                if index >= argv.len {
-                    return shell.print_options(enabled)
+                if index + 1 >= argv.len || argv[index + 1].len == 0 || argv[index + 1][0] == '-' || argv[index + 1][0] == '+' {
+                    let _ = shell.print_options(enabled)
+                    continue
                 }
+                index += 1
                 if !shell.set_option(argv[index], enabled) {
                     shell.error("set: {argv[index]}: invalid option name")
                     return 2
                 }
                 continue
             }
-            let name = letter_option(letter)
-            if name.len == 0 {
-                shell.error("set: -{text.from_char(u32(letter))}: invalid option")
-                return 2
-            }
-            shell.set_option(name, enabled)
+            shell.set_option(letter_option(letter), enabled)
         }
         index += 1
     }
@@ -1498,6 +1525,11 @@ pub fn set_shopt(shell: *Shell, name: str, enabled: bool) -> bool {
             let breaks = text.replace(shell.get_or("COMP_WORDBREAKS", ""), "@", "")
             let _ = shell.set("COMP_WORDBREAKS", "@" + breaks when enabled else breaks)
         }
+        "extdebug" => {
+            shell.shopts[name] = enabled
+            shell.opts.functrace = enabled
+            shell.opts.errtrace = enabled
+        }
         "login_shell" => {}
         "restricted_shell" => {}
         _ => {
@@ -1514,77 +1546,129 @@ pub fn set_shopt(shell: *Shell, name: str, enabled: bool) -> bool {
 pub fn print_shopts(shell: *Shell, table: bool) -> i64 {
     var listing = ""
     for name in shopt_names() {
-        let enabled = shell.shopt_value(name) ?? false
-        if table {
-            let state = "on" when enabled else "off"
-            listing += "{name,-20}\t{state}\n"
-        } else {
-            let flag = "-s" when enabled else "-u"
-            listing += "shopt {flag} {name}\n"
-        }
+        listing += option_line(name, shell.shopt_value(name) ?? false, !table, false, 20)
     }
     shell.out(listing)
 }
 
-fn shopt(shell: *Shell, argv: str[]) -> i64 {
-    var mode: u8 = 0
-    var quiet = false
-    var options = false
+/// The line `shopt` shows for an option: its state in a table whose names take `width` columns, or with `commands` the command that sets it so.
+fn option_line(name: str, enabled: bool, commands: bool, set: bool, width: i64) -> str {
+    if !commands {
+        return text.pad_right(name, width, u32(' ')) + "\t" + ("on" when enabled else "off") + "\n"
+    }
+    if set {
+        return "set " + ("-o" when enabled else "+o") + " {name}\n"
+    }
+    "shopt " + ("-s" when enabled else "-u") + " {name}\n"
+}
+
+struct ShoptOptions {
+    enable: bool = false
+    disable: bool = false
+    quiet: bool = false
+    commands: bool = false
+    /// `-o`: the options of `set -o`.
+    set: bool = false
+    names: str[] = []
+}
+
+fn shopt_options(argv: str[]) -> ShoptOptions {
+    var options = ShoptOptions {}
     var index = 1
-    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
-        for offset in 1..argv[index].len {
-            match argv[index][offset] {
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' && argv[index] != "--" {
+        for letter in bytes(argv[index][1..]) {
+            match letter {
                 's' => {
-                    mode = 's'
+                    options.enable = true
                 }
                 'u' => {
-                    mode = 'u'
+                    options.disable = true
                 }
                 'q' => {
-                    quiet = true
+                    options.quiet = true
                 }
-                'o' => {
-                    options = true
+                'p' => {
+                    options.commands = true
                 }
-                _ => {}
+                _ => {
+                    options.set = true
+                }
             }
         }
         index += 1
     }
-    let names = argv[index..]
-    if mode != 0 {
-        var status = 0
-        for name in names {
-            let succeeded = shell.set_option(name, mode == 's') when options else shell.set_shopt(name, mode == 's')
-            if !succeeded {
-                shell.error("shopt: {name}: invalid shell option name")
-                status = 1
-            }
-        }
-        return status
+    if index < argv.len && argv[index] == "--" {
+        index += 1
     }
-    let listed = names when names.len > 0 else shopt_names()
+    options.names = argv[index..]
+    options
+}
+
+fn shopt(shell: *Shell, argv: str[]) -> i64 {
+    let options = shopt_options(argv)
+    if options.enable && options.disable {
+        shell.error("shopt: cannot set and unset shell options simultaneously")
+        return 1
+    }
+    if options.names.len == 0 {
+        return shell.list_shopts(options)
+    }
+    if options.enable || options.disable {
+        return shell.change_shopts(options)
+    }
     var status = 0
     var listing = ""
-    for name in listed {
-        let value = shell.option_value(name) when options else shell.shopt_value(name)
-        match value {
-            some(enabled) => {
-                if !enabled {
-                    status = 1
-                }
-                if !quiet {
-                    let state = "on" when enabled else "off"
-                    listing += "{name,-20}\t{state}\n"
-                }
-            }
-            none => {
-                shell.error("shopt: {name}: invalid shell option name")
-                status = 1
-            }
+    for name in options.names {
+        let enabled = shell.shopt_state(name, options.set) ?? {
+            status = 1
+            continue
+        }
+        if !enabled {
+            status = 1
+        }
+        listing += option_line(name, enabled, options.commands, options.set, 20)
+    }
+    if !options.quiet {
+        let _ = shell.out(listing)
+    }
+    status
+}
+
+/// Whether the option `name` is on, or none after reporting that there is no such option.
+fn shopt_state(shell: *Shell, name: str, set: bool) -> bool? {
+    let value = shell.option_value(name) when set else shell.shopt_value(name)
+    if value == none {
+        shell.unknown_shopt(name, set)
+    }
+    value
+}
+
+fn unknown_shopt(shell: *Shell, name: str, set: bool) {
+    shell.error("shopt: {name}: invalid option name" when set else "shopt: {name}: invalid shell option name")
+}
+
+fn list_shopts(shell: *Shell, options: ShoptOptions) -> i64 {
+    var listing = ""
+    for name in option_names() when options.set else shopt_names() {
+        let enabled = shell.shopt_state(name, options.set) ?? continue
+        if (options.enable && !enabled) || (options.disable && enabled) {
+            continue
+        }
+        listing += option_line(name, enabled, options.commands, options.set, 15 when options.set else 20)
+    }
+    0 when options.quiet else shell.out(listing)
+}
+
+/// Changes the options named, and succeeds with `-o` even for a name that `set -o` does not have, as bash does.
+fn change_shopts(shell: *Shell, options: ShoptOptions) -> i64 {
+    var status = 0
+    for name in options.names {
+        let changed = shell.set_option(name, options.enable) when options.set else shell.set_shopt(name, options.enable)
+        if !changed {
+            shell.unknown_shopt(name, options.set)
+            status = 0 when options.set else 1
         }
     }
-    let _ = shell.out(listing)
     status
 }
 
@@ -1758,7 +1842,11 @@ fn eval(shell: *Shell, argv: str[]) -> i64 {
 
 /// Finds a file named `name` in a `PATH` directory, readable or not executable, as `source` does.
 pub fn source_path(shell: *Shell, name: str) -> str? {
-    for dir in path_entries(shell.get_or("PATH", "")) {
+    shell.file_among(shell.get_or("PATH", ""), name)
+}
+
+fn file_among(shell: *Shell, search: str, name: str) -> str? {
+    for dir in path_entries(search) {
         if is_tool_dir(dir) {
             continue
         }
@@ -1770,23 +1858,55 @@ pub fn source_path(shell: *Shell, name: str) -> str? {
     none
 }
 
+/// The native path of the file `source` reads for `name`: one in the directories `search` lists, if given, where it has to be, or else in `PATH`, and otherwise the path itself.
+fn file_to_source(shell: *Shell, name: str, search: str?) -> str? {
+    let direct = host.native(shell.io_quick(), name)
+    if text.index_byte(name, '/') >= 0 {
+        return direct
+    }
+    match search {
+        some(path) => shell.file_among(path, name)
+        none => shell.source_path(name) ?? {
+            if shell.is_posix() {
+                return none
+            }
+            direct
+        }
+    }
+}
+
 fn source(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len < 2 {
-        shell.error("{argv[0]}: filename argument required")
-        return 2
+    let chosen = argv.len > 1 && argv[1] == "-p"
+    let operands = argv[3..] when chosen && argv.len > 2 else argv[1..]
+    if operands.len == 0 {
+        return shell.bad_option(argv[0], "filename argument required")
     }
-    let name = argv[1]
-    var path = host.native(shell.io_quick(), name)
-    if text.index_byte(name, '/') < 0 {
-        path = shell.source_path(name) ?? path
+    let name = operands[0]
+    let search: str? = argv[2] when chosen else none
+    let path = shell.file_to_source(name, search) ?? {
+        shell.end_if_posix()
+        shell.error("{argv[0]}: {name}: file not found")
+        return 1
     }
-    shell.source_file(name, path, argv[2..])
+    if shell.is_directory(name) {
+        shell.error("{argv[0]}: {name}: is a directory")
+        return 1
+    }
+    shell.source_file(name, path, operands[1..])
+}
+
+/// Ends a script in POSIX mode, where a special builtin that fails does so.
+fn end_if_posix(shell: *Shell) {
+    if shell.is_posix() && !shell.opts.interactive {
+        shell.flow = Flow.Exit
+    }
 }
 
 /// Runs the file at the native path `path`, which messages call `name`, in the current shell with `args`, if any, as its positional parameters.
 fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
     let src = shell.text_of(path) ?? {
         shell.error("{name}: No such file or directory")
+        shell.end_if_posix()
         return 1
     }
     let saved = shell.positional()
@@ -1801,15 +1921,13 @@ fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
     shell.files.push(name)
     let suspended = shell.suspend_debug(false)
     let _ = shell.run_text(src)
+    shell.run_return_trap()
     shell.resume_debug(suspended)
     shell.arguments.truncate(arguments)
     shell.files.truncate(shell.files.len - 1)
     shell.sources -= 1
     if args.len > 0 {
         shell.set_positional(saved)
-    }
-    if shell.flow == Flow.Return {
-        shell.flow = Flow.Normal
     }
     shell.status
 }
@@ -2292,6 +2410,10 @@ fn mapfile(shell: *Shell, argv: str[]) -> i64 {
         argument_index += 1
     }
     let name = argv[argument_index] when argument_index < argv.len else "MAPFILE"
+    if !syntax.is_name(name) {
+        shell.error("{argv[0]}: `{name}': not a valid identifier")
+        return 1
+    }
     let descriptor = shell.fd(fd_number)
     let data = shell.read_lines(descriptor, skip + count, delim) when count > 0 else shell.read_rest(descriptor)
     var items: [i64: str] = [:]
@@ -2340,9 +2462,18 @@ pub fn store_words(shell: *Shell, name: str, words: str[]) {
 
 fn getopts(shell: *Shell, argv: str[]) -> i64 {
     if argv.len < 3 {
-        shell.error("getopts: usage: getopts optstring name [arg ...]")
-        return 2
+        return shell.usage_error("getopts")
     }
+    let status = shell.next_option(argv)
+    if !syntax.is_name(argv[2]) {
+        shell.error("getopts: `{argv[2]}': not a valid identifier")
+        return 1
+    }
+    status
+}
+
+/// Stores the next option among the arguments of `getopts` in the variable it names.
+fn next_option(shell: *Shell, argv: str[]) -> i64 {
     var spec = argv[1]
     let name = argv[2]
     let args = argv[3..] when argv.len > 3 else shell.positional()
@@ -2571,27 +2702,56 @@ fn list_signals(shell: *Shell, args: str[]) -> i64 {
     status
 }
 
+/// Prints the traps of the signals `requested`, or every trap, as the commands that set them, or with `bare` as their actions alone.
+fn list_traps(shell: *Shell, requested: str[], bare: bool) -> i64 {
+    let traps = shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps
+    if bare && requested.len == 0 {
+        shell.error("trap: -P requires at least one signal name")
+        return 2
+    }
+    var names: str[] = []
+    if requested.len == 0 {
+        for name in traps {
+            names.push(name)
+        }
+        slices.sort_by_key(mut names, trap_order)
+    }
+    var status = 0
+    for given in requested {
+        match signal_name(given) {
+            some(name) => names.push(name)
+            none => {
+                shell.error("trap: {given}: invalid signal specification")
+                status = 1
+            }
+        }
+    }
+    var listing = ""
+    for name in names {
+        let action = traps[name] ?? continue
+        let shown = name when signal_number(name) == 0 else "SIG" + name
+        listing += "{action}\n" when bare else "trap -- {shell_quote(action)} {shown}\n"
+    }
+    let _ = shell.out(listing)
+    status
+}
+
+/// Where `trap` lists the trap `name`: the EXIT trap first, then the signals by number, and last DEBUG, ERR and RETURN.
+fn trap_order(name: str) -> i64 {
+    let last = slices.index(["DEBUG", "ERR", "RETURN"], name) ?? -1
+    signal_number(name) when last < 0 else 65 + last
+}
+
 fn trap(shell: *Shell, argv: str[]) -> i64 {
     var args = argv[1..]
     if args.len > 0 && args[0] == "--" {
         args = args[1..]
     }
-    if args.len == 0 || (args.len >= 1 && args[0] == "-p") {
-        let only = args[1..] when args.len > 0 else []
-        var listing = ""
-        for name, action in shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps {
-            var wanted = only.len == 0
-            for requested in only {
-                if signal_name(requested) == some(name) {
-                    wanted = true
-                }
-            }
-            if wanted {
-                let shown = name when syntax.one_of(name, ["EXIT", "ERR", "DEBUG", "RETURN"]) else "SIG" + name
-                listing += "trap -- {shell_quote(action)} {shown}\n"
-            }
-        }
-        return shell.out(listing)
+    if args.len == 0 {
+        return shell.list_traps([], false)
+    }
+    if args[0] == "-p" || args[0] == "-P" {
+        return shell.list_traps(args[1..], args[0] == "-P")
     }
     if args[0] == "-l" {
         return shell.out(signal_table())
@@ -2613,9 +2773,9 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         if action == "-" {
-            shell.trapping.traps.delete(name)
+            shell.trapping.clear_trap(name)
         } else {
-            shell.trapping.traps[name] = action
+            shell.trapping.set_trap(name, action)
         }
         if name == "CHLD" {
             shell.trapping.children.count_ends(action != "-" && action.len > 0)
@@ -2632,29 +2792,36 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
 fn kill(shell: *Shell, argv: str[]) -> i64 {
     var sig = "TERM"
     var index = 1
-    if index < argv.len && (argv[index] == "-l" || argv[index] == "-L") {
-        let rest = argv[index + 1..]
+    if argv.len == 1 {
+        return shell.usage_error("kill")
+    }
+    let option = argv[1]
+    if option == "-l" || option == "-L" {
+        let rest = argv[2..]
         return shell.list_signals(rest[1..] when rest.len > 0 && rest[0] == "--" else rest)
     }
-    if index < argv.len && (argv[index] == "-s" || argv[index] == "-n") {
-        sig = signal_name(argv[index + 1] when index + 1 < argv.len else "") ?? "TERM"
-        index += 2
-    } else if index < argv.len && argv[index].len > 1 && argv[index][0] == '-' && argv[index] != "--" {
-        sig = signal_name(argv[index][1..]) ?? {
-            if argv[index] == "-0" {
-                "0"
-            } else {
-                shell.error("kill: {argv[index]}: invalid signal specification")
-                return 1
-            }
+    if option.len > 1 && option[0] == '-' && option != "--" {
+        let named = option == "-s" || option == "-n"
+        let joined = option.len > 2 && (option[1] == 's' || option[1] == 'n')
+        if named && argv.len == 2 {
+            shell.error("kill: {option}: option requires an argument")
+            return 1
         }
-        index += 1
+        let wanted = argv[2] when named else option[2 when joined else 1..]
+        sig = "0" when wanted == "0" else signal_name(wanted) ?? {
+            shell.error("kill: {wanted}: invalid signal specification")
+            return 1
+        }
+        index = 3 when named else 2
     }
     if index < argv.len && argv[index] == "--" {
         index += 1
     }
     if sig == "EXIT" {
         sig = "0"
+    }
+    if index >= argv.len {
+        return shell.usage_error("kill")
     }
     var status = 0
     for argument in argv[index..] {
@@ -2671,7 +2838,7 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         let pid = text.parse_int(argument) or {
-            shell.error("kill: {argument}: arguments must be process or job IDs")
+            shell.error("kill: `{argument}': not a pid or valid job spec")
             status = 1
             continue
         }
@@ -2756,26 +2923,6 @@ pub fn quit(shell: *Shell, status: i64) {
     shell.tasks.terminals.put_back(true)
     host.clear_temp()
     os.exit(status)
-}
-
-fn exec(shell: *Shell, argv: str[]) -> i64 {
-    var args = argv[1..]
-    for args.len > 0 && args[0].len > 1 && args[0][0] == '-' {
-        if args[0] == "--" {
-            args = args[1..]
-            break
-        }
-        args = args[1..]
-    }
-    if args.len == 0 {
-        return 0
-    }
-    shell.trapping.traps.delete("EXIT")
-    shell.tasks.becomes_program = shell.tasks.becomes_program || shell.leads_job()
-    let status = shell.run_program(args, [:])
-    shell.status = status
-    shell.flow = Flow.Exit
-    status
 }
 
 fn command(shell: *Shell, argv: str[]) -> i64 {
@@ -2973,6 +3120,10 @@ fn files_of(shell: *Shell, name: str, all: bool) -> Kind[] {
 }
 
 fn hash(shell: *Shell, argv: str[]) -> i64 {
+    if !shell.opts.hashall {
+        shell.error("hash: hashing disabled")
+        return 1
+    }
     var flags = ""
     var given = ""
     var index = 1
@@ -3125,6 +3276,9 @@ fn alias(shell: *Shell, argv: str[]) -> i64 {
 }
 
 fn unalias(shell: *Shell, argv: str[]) -> i64 {
+    if argv.len == 1 {
+        return shell.usage_error("unalias")
+    }
     if argv.len > 1 && argv[1] == "-a" {
         shell.aliases = [:]
         return 0
@@ -3156,72 +3310,12 @@ fn builtin_builtin(shell: *Shell, argv: str[]) -> i64 {
     }
 }
 
-fn dirs_text(shell: *Shell) -> str {
-    var parts: str[] = [shell.tilde_path(shell.cwd)]
-    var index = shell.dirstack.len - 1
-    for index >= 0 {
-        parts.push(shell.tilde_path(shell.dirstack[index]))
-        index -= 1
-    }
-    text.join(parts, " ") + "\n"
-}
-
 fn tilde_path(shell: *Shell, path: str) -> str {
     let home = shell.get("HOME") ?? return path
     if home.len > 0 && (path == home || text.starts_with(path, home + "/")) {
         return "~" + path[home.len..]
     }
     path
-}
-
-fn pushd(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len < 2 {
-        if shell.dirstack.len == 0 {
-            shell.error("pushd: no other directory")
-            return 1
-        }
-        let top = shell.dirstack[shell.dirstack.len - 1]
-        shell.dirstack[shell.dirstack.len - 1] = shell.cwd
-        shell.change_directory(top)
-        return shell.out(shell.dirs_text())
-    }
-    let old = shell.cwd
-    let status = shell.cd(["cd", argv[1]])
-    if status != 0 {
-        return status
-    }
-    shell.dirstack.push(old)
-    shell.out(shell.dirs_text())
-}
-
-fn popd(shell: *Shell, argv: str[]) -> i64 {
-    if shell.dirstack.len == 0 {
-        shell.error("popd: directory stack empty")
-        return 1
-    }
-    let top = shell.dirstack[shell.dirstack.len - 1]
-    shell.dirstack.truncate(shell.dirstack.len - 1)
-    shell.change_directory(top)
-    shell.out(shell.dirs_text())
-}
-
-fn dirs(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len > 1 && argv[1] == "-c" {
-        shell.dirstack = []
-        return 0
-    }
-    if argv.len > 1 && argv[1] == "-v" {
-        var listing = " 0  {shell.tilde_path(shell.cwd)}\n"
-        var position = 1
-        var index = shell.dirstack.len - 1
-        for index >= 0 {
-            listing += " {position}  {shell.tilde_path(shell.dirstack[index])}\n"
-            position += 1
-            index -= 1
-        }
-        return shell.out(listing)
-    }
-    shell.out(shell.dirs_text())
 }
 
 fn times(shell: *Shell, argv: str[]) -> i64 {
@@ -3234,21 +3328,22 @@ fn ulimit(shell: *Shell, argv: str[]) -> i64 {
 
 /// Prints the line and script of the current call, or with a frame number the line, function and script of that call, as bash's `caller` does.
 fn caller(shell: *Shell, argv: str[]) -> i64 {
-    if shell.frames.len == 0 {
+    let calls = shell.calls()
+    if calls.len == 0 {
         return 1
     }
     let requested: i64 = text.parse_int(argv[1]) or -1 when argv.len > 1 else -1
     let level = 0 when requested < 0 else requested
-    if level >= shell.frames.len {
+    if level >= calls.len {
         return 1
     }
-    let position = shell.frames.len - 1 - level
+    let position = calls.len - 1 - level
     if position == 0 && requested >= 0 && shell.files.len == 0 && level > 0 {
         return 1
     }
-    let frame = shell.frames[position]
-    let outer = "main" when position == 0 else shell.frames[position - 1].name
-    let file = shell.frames[position - 1].file when position > 0 else (shell.files[0] when shell.files.len > 0 else shell.invocation.arg0)
+    let frame = calls[position]
+    let outer = "main" when position == 0 else calls[position - 1].name
+    let file = calls[position - 1].file when position > 0 else (shell.files[0] when shell.files.len > 0 else shell.invocation.arg0)
     if requested < 0 {
         return shell.out("{frame.line} {file when file.len > 0 else shell.invocation.arg0}\n")
     }

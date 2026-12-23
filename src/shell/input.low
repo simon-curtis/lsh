@@ -163,7 +163,7 @@ fn await_input(input: *Input) -> bool ! io.Error {
         if input.is_cut_short() {
             return false
         }
-        input.rest(pause)?
+        input.idle(pause)?
         pause = pause * 2 when pause * 2 < longest_pause else longest_pause
     }
 }
@@ -174,7 +174,7 @@ fn await_grip(input: *Input) -> bool ! io.Error {
         if input.is_cut_short() {
             return false
         }
-        input.rest(longest_pause)?
+        input.idle(longest_pause)?
     }
     true
 }
@@ -205,7 +205,7 @@ fn time_left(input: *Input) -> i64 {
 }
 
 /// Pauses for `pause` nanoseconds, or until the deadline, after which it fails with `TimedOut`.
-fn rest(input: *Input, pause: i64) ! io.Error {
+fn idle(input: *Input, pause: i64) ! io.Error {
     let left = input.time_left()
     if left <= 0 {
         fail io.Error.TimedOut

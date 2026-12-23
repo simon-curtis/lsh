@@ -1,0 +1,54 @@
+status 0
+0x0p+0 0X0P+0|-0x0p+0 -0X0P+0|0x8p-3 0X8P-3|0xcp-3 0XCP-3|0xc.ccccccccccccccdp-7 0XC.CCCCCCCCCCCCCCDP-7|0xf.fp+4 0XF.FP+4|-0xap-2 -0XAP-2|0x8p+0 0X8P+0|0xd.a763fc8cb9ff9e6p+1325 0XD.A763FC8CB9FF9E6P+1325|nan NAN|-inf -INF|0x0.000000663278e62p-16385 0X0.000000663278E62P-16385|
+0x0p+0 0x0.0p+0 0x0.000p+0 0x0.000000000000000000p+0|0xdp-7 0xc.dp-7 0xc.ccdp-7 0xc.ccccccccccccccd000p-7|0x1p+8 0xf.fp+4 0xf.f00p+4 0xf.f00000000000000000p+4|0x1p+1 0x1.0p+1 0x1.000p+1 0xf.ffff79c842fa509000p-3|0x1p+4 0x1.0p+4 0x1.000p+4 0xf.fff972474538ef3000p+0|
+      0xcp-3|0xcp-3      |0x000000cp-3|+0xcp-3| 0xcp-3|0x8.p-3|0x8.p-3
+1000000000000000000024696061952.000000
+0.10000000000000000000
+0.100000000000000000001355252716
+1.0000000000000000000135525271560688054251e-01
+1.001 0 2 9e-02 1e+01 1.000e+01
+3. 3.e+00 100000. 1.00e+10 100000 1e+06 1E-100
+1.000000e+4000 1e-4900
+       inf|NAN     |-002.500|-0.0
+16.000000
+status 0
+3.000000
+status 0
+0.500000
+status 0
+5.000000
+status 0
+1,5: invalid number
+1.000000
+status 1
+1.5x: invalid number
+1.500000
+status 1
+1e: invalid number
+1.000000
+status 1
+abc: invalid number
+0.000000
+status 1
+: invalid number
+0.000000
+status 1
+ : invalid number
+0.000000
+status 1
+3 : invalid number
+3.000000
+status 1
+3.000000
+status 0
+0x: invalid hex number
+0.000000
+status 1
+65.000000
+status 0
+1e5000: Numerical result out of range
+inf
+status 1
+1e-5000: Numerical result out of range
+0.000000
+status 1

@@ -1,0 +1,55 @@
+status 0
+shopt -u extglob
+1
+shopt -s extglob
+shopt -u nullglob
+1
+extglob             	on
+nullglob            	off
+1
+checkwinsize        	on
+cmdhist             	on
+complete_fullquote  	on
+extglob             	on
+extquote            	on
+force_fignore       	on
+globasciiranges     	on
+globskipdots        	on
+hostcomplete        	on
+interactive_comments	on
+patsub_replacement  	on
+progcomp            	on
+promptvars          	on
+sourcepath          	on
+shopt -s checkwinsize
+shopt -s cmdhist
+shopt -s complete_fullquote
+array_expand_once   	off
+assoc_expand_once   	off
+autocd              	off
+59
+0
+errexit             	off
+nounset             	off
+1
+set +o errexit
+braceexpand    	on
+hashall        	on
+interactive-comments	on
+set +o allexport
+set +o emacs
+set +o errexit
+0
+shopt: cannot set and unset shell options simultaneously
+1
+shopt: missing: invalid shell option name
+1
+shopt: missing: invalid shell option name
+1
+shopt: missing: invalid option name
+1
+shopt: missing: invalid option name
+0
+shopt: -z: invalid option
+shopt: usage: shopt [-pqsu] [-o] [optname ...]
+2

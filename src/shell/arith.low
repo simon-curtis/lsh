@@ -6,6 +6,8 @@ pub enum Fault {
     Error(message: str, status: i64, fatal: bool)
     /// An expression that could not be read or evaluated, which ends the command with status 1.
     Arithmetic(message: str)
+    /// The command line ends without a message, as an inline substitution asked by the flow it left.
+    Left
 }
 
 pub fn fault(message: str) -> Fault {
@@ -17,6 +19,7 @@ pub fn within(fault: Fault, name: str) -> Fault {
     match fault {
         Error(message, status, fatal) => fault when fatal || text.ends_with(message, ": readonly variable") else Fault.Error("{name}: {message}", status, false)
         Arithmetic(message) => Fault.Arithmetic("{name}: {message}")
+        Left => fault
     }
 }
 

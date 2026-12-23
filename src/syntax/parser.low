@@ -1,10 +1,59 @@
+import std/slices
 import std/text
 
+/// What is wrong with the input.
 pub enum Problem {
-    /// The input is malformed at `line`, whose text is `source`.
-    Syntax(message: str, line: i64, source: str)
-    /// The input ended inside a construct, so more input could complete it; bash reports it at `line`.
-    Incomplete(message: str, line: i64)
+    Malformed(messages: Message[])
+    /// The input ended inside a construct, so more input could complete it.
+    Incomplete(messages: Message[])
+    /// The input is malformed, but only the rest of the line is lost, as for an array that does not parse.
+    Discarding(messages: Message[])
+}
+
+pub fn messages(problem: Problem) -> Message[] {
+    match problem {
+        Malformed(messages) => messages
+        Incomplete(messages) => messages
+        Discarding(messages) => messages
+    }
+}
+
+pub fn is_incomplete(problem: Problem) -> bool {
+    match problem {
+        Incomplete(_) => true
+        _ => false
+    }
+}
+
+pub fn is_discarding(problem: Problem) -> bool {
+    match problem {
+        Discarding(_) => true
+        _ => false
+    }
+}
+
+pub struct Message {
+    pub text: str
+    pub line: i64
+    /// The text is the offending line, which the prompt does not repeat.
+    pub quotes: bool = false
+}
+
+/// The input is malformed at `line`, whose text is `source`.
+fn malformed(message: str, line: i64, source: str) -> Problem {
+    Problem.Malformed([Message { text: message, line }, Message { text: "`{source}'", line, quotes: true }])
+}
+
+/// The input ended inside a construct, which bash reports at `line`.
+fn cut_short(message: str, line: i64) -> Problem {
+    Problem.Incomplete([Message { text: message, line }])
+}
+
+/// An alias whose value took the place of its name in the source.
+struct Splice {
+    start: i64
+    length: i64
+    name: str
 }
 
 /// A compound command the parser is inside, which an unexpected end of file names.
@@ -26,6 +75,15 @@ pub struct Parser {
     counted_pos: i64 = 0
     counted_lines: i64 = 0
     opened: Opening[] = []
+    /// Where the command that was parsed last starts.
+    start: i64 = 0
+    splices: Splice[] = []
+    /// `shopt -s extglob`, without which `(` ends a word such as `@`.
+    pub extglob: bool = true
+    /// Warnings about what was parsed last.
+    pub warnings: Message[] = []
+    /// Reads more of the source, or gives none at its end.
+    pub more: (fn() -> str?)? = none
 }
 
 enum Mode {
@@ -55,7 +113,11 @@ pub fn parser(src: str) -> *Parser {
 
 /// Parses all of `src` as one list.
 pub fn parse(src: str) -> *List ! Problem {
-    let reader = parser(src)
+    parser(src).whole_list()
+}
+
+/// Parses the rest of the source as one list.
+fn whole_list(reader: *Parser) -> *List ! Problem {
     let list = reader.list()?
     reader.skip_space()
     if !reader.at_end() {
@@ -66,9 +128,10 @@ pub fn parse(src: str) -> *List ! Problem {
 
 /// The line the parser has reached, counting from 1.
 pub fn line(parser: *Parser) -> i64 {
-    if parser.pos < parser.counted_pos {
-        parser.counted_pos = 0
-        parser.counted_lines = 0
+    for index in parser.pos..parser.counted_pos {
+        if parser.src[index] == '\n' {
+            parser.counted_lines -= 1
+        }
     }
     for index in parser.counted_pos..parser.pos {
         if parser.src[index] == '\n' {
@@ -79,8 +142,66 @@ pub fn line(parser: *Parser) -> i64 {
     parser.base_line + parser.counted_lines
 }
 
+/// Drops the source before the parser's position, once that is most of it.
+fn trim(parser: *Parser) {
+    parser.start = parser.pos
+    if !parser.is_at_source() {
+        return
+    }
+    parser.splices = []
+    if parser.more == none || parser.pos * 2 < parser.src.len {
+        return
+    }
+    parser.base_line = parser.line()
+    parser.src = parser.src[parser.pos..]
+    parser.pos = 0
+    parser.start = 0
+    parser.counted_pos = 0
+    parser.counted_lines = 0
+    parser.guards = [:]
+    parser.blank_alias_end = -1
+}
+
+/// Whether what follows the parser's position is source, and not the rest of the value of an alias.
+pub fn is_at_source(parser: *Parser) -> bool {
+    for splice in parser.splices {
+        if splice.start + splice.length > parser.pos {
+            return false
+        }
+    }
+    true
+}
+
+/// How many bytes of source the parser has that it is yet to parse.
+pub fn rest(parser: *Parser) -> i64 {
+    parser.src.len - parser.pos
+}
+
+/// Forgets the source after the parser's position, which `more` then gives anew.
+pub fn drop_rest(parser: *Parser) {
+    parser.src = parser.src[..parser.pos]
+}
+
+/// The lines the parser went through for the last command, with aliases by name, up to the end of the line it is on when it `failed` there.
+pub fn lines_read(parser: *Parser, failed: bool) -> str {
+    let end = parser.pos when !failed else parser.line_end() + 1
+    let shown = parser.original(parser.start, end when end < parser.src.len else parser.src.len)
+    shown when shown.len == 0 || shown[shown.len - 1] == '\n' else shown + "\n"
+}
+
+/// Goes past the line the parser is on, after a problem that loses no more than that.
+pub fn skip_line(parser: *Parser) {
+    parser.opened = []
+    parser.pending = []
+    parser.skip_comment()
+    if !parser.at_end() {
+        parser.pos += 1
+    }
+}
+
 /// Parses the next complete command line, or returns `none` at the end of the input.
 pub fn next(parser: *Parser) -> *List? ! Problem {
+    parser.trim()
     parser.skip_lines()?
     if parser.at_end() {
         return none
@@ -93,7 +214,7 @@ pub fn next(parser: *Parser) -> *List? ! Problem {
         if byte == '&' && parser.peek_at(1) != '&' {
             parser.pos += 1
             items.push(Item { body, background: true })
-        } else if byte == ';' && parser.peek_at(1) != ';' {
+        } else if byte == ';' && parser.peek_at(1) != ';' && parser.peek_at(1) != '&' {
             parser.pos += 1
             items.push(Item { body, background: false })
         } else {
@@ -119,7 +240,15 @@ pub fn next(parser: *Parser) -> *List? ! Problem {
 }
 
 fn at_end(parser: *Parser) -> bool {
-    parser.pos >= parser.src.len
+    parser.pos >= parser.src.len && !parser.pull()
+}
+
+/// Takes more of the source, and returns whether there was any.
+fn pull(parser: *Parser) -> bool {
+    let read = parser.more ?? return false
+    let added = read() ?? return false
+    parser.src += added
+    true
 }
 
 fn peek(parser: *Parser) -> u8 {
@@ -134,15 +263,18 @@ fn looking_at(parser: *Parser, prefix: str) -> bool {
     parser.pos + prefix.len <= parser.src.len && parser.src[parser.pos..parser.pos + prefix.len] == prefix
 }
 
+/// The token at the parser's position, as errors name it.
 fn describe(parser: *Parser) -> str {
-    if parser.at_end() {
-        return "end of file"
-    }
-    if parser.peek() == '\n' {
+    if parser.at_end() || parser.peek() == '\n' {
         return "newline"
     }
+    for operator in ["&&", "||", ";;&", ";;", ";&", "<<<", "<<-", "<<", "<&", "<>", ">>", ">&", ">|", "&>>", "&>", "|&"] {
+        if parser.looking_at(operator) {
+            return operator
+        }
+    }
     var end = parser.pos + 1
-    for end < parser.src.len && !is_meta(parser.src[end]) && !is_blank(parser.src[end]) {
+    for !is_meta(parser.peek()) && end < parser.src.len && !is_meta(parser.src[end]) {
         end += 1
     }
     parser.src[parser.pos..end]
@@ -156,19 +288,16 @@ fn problem(parser: *Parser, message: str) -> Problem {
     if parser.at_end() {
         return parser.end_of_input()
     }
-    Syntax(message, parser.line(), parser.line_text())
+    malformed(message, parser.line(), parser.line_text())
 }
 
 fn token_problem(parser: *Parser) -> Problem {
     parser.problem("syntax error near unexpected token `{parser.describe()}'")
 }
 
-/// A redirection with no word after it, where bash reads the end of the input as the newline it adds.
-fn redirection_problem(parser: *Parser) -> Problem {
-    if parser.at_end() {
-        return Syntax("syntax error near unexpected token `newline'", parser.line(), parser.line_text())
-    }
-    parser.token_problem()
+/// Fails on the token at the parser's position, where the grammar allows no newline, so that the input ends with the newline bash reads after its last line.
+fn stray(parser: *Parser) -> Problem {
+    malformed("syntax error near unexpected token `{parser.describe()}'", parser.line(), parser.line_text())
 }
 
 fn unexpected(parser: *Parser) ! Problem {
@@ -177,16 +306,26 @@ fn unexpected(parser: *Parser) ! Problem {
 
 /// Fails on a quote or bracket opened on `line` that the input never closes.
 fn unclosed(close: str, line: i64) ! Problem {
-    fail Incomplete("unexpected EOF while looking for matching `{close}'", line)
+    fail cut_short("unexpected EOF while looking for matching `{close}'", line)
+}
+
+/// Fails on a bracket opened at `start` that the input never closes.
+fn unclosed_from(parser: *Parser, close: str, start: i64) ! Problem {
+    parser.pos = start
+    unclosed(close, parser.line())?
 }
 
 fn end_of_input(parser: *Parser) -> Problem {
     var message = "syntax error: unexpected end of file"
     if parser.opened.len > 0 {
         let opening = parser.opened[parser.opened.len - 1]
-        message += " from `{opening.word}' command on line {opening.line}"
+        if opening.word == inline_opening {
+            message = "unexpected EOF while looking for matching `}}'"
+        } else {
+            message += " from `{opening.word}' command on line {opening.line}"
+        }
     }
-    Incomplete(message, parser.end_line())
+    cut_short(message, parser.end_line())
 }
 
 /// The line bash reports the end of the input on: one past the last line, as though it ended in a newline.
@@ -195,17 +334,36 @@ fn end_line(parser: *Parser) -> i64 {
     parser.line() + (0 when complete_line else 1)
 }
 
-/// The whole line the parser has reached.
+/// The whole line the parser has reached, with the aliases on it by name.
 fn line_text(parser: *Parser) -> str {
     var start = parser.pos
     for start > 0 && parser.src[start - 1] != '\n' {
         start -= 1
     }
+    parser.original(start, parser.line_end())
+}
+
+/// Where the line the parser is on ends.
+fn line_end(parser: *Parser) -> i64 {
     var end = parser.pos
     for end < parser.src.len && parser.src[end] != '\n' {
         end += 1
     }
-    parser.src[start..end]
+    end
+}
+
+/// The source between two positions, with the aliases in it by name.
+fn original(parser: *Parser, from: i64, end: i64) -> str {
+    var start = from
+    var shown = ""
+    for splice in parser.splices {
+        if splice.start < start || splice.start + splice.length > end {
+            continue
+        }
+        shown += parser.src[start..splice.start] + splice.name
+        start = splice.start + splice.length
+    }
+    shown + parser.src[start..end]
 }
 
 fn is_blank(byte: u8) -> bool {
@@ -287,8 +445,10 @@ fn newline(parser: *Parser) ! Problem {
 
 fn read_heredoc(reader: *Parser, heredoc: *Heredoc) ! Problem {
     var lines: u8[] = []
+    let first = reader.line()
     for {
         if reader.at_end() {
+            reader.warnings.push(Message { text: "warning: here-document at line {first - 1} delimited by end-of-file (wanted `{heredoc.delimiter}')", line: reader.end_line() - 1 })
             break
         }
         var end = reader.pos
@@ -318,11 +478,23 @@ fn read_heredoc(reader: *Parser, heredoc: *Heredoc) ! Problem {
         heredoc.body = Word { parts: [Part.Quoted(body)] }
         return
     }
-    let sub = parser(body)
-    heredoc.body = Word { parts: sub.heredoc_parts()? }
+    let sub = reader.within(body, first)
+    let parts = sub.heredoc_parts() catch {
+        failure => [Part.Broken(failure)]
+    }
+    heredoc.body = Word { parts }
 }
 
-/// Parses `src` as the body of an unquoted here-document: `$` and backquote expansions with backslash escapes for `$`, backquote and backslash.
+/// A parser for `body`, the text of a construct whose first line is `line`.
+fn within(outer: *Parser, body: str, line: i64) -> *Parser {
+    let inner = parser(body)
+    inner.aliases = outer.aliases
+    inner.expand_aliases = outer.expand_aliases
+    inner.extglob = outer.extglob
+    inner.base_line = line
+    inner
+}
+
 /// Parses `src` as one shell word whose quotes are removed on expansion and whose unquoted blanks stay in it.
 pub fn whole_word(src: str) -> Word ! Problem {
     let reader = parser(src)
@@ -333,6 +505,7 @@ pub fn expandable(src: str) -> Word ! Problem {
     Word { parts: parser(src).heredoc_parts()? }
 }
 
+/// Parses the source as the body of an unquoted here-document: `$` and backquote expansions with backslash escapes for `$`, backquote and backslash.
 fn heredoc_parts(parser: *Parser) -> Part[] ! Problem {
     var parts: Part[] = []
     var lit: u8[] = []
@@ -400,7 +573,7 @@ fn ends_list(parser: *Parser) -> bool {
         return true
     }
     let byte = parser.peek()
-    if byte == ')' {
+    if byte == ')' || (byte == '}' && parser.is_inline()) {
         return true
     }
     if byte == ';' && parser.peek_at(1) == ';' {
@@ -414,6 +587,14 @@ fn ends_list(parser: *Parser) -> bool {
         return false
     }
     one_of(keyword, ["then", "elif", "else", "fi", "do", "done", "esac", "}}"])
+}
+
+/// The word that stands for `${ ...; }` among the constructs the parser is inside.
+const inline_opening = "${{"
+
+/// Whether the innermost construct is `${ ...; }`, which a `}` ends where a command could start.
+fn is_inline(parser: *Parser) -> bool {
+    parser.opened.len > 0 && parser.opened[parser.opened.len - 1].word == inline_opening
 }
 
 /// Parses a list of and-or lists separated by `;`, `&` and newlines, up to a terminator.
@@ -476,15 +657,22 @@ fn pipeline(parser: *Parser) -> Pipeline ! Problem {
     var negate = false
     var timed = false
     var posix_time = false
+    var prefixed = false
     for {
+        parser.expand_opening()
         match parser.reserved() {
             "!" => {
+                if parser.extglob && parser.peek_at(1) == '(' {
+                    break
+                }
                 parser.pos += 1
                 negate = !negate
+                prefixed = true
             }
             "time" => {
                 parser.pos += 4
                 timed = true
+                prefixed = true
                 parser.skip_blanks()
                 if parser.looking_at("-p") && (parser.pos + 2 >= parser.src.len || is_meta(parser.src[parser.pos + 2])) {
                     parser.pos += 2
@@ -494,6 +682,10 @@ fn pipeline(parser: *Parser) -> Pipeline ! Problem {
             _ => break
         }
         parser.skip_blanks()
+    }
+    if prefixed && (parser.at_end() || parser.peek() == '\n' || (parser.peek() == ';' && parser.describe() == ";")) {
+        let nothing = Command.Simple(new(Simple { assigns: [], words: [], decls: [], redirs: [], line: parser.line() }))
+        return Pipeline { negate, timed, posix_time, commands: [nothing], both: [] }
     }
     var commands: Command[] = [parser.command()?]
     var both: bool[] = []
@@ -514,17 +706,25 @@ fn pipeline(parser: *Parser) -> Pipeline ! Problem {
 
 fn command(parser: *Parser) -> Command ! Problem {
     parser.skip_blanks()
+    parser.expand_opening()
     if parser.at_end() {
         parser.unexpected()?
     }
+    let depth = parser.opened.len
     let word = parser.opening_word()
-    if word.len == 0 {
-        return parser.command_body()
+    if word.len > 0 {
+        parser.opened.push(Opening { word, line: parser.line() })
     }
-    parser.opened.push(Opening { word, line: parser.line() })
     let body = parser.command_body()?
-    parser.opened.truncate(parser.opened.len - 1)
+    parser.opened.truncate(depth)
     body
+}
+
+/// Expands the alias that starts a command, whose value may start with a reserved word.
+fn expand_opening(parser: *Parser) {
+    for parser.expand_aliases && parser.expand_alias() {
+        parser.skip_blanks()
+    }
 }
 
 /// The word bash names a compound command by when the input ends inside it, or the empty string.
@@ -533,7 +733,7 @@ fn opening_word(parser: *Parser) -> str {
         return "" when parser.peek_at(1) == '(' else "("
     }
     let keyword = parser.reserved()
-    keyword when one_of(keyword, ["{{", "if", "while", "until", "for", "select", "case"]) else ""
+    keyword when one_of(keyword, ["{{", "if", "while", "until", "for", "select", "case", "[["]) else ""
 }
 
 fn command_body(parser: *Parser) -> Command ! Problem {
@@ -541,13 +741,9 @@ fn command_body(parser: *Parser) -> Command ! Problem {
     if byte == '(' {
         let line = parser.line()
         if parser.peek_at(1) == '(' {
-            let start = parser.pos
-            let arith: Word? = parser.arith_command() or none
-            match arith {
+            match parser.arith_command()? {
                 some(word) => return parser.compound(Compound.Arith(word, line))
-                none => {
-                    parser.pos = start
-                }
+                none => parser.opened.push(Opening { word: "(", line })
             }
         }
         parser.pos += 1
@@ -594,15 +790,22 @@ fn compound(parser: *Parser, construct: Compound) -> Command ! Problem {
     Command.Compound(new(construct), redirs)
 }
 
-/// Reads `((...))` and returns its text, or fails when it is not balanced as arithmetic.
-fn arith_command(parser: *Parser) -> Word ! Problem {
+/// Reads `((...))` and returns its text, or returns none and stays where it is when that is not balanced as arithmetic, as in `((echo a) | cat)`.
+fn arith_command(parser: *Parser) -> Word? ! Problem {
+    let start = parser.pos
+    let depth = parser.opened.len
     parser.pos += 2
-    let parts = parser.parts(Mode.Arith, "")?
-    if parser.peek() != ')' || parser.peek_at(1) != ')' {
-        parser.fail_here("expected `))`")?
+    let parts: Part[]? = parser.parts(Mode.Arith, "") or none
+    parser.opened.truncate(depth)
+    if parts != none && parser.at_end() {
+        parser.unclosed_from(")", start)?
     }
-    parser.pos += 2
-    Word { parts }
+    if parts != none && parser.looking_at("))") {
+        parser.pos += 2
+        return Word { parts: parts ?? [] }
+    }
+    parser.pos = start
+    none
 }
 
 /// Fails on an empty list where the grammar needs at least one command, as in `if then fi`.
@@ -665,41 +868,30 @@ fn for_clause(parser: *Parser, menu: bool) -> Command ! Problem {
     parser.pos += 6 when menu else 3
     parser.skip_blanks()
     if !menu && parser.looking_at("((") {
-        parser.pos += 2
-        let init = Word { parts: parser.parts(Mode.Brace, ";")? }
-        parser.pos += 1
-        let test = Word { parts: parser.parts(Mode.Brace, ";")? }
-        parser.pos += 1
-        let step = Word { parts: parser.parts(Mode.Arith, "")? }
-        if !parser.looking_at("))") {
-            parser.fail_here("expected `))`")?
-        }
-        parser.pos += 2
+        let sections = parser.arith_sections()?
         parser.skip_blanks()
         if parser.peek() == ';' {
             parser.pos += 1
         }
         let body = parser.do_group()?
-        return parser.compound(Compound.ArithFor(init, test, step, body, line))
+        return parser.compound(Compound.ArithFor(sections[0], sections[1], sections[2], body, line))
     }
     let start = parser.pos
-    for parser.pos < parser.src.len && is_name_char(parser.peek()) {
+    for parser.pos < parser.src.len && !is_meta(parser.peek()) {
         parser.pos += 1
     }
     let name = parser.src[start..parser.pos]
-    if !is_name(name) {
-        parser.fail_here("`{name}`: not a valid identifier")?
+    if name.len == 0 {
+        fail parser.stray()
     }
     parser.skip_blanks()
-    var words: Word[]? = none
-    var probe = parser.pos
-    for probe < parser.src.len && (is_blank(parser.src[probe]) || parser.src[probe] == '\n') {
-        probe += 1
+    let ended = parser.peek() == ';'
+    if ended {
+        parser.pos += 1
     }
-    let saved = parser.pos
-    parser.pos = probe
-    if parser.reserved() == "in" {
-        parser.skip_lines()?
+    parser.skip_lines()?
+    var words: Word[]? = none
+    if !ended && parser.reserved() == "in" {
         parser.pos += 2
         var list: Word[] = []
         for {
@@ -714,14 +906,37 @@ fn for_clause(parser: *Parser, menu: bool) -> Command ! Problem {
             list.push(parser.word(Mode.Bare)? ?? break)
         }
         words = some(list)
-    } else {
-        parser.pos = saved
-        if parser.peek() == ';' {
-            parser.pos += 1
-        }
     }
     let body = parser.do_group()?
     parser.compound(Compound.Select(name, words, body, line) when menu else Compound.For(name, words, body, line))
+}
+
+/// Reads the three expressions of `for ((...; ...; ...))`.
+fn arith_sections(parser: *Parser) -> Word[] ! Problem {
+    let start = parser.pos
+    parser.pos += 2
+    var sections: Word[] = []
+    for {
+        sections.push(Word { parts: parser.parts(Mode.Arith, ";")? })
+        if parser.peek() != ';' || sections.len == 4 {
+            break
+        }
+        parser.pos += 1
+    }
+    if parser.at_end() {
+        parser.unclosed_from(")", start)?
+    }
+    if sections.len == 3 && parser.looking_at("))") {
+        parser.pos += 2
+        return sections
+    }
+    let line = parser.line()
+    let end = text.index(parser.src[start..], "))")
+    let source = parser.src[start..start + end + 2] when end >= 0 else parser.src[start..parser.pos]
+    fail Problem.Malformed([
+        Message { text: "syntax error: `;' unexpected" when sections.len > 3 else "syntax error: arithmetic expression required", line }
+        Message { text: "syntax error: `{source}'", line }
+    ])
 }
 
 /// Parses `coproc [name] command`. A name is taken only before a compound command, as bash takes it.
@@ -738,6 +953,9 @@ fn coproc_clause(parser: *Parser) -> Command ! Problem {
         name = "COPROC"
         parser.pos = start
     }
+    if parser.at_end() {
+        fail parser.stray()
+    }
     let body = new(parser.command()?)
     parser.compound(Compound.Coproc(name, body))
 }
@@ -751,7 +969,7 @@ fn case_clause(parser: *Parser) -> Command ! Problem {
     let line = parser.line()
     parser.pos += 4
     parser.skip_blanks()
-    let subject = parser.word(Mode.Bare)? ?? fail parser.token_problem()
+    let subject = parser.word(Mode.Bare)? ?? fail parser.stray()
     parser.expect_word("in")?
     var arms: Arm[] = []
     for {
@@ -760,13 +978,17 @@ fn case_clause(parser: *Parser) -> Command ! Problem {
             parser.pos += 4
             break
         }
-        if parser.peek() == '(' {
+        let parenthesized = parser.peek() == '('
+        if parenthesized {
             parser.pos += 1
         }
         var patterns: Word[] = []
         for {
             parser.skip_blanks()
-            patterns.push(parser.word(Mode.Bare)? ?? fail parser.token_problem())
+            if parser.at_end() && !parenthesized && patterns.len == 0 {
+                parser.unexpected()?
+            }
+            patterns.push(parser.word(Mode.Bare)? ?? fail parser.stray())
             parser.skip_blanks()
             if parser.peek() == '|' {
                 parser.pos += 1
@@ -775,7 +997,7 @@ fn case_clause(parser: *Parser) -> Command ! Problem {
             break
         }
         if parser.peek() != ')' {
-            parser.unexpected()?
+            fail parser.stray()
         }
         parser.pos += 1
         let body = parser.list()?
@@ -798,6 +1020,7 @@ fn case_clause(parser: *Parser) -> Command ! Problem {
 }
 
 fn function_keyword(parser: *Parser) -> Command ! Problem {
+    let line = parser.line()
     parser.pos += 8
     parser.skip_blanks()
     let start = parser.pos
@@ -805,26 +1028,27 @@ fn function_keyword(parser: *Parser) -> Command ! Problem {
         parser.pos += 1
     }
     let name = parser.src[start..parser.pos]
+    if name.len == 0 {
+        fail parser.stray()
+    }
     parser.skip_blanks()
     if parser.peek() == '(' {
         parser.pos += 1
         parser.skip_blanks()
         if parser.peek() != ')' {
-            parser.unexpected()?
+            fail parser.stray()
         }
         parser.pos += 1
     }
-    parser.function_body(name)
+    parser.function_body(name, line)
 }
 
-fn function_body(parser: *Parser, name: str) -> Command ! Problem {
-    let line = parser.line()
+fn function_body(parser: *Parser, name: str, line: i64) -> Command ! Problem {
     parser.skip_lines()?
-    let body = parser.command()?
-    match body {
-        Compound(_, _) => {}
-        _ => parser.unexpected()?
+    if !parser.starts_compound() {
+        parser.unexpected()?
     }
+    let body = parser.command()?
     Command.Define(new(Function { name, body: new(body), line }))
 }
 
@@ -832,18 +1056,59 @@ fn test_clause(parser: *Parser) -> Command ! Problem {
     let line = parser.line()
     parser.pos += 2
     let cond = parser.cond_or()?
-    parser.skip_blanks()
-    if !parser.looking_at("]]") {
-        parser.fail_here("expected `]]`")?
+    if parser.ends_test() {
+        parser.pos += 2
+        return parser.compound(Compound.Test(cond, line))
     }
-    parser.pos += 2
-    parser.compound(Compound.Test(cond, line))
+    if parser.at_end() {
+        fail Problem.Incomplete([Message { text: "unexpected EOF while looking for `]]'", line }, parser.end_of_input().messages()[0]])
+    }
+    let error = Message { text: "syntax error in conditional expression: unexpected token `{parser.describe()}'", line }
+    fail Problem.Malformed(slices.concat([error], parser.vicinity()))
+}
+
+/// Whether the parser is at the `]]` that ends a conditional expression.
+fn ends_test(parser: *Parser) -> bool {
+    parser.looking_at("]]") && (parser.pos + 2 >= parser.src.len || is_meta(parser.src[parser.pos + 2]))
+}
+
+/// A problem in a conditional expression at the parser's position.
+fn cond_problem(parser: *Parser, message: str) -> Problem {
+    Problem.Malformed(slices.concat([Message { text: message, line: parser.line() }], parser.vicinity()))
+}
+
+/// What bash reports after a problem in a conditional expression: the text near it and the line.
+fn vicinity(parser: *Parser) -> Message[] {
+    let line = parser.line()
+    [Message { text: "syntax error near `{parser.near_text()}'", line }, Message { text: "`{parser.line_text()}'", line, quotes: true }]
+}
+
+/// The text that ends with the token at the parser's position, or before it when that is a newline, back to a blank or an operator.
+fn near_text(parser: *Parser) -> str {
+    var end = parser.pos
+    if !parser.at_end() && parser.peek() != '\n' {
+        end += parser.describe().len
+        if parser.peek() == '(' && end < parser.src.len && !is_meta(parser.src[end]) {
+            end += 1
+        }
+    }
+    for end > 0 && is_blank(parser.src[end - 1]) {
+        end -= 1
+    }
+    var start = end - 1
+    for start > 0 && text.index_byte(" \n\t;|&", parser.src[start]) < 0 {
+        start -= 1
+    }
+    for start >= 0 && start < end && (is_blank(parser.src[start]) || parser.src[start] == '\n') {
+        start += 1
+    }
+    parser.src[start when start >= 0 else 0..end]
 }
 
 fn cond_or(parser: *Parser) -> *Cond ! Problem {
     var left = parser.cond_and()?
     for {
-        parser.skip_cond_space()?
+        parser.skip_lines()?
         if !parser.looking_at("||") {
             return left
         }
@@ -856,7 +1121,7 @@ fn cond_or(parser: *Parser) -> *Cond ! Problem {
 fn cond_and(parser: *Parser) -> *Cond ! Problem {
     var left = parser.cond_not()?
     for {
-        parser.skip_cond_space()?
+        parser.skip_lines()?
         if !parser.looking_at("&&") {
             return left
         }
@@ -866,60 +1131,80 @@ fn cond_and(parser: *Parser) -> *Cond ! Problem {
     }
 }
 
-fn skip_cond_space(parser: *Parser) ! Problem {
-    for {
-        parser.skip_blanks()
-        if parser.peek() == '\n' {
-            parser.newline()?
-            continue
-        }
-        return
-    }
-}
-
 fn cond_not(parser: *Parser) -> *Cond ! Problem {
-    parser.skip_cond_space()?
+    parser.skip_lines()?
     if parser.peek() == '!' && (is_blank(parser.peek_at(1)) || parser.peek_at(1) == '(') {
         parser.pos += 1
         let inner = parser.cond_not()?
         return new(Cond.Not(inner))
     }
     if parser.peek() == '(' {
-        parser.pos += 1
-        let inner = parser.cond_or()?
-        parser.skip_cond_space()?
-        if parser.peek() != ')' {
-            parser.fail_here("expected `)` in conditional expression")?
-        }
-        parser.pos += 1
-        return inner
+        return parser.cond_group()
     }
-    let first = parser.cond_word()?
+    if parser.at_end() {
+        fail Problem.Incomplete([Message { text: "unexpected token `EOF' in conditional command", line: parser.end_line() }, parser.end_of_input().messages()[0]])
+    }
+    if parser.ends_test() {
+        fail Problem.Malformed(parser.vicinity())
+    }
+    let first = parser.word(Mode.Test)? ?? fail parser.cond_problem("unexpected token `{parser.describe()}' in conditional command")
     let first_text = plain(first)
     parser.skip_blanks()
-    if first_text.len == 2 && first_text[0] == '-' && is_unary(first_text) && !parser.looking_at("]]") && !parser.looking_at("&&") && !parser.looking_at("||") && parser.peek() != ')' {
-        let arg = parser.cond_word()?
-        return new(Cond.Unary(first_text, arg))
+    if first_text.len == 2 && first_text[0] == '-' && is_unary(first_text) {
+        let operand = parser.cond_operand("unary", Mode.Test)?
+        return new(Cond.Unary(first_text, operand))
     }
     let operator = parser.cond_operator()
     if operator.len == 0 {
-        return new(Cond.Word(first))
+        if parser.ends_test() || parser.looking_at("&&") || parser.looking_at("||") || parser.peek() == ')' {
+            return new(Cond.Word(first))
+        }
+        fail parser.cond_problem("unexpected token `{parser.describe()}', conditional binary operator expected")
     }
-    parser.skip_blanks()
-    let right = if operator == "=~" { parser.word(Mode.Regex)? ?? fail Syntax("unexpected argument to conditional binary operator", parser.line(), parser.line_text()) } else { parser.cond_word()? }
+    let right = parser.cond_operand("binary", Mode.Regex when operator == "=~" else Mode.Test)?
     new(Cond.Binary(operator, first, right))
 }
 
-fn cond_word(parser: *Parser) -> Word ! Problem {
+fn cond_group(parser: *Parser) -> *Cond ! Problem {
+    parser.pos += 1
+    let inner = parser.cond_or() catch {
+        failure => {
+            if failure.is_incomplete() {
+                fail failure
+            }
+            let inside = failure.messages()
+            fail Problem.Malformed(slices.concat([inside[0], Message { text: "expected `)'", line: inside[0].line }], inside[1..]))
+        }
+    }
+    if parser.peek() != ')' {
+        if parser.at_end() {
+            fail parser.end_of_input()
+        }
+        fail parser.cond_problem("unexpected token `{parser.describe()}', expected `)'")
+    }
+    parser.pos += 1
+    inner
+}
+
+/// The word after an operator of a conditional expression, which `kind` calls unary or binary.
+fn cond_operand(parser: *Parser, kind: str, mode: Mode) -> Word ! Problem {
     parser.skip_blanks()
-    parser.word(Mode.Test)? ?? fail Syntax("unexpected argument to conditional unary operator", parser.line(), parser.line_text())
+    let missing = "unexpected argument `{parser.describe()}' to conditional {kind} operator"
+    if parser.ends_test() {
+        fail parser.cond_problem(missing)
+    }
+    parser.word(mode)? ?? fail parser.cond_problem(missing)
 }
 
 fn cond_operator(parser: *Parser) -> str {
     for operator in ["==", "!=", "=~", "<", ">", "=", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"] {
         if parser.looking_at(operator) {
+            if operator == "<" || operator == ">" {
+                parser.pos += 1
+                return operator
+            }
             let after = parser.peek_at(operator.len)
-            if after == ' ' || after == '\t' || after == '\n' || (operator != "=" && operator != "==" && operator != "!=" && operator != "=~" && after == 0) {
+            if after == ' ' || after == '\t' || after == '\n' || after == 0 {
                 parser.pos += operator.len
                 return operator
             }
@@ -971,10 +1256,10 @@ fn simple(parser: *Parser) -> Command ! Problem {
                 parser.pos += 1
                 parser.skip_blanks()
                 if parser.peek() != ')' {
-                    parser.unexpected()?
+                    fail parser.stray()
                 }
                 parser.pos += 1
-                return parser.function_body(name)
+                return parser.function_body(name, line)
             }
             parser.unexpected()?
         }
@@ -1031,6 +1316,13 @@ fn expand_alias(parser: *Parser) -> bool {
     if parser.pos < guard {
         return false
     }
+    for index in 0..parser.splices.len {
+        let splice = parser.splices[index]
+        if parser.pos >= splice.start && end <= splice.start + splice.length {
+            parser.splices[index].length += value.len - name.len
+        }
+    }
+    parser.splices.push(Splice { start: parser.pos, length: value.len, name })
     parser.src = parser.src[..parser.pos] + value + parser.src[end..]
     parser.guards[name] = parser.pos + value.len
     if value.len > 0 && is_blank(value[value.len - 1]) {
@@ -1053,6 +1345,9 @@ fn assignment(parser: *Parser) -> Assign? ! Problem {
     if parser.peek() == '[' {
         parser.pos += 1
         index = some(Word { parts: parser.parts(Mode.Subscript, "")? })
+        if parser.at_end() {
+            parser.unclosed_from("]", start)?
+        }
         if parser.peek() != ']' {
             parser.pos = start
             return none
@@ -1071,7 +1366,10 @@ fn assignment(parser: *Parser) -> Assign? ! Problem {
     }
     if parser.peek() == '(' && index == none {
         parser.pos += 1
-        let elements = parser.array_elements()?
+        let elements = parser.array_elements() catch {
+            Malformed(messages) => fail Problem.Discarding(messages)
+            failure => fail failure
+        }
         return Assign { name, index, append, value: Word { parts: [] }, array: some(elements) }
     }
     let value = parser.word(Mode.Bare)? ?? Word { parts: [] }
@@ -1104,7 +1402,8 @@ fn array_elements(parser: *Parser) -> Element[] ! Problem {
                 parser.pos = start
             }
         }
-        let value = parser.word(Mode.Bare)? ?? Word { parts: [] }
+        let empty: Word? = Word { parts: [] } when key != none else none
+        let value = parser.word(Mode.Bare)? ?? empty ?? fail parser.stray()
         out.push(Element { key, append, value })
     }
 }
@@ -1185,14 +1484,14 @@ fn redirection(parser: *Parser) -> Redir? ! Problem {
             parser.pos += 1
         }
         parser.skip_blanks()
-        let delimiter_word = parser.word(Mode.Bare)? ?? fail parser.redirection_problem()
+        let delimiter_word = parser.word(Mode.Bare)? ?? fail parser.stray()
         let quoted = !all_lit(delimiter_word)
         let heredoc = new(Heredoc { delimiter: delimiter_text(delimiter_word), strip, expand: !quoted, body: Word { parts: [] } })
         parser.pending.push(heredoc)
         return Redir { descriptor, name: var_name, operator, target: delimiter_word, here: some(heredoc) }
     }
     parser.skip_blanks()
-    let target = parser.word(Mode.Bare)? ?? fail parser.redirection_problem()
+    let target = parser.word(Mode.Bare)? ?? fail parser.stray()
     Redir { descriptor, name: var_name, operator, target, here: none }
 }
 
@@ -1308,6 +1607,9 @@ fn parts(parser: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
                 }
             }
             Arith => {
+                if depth == 0 && text.index_byte(stops, byte) >= 0 {
+                    break
+                }
                 if byte == '(' {
                     depth += 1
                 } else if byte == ')' {
@@ -1384,7 +1686,7 @@ fn parts(parser: *Parser, mode: Mode, stops: str) -> Part[] ! Problem {
             out.push(parser.dollar_or_backquote(quoted_mode)?)
             continue
         }
-        if mode == Mode.Bare && (byte == '@' || byte == '*' || byte == '+' || byte == '?' || byte == '!') && parser.peek_at(1) == '(' {
+        if mode == Mode.Bare && parser.extglob && (byte == '@' || byte == '*' || byte == '+' || byte == '?' || byte == '!') && parser.peek_at(1) == '(' {
             parser.extglob(mut lit)?
             continue
         }
@@ -1543,7 +1845,7 @@ pub fn escape(input: str, position: i64, mut out: u8[], ansi: bool) -> i64 {
                     index += 1
                     count += 1
                 }
-                out.push(u8(value))
+                out.push(u8(value & 255))
                 return index
             }
             out.push('\\')
@@ -1635,29 +1937,24 @@ fn dollar_or_backquote(parser: *Parser, quoted: bool) -> Part ! Problem {
     let next_byte = parser.peek_at(1)
     if next_byte == '(' {
         if parser.peek_at(2) == '(' {
-            let start = parser.pos
-            parser.pos += 3
-            let parts = parser.parts(Mode.Arith, "") or {
-                parser.pos = start
-                return parser.command_substitution()
-            }
-            if parser.peek() == ')' && parser.peek_at(1) == ')' {
-                parser.pos += 2
-                return Part.Arith(Word { parts })
-            }
-            parser.pos = start
+            return parser.arith_expansion()
         }
         return parser.command_substitution()
     }
     if next_byte == '{' {
+        let opener = parser.peek_at(2)
+        if opener == '|' || is_blank(opener) || opener == '\n' {
+            return parser.inline_substitution(opener == '|')
+        }
         parser.pos += 2
         return parser.braced(quoted)
     }
     if next_byte == '[' {
+        let start = parser.pos
         parser.pos += 2
         let parts = parser.parts(Mode.Subscript, "")?
-        if parser.peek() != ']' {
-            parser.fail_here("expected `]`")?
+        if parser.at_end() {
+            parser.unclosed_from("]", start)?
         }
         parser.pos += 1
         return Part.Arith(Word { parts })
@@ -1678,12 +1975,75 @@ fn dollar_or_backquote(parser: *Parser, quoted: bool) -> Part ! Problem {
     Part.Quoted("$") when quoted else Part.Lit("$")
 }
 
+/// Reads `$((...))`, or a command substitution that starts with a subshell when it is not balanced as arithmetic.
+fn arith_expansion(parser: *Parser) -> Part ! Problem {
+    let start = parser.pos
+    let depth = parser.opened.len
+    parser.pos += 3
+    let parts: Part[]? = parser.parts(Mode.Arith, "") or none
+    parser.opened.truncate(depth)
+    let ended = parser.at_end()
+    if parts != none && parser.looking_at("))") {
+        parser.pos += 2
+        return Part.Arith(Word { parts: parts ?? [] })
+    }
+    if parts != none && ended {
+        parser.unclosed_from(")", start)?
+    }
+    parser.pos = start
+    parser.command_substitution() catch {
+        failure => {
+            if failure.is_incomplete() {
+                parser.unclosed_from(")", start)?
+            }
+            fail failure
+        }
+    }
+}
+
 fn command_substitution(parser: *Parser) -> Part ! Problem {
     parser.pos += 2
+    let depth = parser.opened.len
+    let body = parser.enclosed_list() catch {
+        failure => {
+            parser.opened.truncate(depth)
+            fail failure.inside_parens()
+        }
+    }
+    Part.Command(body)
+}
+
+/// Reads the commands before a `)`, and the `)`.
+fn enclosed_list(parser: *Parser) -> *List ! Problem {
     let body = parser.list()?
     parser.skip_lines()?
     parser.close_paren()?
-    Part.Command(body)
+    body
+}
+
+/// `failure` as bash reports it from inside `$(...)`.
+fn inside_parens(failure: Problem) -> Problem {
+    let suffix = " while looking for matching `)'"
+    let messages = failure.messages()
+    let first = messages[0]
+    if !text.starts_with(first.text, "syntax error near unexpected token") || text.starts_with(first.text, "syntax error near unexpected token `)'") || text.ends_with(first.text, suffix) {
+        return failure
+    }
+    Problem.Malformed(slices.concat([Message { text: first.text + suffix, line: first.line }], messages[1..]))
+}
+
+/// Reads `${ ...; }`, or `${| ...; }` when it gives the value of `REPLY`.
+fn inline_substitution(parser: *Parser, value: bool) -> Part ! Problem {
+    parser.opened.push(Opening { word: inline_opening, line: parser.line() })
+    parser.pos += 3 when value else 2
+    let body = parser.list()?
+    parser.skip_lines()?
+    if parser.peek() != '}' {
+        parser.unexpected()?
+    }
+    parser.pos += 1
+    parser.opened.truncate(parser.opened.len - 1)
+    Part.Inline(body, value)
 }
 
 /// Takes the `)` that closes `$(` or `<(`.
@@ -1718,11 +2078,10 @@ fn backquote(reader: *Parser) -> Part ! Problem {
         inner.push(byte)
         reader.pos += 1
     }
-    let sub = parser(str(inner))
-    sub.aliases = reader.aliases
-    sub.expand_aliases = reader.expand_aliases
-    sub.base_line = reader.line()
-    Part.Command(sub.list()?)
+    let body = reader.within(str(inner), reader.line()).whole_list() catch {
+        failure => return Part.Broken(failure)
+    }
+    Part.Command(body)
 }
 
 fn special_param(byte: u8) -> bool {
@@ -1738,7 +2097,7 @@ fn braced(parser: *Parser, quoted: bool) -> Part ! Problem {
         let name = parser.param_name()
         var index: Word? = none
         if parser.peek() == '[' {
-            index = some(parser.subscript()?)
+            index = some(parser.subscript() or return parser.bad_param(start, quoted))
         }
         if parser.peek() == '}' && !is_empty(index) {
             parser.pos += 1
@@ -1752,15 +2111,15 @@ fn braced(parser: *Parser, quoted: bool) -> Part ! Problem {
     }
     let name = parser.param_name()
     if name.len == 0 {
-        return parser.bad_param(start)
+        return parser.bad_param(start, quoted)
     }
     var index: Word? = none
     if parser.peek() == '[' {
-        index = some(parser.subscript()?)
+        index = some(parser.subscript() or return parser.bad_param(start, quoted))
     }
     let operator = parser.param_op(quoted, indirect, index)?
     if parser.peek() != '}' || is_bad(operator) || is_empty(index) {
-        return parser.bad_param(start)
+        return parser.bad_param(start, quoted)
     }
     parser.pos += 1
     let final_indirect = indirect && !is_names_op(operator)
@@ -1783,11 +2142,19 @@ fn is_bad(operator: Op) -> bool {
 }
 
 /// Skips to the `}` that closes a `${` at `start` that does not parse, keeping its text for the error.
-fn bad_param(parser: *Parser, start: i64) -> Part ! Problem {
+fn bad_param(parser: *Parser, start: i64, quoted: bool) -> Part ! Problem {
     var depth = 0
     parser.pos = start
     for !parser.at_end() {
         let byte = parser.peek()
+        if byte == '"' {
+            let _ = parser.double_quoted()?
+            continue
+        }
+        if byte == '\'' && !quoted {
+            let _ = parser.single_quoted()?
+            continue
+        }
         parser.pos += 1
         if byte == '{' {
             depth += 1
@@ -1799,7 +2166,7 @@ fn bad_param(parser: *Parser, start: i64) -> Part ! Problem {
             depth -= 1
         }
     }
-    parser.fail_here("bad substitution")?
+    parser.unclosed_from("}}", start)?
     Part.Lit("")
 }
 

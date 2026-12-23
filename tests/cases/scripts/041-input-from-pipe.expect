@@ -1,0 +1,18 @@
+status 0
+got next line
+in data
+f:argument
+here 2
+after document continued
+sub subshell
+captured 15
+one
+ends
+first second 2
+before
+line 3: syntax error near unexpected token `('
+line 3: `echo two ('
+[a]
+[b]
+one
+line 3: syntax error: unexpected end of file from `if' command on line 2

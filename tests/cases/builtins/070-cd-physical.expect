@@ -1,0 +1,27 @@
+status 0
+/link
+/real/sub
+/link
+
+/real/sub
+
+/real
+
+P
+/real/sub
+./link
+/link
+/real/sub
+/real/sub
+cd: too many arguments
+2
+cd: null directory
+1
+cd: missing/..: No such file or directory
+1
+/link
+0
+0
+OLDPWD: readonly variable
+1
+/real

@@ -1,0 +1,22 @@
+status 1
+posix               	on
+y braceexpand:hashall:interactive-comments:posix
+shift_verbose       	on
+expand_aliases      	on
+inherit_errexit     	on
+unset braceexpand:hashall:interactive-comments
+posix               	on
+posix               	off
+posix               	on
+posix               	off
+posix               	on
+y
+posix               	on
+y
+posix               	on
+1
+sourced
+1
+POSIXLY_CORRECT: readonly variable
+0
+posix               	off

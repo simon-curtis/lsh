@@ -1,0 +1,122 @@
+import std/term
+import std/text
+import syntax
+
+/// Runs a `select` loop: shows the numbered menu and `PS3` on standard error, reads a line into `REPLY` and sets `name` to the chosen item, or to empty for a bad choice. The menu comes again after an empty line and when `body` empties `REPLY`. The end of the input, or `TMOUT` seconds without a line, ends the loop after a newline on standard output.
+fn run_select(shell: *Shell, loop: *syntax.Compound, name: str, words: syntax.Word[]?, body: *syntax.List, line: i64) -> i64 {
+    shell.lineno = line
+    if !syntax.is_name(name) {
+        shell.error("`{name}': not a valid identifier")
+        shell.status = 1
+        return 1
+    }
+    if !shell.starts(Running.Head(loop), line) {
+        return shell.status
+    }
+    let items = match words {
+        some(given) => shell.expand_words(given) catch {
+            failure => return shell.fault_status(failure)
+        }
+        none => shell.positional()
+    }
+    if items.len == 0 {
+        return 0
+    }
+    let listing = menu(items, shell.menu_width())
+    var status = 0
+    var shows_menu = true
+    shell.loops += 1
+    for {
+        let choice = shell.choose(items, listing when shows_menu else "", listing) ?? {
+            status = 1
+            break
+        }
+        if !shell.set_loop(name, choice) {
+            status = 1
+            break
+        }
+        status = shell.run_list(body)
+        if shell.flow != Flow.Normal && shell.loop_flow() {
+            break
+        }
+        shows_menu = shell.get("REPLY") == some("")
+    }
+    shell.loops -= 1
+    shell.status = status
+    status
+}
+
+/// Asks until a line comes that is not empty, and returns the item it names, or an empty string when it names none. `first` comes before the first question, and `listing` after each empty line.
+fn choose(shell: *Shell, items: str[], first: str, listing: str) -> str? {
+    var shown = first
+    for {
+        shell.tell(shell.fd(2), shown + (shell.get("PS3") ?? "#? "))
+        if shell.read(["read"]) != 0 {
+            shell.tell(shell.fd(1), "\n")
+            return none
+        }
+        let line = shell.get("REPLY") ?? return none
+        if line.len > 0 {
+            let choice: i64 = text.parse_int(text.trim(line)) or 0
+            return items[choice - 1] when choice >= 1 && choice <= items.len else ""
+        }
+        shown = listing
+    }
+}
+
+/// The columns a menu fills: `COLUMNS`, or what an interactive shell's terminal has.
+fn menu_width(shell: *Shell) -> i64 {
+    let given = shell.get("COLUMNS") ?? ""
+    if given.len > 0 {
+        return text.parse_int(given) or 0
+    }
+    if !shell.opts.interactive {
+        return 80
+    }
+    let size = term.size(2) or return 80
+    size.columns
+}
+
+/// The items numbered in columns, filled downwards, that fit `width`.
+fn menu(items: str[], width: i64) -> str {
+    let digits = "{items.len}".len
+    var longest = 0
+    for item in items {
+        let size = term.visible_width(item)
+        longest = size when size > longest else longest
+    }
+    let cell = longest + digits + 4
+    let fitting = width / cell when width >= cell else 1
+    let filled = (items.len + fitting - 1) / fitting
+    let rows = items.len when filled == 1 else filled
+    let first_digits = "{rows}".len
+    var out = ""
+    for row in 0..rows {
+        var column = 0
+        var index = row
+        for index < items.len {
+            let label = text.pad_left("{index + 1}", first_digits when index == row else digits, ' ') + ") " + items[index]
+            index += rows
+            out += label + (blanks(column + term.visible_width(label), column + cell) when index < items.len else "")
+            column += cell
+        }
+        out += "\n"
+    }
+    out
+}
+
+/// Tabs and spaces from the column `start` to the column `end`.
+fn blanks(start: i64, end: i64) -> str {
+    var out = ""
+    var column = start
+    for column < end {
+        if end / 8 > column / 8 {
+            out += "\t"
+            column += 8 - column % 8
+        } else {
+            out += " "
+            column += 1
+        }
+    }
+    out
+}

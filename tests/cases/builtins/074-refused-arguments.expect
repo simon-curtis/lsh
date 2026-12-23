@@ -1,0 +1,33 @@
+status 0
+kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]
+2
+kill: NOSUCH: invalid signal specification
+1
+kill: NOSUCH: invalid signal specification
+1
+kill: -s: option requires an argument
+1
+kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]
+2
+0
+alias: `a/b': invalid alias name
+alias: `a$': invalid alias name
+alias: `a"': invalid alias name
+alias: =x: not found
+1
+alias good='1'
+unalias: usage: unalias [-a] name [name ...]
+2
+getopts: usage: getopts optstring name [arg ...]
+2
+getopts: `1x': not a valid identifier
+1 2
+readarray: `1x': not a valid identifier
+1
+test: one: integer expected
+2
+test: too many arguments
+2
+0
+0
+1

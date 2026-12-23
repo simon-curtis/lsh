@@ -140,10 +140,11 @@ fn run_command_alone(shell: *Shell, command: syntax.Command) -> i64 {
 
 /// Runs an and-or list. `set -e` applies only to the last pipeline, and only when it runs.
 pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
+    let armed = shell.has_err_trap()
     if and_or.rest.len == 0 {
         let status = shell.run_command_alone(and_or.first.commands[0]) when is_lone(and_or.first) && !shell.tasks.runs_jobs else shell.run_pipeline(and_or.first)
         if shell.flow == Flow.Normal {
-            shell.check_errexit(and_or.first, status)
+            shell.check_errexit(and_or.first, status, armed)
         }
         return status
     }
@@ -170,7 +171,7 @@ pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
         }
         status = shell.run_pipeline(pipeline)
         if last && shell.flow == Flow.Normal {
-            shell.check_errexit(pipeline, status)
+            shell.check_errexit(pipeline, status, armed)
         }
     }
     if quiet {
@@ -180,7 +181,12 @@ pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
     status
 }
 
-fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64) {
+fn has_err_trap(shell: *Shell) -> bool {
+    shell.trapping.traps.len > 0 && shell.trapping.traps["ERR"] != none
+}
+
+/// Applies `set -e` and, when it was set before the pipeline ran, the ERR trap.
+fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64, armed: bool) {
     if status == 0 || pipeline.negate {
         return
     }
@@ -190,13 +196,15 @@ fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64) {
     if pipeline.commands.len == 1 && !is_leaf(pipeline.commands[0]) {
         return
     }
-    if shell.opts.errexit || shell.trapping.traps["ERR"] != none {
+    if shell.opts.errexit || armed {
         shell.run_child_trap()
     }
     if shell.flow != Flow.Normal {
         return
     }
-    shell.run_err_trap()
+    if armed {
+        shell.run_hook("ERR", "error trap", error_signal)
+    }
     if shell.opts.errexit {
         shell.flow = Flow.Exit
     }
@@ -217,29 +225,92 @@ fn is_leaf(command: syntax.Command) -> bool {
     }
 }
 
-fn run_err_trap(shell: *Shell) {
-    let action = shell.trapping.traps["ERR"] ?? return
-    if action.len == 0 || shell.trapping.in_trap || (shell.frames.len > 0 && !shell.opts.errtrace) {
+/// Runs the trap `name`, ERR or RETURN, unless it is running.
+fn run_hook(shell: *Shell, name: str, origin: str, signal: i64) {
+    let action = shell.trapping.traps[name] ?? ""
+    if action.len == 0 || shell.trapping.running.contains(name) {
         return
     }
-    shell.run_trap(action, "error trap", error_signal)
+    shell.trapping.running.push(name)
+    let _ = shell.run_trap(action, origin, signal)
+    shell.trapping.running = shell.trapping.running[..shell.trapping.running.len - 1]
 }
 
-/// Runs a trap's `action` for `signal`; `origin` is what bash calls the trap in a syntax error.
-pub fn run_trap(shell: *Shell, action: str, origin: str, signal: i64) {
+/// Whether a function leaves the trap `name` alone: with `set -T`, `set -E` or, when `traced`, its own `declare -ft` it does, and otherwise the trap waits until the function returns.
+fn keeps_trap(shell: *Shell, name: str, traced: bool) -> bool {
+    shell.opts.errtrace when name == "ERR" else traced || shell.opts.functrace
+}
+
+/// Whether a subshell inherits the action of the trap `name`.
+fn reaches_subshells(shell: *Shell, name: str) -> bool {
+    syntax.one_of(name, ["DEBUG", "ERR", "RETURN"]) && shell.keeps_trap(name, false)
+}
+
+/// Takes the traps among `names` that a function or sourced file does not inherit out of the table, and returns them.
+fn withhold_traps(shell: *Shell, names: str[], traced: bool) -> [str: str]? {
+    let traps = shell.trapping.traps
+    if traps.len == 0 {
+        return none
+    }
+    var withheld: [str: str]? = none
+    for name in names {
+        let action = traps[name] ?? continue
+        if shell.keeps_trap(name, traced) {
+            continue
+        }
+        let held = withheld ?? [:]
+        held[name] = action
+        withheld = some(held)
+        shell.trapping.clear_trap(name)
+    }
+    withheld
+}
+
+/// Puts back the traps `withheld`, except where the function set one of its own.
+fn give_back_traps(shell: *Shell, withheld: [str: str]?) {
+    let held = withheld ?? return
+    for name, action in held {
+        if shell.trapping.traps[name] == none {
+            shell.trapping.set_trap(name, action)
+        }
+    }
+}
+
+fn run_return_trap(shell: *Shell) {
+    if shell.flow != Flow.Normal && shell.flow != Flow.Return {
+        return
+    }
+    let status = shell.status
+    let returned = shell.flow == Flow.Return
+    shell.flow = Flow.Normal
+    if shell.trapping.traps.len == 0 || shell.trapping.traps["RETURN"] == none {
+        return
+    }
+    if returned {
+        shell.status = shell.trapping.before_return
+    }
+    shell.run_hook("RETURN", "return trap", return_signal)
+    if shell.flow != Flow.Exit {
+        shell.status = status
+    }
+}
+
+/// Runs a trap's `action` for `signal`, and returns the status it ends with; `origin` is what bash calls the trap in a syntax error.
+pub fn run_trap(shell: *Shell, action: str, origin: str, signal: i64) -> i64 {
     let saved = shell.status
     let line = shell.lineno
     let in_trap = shell.trapping.in_trap
     let outer = shell.trapping.signal
     shell.trapping.in_trap = true
     shell.trapping.signal = signal
-    let _ = shell.eval_text(action, origin)
+    let result = shell.eval_text(action, origin)
     shell.trapping.in_trap = in_trap
     shell.trapping.signal = outer
     shell.lineno = line
     if shell.flow != Flow.Exit {
         shell.status = saved
     }
+    result
 }
 
 pub fn run_exit_trap(shell: *Shell) {
@@ -277,19 +348,27 @@ fn end_abandon(shell: *Shell) {
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
 pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
     let parser = syntax.parser(src)
-    parser.base_line = shell.lineno when shell.lineno > 0 && syntax.one_of(origin, ["eval", "error trap", "debug trap"]) else 1
-    parser.aliases = shell.aliases
-    parser.expand_aliases = shell.opts.expand_aliases
+    parser.base_line = shell.lineno when shell.lineno > 0 && syntax.one_of(origin, ["eval", "error trap", "debug trap", "return trap"]) else 1
+    var empty = true
     for {
+        shell.guide(parser)
         let parsed = parser.next() catch {
             failure => {
+                shell.echo_source(parser, true)
+                shell.warn(parser)
                 shell.syntax_error(failure, origin)
-                shell.status = 2
-                return 2
+                shell.status = 1 when failure.is_discarding() else 2
+                if failure.is_discarding() {
+                    shell.flow = Flow.Discard
+                }
+                return shell.status
             }
         }
+        shell.echo_source(parser, false)
+        shell.warn(parser)
         match parsed {
             some(list) => {
+                empty = false
                 let _ = shell.run_list(list)
                 shell.end_abandon()
                 if shell.flow != Flow.Normal {
@@ -299,21 +378,41 @@ pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
             none => break
         }
     }
-    shell.status
+    0 when empty else shell.status
 }
 
 /// Reports a syntax error as bash does: by file and line with the offending line quoted, or by message alone at the prompt. `origin` names the builtin that parsed the text, as `eval`.
 pub fn syntax_error(shell: *Shell, problem: syntax.Problem, origin: str) {
     let prompt = origin.len == 0 && shell.opts.interactive && shell.sources == 0
-    match problem {
-        Syntax(message, line, source) => {
-            shell.parse_error(origin, line, message)
-            if !prompt {
-                shell.parse_error(origin, line, "`{source}'")
-            }
+    for message in problem.messages() {
+        if !prompt || !message.quotes {
+            shell.parse_error(origin, message.line, message.text)
         }
-        Incomplete(message, line) => shell.parse_error(origin, line, message)
     }
+}
+
+/// A parser of `src` that follows the aliases and options of the shell.
+fn reader(shell: *Shell, src: str) -> *syntax.Parser {
+    let parser = syntax.parser(src)
+    shell.guide(parser)
+    parser
+}
+
+fn guide(shell: *Shell, parser: *syntax.Parser) {
+    parser.aliases = shell.aliases
+    parser.expand_aliases = shell.opts.expand_aliases
+    parser.extglob = shell.opts.extglob
+}
+
+/// Reports what `parser` warns of in the command it parsed last.
+fn warn(shell: *Shell, parser: *syntax.Parser) {
+    let line = shell.lineno
+    for warning in parser.warnings {
+        shell.lineno = warning.line
+        shell.error(warning.text)
+    }
+    shell.lineno = line
+    parser.warnings = []
 }
 
 fn parse_error(shell: *Shell, origin: str, line: i64, message: str) {
@@ -658,6 +757,7 @@ fn fault_status(shell: *Shell, failure: Fault) -> i64 {
             shell.status = 1
             1
         }
+        Left => shell.status
     }
 }
 
@@ -721,16 +821,8 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
             }
         }
         While(cond, list, until) => shell.run_while(cond, list, until)
-        For(name, words, list, line) => {
-            shell.lineno = line
-            shell.run_for(body, name, words, list)
-        }
-        Select(name, words, list, line) => {
-            if !shell.starts(Running.Head(body), line) {
-                return shell.status
-            }
-            shell.run_select(name, words, list)
-        }
+        For(name, words, list, line) => shell.run_for(body, name, words, list, line)
+        Select(name, words, list, line) => shell.run_select(body, name, words, list, line)
         Coproc(name, body) => shell.start_coproc(name, body)
         ArithFor(init, test, step, list, line) => {
             shell.lineno = line
@@ -848,61 +940,6 @@ fn run_while(shell: *Shell, cond: *syntax.List, body: *syntax.List, until: bool)
     status
 }
 
-/// Runs a `select` loop: shows the numbered menu and `PS3` on standard error, reads a line into `REPLY` and sets `name` to the chosen item, or to empty for a bad choice. An empty line shows the menu again, and end of input ends the loop after a newline on standard output, as bash writes it.
-fn run_select(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
-    let items = match words {
-        some(given) => shell.expand_words(given) catch {
-            failure => return shell.fault_status(failure)
-        }
-        none => shell.positional()
-    }
-    if items.len == 0 {
-        return 0
-    }
-    var status = 0
-    var menu = true
-    shell.loops += 1
-    for {
-        if menu {
-            var listing = ""
-            for index, item in items {
-                listing += "{index + 1}) {item}\n"
-            }
-            shell.tell(shell.fd(2), listing)
-        }
-        shell.tell(shell.fd(2), shell.get("PS3") ?? "#? ")
-        let line = shell.read_menu_line() ?? {
-            shell.tell(shell.fd(1), "\n")
-            status = 1
-            break
-        }
-        let _ = shell.set("REPLY", line)
-        menu = line.len == 0
-        if menu {
-            continue
-        }
-        let choice: i64 = text.parse_int(text.trim(line)) or 0
-        if !shell.set(name, items[choice - 1] when choice >= 1 && choice <= items.len else "") {
-            shell.error("{name}: readonly variable")
-            status = 1
-            break
-        }
-        status = shell.run_list(body)
-        if shell.flow != Flow.Normal && shell.loop_flow() {
-            break
-        }
-    }
-    shell.loops -= 1
-    shell.status = status
-    status
-}
-
-/// The line typed at the menu of `select`, which reads it as `read` does, or none when the input or the time ends first.
-fn read_menu_line(shell: *Shell) -> str? {
-    let line = shell.read_line(shell.fd(0), ReadOptions { timeout: shell.default_timeout() }) or return none
-    some(str(line.data)) when line.status == 0 else none
-}
-
 /// Starts `body` as a coprocess: `name[0]` reads its output, `name[1]` writes its input, and `name_PID` is the job `wait` takes.
 fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     let input = sys.pipe(false) catch {
@@ -953,14 +990,19 @@ fn free_fd(shell: *Shell, from: i64) -> i64 {
     descriptor
 }
 
-fn run_for(shell: *Shell, loop: *syntax.Compound, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+fn run_for(shell: *Shell, loop: *syntax.Compound, name: str, words: syntax.Word[]?, body: *syntax.List, line: i64) -> i64 {
+    shell.lineno = line
+    if !syntax.is_name(name) {
+        shell.error("`{name}': not a valid identifier")
+        shell.status = 1
+        return 1
+    }
     let items = match words {
         some(given) => shell.expand_words(given) catch {
             failure => return shell.fault_status(failure)
         }
         none => shell.positional()
     }
-    let line = shell.lineno
     var status = 0
     shell.loops += 1
     for item in items {
@@ -1722,6 +1764,7 @@ fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.As
         }
     }
     if syntax.is_declaration(name) && shell.functions[name] == none {
+        shell.builtin_name = name
         return shell.declare(argv, decls)
     }
     match shell.functions[name] {
@@ -1931,7 +1974,8 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
     }
     let line = shell.lineno
     shell.frames.push(Frame { vars, positional: argv[1..], name: definition.name, line, file: definition.file })
-    let suspended = shell.suspend_debug(shell.trapping.debugging && text.index_byte(shell.function_letters(definition.name), 't') >= 0)
+    let traced = shell.function_marks.len > 0 && text.index_byte(shell.function_marks[definition.name] ?? "", 't') >= 0
+    let suspended = shell.suspend_debug(traced)
     let arguments = shell.arguments.len
     if shell.opts.extdebug {
         shell.arguments.push(argv[1..])
@@ -1939,6 +1983,7 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
     let loops = shell.loops
     let scan = shell.scan
     shell.loops = 0
+    let withheld = shell.withhold_traps(["ERR", "RETURN"], traced)
     if shell.trapping.debugging {
         shell.lineno = definition.line
     }
@@ -1947,27 +1992,29 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
     }
     shell.resume_debug(suspended)
     shell.run_child_trap()
-    if shell.flow == Flow.Return {
-        shell.flow = Flow.Normal
-    }
-    let returning = shell.trapping.traps["RETURN"] ?? ""
-    if returning.len > 0 && !shell.trapping.in_trap && shell.flow == Flow.Normal {
-        shell.run_trap(returning, "return trap", return_signal)
-    }
+    shell.lineno = definition.line
+    shell.run_return_trap()
+    shell.give_back_traps(withheld)
+    shell.arguments.truncate(arguments)
     shell.loops = loops
-    match shell.frames[shell.frames.len - 1].options {
+    shell.leave_frame(scan)
+    shell.lineno = line
+    shell.status
+}
+
+/// Drops the innermost frame, and puts back the options and the `getopts` position it made local. `scan` is the position from before the frame.
+fn leave_frame(shell: *Shell, scan: OptionScan) {
+    let frame = shell.frames[shell.frames.len - 1]
+    match frame.options {
         some(options) => {
             shell.opts = new(options)
         }
         none => {}
     }
-    if shell.frames[shell.frames.len - 1].vars["OPTIND"] != none {
+    if frame.vars["OPTIND"] != none {
         shell.scan = scan
     }
     shell.frames.truncate(shell.frames.len - 1)
-    shell.arguments.truncate(arguments)
-    shell.lineno = line
-    shell.status
 }
 
 /// Runs a command line given as words, for utilities such as `xargs` that start commands.
@@ -1979,6 +2026,7 @@ pub fn run_argv(shell: *Shell, context: host.Io, argv: str[]) -> i64 {
 fn fork_for(shell: *Shell, context: host.Io) -> *Shell {
     let child = shell.fork_state()
     child.tasks.last_in_job = shell.tasks.becomes_program
+    child.tasks.for_tool = true
     child.fds[0] = context.stdin
     child.fds[1] = context.stdout
     child.fds[2] = context.stderr
@@ -2044,7 +2092,9 @@ pub fn find_program(shell: *Shell, name: str) -> str? {
         none => {}
     }
     let found = shell.search_path(name) ?? return none
-    shell.hash[name] = new(Hashed { path: found, hits: 1 })
+    if shell.opts.hashall {
+        shell.hash[name] = new(Hashed { path: found, hits: 1 })
+    }
     found
 }
 
@@ -2158,8 +2208,18 @@ fn run_external(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
         }
     }
     let path = shell.find_program(name) ?? {
-        shell.error("{name}: No such file or directory" when is_path else "{name}: command not found")
-        return 127
+        if is_path {
+            shell.error("{name}: No such file or directory")
+            return 127
+        }
+        match shell.unrunnable_program(name) {
+            some(refused) => {
+                shell.error("{refused}: Permission denied")
+                return 126
+            }
+            none => {}
+        }
+        return shell.run_missing(argv)
     }
     shell.run_found(argv, extra, path)
 }
@@ -2299,8 +2359,9 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     for slot, descriptor in shell.fds {
         child.fds[slot] = descriptor
     }
-    child.invocation.arg0 = argv[0]
-    child.files = [argv[0]]
+    let name = argv[0] when text.index_byte(argv[0], '/') >= 0 else host.shell_path(path, shell.invocation.mounts)
+    child.invocation.arg0 = name
+    child.files = [name]
     child.top_positional = argv[1..]
     child.invocation.pid = shell.invocation.pid
     child.tasks.inline = true
@@ -2366,36 +2427,69 @@ pub fn run_source(shell: *Shell, src: str) -> i64 {
 
 /// Runs `src` as `run_source` does, returning false at a syntax error, which leaves the status 2.
 pub fn run_text(shell: *Shell, src: str) -> bool {
-    let parser = syntax.parser(src)
+    shell.run_commands(syntax.parser(src), none)
+}
+
+/// Runs the commands `parser` reads, of the script on standard input when there is a `feed`. Returns false at a syntax error, which leaves the status 2.
+fn run_commands(shell: *Shell, parser: *syntax.Parser, feed: *Feed?) -> bool {
     for {
-        parser.aliases = shell.aliases
-        parser.expand_aliases = shell.opts.expand_aliases
+        shell.guide(parser)
         let parsed = parser.next() catch {
             failure => {
+                shell.echo_source(parser, true)
+                shell.warn(parser)
                 shell.syntax_error(failure, "")
-                shell.status = 2
+                shell.status = 1 when failure.is_discarding() else 2
+                if failure.is_discarding() && !(shell.invocation.reading == 'c' && shell.files.len == 0) {
+                    parser.skip_line()
+                    continue
+                }
                 return false
             }
         }
-        match parsed {
-            some(list) => {
-                if !shell.opts.noexec {
-                    let _ = shell.run_list(list)
-                    shell.run_child_trap()
-                }
-                shell.end_abandon()
-                if shell.flow == Flow.Discard && shell.sources == 0 {
-                    shell.status = 2
-                    shell.flow = Flow.Normal
-                }
-                if shell.flow != Flow.Normal {
-                    break
-                }
+        shell.echo_source(parser, false)
+        shell.warn(parser)
+        if feed != none && shell.takes_signals() {
+            shell.poll_signals()
+            if shell.flow != Flow.Normal {
+                return true
             }
-            none => break
+        }
+        let list = parsed ?? return true
+        if !shell.opts.noexec {
+            shell.run_between(list, feed)
+        }
+        shell.end_abandon()
+        if shell.flow == Flow.Discard && shell.sources == 0 {
+            shell.status = 2
+            shell.flow = Flow.Normal
+        }
+        if shell.flow != Flow.Normal {
+            return true
+        }
+        if shell.opts.onecmd && shell.sources == 0 && shell.invocation.reading != 'c' {
+            shell.flow = Flow.Exit
+            return true
         }
     }
-    true
+}
+
+/// Runs one command line of a script, with the rest of the script on standard input when it comes from there.
+fn run_between(shell: *Shell, list: *syntax.List, feed: *Feed?) {
+    let position = -1 when feed == none else (feed ?? return).hand_over()
+    let _ = shell.run_list(list)
+    shell.run_child_trap()
+    match feed {
+        some(source) => shell.catch_up(source, position)
+        none => {}
+    }
+}
+
+/// Under `set -v`, writes the lines `parser` has read last to standard error, up to the end of the line it stopped on when it `failed`.
+fn echo_source(shell: *Shell, parser: *syntax.Parser, failed: bool) {
+    if shell.opts.verbose {
+        shell.tell(shell.fd(2), parser.lines_read(failed))
+    }
 }
 
 fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) -> i64 {
@@ -2418,7 +2512,7 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
         env = native_temp_dirs(env, shell.invocation.mounts, shell.drive)
     }
     var cmd = process.command(program, args)
-    cmd.arg0 = argv[0]
+    cmd.arg0 = shell.tasks.shown_name when shell.tasks.shown_name.len > 0 else argv[0]
     cmd.env = some(env)
     cmd.dir = host.native(shell.io_quick(), shell.cwd) when host.windows else shell.cwd
     cmd.stdin = stdio(shell.fd(0))
@@ -2434,6 +2528,13 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
     }
     let child = shell.start_aside(cmd) catch {
         failure => {
+            match missing_interpreter(program) {
+                some(interpreter) => {
+                    host.complain(shell.io_quick(), shell.error_name(), "{argv[0]}: {interpreter}: bad interpreter: No such file or directory")
+                    return 126
+                }
+                none => {}
+            }
             shell.error("{argv[0]}: {host.reason(failure)}")
             return start_failure(failure)
         }

@@ -812,6 +812,8 @@ fn part_text(part: Part, next: Part, last: bool, alone: bool, quoting: Quoting) 
         Double(inner) => "\"" + parts_text(inner, Quoting.Double) + "\""
         Param(prm) => param_text(prm, inside_quotes(quoting))
         Command(body) => "$(" + comsub_text(body) + ")"
+        Inline(body, value) => ("${{|" when value else "${{ ") + command_text(body) + "; }}"
+        Broken(_) => ""
         Arith(expr) => "$((" + parts_text(expr.parts, Quoting.Arith) + "))"
         Process(body, output) => (">(" when output else "<(") + comsub_text(body) + ")"
     }

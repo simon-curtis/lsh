@@ -10,6 +10,10 @@ pub enum Part {
     Param(param: *Param)
     /// `$(...)` or a backquoted command.
     Command(body: *List)
+    /// `${ ...; }`, or with `value` `${| ...; }`, which runs in the shell itself.
+    Inline(body: *List, value: bool)
+    /// A backquoted command or here-document that does not parse, which bash reports when it expands it.
+    Broken(problem: Problem)
     /// `$((...))`, kept as text because it expands before it is parsed.
     Arith(text: Word)
     /// `<(...)` or `>(...)`.
@@ -209,8 +213,4 @@ pub struct List {
 
 pub fn lit(text: str) -> Word {
     Word { parts: [Part.Lit(text)] }
-}
-
-pub fn empty_list() -> *List {
-    new(List { items: [] })
 }

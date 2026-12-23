@@ -261,6 +261,7 @@ pub fn reason(failure: io.Error) -> str {
         IsDir => "Is a directory"
         NotEmpty => "Directory not empty"
         Invalid => "Invalid argument"
+        NoSpace => "No space left on device"
         Os(code) => {
             if link_loop(code) {
                 return "Too many levels of symbolic links"
@@ -280,22 +281,6 @@ pub fn is_link_loop(failure: io.Error) -> bool {
         Os(code) => link_loop(code)
         _ => false
     }
-}
-
-/// Splits `data` into lines without their terminators. A final line without a newline is kept.
-pub fn split_lines(data: str) -> str[] {
-    var lines: str[] = []
-    var start = 0
-    for index in 0..data.len {
-        if data[index] == '\n' {
-            lines.push(data[start..index])
-            start = index + 1
-        }
-    }
-    if start < data.len {
-        lines.push(data[start..])
-    }
-    lines
 }
 
 /// Whether `path` is absolute in the shell's view: `/x`, or `C:/x` and `C:\x` on Windows.

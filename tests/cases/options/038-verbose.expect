@@ -1,0 +1,85 @@
+status 0
+echo a; echo b
+a
+b
+
+# comment
+if true
+then echo c
+fi
+c
+eval 'echo d
+echo e'
+echo d
+d
+echo e
+e
+f() { echo in f
+}
+f
+in f
+cat <<HERE
+here
+HERE
+here
+shopt -s expand_aliases
+alias short='echo long'
+short x; short
+long x
+long
+. ./other
+echo o1
+o1
+echo o2
+o2
+trap 'echo bye' EXIT
+set +v
+quiet
+bye
+echo a; echo b
+a
+b
+
+# comment
+if true
+then echo c
+fi
+c
+eval 'echo d
+echo e'
+echo d
+d
+echo e
+e
+f() { echo in f
+}
+f
+in f
+cat <<HERE
+here
+HERE
+here
+shopt -s expand_aliases
+alias short='echo long'
+short x; short
+long x
+long
+. ./other
+echo o1
+o1
+echo o2
+o2
+trap 'echo bye' EXIT
+set +v
+quiet
+bye
+echo one
+one
+echo two
+two
+first
+first
+only
+line
+one
+two

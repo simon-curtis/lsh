@@ -24,7 +24,7 @@ enum Refusal {
 }
 
 fn ignored_options() -> str[] {
-    ["debug", "debugger", "noediting", "posix"]
+    ["debug", "debugger", "noediting"]
 }
 
 fn unsupported_options() -> str[] {
@@ -76,6 +76,9 @@ fn read_long_options(session: *shell.Shell, args: str[], first: i64, mut line: C
             "init-file" => {
                 index += 1
                 line.start.rcfile = some(argument_of(args, index, name)?)
+            }
+            "posix" => {
+                line.choose(session, "posix", true)
             }
             "verbose" => {
                 let _ = session.set_option("verbose", true)

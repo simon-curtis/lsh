@@ -194,6 +194,17 @@ pub struct Options {
     pub pipefail: bool = false
     pub errtrace: bool = false
     pub functrace: bool = false
+    pub physical: bool = false
+    pub braceexpand: bool = true
+    pub hashall: bool = true
+    pub interactive_comments: bool = true
+    pub onecmd: bool = false
+    pub emacs: bool = false
+    pub vi: bool = false
+    pub keyword: bool = false
+    pub nolog: bool = false
+    pub notify: bool = false
+    pub privileged: bool = false
     pub noglob: bool = false
     pub noclobber: bool = false
     pub xtrace: bool = false
@@ -272,6 +283,8 @@ pub struct Frame {
     pub file: str = ""
     /// The options `local -` saved, restored when the function returns.
     pub options: Options? = none
+    /// The frame belongs to `${ ...; }`, which has local variables and `return` but is no call.
+    pub inline: bool = false
 }
 
 /// The value found last for each of a few names, by a slot of the name, which spares hashing it in a loop.
@@ -372,6 +385,8 @@ pub struct Shell {
     pub last_arg: str = ""
     /// The shell this one is a subshell or job of, the one `$$` names; none for that shell itself.
     pub root: *Shell? = none
+    /// The builtin that runs now, which its write errors name.
+    pub builtin_name: str = ""
     /// The builtins `enable -n` turned off.
     pub disabled: [str: bool] = [:]
     /// The directories `label` names for the session, by name in definition order.
@@ -454,6 +469,10 @@ pub struct Tasks {
     pub runs_simple: bool = false
     /// Set while the command that a program takes over from runs, for `start_program` to hand the job to the program once it has started.
     pub becomes_program: bool = false
+    /// The name `exec -a` or `exec -l` gives the program that takes over, or empty.
+    pub shown_name: str = ""
+    /// The copy of the shell runs one command for a tool such as `env` or `xargs`.
+    pub for_tool: bool = false
     /// A script running inside another shell's process, so a signal that ends it must leave the process running.
     pub inline: bool = false
     /// The terminal and process groups under job control, shared with subshells.
@@ -489,6 +508,10 @@ pub struct Trapping {
     pub in_debug: bool = false
     /// The number of the signal whose trap runs, or -1.
     pub signal: i64 = -1
+    /// The ERR and RETURN traps that run now, neither of which runs inside itself.
+    pub running: str[] = []
+    /// The status before `return`, which the RETURN trap sees.
+    pub before_return: i64 = 0
     /// The status the shell ends with while its EXIT trap runs.
     pub leaving: i64? = none
     /// The names of signals that arrived and whose traps have not run yet.
@@ -561,7 +584,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     let globals = copy_vars(shell.globals)
     var frames: Frame[] = []
     for frame in shell.frames {
-        frames.push(Frame { vars: copy_vars(frame.vars), positional: frame.positional, name: frame.name, line: frame.line, file: frame.file, options: frame.options })
+        frames.push(Frame { vars: copy_vars(frame.vars), positional: frame.positional, name: frame.name, line: frame.line, file: frame.file, options: frame.options, inline: frame.inline })
     }
     let functions: [str: *syntax.Function] = [:]
     for key, value in shell.functions {
@@ -573,7 +596,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     }
     let traps: [str: str] = [:]
     for key, value in shell.trapping.traps {
-        if (key != "EXIT" && value.len == 0) || (key == "DEBUG" && shell.opts.functrace) {
+        if key != "EXIT" && (value.len == 0 || shell.reaches_subshells(key)) {
             traps[key] = value
         }
     }
@@ -641,6 +664,20 @@ pub fn fork_state(shell: *Shell) -> *Shell {
         child.quiet_errexit = shell.quiet_errexit
     }
     child
+}
+
+/// Sets the trap `name` in a new table, since a subshell may still read the one it was copied from.
+fn set_trap(trapping: *Trapping, name: str, action: str) {
+    let traps = copy_pairs(trapping.traps)
+    traps[name] = action
+    trapping.traps = traps
+}
+
+/// Takes the trap `name` out, in a new table as `set_trap` does.
+fn clear_trap(trapping: *Trapping, name: str) {
+    var traps = copy_pairs(trapping.traps)
+    traps.delete(name)
+    trapping.traps = traps
 }
 
 fn copy_flags(flags: [str: bool]) -> [str: bool] {

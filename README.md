@@ -64,7 +64,8 @@ lsh keeps its own files on Windows, `/proc` and the files behind process substit
 
 lsh aims to run what bash 5.3 runs, with the same output and error messages. Its tests are recorded from bash.
 
-- **Language:** the whole bash grammar, including `[[ ]]`, `(( ))`, `case`, `select`, `coproc`, arrays and associative arrays, every parameter expansion, brace expansion, `extglob`, `globstar`, here-documents, process substitution, `$'...'` and named descriptors `{fd}>`.
+- **Language:** the whole bash grammar, including `[[ ]]`, `(( ))`, `case`, `select`, `coproc`, arrays and associative arrays, every parameter expansion, brace expansion, `extglob`, `globstar`, here-documents, process substitution, `${ command; }` and `${| command; }`, `$'...'` and named descriptors `{fd}>`.
+- **Scripts on standard input:** read as it runs: a line at a time from a pipe, and from a file with the position moved to the line after the running command. Commands can read the lines after them, and a script can be piped to `lsh` while it is still being written.
 - **Builtins:** every bash builtin.
 - **Functions:** `declare -f` and `type` print a function's text as bash does. `export -f` passes it to child shells, lsh or bash, as `BASH_FUNC_name%%`.
 - **Errors:** syntax errors and arithmetic errors use bash's words, with file and line. An arithmetic error in an expansion abandons the command line, as in bash.
@@ -89,8 +90,9 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 ## Differences from bash
 
-- lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger`, `--noediting` and `--posix`, which do nothing.
-- The `set` options `emacs`, `ignoreeof`, `keyword`, `nolog`, `notify`, `onecmd`, `physical`, `posix`, `privileged`, `verbose` and `vi` are accepted and do nothing. `braceexpand`, `hashall` and `interactive-comments` are always on.
+- lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger` and `--noediting`, which do nothing.
+- lsh keeps and reports the `set` options `emacs`, `interactive-comments`, `keyword`, `nolog`, `notify`, `privileged` and `vi`, but does not act on them.
+- `set -o posix` makes `.` search only `PATH` for a name without a slash and end a script when the file is missing, keeps `set -e` on in command substitutions, expands aliases in scripts and makes `shift` report a count out of range. The other changes of bash's POSIX mode are not made.
 - `rm -r` refuses the root directory under any name, with `--no-preserve-root` too.
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. `umask` keeps and prints a mask, which starts as `0022`, and new files and the programs lsh starts do not follow it.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.

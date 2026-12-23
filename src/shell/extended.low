@@ -1,0 +1,290 @@
+import std/big
+import std/text
+
+/// A number as bash's `printf` holds it, the 80-bit extended precision of x86: `mantissa` times two to `exponent`.
+struct Extended {
+    kind: Range = Range.Finite
+    negative: bool = false
+    mantissa: u64 = 0
+    exponent: i64 = 0
+}
+
+enum Range {
+    Finite
+    Infinite
+    NotNumber
+}
+
+/// The exponent of the smallest number, and the largest one a full mantissa takes.
+const least_exponent = -16445
+const largest_exponent = 16320
+
+/// The most decimal digits after the point that a number needs to be written exactly.
+const exact_digits = 16445
+
+/// A number read from the start of a text.
+struct Reading {
+    value: Extended
+    /// How many bytes of the text the number takes, none when there is no number.
+    length: i64
+    /// The number is too large, or too close to zero.
+    out_of_range: bool = false
+}
+
+/// Reads a number as C's `strtold` does, without blanks before it.
+fn read_extended(input: str) -> Reading {
+    let negative = input.len > 0 && input[0] == '-'
+    let lead = 1 when negative || (input.len > 0 && input[0] == '+') else 0
+    let body = text.lower(input[lead..])
+    for name in ["infinity", "inf"] {
+        if text.starts_with(body, name) {
+            return Reading { value: Extended { kind: Range.Infinite, negative }, length: lead + name.len }
+        }
+    }
+    if text.starts_with(body, "nan") {
+        return Reading { value: Extended { kind: Range.NotNumber, negative }, length: lead + 3 }
+    }
+    let hex = text.starts_with(body, "0x")
+    let digits = digits_of(body[2..], 16) when hex else digits_of(body, 10)
+    if digits.length == 0 {
+        return Reading { value: Extended { negative }, length: lead + 1 when hex else 0 }
+    }
+    let start = lead + 2 when hex else lead
+    let reading = scaled_by_two(digits.number, digits.exponent * 4 + digits.shift) when hex else scaled_by_ten(digits.number, digits.exponent + digits.shift)
+    Reading { value: Extended { negative, mantissa: reading.value.mantissa, exponent: reading.value.exponent, kind: reading.value.kind }, length: start + digits.length, out_of_range: reading.out_of_range }
+}
+
+/// The digits of a number without its point: `number` times the base to `exponent`, and to the power that `shift` spells after `e` or `p`.
+struct Digits {
+    number: big.Int
+    exponent: i64
+    shift: i64
+    length: i64
+}
+
+fn digits_of(input: str, base: i64) -> Digits {
+    var spelled: u8[] = []
+    var exponent = 0
+    var seen = false
+    var pointed = false
+    var index = 0
+    for index < input.len {
+        let byte = input[index]
+        if byte == '.' && !pointed {
+            pointed = true
+            index += 1
+            continue
+        }
+        let digit = text.hex_digit(byte)
+        if digit < 0 || digit >= base {
+            break
+        }
+        seen = true
+        if spelled.len > 0 || digit > 0 {
+            spelled.push(byte)
+        }
+        exponent -= 1 when pointed else 0
+        index += 1
+    }
+    if !seen {
+        return Digits { number: big.zero(), exponent: 0, shift: 0, length: 0 }
+    }
+    for spelled.len > 0 && spelled[spelled.len - 1] == '0' {
+        spelled.truncate(spelled.len - 1)
+        exponent += 1
+    }
+    let number = big.parse(str(spelled), base) or big.zero()
+    let marker: u8 = 'p' when base == 16 else 'e'
+    if index < input.len && input[index] == marker {
+        let power = power_of(input[index + 1..])
+        return Digits { number, exponent, shift: power.value, length: index + (power.length + 1 when power.length > 0 else 0) }
+    }
+    Digits { number, exponent, shift: 0, length: index }
+}
+
+struct Power {
+    value: i64
+    length: i64
+}
+
+/// Reads the exponent after `e` or `p`. A huge one stops growing far out of range.
+fn power_of(input: str) -> Power {
+    let negative = input.len > 0 && input[0] == '-'
+    let start = 1 when negative || (input.len > 0 && input[0] == '+') else 0
+    var index = start
+    var value = 0
+    for index < input.len && input[index] >= '0' && input[index] <= '9' {
+        value = value * 10 + i64(input[index] - '0') when value < 1000000000 else value
+        index += 1
+    }
+    Power { value: -value when negative else value, length: 0 when index == start else index }
+}
+
+fn scaled_by_ten(number: big.Int, exponent: i64) -> Reading {
+    if number.is_zero() {
+        return Reading { value: Extended {}, length: 0 }
+    }
+    let magnitude = number.bit_len() * 30103 / 100000 + exponent
+    if magnitude > 5000 {
+        return Reading { value: Extended { kind: Range.Infinite }, length: 0, out_of_range: true }
+    }
+    if magnitude < -5000 {
+        return Reading { value: Extended {}, length: 0, out_of_range: true }
+    }
+    if exponent >= 0 {
+        return nearest(number.mul(power_of_ten(exponent)), 0, false)
+    }
+    let divisor = power_of_ten(-exponent)
+    let shift = 66 - number.bit_len() + divisor.bit_len()
+    let numerator = number.shl(shift) when shift > 0 else number
+    let quotient = numerator.divmod(divisor) or return Reading { value: Extended {}, length: 0 }
+    nearest(quotient.quotient, -(shift when shift > 0 else 0), !quotient.remainder.is_zero())
+}
+
+fn scaled_by_two(number: big.Int, exponent: i64) -> Reading {
+    if number.is_zero() {
+        return Reading { value: Extended {}, length: 0 }
+    }
+    if exponent + number.bit_len() < least_exponent - 1 {
+        return Reading { value: Extended {}, length: 0, out_of_range: true }
+    }
+    nearest(number, exponent, false)
+}
+
+fn power_of_ten(exponent: i64) -> big.Int {
+    big.from_i64(10).pow(u64(exponent))
+}
+
+/// The number of 64 bits nearest to `number` times two to `exponent`, or a little more when `more`.
+fn nearest(number: big.Int, exponent: i64, more: bool) -> Reading {
+    let excess = number.bit_len() - 64
+    let dropped = excess when excess + exponent >= least_exponent else least_exponent - exponent
+    if dropped <= 0 {
+        let raised = 0 when excess >= 0 else (-excess when exponent + excess >= least_exponent else exponent - least_exponent)
+        return finite(number.shl(raised), exponent - raised, false)
+    }
+    let kept = number.shr(dropped)
+    let half = number.bit(dropped - 1)
+    let beyond = more || number.trailing_zeros() < dropped - 1
+    let inexact = half || beyond
+    let rounded = kept.add(big.one()) when half && (beyond || kept.is_odd()) else kept
+    if rounded.bit_len() > 64 {
+        return finite(rounded.shr(1), exponent + dropped + 1, inexact)
+    }
+    finite(rounded, exponent + dropped, inexact)
+}
+
+fn finite(number: big.Int, exponent: i64, inexact: bool) -> Reading {
+    if exponent > largest_exponent {
+        return Reading { value: Extended { kind: Range.Infinite }, length: 0, out_of_range: true }
+    }
+    let mantissa = number.to_u64() or 0
+    Reading { value: Extended { mantissa, exponent }, length: 0, out_of_range: inexact && mantissa < 0x8000000000000000 }
+}
+
+/// The digits of `value` times ten to `power`, rounded to an integer, half to even.
+fn rounded_digits(value: Extended, power: i64) -> str {
+    let mantissa = big.from_u64(value.mantissa)
+    let numerator = mantissa.mul(power_of_ten(power)) when power > 0 else mantissa
+    let raised = numerator.shl(value.exponent) when value.exponent > 0 else numerator
+    var divisor = power_of_ten(-power) when power < 0 else big.one()
+    divisor = divisor.shl(-value.exponent) when value.exponent < 0 else divisor
+    let division = raised.divmod(divisor) or return "0"
+    let half = division.remainder.shl(1).cmp(divisor)
+    let rounds_up = half > 0 || (half == 0 && division.quotient.is_odd())
+    (division.quotient.add(big.one()) when rounds_up else division.quotient).to_str(10)
+}
+
+/// `value` with `precision` digits after the point, which stays without any when `pointed`.
+fn positional_text(value: Extended, precision: i64, pointed: bool) -> str {
+    let kept = precision when precision < exact_digits else exact_digits
+    let digits = text.pad_left(value.rounded_digits(kept), kept + 1, '0')
+    with_point(digits, digits.len - kept, pointed) + text.repeat("0", precision - kept)
+}
+
+fn with_point(digits: str, position: i64, pointed: bool) -> str {
+    digits when position == digits.len && !pointed else digits[..position] + "." + digits[position..]
+}
+
+/// A number as one digit, the digits after the point and a power of ten.
+struct Scientific {
+    digits: str
+    exponent: i64
+}
+
+fn scientific(value: Extended, precision: i64) -> Scientific {
+    if value.mantissa == 0 {
+        return Scientific { digits: text.repeat("0", precision + 1), exponent: 0 }
+    }
+    let kept = precision when precision < exact_digits else exact_digits
+    var exponent = floor_tenth(value) - 1
+    var digits = value.rounded_digits(kept - exponent)
+    for digits.len > kept + 1 {
+        exponent += 1
+        digits = value.rounded_digits(kept - exponent)
+    }
+    Scientific { digits: digits + text.repeat("0", precision - kept), exponent }
+}
+
+/// The power of ten just below `value`, or the one above that.
+fn floor_tenth(value: Extended) -> i64 {
+    let bits = big.from_u64(value.mantissa).bit_len() + value.exponent
+    let scaled = bits * 30103
+    scaled / 100000 when scaled >= 0 else -((-scaled + 99999) / 100000)
+}
+
+fn exponent_text(number: Scientific, pointed: bool) -> str {
+    let size = -number.exponent when number.exponent < 0 else number.exponent
+    with_point(number.digits, 1, pointed) + ("e-" when number.exponent < 0 else "e+") + text.pad_left("{size}", 2, '0')
+}
+
+/// `value` with `significant` digits, in whichever form is shorter, with the zeros at the end only when it `keeps` them.
+fn general(value: Extended, significant: i64, keeps: bool) -> str {
+    let number = value.scientific(significant - 1)
+    if number.exponent >= -4 && number.exponent < significant {
+        let shown = value.positional_text(significant - 1 - number.exponent, keeps)
+        return shown when keeps else strip_zeros(shown)
+    }
+    if keeps {
+        return number.exponent_text(true)
+    }
+    let shown = number.exponent_text(false)
+    let marker = text.index_byte(shown, 'e')
+    strip_zeros(shown[..marker]) + shown[marker..]
+}
+
+/// `input` without the zeros at the end of its fraction, nor the point when nothing else follows it.
+fn strip_zeros(input: str) -> str {
+    if text.index_byte(input, '.') < 0 {
+        return input
+    }
+    var end = input.len
+    for input[end - 1] == '0' {
+        end -= 1
+    }
+    input[..end - 1 when input[end - 1] == '.' else end]
+}
+
+/// `value` in hexadecimal as `%a` writes it, with all digits it needs for a negative `precision`. The first digit holds the top four bits of the mantissa.
+fn hexadecimal(value: Extended, precision: i64, keeps: bool) -> str {
+    var mantissa = value.mantissa
+    var exponent = 0 when mantissa == 0 else value.exponent + 60
+    if precision >= 0 && precision < 15 {
+        let dropped = u64(60 - precision * 4)
+        let unit: u64 = 1 << dropped
+        let rest = mantissa % unit
+        let kept = mantissa / unit
+        let rounds_up = rest > unit / 2 || (rest == unit / 2 && kept % 2 == 1)
+        mantissa = kept * unit
+        if rounds_up && kept == 0xffffffffffffffff / unit {
+            mantissa = 1 << 60
+            exponent += 4
+        } else if rounds_up {
+            mantissa += unit
+        }
+    }
+    let digits = text.pad_left(big.from_u64(mantissa).to_str(16), 16, '0')
+    let fraction = strip_zeros(".{digits[1..]}") when precision < 0 else "." + (digits[1..precision + 1] when precision < 15 else digits[1..] + text.repeat("0", precision - 15))
+    let shown = fraction when fraction.len > 1 else ("." when keeps else "")
+    "0x{digits[..1]}{shown}p{"+" when exponent >= 0 else ""}{exponent}"
+}
