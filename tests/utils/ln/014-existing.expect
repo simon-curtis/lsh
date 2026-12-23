@@ -1,0 +1,18 @@
+status 0
+ rc=1
+b
+ rc=0
+joined
+rc=0
+'a.~1~' ~ 'a' => 'c'
+rc=0
+rc=1
+a: c
+a.~1~: a
+b: c
+b.old: c
+b~: a
+c: c
+rc=1
+rc=1
+c

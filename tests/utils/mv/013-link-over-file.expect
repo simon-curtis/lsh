@@ -1,0 +1,13 @@
+status 0
+rc=1
+kept
+rc=0
+one
+two
+rc=0
+three
+dangling
+file
+link
+pointer
+two

@@ -514,7 +514,7 @@ fn shell_quote(name: str) -> str {
     var only_apostrophes = true
     for index in 0..name.len {
         let byte = name[index]
-        let safe = byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || text.contains("_./,:@%+=-", name[index..index + 1])
+        let safe = byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || text.contains("_./,:@%+=-", name[index..index + 1]) || index > 0 && (byte == '~' || byte == '#')
         if !safe {
             plain = false
             if byte != '\'' && !(byte >= 32 && byte < 127 && !text.contains("\"$`\\!", name[index..index + 1])) {

@@ -276,18 +276,20 @@ fn remove_dir_entry(utility: *Tool, path: str, verbose: bool, reported: io.Error
     true
 }
 
-/// Copies the bytes of the regular file `from` to `destination`, creating `destination` with `mode` or truncating it.
-fn copy_bytes(utility: *Tool, from: str, destination: str, mode: i64) ! io.Error {
-    let source = host.open(utility.context, from, sys.Open.Read, 0)?
-    defer sys.close_on(source)
-    let dest = host.open(utility.context, destination, sys.Open.Truncate, mode)?
-    defer sys.close_on(dest)
-    let buf = io.buffer(65536)
-    for {
-        let count = sys.read(source.fd, buf)?
-        if count == 0 {
-            return
-        }
-        sys.write_all(dest.fd, buf[..count])?
+/// How many names the file at `path` has, or the one a link there leads to with `follow`, or none when that cannot be told. Linux does not tell lsh itself, so the system's `stat` program answers there.
+fn name_count(utility: *Tool, path: str, follow: bool) -> i64? {
+    let native = host.native(utility.context, path)
+    if host.windows {
+        return (host.file_extra(native, follow) ?? return none).links
     }
+    let pipe = sys.pipe(false) or return none
+    var child = utility.context
+    child.stdin = pipe.first
+    child.stdout = pipe.second
+    child.stderr = pipe.second
+    let _ = child.run(child, ["stat", "-Lc" when follow else "-c", "%h", "--", native])
+    sys.close_on(sys.wrap(pipe.second))
+    let answer = str(host.read_all(pipe.first) or [])
+    sys.close_on(sys.wrap(pipe.first))
+    text.parse_int(text.trim(answer)) or none
 }

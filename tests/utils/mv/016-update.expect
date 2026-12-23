@@ -1,0 +1,12 @@
+status 0
+rc=0
+old
+new
+rc=0
+rc=1
+old
+new
+rc=1
+rc=0
+old
+new

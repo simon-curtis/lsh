@@ -1,7 +1,9 @@
 import host
 import std/io
 import std/os
+import std/slices
 import std/sys
+import std/text
 
 /// The Linux error `EXDEV`.
 const across_devices = 18
@@ -9,22 +11,76 @@ const across_devices = 18
 /// The Windows error `ERROR_NOT_SAME_DEVICE`.
 const not_same_device = 17
 
+/// Which symbolic links among its sources `cp` follows.
+enum Follow {
+    /// Those a copy without `-R` finds, and with it none.
+    Unset
+    Always
+    /// Those named as operands.
+    Operands
+    Never
+}
+
+/// What a copy keeps of its source beyond the content.
+struct Preserved {
+    mode: bool = false
+    owner: bool = false
+    times: bool = false
+    /// Which of the files copied are names of one file.
+    links: bool = false
+}
+
 struct CopyOptions {
     recursive: bool = false
-    preserve: bool = false
+    preserve: Preserved = Preserved {}
+    follow: Follow = Follow.Unset
     force: bool = false
-    no_clobber: bool = false
-    follow: bool = false
-    keep_links: bool = false
-    update: bool = false
+    replace: ReplaceOptions = ReplaceOptions {}
     verbose: bool = false
     target_dir: str? = none
     no_target_dir: bool = false
-    follow_top: bool = false
+    bare_operands: bool = false
     hard_link: bool = false
     symbolic: bool = false
     remove_first: bool = false
     no_copy: bool = false
+}
+
+/// A file that one run copied, by the names of its source and its copy.
+struct Copied {
+    origin: str
+    place: str
+    size: i64
+    modified: i64
+}
+
+/// One run of `cp` or `mv`.
+struct Copier {
+    utility: *Tool
+    settings: CopyOptions
+    moving: bool = false
+    /// Whether it has several operands, which may then meet at one name.
+    several: bool = false
+    /// The entries copied so far that were operands.
+    sources: [str: bool] = [:]
+    /// The entries made so far for operands.
+    created: [str: bool] = [:]
+    /// The files copied so far by their identity, to keep the names of one file together.
+    copied: [str: Copied] = [:]
+    /// The identities of the directories made so far, which are no source.
+    made: [str: bool] = [:]
+    /// The identities of the directories being copied, from the operand down.
+    trail: str[] = []
+}
+
+/// How a source and a destination that lead to one file go together.
+enum Meeting {
+    /// They are different, or the one can take the place of the other without losing the file.
+    Apart
+    /// Nothing is left to do.
+    Settled
+    /// Going on would destroy the file.
+    Same
 }
 
 /// The destination of each source: inside the target directory, or the target itself.
@@ -73,50 +129,57 @@ fn accepts_entries(utility: *Tool, target: str, chosen: bool) -> bool {
     false
 }
 
+/// The sources among `operands` and the destination of each, without the slashes after them when `settings` says so.
+fn copy_pairs(utility: *Tool, settings: CopyOptions, operands: str[]) -> str[][]? {
+    utility.destinations(settings, operands.map(without_slashes) when settings.bare_operands else operands)
+}
+
 fn cp_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "cp")
     let spec = Spec {
-        shorts: "adfHilLnPpRrst:Tuv"
+        shorts: "abdfHilLnPpRrsS:t:Tuv"
         longs: [
-            "archive/a", "force/f", "interactive/i", "link/l", "dereference/L", "no-clobber/n", "no-dereference/P",
-            "preserve?", "recursive/R", "symbolic-link/s", "target-directory=/t", "no-target-directory/T", "update?/u",
+            "archive/a", "backup?", "force/f", "interactive/i", "link/l", "dereference/L", "no-clobber/n", "no-dereference/P",
+            "preserve?", "recursive/R", "symbolic-link/s", "suffix=/S", "target-directory=/t", "no-target-directory/T", "update?/u",
             "verbose/v", "parents", "remove-destination", "sparse=", "reflink?", "attributes-only", "one-file-system", "strip-trailing-slashes"
         ]
     }
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
     var settings = CopyOptions {}
-    var deref_set = false
+    var choice = ReplaceChoice {}
     for opt in parsed.list {
         match opt.key {
             "a" => {
                 settings.recursive = true
-                settings.preserve = true
-                settings.keep_links = true
-                deref_set = true
+                settings.preserve = Preserved { mode: true, owner: true, times: true, links: true }
+                settings.follow = Follow.Never
             }
             "d" => {
-                settings.keep_links = true
-                deref_set = true
+                settings.preserve.links = true
+                settings.follow = Follow.Never
             }
             "P" => {
-                settings.keep_links = true
-                deref_set = true
+                settings.follow = Follow.Never
             }
             "L" => {
-                settings.keep_links = false
-                deref_set = true
+                settings.follow = Follow.Always
+            }
+            "H" => {
+                settings.follow = Follow.Operands
             }
             "f" => {
                 settings.force = true
             }
             "n" => {
-                settings.no_clobber = true
+                choice.answer = Existing.Keep
             }
             "p" => {
-                settings.preserve = true
+                settings.preserve.keep_attributes()
             }
             "preserve" => {
-                settings.preserve = true
+                if !utility.keep_listed(mut settings.preserve, opt.value) {
+                    return utility.bad_usage(1)
+                }
             }
             "r" => {
                 settings.recursive = true
@@ -130,14 +193,8 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
             "T" => {
                 settings.no_target_dir = true
             }
-            "u" => {
-                settings.update = true
-            }
             "v" => {
                 settings.verbose = true
-            }
-            "H" => {
-                settings.follow_top = true
             }
             "l" => {
                 settings.hard_link = true
@@ -148,20 +205,77 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
             "remove-destination" => {
                 settings.remove_first = true
             }
-            "i" => return utility.unsupported(opt.key, 1)
+            "strip-trailing-slashes" => {
+                settings.bare_operands = true
+            }
             "parents" => return utility.unsupported(opt.key, 1)
             "attributes-only" => return utility.unsupported(opt.key, 1)
+            _ => {
+                if !utility.note_choice(mut choice, opt) {
+                    return utility.bad_usage(1)
+                }
+            }
+        }
+    }
+    settings.replace = utility.replace_options(choice) ?? return utility.bad_usage(1)
+    if settings.hard_link && settings.symbolic {
+        utility.warn("cannot make both hard and symbolic links")
+        return utility.bad_usage(1)
+    }
+    if settings.follow == Follow.Unset {
+        settings.follow = Follow.Never when settings.recursive && !settings.hard_link else Follow.Always
+    }
+    let pairs = utility.copy_pairs(settings, parsed.operands) ?? return utility.finish()
+    if pairs.len == 1 && pairs[0][0] == pairs[0][1] && settings.force && settings.replace.backup != Backup.Nothing && is_regular(utility, pairs[0][0]) {
+        pairs[0][1] = backup_name(utility, settings.replace, pairs[0][1])
+        settings.replace.backup = Backup.Nothing
+    }
+    let copier = new(Copier { utility, settings, several: pairs.len > 1 })
+    for pair in pairs {
+        let _ = copier.copy_entry(pair[0], pair[1], true)
+    }
+    utility.finish()
+}
+
+fn keep_attributes(mut preserve: Preserved) {
+    preserve.mode = true
+    preserve.owner = true
+    preserve.times = true
+}
+
+/// Adds what the value `list` of `--preserve` names to `preserve`, and returns false after reporting a word it does not know.
+fn keep_listed(utility: *Tool, mut preserve: Preserved, list: str) -> bool {
+    if list.len == 0 {
+        preserve.keep_attributes()
+        return true
+    }
+    for word in text.split(list, ',') {
+        match utility.choice_of(word, "--preserve", [["mode"], ["timestamps"], ["ownership"], ["links"], ["context"], ["xattr"], ["all"]]) ?? return false {
+            "mode" => {
+                preserve.mode = true
+            }
+            "timestamps" => {
+                preserve.times = true
+            }
+            "ownership" => {
+                preserve.owner = true
+            }
+            "links" => {
+                preserve.links = true
+            }
+            "all" => {
+                preserve.keep_attributes()
+                preserve.links = true
+            }
             _ => {}
         }
     }
-    if !deref_set {
-        settings.keep_links = settings.recursive
-    }
-    let pairs = utility.destinations(settings, parsed.operands) ?? return utility.finish()
-    for pair in pairs {
-        utility.copy_entry(settings, pair[0], pair[1], true)
-    }
-    utility.finish()
+    true
+}
+
+fn is_regular(utility: *Tool, path: str) -> bool {
+    let info = stat_of(utility, path) or return false
+    info.kind == sys.Kind.Regular
 }
 
 /// Whether `child` is the directory `parent` or would be under it, with the links in both resolved. On Windows another case or a name on another drive letter may hide that too.
@@ -183,155 +297,648 @@ fn holds(utility: *Tool, parent: str, child: str) -> bool {
     false
 }
 
-fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bool) {
-    let stat = stat_with(utility, src, !settings.keep_links || top && settings.follow_top) catch {
+/// What tells the file with the attributes `status` from every other, or none on a file system that does not number its files.
+fn identity(status: sys.Stat) -> str? {
+    "{status.device}:{status.inode}" when status.inode != 0
+}
+
+/// The entry `path` names, however the way to it is spelled.
+fn entry_key(utility: *Tool, path: str) -> str {
+    let entry = entry_path(utility, path)
+    text.lower(entry) when host.windows else entry
+}
+
+/// Whether `first` and `second` are one entry of one directory.
+fn is_one_entry(utility: *Tool, first: str, second: str) -> bool {
+    entry_path(utility, first) == entry_path(utility, second) || host.same_entry(utility.context, first, second)
+}
+
+/// Whether `first` and `second`, with the attributes `left` and `right`, are one file.
+fn is_one_file(utility: *Tool, first: str, left: sys.Stat, second: str, right: sys.Stat) -> bool {
+    if left.inode != 0 || right.inode != 0 {
+        return left.inode == right.inode && left.device == right.device
+    }
+    if left.kind == sys.Kind.Symlink || right.kind == sys.Kind.Symlink {
+        return left.kind == right.kind && entry_key(utility, first) == entry_key(utility, second)
+    }
+    let own = canonical(utility, first, Canon.Missing, true) or first
+    let other = canonical(utility, second, Canon.Missing, true) or second
+    text.lower(own) == text.lower(other)
+}
+
+fn follows(copier: *Copier, top: bool) -> bool {
+    copier.settings.follow == Follow.Always || top && copier.settings.follow == Follow.Operands
+}
+
+/// The attributes of what is at `dst` for a source with the attributes `status`: of a link there itself when the copy takes its place, and of the file it leads to when the copy goes through it.
+fn destination_status(copier: *Copier, status: sys.Stat, dst: str) -> sys.Stat? ! io.Error {
+    let settings = copier.settings
+    let replaces = copier.moving || settings.symbolic || settings.hard_link || settings.remove_first || settings.replace.backup != Backup.Nothing
+    let through = !replaces && status.kind != sys.Kind.Dir && status.kind != sys.Kind.Symlink
+    stat_with(copier.utility, dst, through) catch {
         failure => {
-            utility.warn("cannot stat {shell_quote_always(src)}: {host.reason(failure)}")
-            return
+            if failure == NotFound || through && settings.force && host.is_link_loop(failure) {
+                return none
+            }
+            fail failure
         }
     }
-    let existing: sys.Stat? = stat_of(utility, dst) or none
-    if stat.kind == sys.Kind.Dir {
-        utility.copy_directory(settings, src, dst, stat, existing, top)
-        return
+}
+
+/// How `src`, with the attributes `status`, goes together with the file at `dst`, whose attributes are `current`. Two entries for one file are hard links, so each may go without losing the file.
+fn meeting(copier: *Copier, src: str, status: sys.Stat, dst: str, current: sys.Stat) -> Meeting {
+    let utility = copier.utility
+    let settings = copier.settings
+    let never = settings.follow == Follow.Never
+    let same = is_one_file(utility, src, status, dst, current)
+    if same && settings.hard_link {
+        return Meeting.Settled
     }
+    if !never && !same {
+        return Meeting.Apart
+    }
+    let own = status when never else lstat_of(utility, src) or return Meeting.Apart
+    let other = current when never else lstat_of(utility, dst) or return Meeting.Apart
+    let linked = own.kind == sys.Kind.Symlink
+    let onto_link = other.kind == sys.Kind.Symlink
+    let one = is_one_file(utility, src, own, dst, other)
+    let saves = settings.replace.backup != Backup.Nothing
+    if never && linked && onto_link {
+        if !one || saves && !is_one_entry(utility, src, dst) || settings.symbolic {
+            return Meeting.Apart
+        }
+        return Meeting.Same when copier.moving || is_one_entry(utility, src, dst) else Meeting.Settled
+    }
+    if !never && linked && onto_link && settings.remove_first {
+        return Meeting.Apart
+    }
+    if saves {
+        if one {
+            return Meeting.Same when is_one_entry(utility, src, dst) else Meeting.Apart
+        }
+        return Meeting.Same when !never && linked && !onto_link else Meeting.Apart
+    }
+    if copier.moving || settings.remove_first {
+        if onto_link {
+            return Meeting.Apart
+        }
+        if one && !is_one_entry(utility, src, dst) {
+            return Meeting.Same when copier.moving else Meeting.Apart
+        }
+    }
+    if !linked && !onto_link {
+        return Meeting.Same when one else Meeting.Apart
+    }
+    if settings.symbolic && onto_link {
+        return Meeting.Apart
+    }
+    let target = stat_of(utility, src) or return Meeting.Apart
+    let present = stat_of(utility, dst) or return Meeting.Apart
+    if !is_one_file(utility, src, target, dst, present) {
+        return Meeting.Apart
+    }
+    if copier.moving {
+        let end = canonical(utility, src, Canon.Existing, true) or src
+        return Meeting.Same when is_one_entry(utility, end, dst) else Meeting.Apart
+    }
+    if settings.hard_link {
+        return Meeting.Apart when onto_link else Meeting.Settled
+    }
+    Meeting.Same
+}
+
+/// Copies or moves `src` to `dst` and returns whether that is done, or was not to be done. `top` says that `src` is an operand.
+fn copy_entry(copier: *Copier, src: str, dst: str, top: bool) -> bool {
+    let utility = copier.utility
+    let settings = copier.settings
+    if utility.is_stopped() {
+        return false
+    }
+    let status = stat_with(utility, src, copier.follows(top)) catch {
+        failure => {
+            utility.warn("cannot stat {shell_quote_always(src)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    let directory = status.kind == sys.Kind.Dir
+    if directory && !settings.recursive {
+        utility.warn("-r not specified; omitting directory {shell_quote_always(src)}")
+        return false
+    }
+    if top && copier.is_repeated(src, directory) {
+        return true
+    }
+    let respelled = copier.moving && host.is_respelling(utility.context, src, dst)
+    var existing: sys.Stat? = none
+    if !respelled {
+        existing = copier.destination_status(status, dst) catch {
+            failure => {
+                utility.warn("cannot stat {shell_quote_always(dst)}: {host.reason(failure)}")
+                return false
+            }
+        }
+    }
+    var saved: str? = none
     match existing {
         some(current) => {
-            if current.device == stat.device && current.inode == stat.inode && stat.kind != sys.Kind.Symlink {
-                utility.warn("{shell_quote_always(src)} and {shell_quote_always(dst)} are the same file")
-                return
+            let choosing = copier.moving || !directory
+            if choosing && settings.replace.existing == Existing.Keep {
+                return true
             }
-            if settings.no_clobber || settings.update && current.modified >= stat.modified {
-                return
+            if choosing && settings.replace.existing == Existing.Refuse {
+                utility.warn("not replacing {shell_quote_always(dst)}")
+                return false
             }
-            if current.kind == sys.Kind.Dir {
-                utility.warn("cannot overwrite directory {shell_quote_always(dst)} with non-directory")
-                return
+            match copier.meeting(src, status, dst, current) {
+                Apart => {}
+                Settled => return true
+                Same => {
+                    utility.warn("{shell_quote_always(src)} and {shell_quote_always(dst)} are the same file")
+                    return false
+                }
+            }
+            if !directory && settings.replace.older_only && current.modified >= status.modified {
+                return copier.join_names(src, status, dst)
+            }
+            if choosing && !copier.is_allowed(dst, current) {
+                return false
+            }
+            if !copier.is_replaceable(src, directory, dst, current, top) {
+                return false
+            }
+            if settings.replace.backup != Backup.Nothing && (copier.moving || current.kind != sys.Kind.Dir) {
+                if utility.is_backup_of(settings.replace, src, status, dst) {
+                    utility.warn("backing up {shell_quote_always(dst)} might destroy source;  {shell_quote_always(src)} not {"moved" when copier.moving else "copied"}")
+                    return false
+                }
+                saved = some(utility.save_backup(settings.replace, dst) ?? return false)
+                existing = none
             }
         }
         none => {}
     }
-    if stat.kind == sys.Kind.Symlink {
-        utility.copy_symlink(src, dst) catch {
-            failure => {
-                utility.warn("cannot create symbolic link {shell_quote_always(dst)}: {link_reason(failure)}")
-                return
-            }
-        }
-        utility.copy_report(settings, src, dst)
-        return
+    if top && !copier.moving && !directory && copier.created[entry_key(utility, dst)] == some(true) && is_link(utility, dst) {
+        utility.warn("will not copy {shell_quote_always(src)} through just-created symlink {shell_quote_always(dst)}")
+        return false
     }
-    utility.copy_file(settings, src, dst, stat)
+    let done = copier.place(src, status, dst, existing, saved, top, respelled)
+    if done && top {
+        copier.note_created(dst)
+    }
+    if !done && copier.created[entry_key(utility, dst)] == none {
+        utility.restore_backup(saved, dst, settings.verbose)
+    }
+    done
 }
 
-fn copy_report(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
-    if settings.verbose {
-        utility.output.line("{shell_quote_always(src)} -> {shell_quote_always(dst)}")
+/// Notes that `dst` was made for an operand, which no later operand may replace.
+fn note_created(copier: *Copier, dst: str) {
+    copier.created[entry_key(copier.utility, dst)] = true
+}
+
+fn is_dots(path: str) -> bool {
+    let name = base_name(path)
+    name == "." || name == ".."
+}
+
+/// Whether the operand `src` was copied before in this run, which is reported and does no harm.
+fn is_repeated(copier: *Copier, src: str, directory: bool) -> bool {
+    if !copier.several || copier.moving || copier.settings.replace.backup != Backup.Nothing {
+        return false
+    }
+    let key = entry_key(copier.utility, src)
+    if copier.sources[key] == some(true) {
+        copier.utility.note("warning: source {"directory" when directory else "file"} {shell_quote_always(src)} specified more than once")
+        return true
+    }
+    copier.sources[key] = true
+    false
+}
+
+/// Whether the person lets the file at `dst`, whose attributes are `current`, be replaced, where the options ask or a move meets a file it may not write to.
+fn is_allowed(copier: *Copier, dst: str, current: sys.Stat) -> bool {
+    let settings = copier.settings
+    let asks = settings.replace.existing == Existing.Ask
+    if !asks && (!copier.moving || settings.replace.existing == Existing.Replace || !sys.is_terminal(copier.utility.context.stdin)) {
+        return true
+    }
+    let quoted = shell_quote_always(dst)
+    if is_writable(current) {
+        return !asks || copier.utility.confirms("overwrite {quoted}")
+    }
+    let mode = current.mode & permission_bits
+    let digits = text.pad_left(text.radix(mode, 8), 4, '0')
+    let letters = permission_letters(mode)
+    let replaces = copier.moving || settings.remove_first || settings.force
+    copier.utility.confirms("replace {quoted}, overriding mode {digits} ({letters})" when replaces else "unwritable {quoted} (mode {digits}, {letters}); try anyway")
+}
+
+/// Whether what is at `dst`, with the attributes `current`, may make way for `src`, reporting why not.
+fn is_replaceable(copier: *Copier, src: str, directory: bool, dst: str, current: sys.Stat, top: bool) -> bool {
+    let utility = copier.utility
+    let backup = copier.settings.replace.backup when !is_dots(src) else Backup.Nothing
+    let onto_directory = current.kind == sys.Kind.Dir
+    if directory && !onto_directory && backup == Backup.Nothing {
+        utility.warn("cannot overwrite non-directory {shell_quote_always(dst)} with directory {shell_quote_always(src)}")
+        return false
+    }
+    if !directory && onto_directory && backup == Backup.Nothing {
+        utility.warn("cannot overwrite directory {shell_quote_always(dst)} with non-directory {shell_quote_always(src)}")
+        return false
+    }
+    let through = current.kind != sys.Kind.Symlink && is_link(utility, dst)
+    if top && !onto_directory && !through && backup != Backup.Numbered && copier.created[entry_key(utility, dst)] == some(true) {
+        utility.warn("will not overwrite just-created {shell_quote_always(dst)} with {shell_quote_always(src)}")
+        return false
+    }
+    true
+}
+
+/// Whether `src`, with the attributes `status`, is the file that a simple backup of `dst` would replace.
+fn is_backup_of(utility: *Tool, options: ReplaceOptions, src: str, status: sys.Stat, dst: str) -> bool {
+    if options.backup == Backup.Numbered || !same_name(base_name(src), base_name(dst) + options.suffix) {
+        return false
+    }
+    let place = without_slashes(dst) + options.suffix
+    let present = stat_of(utility, place) or return false
+    is_one_file(utility, src, status, place, present)
+}
+
+/// Puts `src` at `dst`, where `existing` is what is there now and `saved` the backup of what was.
+fn place(copier: *Copier, src: str, status: sys.Stat, dst: str, existing: sys.Stat?, saved: str?, top: bool, respelled: bool) -> bool {
+    if copier.moving && top {
+        return copier.move_entry(src, status, dst, existing, saved, respelled)
+    }
+    if status.kind == sys.Kind.Dir {
+        return copier.copy_directory(src, dst, status, existing, top)
+    }
+    copier.report(src, dst, saved)
+    if copier.settings.hard_link || copier.settings.symbolic {
+        return copier.copy_link(src, dst)
+    }
+    copier.copy_file(src, status, dst, existing)
+}
+
+/// Writes the line `-v` asks for about a file or directory that goes to `dst`.
+fn report(copier: *Copier, src: str, dst: str, saved: str?) {
+    if !copier.settings.verbose {
+        return
+    }
+    let verb = "copied " when copier.moving else ""
+    copier.utility.output.line("{verb}{shell_quote_always(src)} -> {shell_quote_always(dst)}{backup_note(saved)}")
+}
+
+fn backup_note(saved: str?) -> str {
+    match saved {
+        some(name) => " (backup: {shell_quote_always(name)})"
+        none => ""
     }
 }
 
-fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sys.Stat) {
-    if settings.hard_link || settings.symbolic {
-        utility.copy_link(settings, src, dst)
-        return
-    }
-    if settings.remove_first {
-        host.unlink(utility.context, dst) or {}
-    }
-    let mode = stat.mode & (0o700 when settings.preserve else 0o777)
-    copy_bytes(utility, src, dst, mode) catch {
+/// Removes the file at `dst` to make way for a new one, reporting a failure.
+fn clear_way(copier: *Copier, dst: str) -> bool {
+    copier.unlink_reported(dst) catch {
+        NotFound => {}
         failure => {
-            if !(settings.force && failure == Denied) {
-                utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(failure)}")
-                return
+            copier.utility.warn("cannot remove {shell_quote_always(dst)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    true
+}
+
+fn unlink_reported(copier: *Copier, dst: str) ! io.Error {
+    host.unlink(copier.utility.context, dst)?
+    copier.report_removed(dst)
+}
+
+/// Writes the line `-v` asks for about a file that made way for a copy.
+fn report_removed(copier: *Copier, dst: str) {
+    if copier.settings.verbose && !copier.moving {
+        copier.utility.output.line("removed {shell_quote_always(dst)}")
+    }
+}
+
+/// The first copy made in this run of the file `src`, with the attributes `status`, when the copy keeps hard links together.
+fn earlier_copy(copier: *Copier, src: str, status: sys.Stat) -> str? {
+    if !copier.settings.preserve.links {
+        return none
+    }
+    let utility = copier.utility
+    let earlier = copier.copied[identity(status) ?? return none] ?? return none
+    if earlier.size != status.size || earlier.modified != status.modified || !exists(utility, earlier.place) {
+        return none
+    }
+    if is_one_entry(utility, earlier.origin, src) && (utility.name_count(src, copier.follows(false)) ?? 1) < 2 {
+        return none
+    }
+    some(earlier.place)
+}
+
+fn remember(copier: *Copier, src: str, status: sys.Stat, dst: str) {
+    if !copier.settings.preserve.links {
+        return
+    }
+    let key = identity(status) ?? return
+    if copier.copied[key] == none {
+        copier.copied[key] = Copied { origin: src, place: dst, size: status.size, modified: status.modified }
+    }
+}
+
+/// Makes `dst`, which is up to date with `src`, a name of the copy made earlier of the same file.
+fn join_names(copier: *Copier, src: str, status: sys.Stat, dst: str) -> bool {
+    match copier.earlier_copy(src, status) {
+        some(earlier) => return copier.join_copy(earlier, dst)
+        none => copier.remember(src, status, dst)
+    }
+    true
+}
+
+/// Makes `dst` a hard link to `earlier`, the copy of another name of the same file.
+fn join_copy(copier: *Copier, earlier: str, dst: str) -> bool {
+    copier.utility.make_hard_link(earlier, dst, true) catch {
+        failure => {
+            copier.utility.warn("cannot create hard link {shell_quote_always(dst)} to {shell_quote_always(earlier)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    true
+}
+
+/// Copies the file or link `src` over whatever `existing` says is at `dst`.
+fn copy_file(copier: *Copier, src: str, status: sys.Stat, dst: str, existing: sys.Stat?) -> bool {
+    let utility = copier.utility
+    match copier.earlier_copy(src, status) {
+        some(earlier) => {
+            let joined = copier.join_copy(earlier, dst)
+            if joined && existing != none {
+                copier.report_removed(dst)
             }
-            host.unlink(utility.context, dst) or {}
-            copy_bytes(utility, src, dst, mode) catch {
-                again => {
-                    utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(again)}")
-                    return
-                }
+            return joined
+        }
+        none => {}
+    }
+    let whole = copier.settings.recursive && status.kind != sys.Kind.Regular
+    let copied = match status.kind {
+        Symlink => copier.copy_symbolic(src, dst, existing)
+        _ => {
+            if whole {
+                utility.warn("cannot copy special file {shell_quote_always(src)}")
+                return false
+            }
+            copier.copy_content(src, status, dst, existing)
+        }
+    }
+    if !copied {
+        return false
+    }
+    copier.keep_attributes_of(status, dst)
+    copier.remember(src, status, dst)
+    true
+}
+
+/// Makes `dst` a symbolic link like `src`. The old file stays until the link is there.
+fn copy_symbolic(copier: *Copier, src: str, dst: str, existing: sys.Stat?) -> bool {
+    let utility = copier.utility
+    utility.copy_symlink(src, dst, existing != none) catch {
+        failure => {
+            utility.warn("cannot create symbolic link {shell_quote_always(dst)}: {link_reason(failure)}")
+            return false
+        }
+    }
+    if existing != none {
+        copier.report_removed(dst)
+    }
+    true
+}
+
+/// Whether the copy of a file has to take the place of the one at `dst` and not write into it, since other names may share it.
+fn takes_place(copier: *Copier, dst: str, current: sys.Stat) -> bool {
+    let settings = copier.settings
+    if settings.remove_first || copier.moving {
+        return true
+    }
+    if !settings.preserve.links {
+        return false
+    }
+    if !host.windows && current.kind == sys.Kind.Regular && settings.preserve.mode && !settings.verbose && is_writable(current) && !is_link(copier.utility, dst) {
+        return true
+    }
+    (copier.utility.name_count(dst, true) ?? 2) > 1
+}
+
+/// Copies the bytes of `src` to `dst`. The source is open before anything happens to the file at `dst`.
+fn copy_content(copier: *Copier, src: str, status: sys.Stat, dst: str, existing: sys.Stat?) -> bool {
+    let utility = copier.utility
+    let source = host.open(utility.context, src, sys.Open.Read, 0) catch {
+        failure => {
+            utility.warn("cannot open {shell_quote_always(src)} for reading: {host.reason(failure)}")
+            return false
+        }
+    }
+    defer sys.close_on(source)
+    let dest = copier.open_destination(src, status, dst, existing) ?? return false
+    defer sys.close_on(dest)
+    let buf = io.buffer(65536)
+    for !utility.is_stopped() {
+        let count = sys.read(source.fd, buf) catch {
+            failure => {
+                utility.warn("error reading {shell_quote_always(src)}: {host.reason(failure)}")
+                return false
+            }
+        }
+        if count == 0 {
+            return true
+        }
+        sys.write_all(dest.fd, buf[..count]) catch {
+            failure => {
+                utility.warn("error writing {shell_quote_always(dst)}: {host.reason(failure)}")
+                return false
             }
         }
     }
-    if settings.preserve {
-        copy_attributes(utility, dst, stat)
-    }
-    utility.copy_report(settings, src, dst)
+    false
 }
 
-fn copy_link(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
+/// Opens `dst` for the content of a file with the attributes `status`, or reports why it cannot. A new file is never made through a link.
+fn open_destination(copier: *Copier, src: str, status: sys.Stat, dst: str, existing: sys.Stat?) -> sys.FdHandle? {
+    let utility = copier.utility
+    let mode = status.mode & (0o700 when copier.settings.preserve.mode else 0o777)
+    match existing {
+        some(current) => {
+            let cleared = copier.takes_place(dst, current) && (copier.make_way(src, dst) ?? return none)
+            if !cleared {
+                let handle = host.open(utility.context, dst, sys.Open.Truncate, mode) catch {
+                    failure => {
+                        if !copier.settings.force {
+                            utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(failure)}")
+                            return none
+                        }
+                        if !copier.clear_way(dst) {
+                            return none
+                        }
+                        return copier.create_destination(dst, mode)
+                    }
+                }
+                return some(handle)
+            }
+        }
+        none => {
+            if copier.settings.force && copier.leads_round(dst) && !copier.clear_way(dst) {
+                return none
+            }
+        }
+    }
+    copier.create_destination(dst, mode)
+}
+
+/// Whether the link `path` leads round in a loop.
+fn leads_round(copier: *Copier, path: str) -> bool {
+    let _ = stat_of(copier.utility, path) catch {
+        failure => return host.is_link_loop(failure)
+    }
+    false
+}
+
+/// Removes the file at `dst` and returns true. Where that fails and no other name shares the file, it returns false, since the copy may write into it. Any other failure is reported and gives none.
+fn make_way(copier: *Copier, src: str, dst: str) -> bool? {
+    copier.unlink_reported(dst) catch {
+        NotFound => {}
+        failure => {
+            if !copier.settings.remove_first && !copier.moving && copier.utility.name_count(dst, true) == some(1) {
+                return some(false)
+            }
+            let subject = "inter-device move failed: {shell_quote_always(src)} to {shell_quote_always(dst)}; unable to remove target" when copier.moving else "cannot remove {shell_quote_always(dst)}"
+            copier.utility.warn("{subject}: {host.reason(failure)}")
+            return none
+        }
+    }
+    some(true)
+}
+
+fn create_destination(copier: *Copier, dst: str, mode: i64) -> sys.FdHandle? {
+    let utility = copier.utility
+    if is_link(utility, dst) {
+        utility.warn("not writing through dangling symlink {shell_quote_always(dst)}")
+        return none
+    }
+    let handle = host.open(utility.context, dst, sys.Open.Fresh, mode) catch {
+        failure => {
+            utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(io.Error.IsDir when is_directory(utility, dst) else failure)}")
+            return none
+        }
+    }
+    some(handle)
+}
+
+fn copy_link(copier: *Copier, src: str, dst: str) -> bool {
+    let utility = copier.utility
+    let settings = copier.settings
     let replace = settings.force || settings.remove_first
     let ends = "{shell_quote_always(dst)} to {shell_quote_always(src)}"
+    let replaced = replace && settings.verbose && exists(utility, dst)
     if settings.symbolic {
         if !host.is_absolute(src) && entry_path(utility, dst) != entry_path(utility, base_name(dst)) {
             utility.warn("{dst}: can make relative symbolic links only in current directory")
-            return
+            return false
         }
         utility.make_symlink(src, dst, replace) catch {
             failure => {
                 utility.warn("cannot create symbolic link {ends}: {link_reason(failure)}")
-                return
+                return false
             }
         }
     } else {
-        utility.make_hard_link(src, dst, replace) catch {
+        let origin = src when settings.follow == Follow.Never || !is_link(utility, src) else canonical(utility, src, Canon.Existing, true) or src
+        utility.make_hard_link(origin, dst, replace) catch {
             failure => {
                 utility.warn("cannot create hard link {ends}: {host.reason(failure)}")
-                return
+                return false
             }
         }
     }
-    utility.copy_report(settings, src, dst)
-}
-
-fn copy_attributes(utility: *Tool, dst: str, stat: sys.Stat) {
-    let native = host.native(utility.context, dst)
-    sys.chmod(native, stat.mode) or {}
-    sys.set_times(native, stat.accessed, stat.modified, true) or {}
-}
-
-fn copy_directory(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sys.Stat, existing: sys.Stat?, top: bool) {
-    if !settings.recursive {
-        utility.warn("-r not specified; omitting directory {shell_quote_always(src)}")
-        return
+    if replaced {
+        utility.output.line("removed {shell_quote_always(dst)}")
     }
-    if top && inside(utility, dst, src) {
+    true
+}
+
+/// Gives `dst` what the options keep of the attributes `status` of its source. A file that cannot have its source's owner loses the set-id bits, which would lend the rights of another.
+fn keep_attributes_of(copier: *Copier, status: sys.Stat, dst: str) {
+    let native = host.native(copier.utility.context, dst)
+    let preserve = copier.settings.preserve
+    let linked = status.kind == sys.Kind.Symlink
+    var mode = status.mode
+    if preserve.owner && !host.windows {
+        sys.chown(native, status.uid, status.gid, false) catch {
+            _ => {
+                sys.chown(native, -1, status.gid, false) or {}
+                mode &= ~0o6000
+            }
+        }
+    }
+    if preserve.times {
+        sys.set_times(native, status.accessed, status.modified, !linked) or {}
+    }
+    if preserve.mode && !linked {
+        sys.chmod(native, mode) or {}
+    }
+}
+
+fn copy_directory(copier: *Copier, src: str, dst: str, status: sys.Stat, existing: sys.Stat?, top: bool) -> bool {
+    let utility = copier.utility
+    let own = identity(status) ?? entry_key(utility, src)
+    if top && inside(utility, dst, src) || copier.made[own] == some(true) {
         utility.warn("cannot copy a directory, {shell_quote_always(src)}, into itself, {shell_quote_always(dst)}")
-        return
+        return false
+    }
+    if copier.trail.contains(own) {
+        utility.warn("cannot copy cyclic symbolic link {shell_quote_always(src)}")
+        return false
     }
     var made = owner_access
-    match existing {
-        some(current) => {
-            if current.kind != sys.Kind.Dir {
-                utility.warn("cannot overwrite non-directory {shell_quote_always(dst)} with directory {shell_quote_always(src)}")
-                return
+    if existing == none {
+        made = utility.make_copy_dir(dst, status.mode & (0o1700 when copier.settings.preserve.mode else 0o1777)) catch {
+            failure => {
+                utility.warn("cannot create directory {shell_quote_always(dst)}: {host.reason(failure)}")
+                return false
             }
         }
-        none => {
-            made = utility.make_copy_dir(dst, stat.mode & (0o1700 when settings.preserve else 0o1777)) catch {
-                failure => {
-                    utility.warn("cannot create directory {shell_quote_always(dst)}: {host.reason(failure)}")
-                    return
-                }
-            }
-            utility.copy_report(settings, src, dst)
+        copier.note_made(dst)
+        if copier.moving && copier.settings.verbose {
+            utility.output.line("created directory {shell_quote_always(dst)}")
+        } else {
+            copier.report(src, dst, none)
         }
     }
-    let names = child_names(utility, src) catch {
-        failure => {
-            utility.warn("cannot access {shell_quote_always(src)}: {host.reason(failure)}")
-            return
-        }
-    }
-    for name in names {
-        utility.copy_entry(settings, join_path(src, name), join_path(dst, name), false)
-    }
-    if settings.preserve {
-        copy_attributes(utility, dst, stat)
-    } else if made & owner_access != owner_access {
+    copier.trail.push(own)
+    let copied = copier.copy_children(src, dst)
+    copier.trail.truncate(copier.trail.len - 1)
+    copier.keep_attributes_of(status, dst)
+    if !copier.settings.preserve.mode && made & owner_access != owner_access {
         sys.chmod(host.native(utility.context, dst), made) or {}
     }
+    copied
+}
+
+/// Keeps the new directory `dst` out of the sources.
+fn note_made(copier: *Copier, dst: str) {
+    let status = stat_of(copier.utility, dst) or return
+    copier.made[identity(status) ?? return] = true
+}
+
+fn copy_children(copier: *Copier, src: str, dst: str) -> bool {
+    let names = child_names(copier.utility, src) catch {
+        failure => {
+            copier.utility.warn("cannot access {shell_quote_always(src)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    var copied = true
+    for name in names {
+        copied = copier.copy_entry(join_path(src, name), join_path(dst, name), false) && copied
+    }
+    copied
 }
 
 const owner_access = 0o700
@@ -354,14 +961,15 @@ fn mv_main(context: host.Io, args: str[]) -> i64 {
         longs: ["backup?", "force/f", "interactive/i", "no-clobber/n", "suffix=/S", "target-directory=/t", "no-target-directory/T", "update?/u", "verbose/v", "strip-trailing-slashes", "exchange", "no-copy"]
     }
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
-    var settings = CopyOptions { recursive: true, preserve: true, keep_links: true }
+    var settings = CopyOptions { recursive: true, preserve: Preserved { mode: true, owner: true, times: true, links: true }, follow: Follow.Never }
+    var choice = ReplaceChoice {}
     for opt in parsed.list {
         match opt.key {
             "f" => {
-                settings.no_clobber = false
+                choice.answer = Existing.Replace
             }
             "n" => {
-                settings.no_clobber = true
+                choice.answer = Existing.Keep
             }
             "t" => {
                 settings.target_dir = some(opt.value)
@@ -369,83 +977,85 @@ fn mv_main(context: host.Io, args: str[]) -> i64 {
             "T" => {
                 settings.no_target_dir = true
             }
-            "u" => {
-                settings.update = true
-            }
             "v" => {
                 settings.verbose = true
             }
             "no-copy" => {
                 settings.no_copy = true
             }
-            "i" => return utility.unsupported(opt.key, 1)
-            "b" => return utility.unsupported(opt.key, 1)
-            "backup" => return utility.unsupported(opt.key, 1)
-            "S" => return utility.unsupported(opt.key, 1)
+            "strip-trailing-slashes" => {
+                settings.bare_operands = true
+            }
             "exchange" => return utility.unsupported(opt.key, 1)
-            _ => {}
+            _ => {
+                if !utility.note_choice(mut choice, opt) {
+                    return utility.bad_usage(1)
+                }
+            }
         }
     }
+    settings.replace = utility.replace_options(choice) ?? return utility.bad_usage(1)
     let operands = parsed.operands
     if operands.len == 2 && host.is_respelling(context, operands[0], operands[1]) {
         settings.no_target_dir = true
     }
-    let pairs = utility.destinations(settings, operands) ?? return utility.finish()
+    let pairs = utility.copy_pairs(settings, operands) ?? return utility.finish()
+    let copier = new(Copier { utility, settings, moving: true, several: pairs.len > 1 })
     for pair in pairs {
-        utility.move_entry(settings, pair[0], pair[1])
+        let _ = copier.copy_entry(pair[0], pair[1], true)
     }
     utility.finish()
 }
 
-fn move_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
-    let stat = lstat_of(utility, src) catch {
-        failure => {
-            utility.warn("cannot stat {shell_quote_always(src)}: {host.reason(failure)}")
-            return
-        }
-    }
-    let respelled = host.is_respelling(utility.context, src, dst)
-    let existing: sys.Stat? = none when respelled else lstat_of(utility, dst) or none
-    match existing {
-        some(current) => {
-            if current.device == stat.device && current.inode == stat.inode {
-                utility.warn("{shell_quote_always(src)} and {shell_quote_always(dst)} are the same file")
-                return
-            }
-            if settings.no_clobber || settings.update && current.modified >= stat.modified {
-                return
-            }
-            if current.kind == sys.Kind.Dir && stat.kind != sys.Kind.Dir {
-                utility.warn("cannot overwrite directory {shell_quote_always(dst)} with non-directory")
-                return
-            }
-            if current.kind != sys.Kind.Dir && stat.kind == sys.Kind.Dir {
-                utility.warn("cannot overwrite non-directory {shell_quote_always(dst)} with directory {shell_quote_always(src)}")
-                return
-            }
-        }
-        none => {}
-    }
-    if stat.kind == sys.Kind.Dir && !respelled && inside(utility, dst, src) {
+/// Renames the operand `src` to `dst`, or copies it and removes it where they are on different file systems.
+fn move_entry(copier: *Copier, src: str, status: sys.Stat, dst: str, existing: sys.Stat?, saved: str?, respelled: bool) -> bool {
+    let utility = copier.utility
+    let ends = "{shell_quote_always(src)} to {shell_quote_always(dst)}"
+    if status.kind == sys.Kind.Dir && !respelled && inside(utility, dst, src) {
         utility.warn("cannot move {shell_quote_always(src)} to a subdirectory of itself, {shell_quote_always(dst)}")
-        return
+        return false
     }
     host.rename(utility.context, src, dst) catch {
         failure => {
-            if settings.no_copy || !move_across(failure) {
-                utility.warn("cannot move {shell_quote_always(src)} to {shell_quote_always(dst)}: {host.reason(failure)}")
-                return
+            if move_across(failure) && !copier.settings.no_copy {
+                return copier.move_copy(src, status, dst, existing, saved)
             }
-            let quiet = CopyOptions { recursive: true, preserve: true, keep_links: true, remove_first: host.windows }
-            utility.copy_entry(quiet, src, dst, true)
-            if utility.status == 0 {
-                let _ = utility.remove_tree(src, false, none)
-            }
+            let occupied = failure == NotEmpty || failure == Exists || failure == IsDir || failure == NoSpace
+            utility.warn("{"cannot overwrite {shell_quote_always(dst)}" when occupied else "cannot move {ends}"}: {host.reason(failure)}")
+            return false
         }
     }
-    if settings.verbose {
-        utility.output.line("renamed {shell_quote_always(src)} -> {shell_quote_always(dst)}")
+    if copier.settings.verbose {
+        utility.output.line("renamed {shell_quote_always(src)} -> {shell_quote_always(dst)}{backup_note(saved)}")
     }
+    true
+}
+
+/// Moves `src` to `dst` on another file system. The source goes only once all of it is copied.
+fn move_copy(copier: *Copier, src: str, status: sys.Stat, dst: str, existing: sys.Stat?, saved: str?) -> bool {
+    let utility = copier.utility
+    var copied = false
+    if status.kind == sys.Kind.Dir {
+        if existing != none {
+            host.rmdir(utility.context, dst) catch {
+                failure => {
+                    utility.warn("inter-device move failed: {shell_quote_always(src)} to {shell_quote_always(dst)}; unable to remove target: {host.reason(failure)}")
+                    return false
+                }
+            }
+        }
+        copied = copier.copy_directory(src, dst, status, none, true)
+    } else {
+        if copier.earlier_copy(src, status) == none {
+            copier.report(src, dst, saved)
+        }
+        copied = copier.copy_file(src, status, dst, existing)
+    }
+    if !copied {
+        return false
+    }
+    copier.note_created(dst)
+    utility.remove_tree(src, copier.settings.verbose, none)
 }
 
 /// Whether a rename failed since the two names are on different file systems, where a move has to copy.

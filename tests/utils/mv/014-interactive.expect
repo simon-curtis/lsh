@@ -1,0 +1,20 @@
+status 0
+ rc=1
+a
+b
+ rc=1
+a
+b
+ rc=0
+a
+b
+rc=0
+rc=0
+ rc=1
+c
+d
+ rc=1
+old
+d
+b
+into

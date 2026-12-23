@@ -1,0 +1,17 @@
+status 0
+-a rc=0
+new
+old
+-d rc=0
+new
+old
+--preserve=links rc=0
+new
+old
+new
+new
+rc=1
+rc=1
+joined
+joined
+apart

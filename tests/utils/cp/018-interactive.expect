@@ -1,0 +1,14 @@
+status 0
+ rc=1
+b
+ rc=1
+b
+ rc=0
+a
+ rc=1
+rc=0
+ rc=1
+a
+ rc=0
+new
+new

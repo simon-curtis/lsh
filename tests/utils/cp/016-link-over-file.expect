@@ -1,0 +1,24 @@
+status 0
+-a rc=1
+kept
+-d rc=1
+kept
+-P rc=1
+kept
+-R rc=1
+kept
+rc=0
+one
+one
+rc=0
+one
+rc=1
+rc=1
+rc=0
+one
+dangling
+file
+one
+pointer
+pointer-again
+two

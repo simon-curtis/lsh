@@ -1,0 +1,17 @@
+status 0
+renamed 'a' -> 'b' (backup: 'b.~1~')
+rc=1
+rc=1
+a: 8
+b: 7
+b.env: 5
+b.old: 4
+b.~1~: 1
+b.~2~: 3
+b~: 2
+from
+to
+to/tree
+to/tree/new
+to/tree~
+to/tree~/old

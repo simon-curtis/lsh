@@ -5,6 +5,20 @@ import std/os
 import std/sys
 import std/text
 
+/// One run of `ln`.
+struct LinkRun {
+    utility: *Tool
+    symbolic: bool
+    relative: bool
+    verbose: bool
+    /// Whether a file already at a link's name makes way.
+    force: bool
+    replace: ReplaceOptions
+    several: bool
+    /// The links made so far.
+    created: [str: bool] = [:]
+}
+
 fn ln_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "ln")
     let spec = Spec {
@@ -16,6 +30,7 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
     var force = false
     var verbose = false
     var settings = CopyOptions {}
+    var choice = ReplaceChoice {}
     var no_deref = false
     var relative = false
     for opt in parsed.list {
@@ -26,13 +41,10 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
             "r" => {
                 relative = true
             }
-            "b" => return utility.unsupported(opt.key, 1)
-            "backup" => return utility.unsupported(opt.key, 1)
-            "S" => return utility.unsupported(opt.key, 1)
-            "i" => return utility.unsupported(opt.key, 1)
             "logical" => return utility.unsupported(opt.key, 1)
             "f" => {
                 force = true
+                choice.answer = Existing.Replace
             }
             "v" => {
                 verbose = true
@@ -46,9 +58,14 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
             "n" => {
                 no_deref = true
             }
-            _ => {}
+            _ => {
+                if !utility.note_choice(mut choice, opt) {
+                    return utility.bad_usage(1)
+                }
+            }
         }
     }
+    let replace = utility.replace_options(choice) ?? return utility.bad_usage(1)
     if relative && !symbolic {
         utility.warn("cannot do --relative without --symbolic")
         return utility.give_up(1)
@@ -61,46 +78,83 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
         settings.no_target_dir = true
     }
     let pairs = utility.destinations(settings, operands) ?? return utility.finish()
+    let run = new(LinkRun { utility, symbolic, relative, verbose, force: force || replace.backup != Backup.Nothing, replace, several: pairs.len > 1 })
     for pair in pairs {
-        let target = pair[0]
-        let link = pair[1]
-        if !utility.can_link(target, link, symbolic) {
-            continue
-        }
-        if exists(utility, link) {
-            if !force {
-                utility.warn("failed to create {"symbolic " when symbolic else "hard "}link {shell_quote_always(link)}: File exists")
-                continue
-            }
-            if is_directory(utility, link) && lstat_kind(utility, link) == sys.Kind.Dir {
-                utility.warn("{shell_quote_always(link)}: cannot overwrite directory")
-                continue
-            }
-            if same_entry(utility, target, link, symbolic) {
-                utility.warn("{shell_quote_always(target)} and {shell_quote_always(link)} are the same file")
-                continue
-            }
-        }
-        if symbolic {
-            utility.make_symlink(ln_relative(utility, target, link) when relative else target, link, force) catch {
-                failure => {
-                    utility.warn("failed to create symbolic link {shell_quote_always(link)}: {link_reason(failure)}")
-                    continue
-                }
-            }
-        } else {
-            utility.make_hard_link(target, link, force) catch {
-                failure => {
-                    utility.warn("failed to create hard link {shell_quote_always(link)} => {shell_quote_always(target)}: {host.reason(failure)}")
-                    continue
-                }
-            }
-        }
-        if verbose {
-            utility.output.line("{shell_quote_always(link)} {"->" when symbolic else "=>"} {shell_quote_always(target)}")
-        }
+        run.link_entry(pair[0], pair[1])
     }
     utility.finish()
+}
+
+/// Makes `link` a link to `target`, reporting a failure.
+fn link_entry(run: *LinkRun, target: str, link: str) {
+    let utility = run.utility
+    if !utility.can_link(target, link, run.symbolic) {
+        return
+    }
+    var force = run.force
+    var saved: str? = none
+    if exists(utility, link) {
+        if !force && run.replace.existing != Existing.Ask {
+            utility.warn("failed to create {"symbolic" when run.symbolic else "hard"} link {shell_quote_always(link)}: File exists")
+            return
+        }
+        if !run.may_link_over(target, link) {
+            return
+        }
+        force = true
+        if run.replace.backup != Backup.Nothing {
+            saved = some(utility.save_backup(run.replace, link) ?? return)
+        }
+    }
+    if !run.make_link(target, link, force) {
+        utility.restore_backup(saved, link, false)
+        return
+    }
+    if run.several {
+        run.created[entry_key(utility, link)] = true
+    }
+    if run.verbose {
+        let kept = "{shell_quote_always(saved ?? "")} ~ " when saved != none else ""
+        utility.output.line("{kept}{shell_quote_always(link)} {"->" when run.symbolic else "=>"} {shell_quote_always(target)}")
+    }
+}
+
+/// Whether a link to `target` may take the place of what is at `link`, reporting why not.
+fn may_link_over(run: *LinkRun, target: str, link: str) -> bool {
+    let utility = run.utility
+    if lstat_kind(utility, link) == some(sys.Kind.Dir) {
+        utility.warn("{shell_quote(link)}: cannot overwrite directory")
+        return false
+    }
+    if !run.symbolic && run.replace.backup != Backup.Numbered && run.created[entry_key(utility, link)] == some(true) {
+        utility.warn("will not overwrite just-created {shell_quote_always(link)} with {shell_quote_always(target)}")
+        return false
+    }
+    if !(run.symbolic && run.replace.backup != Backup.Nothing) && same_entry(utility, target, link, run.symbolic) {
+        utility.warn("{shell_quote_always(target)} and {shell_quote_always(link)} are the same file")
+        return false
+    }
+    run.replace.existing != Existing.Ask || utility.confirms("replace {shell_quote_always(link)}")
+}
+
+fn make_link(run: *LinkRun, target: str, link: str, force: bool) -> bool {
+    let utility = run.utility
+    if run.symbolic {
+        utility.make_symlink(ln_relative(utility, target, link) when run.relative else target, link, force) catch {
+            failure => {
+                utility.warn("failed to create symbolic link {shell_quote_always(link)}: {link_reason(failure)}")
+                return false
+            }
+        }
+        return true
+    }
+    utility.make_hard_link(target, link, force) catch {
+        failure => {
+            utility.warn("failed to create hard link {shell_quote_always(link)} => {shell_quote_always(target)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    true
 }
 
 /// Whether `target` names something a link can lead to, reporting why it does not. A symbolic link may lead to a missing file but not to the empty name.
@@ -111,11 +165,15 @@ fn can_link(utility: *Tool, target: str, link: str, symbolic: bool) -> bool {
         }
         return target.len > 0
     }
-    let _ = lstat_of(utility, target) catch {
+    let status = lstat_of(utility, target) catch {
         failure => {
             utility.warn("failed to access {shell_quote_always(target)}: {host.reason(failure)}")
             return false
         }
+    }
+    if status.kind == sys.Kind.Dir {
+        utility.warn("{shell_quote(target)}: hard link not allowed for directory")
+        return false
     }
     true
 }
@@ -197,11 +255,11 @@ fn make_symlink(utility: *Tool, target: str, link: str, replace: bool) ! io.Erro
     }
 }
 
-/// Makes `link` a symbolic link like `origin`, in place of a file already there.
-fn copy_symlink(utility: *Tool, origin: str, link: str) ! io.Error {
+/// Makes `link` a symbolic link like `origin`, in place of a file already there when `replace` is set.
+fn copy_symlink(utility: *Tool, origin: str, link: str, replace: bool) ! io.Error {
     host.copy_symlink(utility.context, origin, link) catch {
         failure => {
-            if failure != Exists {
+            if !replace || failure != Exists {
                 fail failure
             }
             let fresh = host.fresh_beside(link)

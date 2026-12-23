@@ -1,0 +1,242 @@
+import host
+import std/io
+import std/slices
+import std/sys
+import std/text
+
+/// What `-i`, `-n`, `-f` and `--update` make a tool do about a file already at a destination.
+enum Existing {
+    /// Replace it, or ask first where it is not writable and standard input is a terminal.
+    Unset
+    Replace
+    Ask
+    Keep
+    Refuse
+}
+
+/// How a backup is named.
+enum Backup {
+    Nothing
+    /// The name with a suffix.
+    Simple
+    /// Numbered where the file already has numbered backups, else simple.
+    Matching
+    Numbered
+}
+
+/// The options of `cp`, `mv` and `ln` about a file already at the destination.
+struct ReplaceOptions {
+    existing: Existing = Existing.Unset
+    /// The file is replaced only by a newer one.
+    older_only: bool = false
+    backup: Backup = Backup.Nothing
+    suffix: str = "~"
+}
+
+/// The same options as they were given, in which a later one may override an earlier one.
+struct ReplaceChoice {
+    /// The last of `-i`, `-n` and `-f`.
+    answer: Existing = Existing.Unset
+    update: str = "all"
+    saves: bool = false
+    control: str = ""
+    suffix: str? = none
+}
+
+/// Takes in `option` when it is one of those `cp`, `mv` and `ln` share, and returns false for a value it cannot have, which it reports.
+fn note_choice(utility: *Tool, mut choice: ReplaceChoice, option: Opt) -> bool {
+    match option.key {
+        "i" => {
+            choice.answer = Existing.Ask
+        }
+        "b" => {
+            choice.saves = true
+        }
+        "backup" => {
+            choice.saves = true
+            if option.value.len > 0 {
+                choice.control = option.value
+            }
+        }
+        "S" => {
+            choice.saves = true
+            choice.suffix = some(option.value)
+        }
+        "u" => {
+            choice.update = "older"
+            if option.value.len > 0 {
+                choice.update = utility.choice_of(option.value, "--update", [["all"], ["none"], ["none-fail"], ["older"]]) ?? return false
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+/// What `choice` comes to, with the environment's say in how backups are named, or none after reporting a value or a combination that cannot be.
+fn replace_options(utility: *Tool, choice: ReplaceChoice) -> ReplaceOptions? {
+    var settled = ReplaceOptions { existing: choice.answer, older_only: choice.update == "older" }
+    if choice.answer != Existing.Keep {
+        settled.existing = match choice.update {
+            "none" => Existing.Keep
+            "none-fail" => Existing.Refuse
+            _ => choice.answer
+        }
+    }
+    if !choice.saves {
+        return settled
+    }
+    if settled.existing == Existing.Keep || settled.existing == Existing.Refuse {
+        utility.warn("cannot combine --backup with --exchange, -n, or --update=none-fail" when utility.name == "mv" else "--backup is mutually exclusive with -n or --update=none-fail")
+        return none
+    }
+    let env = utility.context.env
+    let inherited = env["VERSION_CONTROL"] ?? ""
+    let control = choice.control when choice.control.len > 0 else inherited
+    settled.backup = Backup.Matching
+    if control.len > 0 {
+        let kinds = [["none", "off"], ["simple", "never"], ["existing", "nil"], ["numbered", "t"]]
+        settled.backup = match utility.choice_of(control, "backup type" when choice.control.len > 0 else "$VERSION_CONTROL", kinds) ?? return none {
+            "none" => Backup.Nothing
+            "simple" => Backup.Simple
+            "numbered" => Backup.Numbered
+            _ => Backup.Matching
+        }
+    }
+    let suffix = choice.suffix ?? env["SIMPLE_BACKUP_SUFFIX"] ?? ""
+    if suffix.len > 0 && text.index_byte(suffix, '/') < 0 && !(host.windows && text.index_byte(suffix, '\\') >= 0) {
+        settled.suffix = suffix
+    }
+    settled
+}
+
+/// The first word of the row of `rows` that holds `value` or a word it alone abbreviates, or none after listing the rows. `subject` is what the value is for.
+fn choice_of(utility: *Tool, value: str, subject: str, rows: str[][]) -> str? {
+    var found: str[] = []
+    for row in rows {
+        if row.contains(value) {
+            return row[0]
+        }
+        if row.any(fn(word) text.starts_with(word, value)) {
+            found.push(row[0])
+        }
+    }
+    if found.len == 1 {
+        return found[0]
+    }
+    var message = "{"ambiguous" when found.len > 1 else "invalid"} argument {shell_quote_always(value)} for {shell_quote_always(subject)}\nValid arguments are:"
+    for row in rows {
+        message += "\n  - " + text.join(row.map(shell_quote_always), ", ")
+    }
+    utility.warn(message)
+    none
+}
+
+/// Asks `question` on standard error and reads a line of standard input, a byte at a time so what follows it stays for the next reader. Any answer but one that starts with `y` fails the run.
+fn confirms(utility: *Tool, question: str) -> bool {
+    let context = utility.context
+    utility.output.flush()
+    sys.write_all(context.stderr, bytes("{utility.name}: {question}? ")) or {}
+    var answer = ""
+    let byte = io.buffer(1)
+    for {
+        let count = host.read(context, context.stdin, byte) or 0
+        if count == 0 || byte[0] == '\n' {
+            break
+        }
+        if answer.len == 0 {
+            answer = str(byte[..1])
+        }
+    }
+    if answer == "y" || answer == "Y" {
+        return true
+    }
+    utility.status = 1
+    false
+}
+
+/// Whether the process may write to a file with the attributes `status`, going by its mode and owner.
+fn is_writable(status: sys.Stat) -> bool {
+    if status.kind == sys.Kind.Symlink {
+        return true
+    }
+    if host.windows {
+        return status.mode & 0o200 != 0
+    }
+    let user = sys.euid()
+    if user == 0 {
+        return true
+    }
+    if status.uid == user {
+        return status.mode & 0o200 != 0
+    }
+    let member = status.gid == sys.egid() || host.groups().contains("{status.gid}")
+    status.mode & (0o020 when member else 0o002) != 0
+}
+
+/// The name for a backup of `path`. A numbered one has a number above that of every backup in the directory.
+fn backup_name(utility: *Tool, options: ReplaceOptions, path: str) -> str {
+    let named = without_slashes(path)
+    if options.backup == Backup.Simple {
+        return named + options.suffix
+    }
+    let stem = base_name(named) + ".~"
+    var highest = 0
+    for name in child_names(utility, dir_name(named)) or [] {
+        if name.len > stem.len + 1 && same_name(name[..stem.len], stem) && name[name.len - 1] == '~' {
+            let digits = name[stem.len..name.len - 1]
+            let number = (text.parse_int(digits) or 0) when text.is_digits(digits) && digits[0] != '0' else 0
+            highest = number when number > highest else highest
+        }
+    }
+    if highest == 0 && options.backup == Backup.Matching && !exists(utility, named + ".~1~") {
+        return named + options.suffix
+    }
+    highest += 1
+    for exists(utility, "{named}.~{highest}~") {
+        highest += 1
+    }
+    "{named}.~{highest}~"
+}
+
+fn same_name(first: str, second: str) -> bool {
+    first == second || host.windows && text.lower(first) == text.lower(second)
+}
+
+/// Moves the file at `path` to its backup name and returns that name, or none after reporting a failure.
+fn save_backup(utility: *Tool, options: ReplaceOptions, path: str) -> str? {
+    let saved = backup_name(utility, options, path)
+    host.rename(utility.context, path, saved) catch {
+        failure => {
+            utility.warn("cannot backup {shell_quote_always(path)}: {host.reason(failure)}")
+            return none
+        }
+    }
+    if exists(utility, path) {
+        host.unlink(utility.context, path) or {}
+    }
+    some(saved)
+}
+
+/// Puts the backup `saved` back at `path` after what was to replace it failed, with a line about it when `verbose` is set.
+fn restore_backup(utility: *Tool, saved: str?, path: str, verbose: bool) {
+    let name = saved ?? return
+    host.rename(utility.context, name, path) catch {
+        failure => {
+            utility.warn("cannot un-backup {shell_quote_always(path)}: {host.reason(failure)}")
+            return
+        }
+    }
+    if verbose {
+        utility.output.line("{shell_quote_always(name)} -> {shell_quote_always(path)} (unbackup)")
+    }
+}
+
+/// Whether Ctrl+C has arrived, which ends the run with status 130.
+fn is_stopped(utility: *Tool) -> bool {
+    if !utility.output.interrupted && utility.context.stopped() {
+        utility.output.interrupted = true
+        utility.output.failed = true
+    }
+    utility.output.interrupted
+}
