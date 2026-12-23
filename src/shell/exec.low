@@ -1795,6 +1795,7 @@ fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.As
         }
     }
     if syntax.is_declaration(name) && shell.functions[name] == none {
+        shell.builtin_name = name
         return shell.declare(argv, decls)
     }
     match shell.functions[name] {

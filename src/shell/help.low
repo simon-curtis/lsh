@@ -98,7 +98,7 @@ fn option_letters(name: str) -> str? {
         "alias" => some("p")
         "bind" => some("lvpVPsSXf:q:u:m:r:x:")
         "builtin" => some("")
-        "cd" => some("LPe@")
+        "cd" => some("LPe")
         "command" => some("pvV")
         "declare" => some("aAfFgiIlnprtux")
         "typeset" => some("aAfFgiIlnprtux")
@@ -134,6 +134,7 @@ fn option_letters(name: str) -> str? {
 
 /// Runs builtin `command` as bash does: `--help` and options it does not take end it with the help or a usage error, and the `--` that ends its options is dropped.
 pub fn run_builtin(shell: *Shell, command: fn(*Shell, str[]) -> i64, argv: str[]) -> i64 {
+    shell.builtin_name = argv[0]
     shell.check_options(argv) ?? command(shell, operands(argv))
 }
 

@@ -90,7 +90,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 ## Differences from bash
 
 - lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger`, `--noediting` and `--posix`, which do nothing.
-- The `set` options `emacs`, `ignoreeof`, `keyword`, `nolog`, `notify`, `onecmd`, `physical`, `posix`, `privileged`, `verbose` and `vi` are accepted and do nothing. `braceexpand`, `hashall` and `interactive-comments` are always on.
+- The `set` options `emacs`, `ignoreeof`, `keyword`, `nolog`, `notify`, `onecmd`, `posix`, `privileged`, `verbose` and `vi` are accepted and do nothing. `braceexpand`, `hashall` and `interactive-comments` are always on.
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.
 - On Windows, a junction counts as a symbolic link: `rm` removes it and leaves the directory it leads to, and `rmdir` refuses it.

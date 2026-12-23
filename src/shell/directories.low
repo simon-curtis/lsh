@@ -1,0 +1,388 @@
+import host
+import std/file
+import std/sys
+import std/text
+
+/// The options of `cd` and `pwd`.
+struct PathOptions {
+    /// `-P`, or `set -P` without `-L`: symbolic links are resolved.
+    physical: bool
+    /// `-e`: `cd -P` fails when the new directory has no path.
+    checked: bool = false
+    /// The index of the first operand.
+    next: i64 = 1
+}
+
+fn path_options(shell: *Shell, argv: str[]) -> PathOptions {
+    var options = PathOptions { physical: shell.opts.physical }
+    for options.next < argv.len {
+        let argument = argv[options.next]
+        if argument.len < 2 || argument[0] != '-' {
+            break
+        }
+        options.next += 1
+        if argument == "--" {
+            break
+        }
+        for letter in bytes(argument[1..]) {
+            match letter {
+                'P' => {
+                    options.physical = true
+                }
+                'L' => {
+                    options.physical = false
+                }
+                _ => {
+                    options.checked = true
+                }
+            }
+        }
+    }
+    options
+}
+
+fn cd(shell: *Shell, argv: str[]) -> i64 {
+    let options = shell.path_options(argv)
+    let operands = argv[options.next..]
+    if operands.len > 1 {
+        shell.error("{argv[0]}: too many arguments")
+        return 2
+    }
+    var show = false
+    let dir = if operands.len == 0 {
+        shell.get("HOME") ?? {
+            shell.error("{argv[0]}: HOME not set")
+            return 1
+        }
+    } else if operands[0] == "-" {
+        show = true
+        shell.get("OLDPWD") ?? {
+            shell.error("{argv[0]}: OLDPWD not set")
+            return 1
+        }
+    } else {
+        if operands[0].len == 0 {
+            shell.error("{argv[0]}: null directory")
+            return 1
+        }
+        operands[0]
+    }
+    if dir.len == 0 {
+        return 0
+    }
+    let given = host.from_windows(dir) when host.windows else dir
+    if !show && operands.len > 0 {
+        match shell.on_cdpath(given) {
+            some(found) => return shell.enter(argv[0], found, options, true)
+            none => {}
+        }
+        if !shell.is_directory(given) {
+            match shell.directory_alias(given) {
+                some(alias) => return shell.enter(argv[0], alias, options, true)
+                none => {}
+            }
+        }
+    }
+    shell.enter(argv[0], given, options, show)
+}
+
+/// The directory `dir` names below an entry of `CDPATH`, when `dir` is a relative path that does not start with `.` or `..`.
+fn on_cdpath(shell: *Shell, dir: str) -> str? {
+    if dir.len == 0 || dir[0] == '/' || dir == "." || dir == ".." || text.starts_with(dir, "./") || text.starts_with(dir, "../") {
+        return none
+    }
+    let search = shell.get("CDPATH") ?? return none
+    for base in text.split(search, ':') {
+        if base.len == 0 {
+            if shell.is_directory(dir) {
+                return none
+            }
+            continue
+        }
+        let candidate = "{text.trim_suffix(base, "/")}/{dir}"
+        if shell.is_directory(candidate) {
+            return candidate
+        }
+    }
+    none
+}
+
+/// Changes to the directory `dir` for the builtin `command`, and prints the new directory with `show`.
+fn enter(shell: *Shell, command: str, dir: str, options: PathOptions, show: bool) -> i64 {
+    match shell.directory_problem(dir) {
+        some(reason) => {
+            shell.error("{command}: {dir}: {reason}")
+            return 1
+        }
+        none => {}
+    }
+    let logical = host.absolute(shell.io_quick(), dir)
+    var resolved: str? = some(logical)
+    if options.physical {
+        resolved = shell.physical_path(dir)
+    }
+    if !shell.change_directory(resolved ?? logical) {
+        return 1
+    }
+    if resolved == none && options.checked {
+        return 1
+    }
+    if show {
+        return shell.out((dir when options.physical else logical) + "\n")
+    }
+    0
+}
+
+/// Why the shell cannot change to `dir`, or none when it can.
+fn directory_problem(shell: *Shell, dir: str) -> str? {
+    let native = host.native(shell.io_quick(), dir)
+    let info = host.stat(shell.io_quick(), dir, true) catch {
+        failure => return host.reason(failure)
+    }
+    if info.kind != sys.Kind.Dir {
+        return "Not a directory"
+    }
+    if !host.windows && !sys.access(native, sys.Access.Executable) {
+        return "Permission denied"
+    }
+    none
+}
+
+/// The path of `dir` with every symbolic link resolved, or none when it does not exist.
+fn physical_path(shell: *Shell, dir: str) -> str? {
+    let resolved = file.realpath(host.native(shell.io_quick(), dir)) or return none
+    host.shell_path(resolved, shell.invocation.mounts)
+}
+
+/// Makes `target` the working directory and sets `PWD` and `OLDPWD`, or returns false after reporting that one of them is readonly.
+fn change_directory(shell: *Shell, target: str) -> bool {
+    let previous = shell.cwd
+    shell.cwd = target
+    shell.drive = host.drive_of(target, shell.invocation.mounts) ?? shell.drive
+    shell.set_path_variable("OLDPWD", previous) && shell.set_path_variable("PWD", target)
+}
+
+fn set_path_variable(shell: *Shell, name: str, value: str) -> bool {
+    let stored = shell.set(name, value)
+    if !stored {
+        shell.error("{name}: readonly variable")
+    }
+    stored
+}
+
+fn pwd(shell: *Shell, argv: str[]) -> i64 {
+    if !shell.path_options(argv).physical {
+        return shell.out(shell.cwd + "\n")
+    }
+    let resolved = shell.physical_path(shell.cwd) ?? {
+        shell.tell(shell.fd(2), "pwd: error retrieving current directory: getcwd: cannot access parent directories: No such file or directory\n")
+        return 1
+    }
+    shell.out(resolved + "\n")
+}
+
+/// The directory stack as `dirs` lists it: the working directory, then the saved directories from the top.
+fn stack(shell: *Shell) -> str[] {
+    var paths: str[] = [shell.cwd]
+    var index = shell.dirstack.len - 1
+    for index >= 0 {
+        paths.push(shell.dirstack[index])
+        index -= 1
+    }
+    paths
+}
+
+fn show_stack(shell: *Shell) -> i64 {
+    var shown: str[] = []
+    for path in shell.stack() {
+        shown.push(shell.tilde_path(path))
+    }
+    shell.out(text.join(shown, " ") + "\n")
+}
+
+/// The position in the directory stack that `+N` counts from its start or `-N` from its end, which may lie outside it, or none when `argument` holds no number.
+fn stack_position(shell: *Shell, argument: str) -> i64? {
+    let number: i64 = text.parse_int(argument[1..]) or return none
+    number when argument[0] == '+' else shell.dirstack.len - number
+}
+
+/// Whether `argument` is written as a position in the directory stack.
+fn counts(argument: str) -> bool {
+    argument.len > 0 && (argument[0] == '+' || argument[0] == '-') && argument != "-"
+}
+
+fn stack_error(shell: *Shell, command: str, argument: str) -> i64 {
+    shell.error("{command}: directory stack empty" when shell.dirstack.len == 0 else "{command}: {argument}: directory stack index out of range")
+    1
+}
+
+fn pushd(shell: *Shell, argv: str[]) -> i64 {
+    var stays = false
+    var index = 1
+    for index < argv.len {
+        let argument = argv[index]
+        if argument == "-n" {
+            stays = true
+            index += 1
+            continue
+        }
+        if argument == "--" {
+            index += 1
+            break
+        }
+        if !counts(argument) {
+            break
+        }
+        let position = shell.stack_position(argument) ?? return shell.bad_option("pushd", "{argument}: invalid number")
+        if position < 0 || position > shell.dirstack.len || shell.dirstack.len == 0 {
+            return shell.stack_error("pushd", argument)
+        }
+        return shell.rotate_stack(position, stays)
+    }
+    if index == argv.len {
+        if shell.dirstack.len == 0 {
+            shell.error("pushd: no other directory")
+            return 1
+        }
+        return shell.rotate_pair(stays)
+    }
+    let previous = shell.cwd
+    if stays {
+        shell.dirstack.push(argv[index])
+        return shell.show_stack()
+    }
+    if argv.len > index + 1 {
+        shell.error("pushd: too many arguments")
+        return 1
+    }
+    let status = shell.cd(["pushd", argv[index]])
+    if status != 0 {
+        return status
+    }
+    shell.dirstack.push(previous)
+    shell.show_stack()
+}
+
+/// Exchanges the two directories at the top of the stack.
+fn rotate_pair(shell: *Shell, stays: bool) -> i64 {
+    let top = shell.dirstack[shell.dirstack.len - 1]
+    let previous = shell.cwd
+    if !stays {
+        let status = shell.cd(["pushd", top])
+        if status != 0 {
+            return status
+        }
+    }
+    shell.dirstack[shell.dirstack.len - 1] = previous
+    0 when stays else shell.show_stack()
+}
+
+/// Turns the directory stack until the entry at `position` is at its top, and changes to that directory unless the shell `stays`.
+fn rotate_stack(shell: *Shell, position: i64, stays: bool) -> i64 {
+    let paths = shell.stack()
+    var turned: str[] = []
+    for offset in 0..paths.len {
+        turned.push(paths[(position + offset) % paths.len])
+    }
+    shell.dirstack = []
+    var index = turned.len - 1
+    for index > 0 {
+        shell.dirstack.push(turned[index])
+        index -= 1
+    }
+    if stays {
+        return 0
+    }
+    let status = shell.cd(["pushd", turned[0]])
+    status when status != 0 else shell.show_stack()
+}
+
+fn popd(shell: *Shell, argv: str[]) -> i64 {
+    var stays = false
+    var chosen = "+0"
+    for argument in argv[1..] {
+        if argument == "-n" {
+            stays = true
+        } else if argument == "--" {
+            break
+        } else if counts(argument) {
+            chosen = argument
+        } else {
+            return shell.bad_option("popd", "{argument}: invalid argument")
+        }
+    }
+    let position = shell.stack_position(chosen) ?? return shell.bad_option("popd", "{chosen}: invalid number")
+    if position < 0 || position > shell.dirstack.len || shell.dirstack.len == 0 {
+        return shell.stack_error("popd", chosen)
+    }
+    if position > 0 {
+        shell.dirstack = stack_without(shell.dirstack, shell.dirstack.len - position)
+        return shell.show_stack()
+    }
+    let top = shell.dirstack[shell.dirstack.len - 1]
+    if !stays {
+        let status = shell.cd(["popd", top])
+        if status != 0 {
+            return status
+        }
+    }
+    shell.dirstack.truncate(shell.dirstack.len - 1)
+    shell.show_stack()
+}
+
+fn stack_without(paths: str[], removed: i64) -> str[] {
+    var kept: str[] = []
+    for index, path in paths {
+        if index != removed {
+            kept.push(path)
+        }
+    }
+    kept
+}
+
+fn dirs(shell: *Shell, argv: str[]) -> i64 {
+    var numbered = false
+    var lines = false
+    var long = false
+    var chosen = ""
+    for argument in argv[1..] {
+        match argument {
+            "-c" => {
+                shell.dirstack = []
+                return 0
+            }
+            "-l" => {
+                long = true
+            }
+            "-p" => {
+                lines = true
+            }
+            "-v" => {
+                numbered = true
+            }
+            "--" => break
+            _ => {
+                if !counts(argument) {
+                    return shell.bad_option("dirs", "{argument}: invalid option")
+                }
+                chosen = argument
+            }
+        }
+    }
+    let paths = shell.stack()
+    var first = 0
+    var end = paths.len
+    if chosen.len > 0 {
+        first = shell.stack_position(chosen) ?? return shell.bad_option("dirs", "{chosen}: invalid number")
+        if first < 0 || first >= paths.len {
+            return shell.stack_error("dirs", chosen[1..])
+        }
+        end = first + 1
+    }
+    var shown: str[] = []
+    for position in first..end {
+        let path = paths[position] when long else shell.tilde_path(paths[position])
+        shown.push("{position,2}  {path}" when numbered else path)
+    }
+    shell.out(text.join(shown, "\n" when numbered || lines else " ") + "\n")
+}

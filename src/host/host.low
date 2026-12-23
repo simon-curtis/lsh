@@ -258,6 +258,7 @@ pub fn reason(failure: io.Error) -> str {
         IsDir => "Is a directory"
         NotEmpty => "Directory not empty"
         Invalid => "Invalid argument"
+        NoSpace => "No space left on device"
         Os(code) => {
             if link_loop(code) {
                 return "Too many levels of symbolic links"

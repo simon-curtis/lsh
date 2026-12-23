@@ -50,12 +50,26 @@ fn refuse(session: *shell.Shell, refusal: Refusal) {
     os.exit(status)
 }
 
+/// The working directory: `PWD` when it is an absolute path to it, which keeps the symbolic links it goes through, and otherwise its physical path.
+fn starting_directory(env: [str: str]) -> str {
+    let physical = os.getcwd() or "/"
+    if host.windows {
+        return host.shell_path(physical, env)
+    }
+    let given = env["PWD"] ?? ""
+    if given.len == 0 || given[0] != '/' {
+        return physical
+    }
+    let named = sys.stat(given, true) or return physical
+    let actual = sys.stat(physical, true) or return physical
+    host.clean(given) when named.device == actual.device && named.inode == actual.inode else physical
+}
+
 fn run() {
     let args = os.args() when os.args().len > 0 else ["lsh"]
     let self = os.executable() or args[0]
-    let raw_cwd = os.getcwd() or "/"
     let env = os.environment()
-    let session = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env))
+    let session = shell.new_shell(host.from_windows(self) when host.windows else self, env, starting_directory(env))
     session.invocation.arg0 = program_name(args[0])
     let line = session.read_command_line(args) catch {
         refusal => return refuse(session, refusal)

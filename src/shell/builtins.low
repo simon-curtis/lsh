@@ -117,7 +117,7 @@ fn is_keyword(name: str) -> bool {
 fn out(shell: *Shell, content: str) -> i64 {
     let descriptor = shell.fd(1)
     if descriptor < 0 {
-        shell.error("write error: Bad file descriptor")
+        shell.error("{shell.builtin_name}: write error: Bad file descriptor")
         return 1
     }
     let stepped = shell.step_aside()
@@ -133,7 +133,7 @@ fn out(shell: *Shell, content: str) -> i64 {
             if failure == io.Error.BrokenPipe {
                 return shell.broken_pipe()
             }
-            shell.error("write error: {host.reason(failure)}")
+            shell.error("{shell.builtin_name}: write error: {host.reason(failure)}")
             1
         }
         none => 0
@@ -959,91 +959,9 @@ fn evaluated(shell: *Shell, command: str, name: str, value: str) -> str ! Fault 
     "{number}"
 }
 
-fn cd(shell: *Shell, argv: str[]) -> i64 {
-    var args = argv[1..]
-    for args.len > 0 && (args[0] == "-L" || args[0] == "-P" || args[0] == "-e" || args[0] == "--") {
-        let done = args[0] == "--"
-        args = args[1..]
-        if done {
-            break
-        }
-    }
-    var dir = ""
-    var show = false
-    if args.len == 0 {
-        dir = shell.get("HOME") ?? {
-            shell.error("cd: HOME not set")
-            return 1
-        }
-    } else if args[0] == "-" {
-        dir = shell.get("OLDPWD") ?? {
-            shell.error("cd: OLDPWD not set")
-            return 1
-        }
-        show = true
-    } else {
-        dir = args[0]
-    }
-    if host.windows {
-        dir = host.from_windows(dir)
-    }
-    var target = host.absolute(shell.io_quick(), dir)
-    let relative = dir.len > 0 && dir[0] != '/' && !text.starts_with(dir, "./") && !text.starts_with(dir, "../") && dir != "." && dir != ".."
-    if relative && !show {
-        match shell.get("CDPATH") {
-            some(cdpath) => {
-                for base in text.split(cdpath, ':') {
-                    if base.len == 0 {
-                        continue
-                    }
-                    let candidate = host.clean("{base}/{dir}")
-                    if shell.is_directory(candidate) {
-                        target = candidate
-                        show = true
-                        break
-                    }
-                }
-            }
-            none => {}
-        }
-    }
-    if !shell.is_directory(target) && args.len == 1 && !show {
-        match shell.directory_alias(args[0]) {
-            some(alias) => {
-                dir = alias
-                target = host.absolute(shell.io_quick(), alias)
-                show = true
-            }
-            none => {}
-        }
-    }
-    if !shell.is_directory(target) {
-        let info: sys.Stat? = host.stat(shell.io_quick(), target, true) or none
-        let reason = "Not a directory" when info != none else "No such file or directory"
-        shell.error("cd: {dir}: {reason}")
-        return 1
-    }
-    shell.change_directory(target)
-    if show {
-        return shell.out(target + "\n")
-    }
-    0
-}
-
 fn is_directory(shell: *Shell, path: str) -> bool {
     let info = host.stat(shell.io_quick(), path, true) or return false
     info.kind == sys.Kind.Dir
-}
-
-fn change_directory(shell: *Shell, target: str) {
-    let _ = shell.set("OLDPWD", shell.cwd)
-    shell.cwd = target
-    shell.drive = host.drive_of(target, shell.invocation.mounts) ?? shell.drive
-    shell.set("PWD", target)
-}
-
-fn pwd(shell: *Shell, argv: str[]) -> i64 {
-    shell.out(shell.cwd + "\n")
 }
 
 fn number_arg(shell: *Shell, argv: str[], fallback: i64) -> i64? {
@@ -1145,6 +1063,7 @@ pub fn option_value(shell: *Shell, name: str) -> bool? {
         "pipefail" => shell.opts.pipefail
         "errtrace" => shell.opts.errtrace
         "functrace" => shell.opts.functrace
+        "physical" => shell.opts.physical
         "noglob" => shell.opts.noglob
         "noclobber" => shell.opts.noclobber
         "xtrace" => shell.opts.xtrace
@@ -1184,6 +1103,9 @@ pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
         }
         "functrace" => {
             shell.opts.functrace = enabled
+        }
+        "physical" => {
+            shell.opts.physical = enabled
         }
         "noglob" => {
             shell.opts.noglob = enabled
@@ -3112,72 +3034,12 @@ fn builtin_builtin(shell: *Shell, argv: str[]) -> i64 {
     }
 }
 
-fn dirs_text(shell: *Shell) -> str {
-    var parts: str[] = [shell.tilde_path(shell.cwd)]
-    var index = shell.dirstack.len - 1
-    for index >= 0 {
-        parts.push(shell.tilde_path(shell.dirstack[index]))
-        index -= 1
-    }
-    text.join(parts, " ") + "\n"
-}
-
 fn tilde_path(shell: *Shell, path: str) -> str {
     let home = shell.get("HOME") ?? return path
     if home.len > 0 && (path == home || text.starts_with(path, home + "/")) {
         return "~" + path[home.len..]
     }
     path
-}
-
-fn pushd(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len < 2 {
-        if shell.dirstack.len == 0 {
-            shell.error("pushd: no other directory")
-            return 1
-        }
-        let top = shell.dirstack[shell.dirstack.len - 1]
-        shell.dirstack[shell.dirstack.len - 1] = shell.cwd
-        shell.change_directory(top)
-        return shell.out(shell.dirs_text())
-    }
-    let old = shell.cwd
-    let status = shell.cd(["cd", argv[1]])
-    if status != 0 {
-        return status
-    }
-    shell.dirstack.push(old)
-    shell.out(shell.dirs_text())
-}
-
-fn popd(shell: *Shell, argv: str[]) -> i64 {
-    if shell.dirstack.len == 0 {
-        shell.error("popd: directory stack empty")
-        return 1
-    }
-    let top = shell.dirstack[shell.dirstack.len - 1]
-    shell.dirstack.truncate(shell.dirstack.len - 1)
-    shell.change_directory(top)
-    shell.out(shell.dirs_text())
-}
-
-fn dirs(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len > 1 && argv[1] == "-c" {
-        shell.dirstack = []
-        return 0
-    }
-    if argv.len > 1 && argv[1] == "-v" {
-        var listing = " 0  {shell.tilde_path(shell.cwd)}\n"
-        var position = 1
-        var index = shell.dirstack.len - 1
-        for index >= 0 {
-            listing += " {position}  {shell.tilde_path(shell.dirstack[index])}\n"
-            position += 1
-            index -= 1
-        }
-        return shell.out(listing)
-    }
-    shell.out(shell.dirs_text())
 }
 
 fn umask(shell: *Shell, argv: str[]) -> i64 {

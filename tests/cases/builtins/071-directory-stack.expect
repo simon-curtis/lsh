@@ -1,0 +1,53 @@
+status 0
+pushd: no other directory
+1
+popd: directory stack empty
+1
+~/one ~
+~/two ~/one ~
+~/three ~/two ~/one ~
+ 0  ~/three
+ 1  ~/two
+ 2  ~/one
+ 3  ~
+~/three
+~/two
+~/one
+~
+~/two
+~
+ 2  ~/one
+dirs: 7: directory stack index out of range
+1
+~/two ~/one ~ ~/three
+./two
+~ ~/three ~/two ~/one
+.
+~/three ~ ~/two ~/one
+./three
+~/three ~/two ~/one
+~/three ~/one
+./three
+~/three
+0
+~/three ~/two
+~/three ~/two
+./three
+pushd: missing: No such file or directory
+1
+pushd: too many arguments
+1
+pushd: +word: invalid number
+pushd: usage: pushd [-n] [+N | -N | dir]
+2
+popd: word: invalid argument
+popd: usage: popd [-n] [+N | -N]
+2
+pushd: +8: directory stack index out of range
+1
+dirs: word: invalid option
+dirs: usage: dirs [-clpv] [+N] [-N]
+2
+~/three
+~/three
+./three
