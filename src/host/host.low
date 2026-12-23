@@ -269,6 +269,9 @@ pub fn reason(failure: io.Error) -> str {
             if long_name(code) {
                 return "File name too long"
             }
+            if impossible_name(code) {
+                return "No such file or directory"
+            }
             exec_format_error when bad_format(code) else os.error_message(code)
         }
         _ => "{failure}"

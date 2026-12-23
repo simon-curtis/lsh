@@ -26,6 +26,11 @@ pub fn long_name(code: i64) -> bool {
     code == 206
 }
 
+/// Whether the error `code` says that a name is empty or holds what no name can.
+pub fn impossible_name(code: i64) -> bool {
+    code == 123
+}
+
 /// Whether the resolved path `path` is in the Windows directory, which holds `System32` and `SysWOW64`.
 pub fn in_windows_dir(path: str) -> bool {
     let buf = io.buffer(522)

@@ -22,6 +22,11 @@ pub fn long_name(code: i64) -> bool {
     code == 36
 }
 
+/// Whether the error `code` says that a name is empty or holds what no name can.
+pub fn impossible_name(_code: i64) -> bool {
+    false
+}
+
 pub fn in_windows_dir(path: str) -> bool {
     false
 }
