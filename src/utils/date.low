@@ -1,7 +1,7 @@
 import host
 import std/math
+import std/sys
 import std/text
-import std/time
 import std/time/calendar
 import std/time/offset
 import std/time/timestamp
@@ -20,6 +20,7 @@ struct Broken {
     epoch: i64
     offset: i64
     zone: str
+    subsec_nanos: i64 = 0
 }
 
 fn floor_div(dividend: i64, divisor: i64) -> i64 {
@@ -93,6 +94,20 @@ pub fn format_time(context: host.Io, format: str, epoch: i64) -> str {
     strftime(format, broken_in(date_zone(context, false), epoch))
 }
 
+/// The strftime format of the whole time with nanoseconds, as `stat` and `diff` write it.
+const exact_format: str = "%Y-%m-%d %H:%M:%S.%N %z"
+
+/// Formats `stamp` as `format_time` does a time in whole seconds.
+fn format_exact(context: host.Io, format: str, stamp: sys.FileTime) -> str {
+    strftime(format, broken_exactly(date_zone(context, false), stamp))
+}
+
+fn broken_exactly(timezone: zone.Zone, stamp: sys.FileTime) -> Broken {
+    var broken = broken_in(timezone, stamp.seconds)
+    broken.subsec_nanos = stamp.subsec_nanos
+    broken
+}
+
 fn broken_in(timezone: zone.Zone, requested: i64) -> Broken {
     let epoch = dated(requested) ?? 0
     let instant = timestamp.from_unix(epoch) or timestamp.epoch()
@@ -100,32 +115,37 @@ fn broken_in(timezone: zone.Zone, requested: i64) -> Broken {
     broken_at(epoch, offset.seconds_of(info.offset), info.abbreviation)
 }
 
-/// Seconds since the epoch for the `-d` forms date and touch accept: `@N`, `now`, `today`, `yesterday`, `tomorrow`, `YYYY-MM-DD[ HH:MM[:SS]]`, an optional trailing `UTC` or `Z`, and `N days ago`.
-fn date_value(input: str) -> i64? {
+/// The time for the `-d` forms date and touch accept: `@N`, `now`, `today`, `yesterday`, `tomorrow`, `YYYY-MM-DD[ HH:MM[:SS]]`, a fraction after `N` or `SS`, an optional trailing `UTC` or `Z`, and `N days ago`.
+fn date_value(input: str) -> sys.FileTime? {
     let value = text.trim(input)
     if text.starts_with(value, "@") {
-        return dated(integer(value[1..]) ?? return none)
+        let stamp = decimal_time(text.trim(value[1..])) ?? return none
+        let _ = dated(stamp.seconds) ?? return none
+        return stamp
     }
-    let now = time.now()
-    let today = floor_div(now, 86400) * 86400
+    let exact = host.exact_now()
+    let now = exact.seconds
+    let at = fn(seconds: i64) -> sys.FileTime {
+        sys.FileTime { seconds, subsec_nanos: exact.subsec_nanos }
+    }
     match value {
-        "" => return today
-        "now" => return now
-        "today" => return now
-        "yesterday" => return now - 86400
-        "tomorrow" => return now + 86400
+        "" => return sys.FileTime { seconds: floor_div(now, 86400) * 86400 }
+        "now" => return exact
+        "today" => return exact
+        "yesterday" => return at(now - 86400)
+        "tomorrow" => return at(now + 86400)
         _ => {}
     }
     let words = text.fields(value)
     if words.len == 3 && words[2] == "ago" {
         let amount = integer(words[0]) ?? return none
         let unit = date_unit(words[1]) ?? return none
-        return after_units(now, amount, -unit)
+        return at(after_units(now, amount, -unit) ?? return none)
     }
     if words.len == 2 && (words[0][0] == '+' || words[0][0] == '-' || text.is_digits(words[0])) {
         let amount = integer(words[0]) ?? return none
         let unit = date_unit(words[1]) ?? return none
-        return after_units(now, amount, unit)
+        return at(after_units(now, amount, unit) ?? return none)
     }
     let spaced = value[..10] + " " + value[11..] when value.len > 10 && value[10] == 'T' else value
     let body = text.trim(text.trim_suffix(text.trim_suffix(spaced, "UTC"), "Z"))
@@ -142,7 +162,7 @@ fn date_value(input: str) -> i64? {
     let day = text.parse_int(ymd[2]) or return none
     var hour = 0
     var minute = 0
-    var second = 0
+    var second = sys.FileTime { seconds: 0 }
     if parts.len == 2 {
         let hms = text.split(parts[1], ':')
         if hms.len < 2 || hms.len > 3 {
@@ -151,10 +171,29 @@ fn date_value(input: str) -> i64? {
         hour = text.parse_int(hms[0]) or return none
         minute = text.parse_int(hms[1]) or return none
         if hms.len == 3 {
-            second = text.parse_int(hms[2]) or return none
+            second = decimal_time(hms[2]) ?? return none
         }
     }
-    epoch_of(year, month, day, hour, minute, second)
+    let seconds = epoch_of(year, month, day, hour, minute, second.seconds) ?? return none
+    sys.FileTime { seconds, subsec_nanos: second.subsec_nanos }
+}
+
+/// The decimal number `input` of seconds, with its fraction after `.` or `,` cut to nanoseconds.
+fn decimal_time(input: str) -> sys.FileTime? {
+    let point = math.max(text.index_byte(input, '.'), text.index_byte(input, ','))
+    if point < 0 {
+        return sys.FileTime { seconds: integer(input) ?? return none }
+    }
+    let digits = input[point + 1..]
+    if !text.is_digits(digits) {
+        return none
+    }
+    let seconds = integer(input[..point]) ?? return none
+    let nanos = text.parse_int(text.pad_right(digits, 9, '0')[..9]) or return none
+    if nanos > 0 && input[0] == '-' {
+        return sys.FileTime { seconds: seconds - 1, subsec_nanos: 1000000000 - nanos }
+    }
+    sys.FileTime { seconds, subsec_nanos: nanos }
 }
 
 fn date_unit(word: str) -> i64? {
@@ -224,10 +263,10 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
             return utility.finish()
         }
     }
-    var epoch = time.now()
+    var stamp = host.exact_now()
     match when_given {
         some(given) => {
-            epoch = date_value(given) ?? {
+            stamp = date_value(given) ?? {
                 utility.warn("invalid date '{given}'")
                 return utility.finish()
             }
@@ -242,12 +281,11 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
                     return utility.finish()
                 }
             }
-            epoch = stat.modified
+            stamp = host.modified_time(stat)
         }
         none => {}
     }
-    let broken = broken_in(date_zone(context, utc), epoch)
-    utility.output.line(strftime(format, broken))
+    utility.output.line(strftime(format, broken_exactly(date_zone(context, utc), stamp)))
     utility.finish()
 }
 
@@ -257,6 +295,20 @@ fn pad_number(number: i64, width: i64, fill: u8) -> str {
         return digits
     }
     text.repeat(str([fill]), width - digits.len) + digits
+}
+
+/// The first `width` digits of a fraction of a second, or all 9. As in GNU `date`, `-` with a width drops the zeros at the end, and `_` writes them as spaces.
+fn subsec_digits(nanos: i64, width: i64, fill: u8) -> str {
+    let size = width when width > 0 else 9
+    let digits = text.pad_right("{nanos:d9}"[..math.min(size, 9)], size, '0')
+    if fill != '_' && (fill != '-' || width <= 0) {
+        return digits
+    }
+    var end = digits.len
+    for end > 1 && digits[end - 1] == '0' {
+        end -= 1
+    }
+    digits[..end] when fill == '-' else text.pad_right(digits[..end], size, ' ')
 }
 
 fn iso_week(broken: Broken) -> i64[] {
@@ -359,7 +411,7 @@ fn strftime(format: str, broken: Broken) -> str {
             'm' => num(broken.month, 2, zero)
             'M' => num(broken.minute, 2, zero)
             'n' => "\n"
-            'N' => "000000000"
+            'N' => subsec_digits(broken.subsec_nanos, width, fill)
             'p' => "AM" when broken.hour < 12 else "PM"
             'q' => "{(broken.month - 1) / 3 + 1}"
             'P' => "am" when broken.hour < 12 else "pm"

@@ -1,0 +1,9 @@
+status 0
+-p same time
+-a same time
+--preserve=timestamps same time
+new
+new
+newer
+copy 1000000000.125
+copy/in 1000000000.125

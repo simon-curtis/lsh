@@ -21,6 +21,7 @@ extern "kernel32" {
     fn CreateFileW(name: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: i64) -> i64
     fn GetFileInformationByHandle(handle: i64, info: ptr) -> i32
     fn GetFileAttributesW(name: ptr) -> u32
+    fn GetSystemTimeAsFileTime(ticks: ptr)
 }
 
 extern "ntdll" {
@@ -888,8 +889,22 @@ const backup_semantics: u32 = 0x02000000
 const open_reparse_point: u32 = 0x00200000
 const filetime_unix_offset: i64 = 11644473600
 
-/// The link count and creation time of the file at the Windows path `path`, which `sys.Stat` does not carry, following a symbolic link when `follow` is set.
-pub fn file_extra(path: str, follow: bool) -> FileExtra? {
+/// The time since the Unix epoch of `ticks`, a count of 100 nanosecond steps since 1601.
+fn time_of_ticks(ticks: i64) -> sys.FileTime {
+    sys.FileTime { seconds: ticks / 10000000 - filetime_unix_offset, subsec_nanos: ticks % 10000000 * 100 }
+}
+
+/// The time the system gives a file written now. Its clock for files runs behind `exact_now`, so a file stamped with that can seem newer than one written after it.
+pub fn file_now() -> sys.FileTime {
+    let ticks = io.buffer(8)
+    let pointer = pin(ticks)
+    GetSystemTimeAsFileTime(pointer)
+    unpin(pointer)
+    time_of_ticks(io.le64(ticks, 0))
+}
+
+/// The creation time of the file at the Windows path `path`, which `sys.Stat` does not carry, following a symbolic link when `follow` is set.
+pub fn created_time(path: str, follow: bool) -> sys.FileTime? {
     let name = wide(path)
     let pointer = pin(name)
     let flags = backup_semantics when follow else backup_semantics | open_reparse_point
@@ -908,6 +923,5 @@ pub fn file_extra(path: str, follow: bool) -> FileExtra? {
     if succeeded == 0 {
         return none
     }
-    let created = io.le64(info, 4) / 10000000 - filetime_unix_offset
-    some(FileExtra { links: io.le32(info, 40), created })
+    some(time_of_ticks(io.le64(info, 4)))
 }

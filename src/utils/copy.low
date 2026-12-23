@@ -51,7 +51,7 @@ struct Copied {
     origin: str
     place: str
     size: i64
-    modified: i64
+    modified: sys.FileTime
 }
 
 /// One run of `cp` or `mv`.
@@ -457,7 +457,7 @@ fn copy_entry(copier: *Copier, src: str, dst: str, top: bool) -> bool {
                     return false
                 }
             }
-            if !directory && settings.replace.older_only && current.modified >= status.modified {
+            if !directory && settings.replace.older_only && copier.is_current(status, current) {
                 return copier.join_names(src, status, dst)
             }
             if choosing && !copier.is_allowed(dst, current) {
@@ -619,6 +619,14 @@ fn report_removed(copier: *Copier, dst: str) {
     }
 }
 
+/// Whether the file with the attributes `current` is as new as its source `status`. A copy that keeps times can have them with fewer digits than its source.
+fn is_current(copier: *Copier, status: sys.Stat, current: sys.Stat) -> bool {
+    let kept = host.modified_time(current)
+    let source = host.modified_time(status)
+    let expected = host.as_fine_as(source, kept) when copier.settings.preserve.times || copier.moving else source
+    !host.is_later(expected, kept)
+}
+
 /// The first copy made in this run of the file `src`, with the attributes `status`, when the copy keeps hard links together.
 fn earlier_copy(copier: *Copier, src: str, status: sys.Stat) -> str? {
     if !copier.settings.preserve.links {
@@ -626,7 +634,7 @@ fn earlier_copy(copier: *Copier, src: str, status: sys.Stat) -> str? {
     }
     let utility = copier.utility
     let earlier = copier.copied[identity(status) ?? return none] ?? return none
-    if earlier.size != status.size || earlier.modified != status.modified || !exists(utility, earlier.place) {
+    if earlier.size != status.size || earlier.modified != host.modified_time(status) || !exists(utility, earlier.place) {
         return none
     }
     if is_one_entry(utility, earlier.origin, src) && (utility.name_count(src, copier.follows(false)) ?? 1) < 2 {
@@ -641,7 +649,7 @@ fn remember(copier: *Copier, src: str, status: sys.Stat, dst: str) {
     }
     let key = identity(status) ?? return
     if copier.copied[key] == none {
-        copier.copied[key] = Copied { origin: src, place: dst, size: status.size, modified: status.modified }
+        copier.copied[key] = Copied { origin: src, place: dst, size: status.size, modified: host.modified_time(status) }
     }
 }
 
@@ -713,16 +721,13 @@ fn copy_symbolic(copier: *Copier, src: str, dst: str, existing: sys.Stat?) -> bo
 }
 
 /// Whether the copy of a file has to take the place of the one at `dst` and not write into it, since other names may share it.
-fn takes_place(copier: *Copier, dst: str, current: sys.Stat) -> bool {
+fn takes_place(copier: *Copier, dst: str) -> bool {
     let settings = copier.settings
     if settings.remove_first || copier.moving {
         return true
     }
     if !settings.preserve.links {
         return false
-    }
-    if !host.windows && current.kind == sys.Kind.Regular && settings.preserve.mode && !settings.verbose && is_writable(current) && !is_link(copier.utility, dst) {
-        return true
     }
     (copier.utility.name_count(dst, true) ?? 2) > 1
 }
@@ -766,7 +771,7 @@ fn open_destination(copier: *Copier, src: str, status: sys.Stat, dst: str, exist
     let mode = status.mode & (0o700 when copier.settings.preserve.mode else 0o777)
     match existing {
         some(current) => {
-            let cleared = copier.takes_place(dst, current) && (copier.make_way(src, dst) ?? return none)
+            let cleared = copier.takes_place(dst) && (copier.make_way(src, dst) ?? return none)
             if !cleared {
                 let handle = host.open(utility.context, dst, sys.Open.Truncate, mode) catch {
                     failure => {
@@ -878,7 +883,7 @@ fn keep_attributes_of(copier: *Copier, status: sys.Stat, dst: str) {
         }
     }
     if preserve.times {
-        sys.set_times(native, status.accessed, status.modified, !linked) or {}
+        sys.set_exact_times(native, host.accessed_time(status), host.modified_time(status), !linked) or {}
     }
     if preserve.mode && !linked {
         sys.chmod(native, mode) or {}

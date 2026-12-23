@@ -13,6 +13,7 @@ struct FindNode {
     left: i64 = -1
     right: i64 = -1
     number: i64 = 0
+    newer_than: sys.FileTime = sys.FileTime { seconds: 0 }
     compare: i64 = 0
     unit: i64 = 1
     fold: bool = false
@@ -307,7 +308,7 @@ fn find_primary(parser: *FindParser, name: str) -> i64 {
         "-execdir" => return parser.find_exec(name)
         _ => {}
     }
-    let valued = " -name -iname -path -wholename -ipath -iwholename -lname -ilname -type -xtype -newer -size -mtime -atime -ctime -mmin -amin -cmin -perm -user -group -uid -gid -inum -printf -regextype "
+    let valued = " -name -iname -path -wholename -ipath -iwholename -lname -ilname -type -xtype -newer -size -mtime -atime -ctime -mmin -amin -cmin -perm -user -group -uid -gid -inum -links -printf -regextype "
     if !text.contains(valued, " {name} ") {
         if !parser.failed {
             parser.utility.refuse("unknown predicate `{name}'")
@@ -341,6 +342,7 @@ fn find_primary(parser: *FindParser, name: str) -> i64 {
         "-uid" => parser.find_node(parser.find_numeric(name, value, FindNode { operator: name }))
         "-gid" => parser.find_node(parser.find_numeric(name, value, FindNode { operator: name }))
         "-inum" => parser.find_node(parser.find_numeric(name, value, FindNode { operator: name }))
+        "-links" => parser.find_node(parser.find_numeric(name, value, FindNode { operator: name }))
         "-printf" => {
             parser.has_action = true
             parser.find_node(FindNode { operator: name, args: [value] })
@@ -366,7 +368,7 @@ fn find_newer(parser: *FindParser, value: str) -> i64 {
             return -1
         }
     }
-    parser.find_node(FindNode { operator: "-newer", number: stat.modified })
+    parser.find_node(FindNode { operator: "-newer", newer_than: host.modified_time(stat) })
 }
 
 fn find_size(parser: *FindParser, value: str) -> i64 {
@@ -594,6 +596,7 @@ fn find_eval(run: *FindRun, index: i64, entry: *FindEntry) -> bool {
         "-uid" => run.find_attribute(node, entry)
         "-gid" => run.find_attribute(node, entry)
         "-inum" => run.find_attribute(node, entry)
+        "-links" => run.find_attribute(node, entry)
         "-print" => {
             run.utility.output.line(entry.path)
             true
@@ -617,7 +620,7 @@ fn find_eval(run: *FindRun, index: i64, entry: *FindEntry) -> bool {
 fn find_attribute(run: *FindRun, node: FindNode, entry: *FindEntry) -> bool {
     let status = run.find_status(entry) ?? return false
     match node.operator {
-        "-newer" => status.modified > node.number
+        "-newer" => host.is_later(host.modified_time(status), node.newer_than)
         "-size" => find_compare(node, (status.size + node.unit - 1) / node.unit)
         "-mtime" => find_compare(node, floor_div(run.now - status.modified, node.unit))
         "-atime" => find_compare(node, floor_div(run.now - status.accessed, node.unit))
@@ -626,6 +629,7 @@ fn find_attribute(run: *FindRun, node: FindNode, entry: *FindEntry) -> bool {
         "-group" => find_owner(node.args[0], status.gid, false)
         "-uid" => find_compare(node, status.uid)
         "-gid" => find_compare(node, status.gid)
+        "-links" => find_compare(node, shown_links(status))
         _ => find_compare(node, status.inode)
     }
 }
@@ -815,7 +819,7 @@ fn find_printf(run: *FindRun, format: str, entry: *FindEntry) -> str {
                 }
             }
             _ => {
-                if !text.contains("skmMugUGiTAta", str([directive])) {
+                if !text.contains("skmMugUGinTAta", str([directive])) {
                     piece = format[flags_end - flags.len - 1..position]
                 } else {
                     let status = run.find_status(entry) ?? return ""
@@ -869,10 +873,11 @@ fn find_attribute_text(run: *FindRun, directive: u8, specifier: u8, status: sys.
         'U' => "{status.uid}"
         'G' => "{status.gid}"
         'i' => "{status.inode}"
-        'T' => find_time(run, specifier, status.modified) when specifier != 0 else ""
-        'A' => find_time(run, specifier, status.accessed) when specifier != 0 else ""
-        't' => strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.utility.context, false), status.modified))
-        _ => strftime("%a %b %e %H:%M:%S.0000000000 %Y", broken_in(date_zone(run.utility.context, false), status.accessed))
+        'n' => "{shown_links(status)}"
+        'T' => find_time(run, specifier, host.modified_time(status)) when specifier != 0 else ""
+        'A' => find_time(run, specifier, host.accessed_time(status)) when specifier != 0 else ""
+        't' => format_exact(run.utility.context, "%a %b %e %H:%M:%S.%N0 %Y", host.modified_time(status))
+        _ => format_exact(run.utility.context, "%a %b %e %H:%M:%S.%N0 %Y", host.accessed_time(status))
     }
 }
 
@@ -889,14 +894,15 @@ fn find_pad(piece: str, flags: str) -> str {
     piece + fill when text.contains(flags, "-") else fill + piece
 }
 
-fn find_time(run: *FindRun, specifier: u8, stamp: i64) -> str {
-    let broken = broken_in(date_zone(run.utility.context, false), stamp)
-    match specifier {
-        '@' => "{stamp}.0000000000"
-        '+' => strftime("%Y-%m-%d+%H:%M:%S.0000000000", broken)
-        'S' => strftime("%S.0000000000", broken)
-        _ => strftime("%" + str([specifier]), broken)
+fn find_time(run: *FindRun, specifier: u8, stamp: sys.FileTime) -> str {
+    let format = match specifier {
+        '@' => "%s.%N0"
+        '+' => "%Y-%m-%d+%H:%M:%S.%N0"
+        'S' => "%S.%N0"
+        'T' | 'X' => "%H:%M:%S.%N0"
+        _ => "%" + str([specifier])
     }
+    format_exact(run.utility.context, format, stamp)
 }
 
 fn find_owner_name(identifier: i64, user: bool) -> str {

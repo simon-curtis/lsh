@@ -1,0 +1,10 @@
+status 0
+./single
+./a
+./b
+./c
+./single
+1 single
+3 a
+3 b
+3 c

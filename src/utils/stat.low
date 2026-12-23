@@ -1,9 +1,10 @@
 import host
+import std/math
 import std/os
 import std/sys
 import std/text
 
-/// Shows file status as GNU `stat` does, in its default layout or through `-c`, `--format` and `--printf` directives. Windows gives no change time or fractions of a second, so `%z` is the modification time and fractions are zero. Where the system gives no link count, `%h` is 1 for a file and 2 for a directory.
+/// Shows file status as GNU `stat` does, in its default layout or through `-c`, `--format` and `--printf` directives. lsh does not know the change time, so `%z` is the modification time. Where the system gives no link count, `%h` is 1 for a file and 2 for a directory.
 fn stat_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "stat")
     let spec = Spec { shorts: "Lc:", longs: ["dereference/L", "format=/c", "printf="] }
@@ -35,12 +36,12 @@ fn stat_main(context: host.Io, args: str[]) -> i64 {
                 continue
             }
         }
-        utility.output.put(utility.stat_format(format, name, stat, host.file_extra(host.native(context, name), follow)))
+        utility.output.put(utility.stat_format(format, name, stat, host.created_time(host.native(context, name), follow)))
     }
     utility.finish()
 }
 
-fn stat_format(utility: *Tool, format: str, name: str, stat: sys.Stat, extra: host.FileExtra?) -> str {
+fn stat_format(utility: *Tool, format: str, name: str, stat: sys.Stat, created: sys.FileTime?) -> str {
     var out = ""
     var start = 0
     for start < format.len {
@@ -66,14 +67,18 @@ fn stat_format(utility: *Tool, format: str, name: str, stat: sys.Stat, extra: ho
             for index < format.len && format[index] >= '0' && format[index] <= '9' {
                 index += 1
             }
-            precision = text.parse_int(format[digits_start..index]) or 0
+            precision = text.parse_int(format[digits_start..index]) or 9
         }
         var part = ""
         if index < format.len && (format[index] == 'H' || format[index] == 'L') && index + 1 < format.len && format[index + 1] == 'd' {
             part = "{stat_major(stat.device)}" when format[index] == 'H' else "{stat_minor(stat.device)}"
             index += 1
         } else if index < format.len {
-            part = utility.stat_directive(format[index], name, stat, extra, flags)
+            part = utility.stat_directive(format[index], name, stat, created, flags)
+            if text.contains("WXYZ", format[index..index + 1]) && precision >= 0 {
+                part = stat_decimal(stat_moment(format[index], stat, created), precision)
+                precision = -1
+            }
         }
         index += 1
         if precision >= 0 && precision < part.len {
@@ -96,7 +101,7 @@ fn stat_pad(part: str, width: i64, flags: str) -> str {
     text.pad_left(part, width, '0' when text.contains(flags, "0") && numeric else ' ')
 }
 
-fn stat_directive(utility: *Tool, directive: u8, name: str, stat: sys.Stat, extra: host.FileExtra?, flags: str) -> str {
+fn stat_directive(utility: *Tool, directive: u8, name: str, stat: sys.Stat, created: sys.FileTime?, flags: str) -> str {
     match directive {
         'a' => ("0" when text.contains(flags, "#") else "") + stat_octal(stat.mode)
         'A' => ls_mode(stat)
@@ -107,7 +112,7 @@ fn stat_directive(utility: *Tool, directive: u8, name: str, stat: sys.Stat, extr
         'F' => stat_kind(stat)
         'g' => "{stat.gid}"
         'G' => stat_group(stat.gid)
-        'h' => stat_links(stat, extra)
+        'h' => "{shown_links(stat)}"
         'i' => "{stat.inode}"
         'n' => name
         'N' => utility.stat_quoted(name, stat)
@@ -115,42 +120,39 @@ fn stat_directive(utility: *Tool, directive: u8, name: str, stat: sys.Stat, extr
         's' => "{stat.size}"
         'u' => "{stat.uid}"
         'U' => stat_user(stat.uid)
-        'w' => stat_birth(utility, extra)
-        'W' => "{stat_created(extra)}"
-        'x' => utility.stat_time(stat.accessed)
-        'X' => "{stat.accessed}"
-        'y' => utility.stat_time(stat.modified)
-        'Y' => "{stat.modified}"
-        'z' => utility.stat_time(stat.modified)
-        'Z' => "{stat.modified}"
+        'w' => utility.stat_time(created ?? return "-")
+        'x' => utility.stat_time(host.accessed_time(stat))
+        'y' => utility.stat_time(host.modified_time(stat))
+        'z' => utility.stat_time(host.modified_time(stat))
+        'W' | 'X' | 'Y' | 'Z' => "{stat_moment(directive, stat, created).seconds}"
         '%' => "%"
         _ => "?"
     }
 }
 
-fn stat_links(stat: sys.Stat, extra: host.FileExtra?) -> str {
-    match extra {
-        some(details) => "{details.links}"
-        none => "2" when stat.kind == sys.Kind.Dir else "1"
+/// The time that the directive `directive` writes in seconds since the Unix epoch.
+fn stat_moment(directive: u8, stat: sys.Stat, created: sys.FileTime?) -> sys.FileTime {
+    match directive {
+        'W' => created ?? sys.FileTime { seconds: 0 }
+        'X' => host.accessed_time(stat)
+        _ => host.modified_time(stat)
     }
 }
 
-fn stat_created(extra: host.FileExtra?) -> i64 {
-    match extra {
-        some(details) => details.created
-        none => 0
+/// `stamp` in seconds since the Unix epoch, cut to `precision` digits after the point.
+fn stat_decimal(stamp: sys.FileTime, precision: i64) -> str {
+    if precision == 0 {
+        return "{stamp.seconds}"
     }
+    let early = stamp.seconds < 0 && stamp.subsec_nanos > 0
+    let whole = stamp.seconds + 1 when early else stamp.seconds
+    let nanos = 1000000000 - stamp.subsec_nanos when early else stamp.subsec_nanos
+    let sign = "-" when early && whole == 0 else ""
+    "{sign}{whole}." + text.pad_right("{nanos:d9}"[..math.min(precision, 9)], precision, '0')
 }
 
-fn stat_birth(utility: *Tool, extra: host.FileExtra?) -> str {
-    match extra {
-        some(details) => utility.stat_time(details.created)
-        none => "-"
-    }
-}
-
-fn stat_time(utility: *Tool, epoch: i64) -> str {
-    format_time(utility.context, "%Y-%m-%d %H:%M:%S.000000000 %z", epoch)
+fn stat_time(utility: *Tool, stamp: sys.FileTime) -> str {
+    format_exact(utility.context, exact_format, stamp)
 }
 
 fn stat_quoted(utility: *Tool, name: str, stat: sys.Stat) -> str {

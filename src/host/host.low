@@ -42,12 +42,6 @@ pub struct CodePages {
     pub output: u32
 }
 
-/// What `stat` shows of a file beyond `sys.Stat`: its hard link count and its creation time in seconds since the Unix epoch.
-pub struct FileExtra {
-    pub links: i64
-    pub created: i64
-}
-
 /// One running process, as `pgrep` and `pkill` select it.
 pub struct Process {
     pub pid: i64
@@ -483,9 +477,9 @@ pub fn unlink(context: Io, path: str) ! io.Error {
     sys.unlink(existing(context, path)?)?
 }
 
-/// Sets the times of the file `path` as `sys.set_times` does.
-pub fn set_times(context: Io, path: str, accessed: i64?, modified: i64?, follow: bool) ! io.Error {
-    sys.set_times(existing(context, path)?, accessed, modified, follow)?
+/// Sets the times of the file `path` as `sys.set_exact_times` does.
+pub fn set_times(context: Io, path: str, accessed: sys.FileTime?, modified: sys.FileTime?, follow: bool) ! io.Error {
+    sys.set_exact_times(existing(context, path)?, accessed, modified, follow)?
 }
 
 /// Makes `path` a hard link to the file `origin`.

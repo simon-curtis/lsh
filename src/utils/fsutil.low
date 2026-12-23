@@ -276,20 +276,16 @@ fn remove_dir_entry(utility: *Tool, path: str, verbose: bool, reported: io.Error
     true
 }
 
-/// How many names the file at `path` has, or the one a link there leads to with `follow`, or none when that cannot be told. Linux does not tell lsh itself, so the system's `stat` program answers there.
+/// How many names the file at `path` has, or the one a link there leads to with `follow`, or none when that cannot be told.
 fn name_count(utility: *Tool, path: str, follow: bool) -> i64? {
-    let native = host.native(utility.context, path)
-    if host.windows {
-        return (host.file_extra(native, follow) ?? return none).links
+    let status = sys.stat(host.native(utility.context, path), follow) or return none
+    status.links when status.links >= 0 else none
+}
+
+/// The link count to show for `status`. Where the system does not tell, it is 2 for a directory and 1 for any other file.
+fn shown_links(status: sys.Stat) -> i64 {
+    if status.links >= 0 {
+        return status.links
     }
-    let pipe = sys.pipe(false) or return none
-    var child = utility.context
-    child.stdin = pipe.first
-    child.stdout = pipe.second
-    child.stderr = pipe.second
-    let _ = child.run(child, ["stat", "-Lc" when follow else "-c", "%h", "--", native])
-    sys.close_on(sys.wrap(pipe.second))
-    let answer = str(host.read_all(pipe.first) or [])
-    sys.close_on(sys.wrap(pipe.first))
-    text.parse_int(text.trim(answer)) or none
+    2 when status.kind == sys.Kind.Dir else 1
 }

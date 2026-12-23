@@ -1,0 +1,33 @@
+import std/sys
+import std/time
+
+const nanos_per_second: i64 = 1000000000
+
+/// The modification time of the file with the attributes `status`.
+pub fn modified_time(status: sys.Stat) -> sys.FileTime {
+    sys.FileTime { seconds: status.modified, subsec_nanos: status.modified_subsec_nanos }
+}
+
+/// The access time of the file with the attributes `status`.
+pub fn accessed_time(status: sys.Stat) -> sys.FileTime {
+    sys.FileTime { seconds: status.accessed, subsec_nanos: status.accessed_subsec_nanos }
+}
+
+pub fn is_later(left: sys.FileTime, right: sys.FileTime) -> bool {
+    left.seconds > right.seconds || left.seconds == right.seconds && left.subsec_nanos > right.subsec_nanos
+}
+
+/// The time now, to the nanosecond.
+pub fn exact_now() -> sys.FileTime {
+    let nanos = time.now_nanos()
+    sys.FileTime { seconds: nanos / nanos_per_second, subsec_nanos: nanos % nanos_per_second }
+}
+
+/// `source` cut to the decimal digits that `kept` uses after its second, so that a time and the copy of it that a file system keeps with fewer digits compare as equal.
+pub fn as_fine_as(source: sys.FileTime, kept: sys.FileTime) -> sys.FileTime {
+    var step = nanos_per_second
+    for kept.subsec_nanos % step != 0 {
+        step /= 10
+    }
+    sys.FileTime { seconds: source.seconds, subsec_nanos: source.subsec_nanos - source.subsec_nanos % step }
+}

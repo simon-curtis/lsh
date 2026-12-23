@@ -340,7 +340,8 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
     var create = true
     var access = true
     var modify = true
-    var stamp = time.now()
+    var accessed: sys.FileTime? = none
+    var modified: sys.FileTime? = none
     var follow = true
     for opt in parsed.list {
         match opt.key {
@@ -364,16 +365,19 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
                 }
             }
             "d" => {
-                stamp = date_value(opt.value) ?? {
+                modified = date_value(opt.value) ?? {
                     utility.warn("invalid date format '{opt.value}'")
                     return utility.finish()
                 }
+                accessed = modified
             }
             "t" => {
-                stamp = touch_stamp(opt.value) ?? {
+                let seconds = touch_stamp(opt.value) ?? {
                     utility.warn("invalid date format '{opt.value}'")
                     return utility.finish()
                 }
+                modified = some(sys.FileTime { seconds })
+                accessed = modified
             }
             "r" => {
                 let stat = stat_of(utility, opt.value) catch {
@@ -382,7 +386,8 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
                         return utility.finish()
                     }
                 }
-                stamp = stat.modified
+                accessed = some(host.accessed_time(stat))
+                modified = some(host.modified_time(stat))
             }
             _ => {}
         }
@@ -405,7 +410,8 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
             }
             sys.close_on(handle)
         }
-        host.set_times(context, path, (stamp when access), (stamp when modify), follow) catch {
+        let now = host.file_now()
+        host.set_times(context, path, (accessed ?? now when access), (modified ?? now when modify), follow) catch {
             failure => utility.warn("setting times of {shell_quote_always(path)}: {host.reason(failure)}")
         }
     }

@@ -92,12 +92,12 @@ fn file_compare(shell: *Shell, operator: str, left: str, right: str) -> bool {
         "-nt" => {
             let left_entry = left_info ?? return false
             let right_entry = right_info ?? return true
-            left_entry.modified > right_entry.modified
+            host.is_later(host.modified_time(left_entry), host.modified_time(right_entry))
         }
         "-ot" => {
             let right_entry = right_info ?? return false
             let left_entry = left_info ?? return true
-            left_entry.modified < right_entry.modified
+            host.is_later(host.modified_time(right_entry), host.modified_time(left_entry))
         }
         _ => {
             let left_entry = left_info ?? return false
@@ -159,7 +159,7 @@ fn file_test(shell: *Shell, operator: str, path: str) -> bool {
         "-k" => (info.mode & 0o1000) != 0
         "-O" => true
         "-G" => true
-        "-N" => info.modified > info.accessed
+        "-N" => host.is_later(host.modified_time(info), host.accessed_time(info))
         _ => false
     }
 }

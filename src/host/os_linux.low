@@ -153,9 +153,19 @@ pub fn user_locale() -> str? {
     none
 }
 
-/// The link count and creation time of a file, which this system does not give lsh beyond `sys.Stat`, so it is `none`.
-pub fn file_extra(path: str, follow: bool) -> FileExtra? {
+/// The creation time of a file, which this system does not give lsh, so it is `none`.
+pub fn created_time(path: str, follow: bool) -> sys.FileTime? {
     none
+}
+
+/// The time the system gives a file written now. Its clock for files runs behind `exact_now`, so a file stamped with that can seem newer than one written after it. A new pipe has the time of the files' clock.
+pub fn file_now() -> sys.FileTime {
+    let pipe = sys.pipe(false) or return exact_now()
+    defer {
+        sys.close_on(sys.wrap(pipe.first))
+        sys.close_on(sys.wrap(pipe.second))
+    }
+    modified_time(sys.fstat(pipe.first) or return exact_now())
 }
 
 /// The Windows attribute bits of a file, which this system does not have, so it is zero.

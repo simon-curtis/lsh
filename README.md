@@ -23,7 +23,7 @@ Any other command runs as a normal program, found through `PATH` and `PATHEXT`. 
 
 ## Building
 
-lsh builds with the `low` compiler, v0.3.141 or later.
+lsh builds with the `low` compiler, v0.3.201 or later.
 
 ```
 low build src/lsh -o out/lsh
@@ -102,7 +102,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, `mv` changes the case of a name, as in `mv foo Foo`, for a file, a directory or a link, also with `-n` and `-u`, since it replaces nothing. In a directory that tells case apart, `foo` and `Foo` are two files as on Linux.
 - `cp`, `mv` and `ln` carry out `-i`, `-n`, `-f`, `-b`, `--backup`, `-S` and, except for `ln`, `--update` themselves, with the prompts, answers and backup names of GNU. `cp` hands over `--parents` and `--attributes-only`, and `mv` hands over `--exchange`.
 - `cp`, `mv` and `ln` keep a file in some cases where the GNU tools lose it. `cp --remove-destination` and `mv` to another file system open the source before they remove the destination. `ln -b` without `-f` does not replace a link it just made. `ln -si` does not replace a file with a link to itself. `cp -r` and `mv` refuse to put a directory into itself before they copy any of it.
-- `cp` and `mv` to another file system do not copy a pipe, socket or device. They report it and leave the source. They keep times to the second, and do not keep extended attributes or access control lists.
+- `cp` and `mv` to another file system do not copy a pipe, socket or device. They report it and leave the source. They do not keep extended attributes or access control lists.
 - On Linux, `cp -d`, `cp -a` and `mv` run the real `stat` where they need to know how many names a file has. `cp -a` onto a writable file that is there puts a new file in its place, where GNU `cp` writes into one that has a single name.
 - `rm -r link/`, where `link` is a symbolic link to a directory, reports `Not a directory` and removes nothing, where GNU `rm` empties the directory first.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.

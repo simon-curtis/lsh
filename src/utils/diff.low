@@ -3,7 +3,6 @@ import std/slices
 import std/sys
 import std/text
 import std/text/diff
-import std/time
 
 enum DiffFormat {
     Normal
@@ -285,16 +284,14 @@ fn diff_read(utility: *Tool, settings: DiffOptions, path: str) -> str? {
     text.replace(data, "\r\n", "\n") when settings.strip_cr else data
 }
 
-fn diff_modified(utility: *Tool, path: str) -> i64 {
-    let stat = stat_of(utility, path) or return 0
-    stat.modified
+fn diff_modified(utility: *Tool, path: str) -> sys.FileTime {
+    host.modified_time(stat_of(utility, path) or return sys.FileTime { seconds: 0 })
 }
 
 /// The file name and modification time a unified or context header shows.
 fn diff_title(utility: *Tool, path: str) -> str {
-    let stamp = time.now() when path == "-" else diff_modified(utility, path)
-    let broken = broken_in(date_zone(utility.context, false), stamp)
-    "{path}\t" + strftime("%Y-%m-%d %H:%M:%S.000000000 %z", broken)
+    let stamp = host.exact_now() when path == "-" else diff_modified(utility, path)
+    "{path}\t" + format_exact(utility.context, exact_format, stamp)
 }
 
 fn diff_files(utility: *Tool, settings: DiffOptions, first: str, second: str, nested: bool) -> i64 {

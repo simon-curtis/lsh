@@ -1,0 +1,9 @@
+status 0
+old -ot new
+old -nt older
+new -nt old
+new -nt older
+older -ot old
+older -ot new
+unread
+read

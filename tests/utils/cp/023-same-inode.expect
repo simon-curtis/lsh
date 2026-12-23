@@ -1,0 +1,17 @@
+status 0
+-a writes into the file
+newer
+new
+1
+-d writes into the file
+newer
+new
+1
+-p writes into the file
+newer
+newer
+2
+--preserve=links writes into the file
+newer
+new
+1
