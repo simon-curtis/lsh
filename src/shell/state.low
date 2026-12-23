@@ -461,6 +461,8 @@ pub struct Tasks {
     /// The descriptors that the redirections around the current command put back when they end.
     pub kept: i64[] = []
     pub holds: *Holds
+    /// The output substitutions the shell lets finish before the process ends, shared with its subshells but not with its background jobs.
+    pub readers: sync.WaitGroup
     pub terminals: *Terminals
     /// The descriptors this background job holds open, as `hold_fds` gave them.
     pub held: i64[] = []

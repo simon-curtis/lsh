@@ -1531,7 +1531,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> 
         status: 0, flow: Flow.Normal, subshell: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0,
         exiting: false, sources: 0, seed: none, interrupts: atomic.int(0)
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now(), counted_from: time.now() -% seconds })
-        tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds(), terminals: new_terminals() })
+        tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds(), readers: sync.wait_group(), terminals: new_terminals() })
         session: new(Session {})
         trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watching: sync.mutex(), watched: [], trapped: atomic.int(0), ending: new_ending(atomic.int(0)), killed: false, children: children_of(atomic.int(uncounted)) })
         process_subs: new(ProcessSubs {})

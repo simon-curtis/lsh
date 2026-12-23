@@ -103,7 +103,6 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - `cp`, `mv` and `ln` carry out `-i`, `-n`, `-f`, `-b`, `--backup`, `-S` and, except for `ln`, `--update` themselves, with the prompts, answers and backup names of GNU. `cp` hands over `--parents` and `--attributes-only`, and `mv` hands over `--exchange`.
 - `cp`, `mv` and `ln` keep a file in some cases where the GNU tools lose it. `cp --remove-destination` and `mv` to another file system open the source before they remove the destination. `ln -b` without `-f` does not replace a link it just made. `ln -si` does not replace a file with a link to itself. `cp -r` and `mv` refuse to put a directory into itself before they copy any of it.
 - `cp` and `mv` to another file system do not copy a pipe, socket or device. They report it and leave the source. They do not keep extended attributes or access control lists.
-- On Linux, `cp -d`, `cp -a` and `mv` run the real `stat` where they need to know how many names a file has. `cp -a` onto a writable file that is there puts a new file in its place, where GNU `cp` writes into one that has a single name.
 - `rm -r link/`, where `link` is a symbolic link to a directory, reports `Not a directory` and removes nothing, where GNU `rm` empties the directory first.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.
@@ -124,6 +123,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - A `CHLD` trap runs for a background job that ends but not for one that stops, where bash under `set -m` runs it for both. A trap that is one `( ... )` runs once for each child, where bash runs it again after every command that follows.
 - A signal that `kill` sends to `$$` from a subshell ends the whole shell, at once while it waits and otherwise after the command it runs, so the rest of that subshell does not run, where bash's subshell process goes on.
 - A signal that ends the shell also ends the shell scripts it runs inside its own process, after their `EXIT` traps, where bash's child process goes on.
+- At the end of a script, lsh waits until each `>(...)` has read its input, as in `exec > >(tee log)`, where bash ends at once and leaves the process behind. While a background job still runs, lsh waits one second at most.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
 - `read -e` has the keys of the prompt's editor and completes file names on Tab. `-E` does the same.

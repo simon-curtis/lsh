@@ -6,6 +6,7 @@ import std/os
 import std/process
 import signals = std/os/signal
 import std/slices
+import std/sync
 import std/sys
 import std/text
 import std/time
@@ -1347,31 +1348,9 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
         DupIn => shell.duplicate(redir, slot, mut saved)?
         DupOut => shell.duplicate(redir, slot, mut saved)?
         _ => {
-            let target = shell.redirect_target(redir.target)?
-            if (redir.operator == syntax.RedirOp.Out || redir.operator == syntax.RedirOp.Both) && shell.opts.noclobber {
-                let stat: sys.Stat? = host.stat(shell.io_quick(), target, true) or none
-                match stat {
-                    some(info) => {
-                        if info.kind == sys.Kind.Regular {
-                            fail fault("{target}: cannot overwrite existing file")
-                        }
-                    }
-                    none => {}
-                }
-            }
-            let how = match redir.operator {
-                In => sys.Open.Read
-                Append => sys.Open.Append
-                BothAppend => sys.Open.Append
-                ReadWrite => sys.Open.Update
-                _ => sys.Open.Truncate
-            }
-            let descriptor = shell.open_redirect(target, how, mut saved)?
+            let descriptor = shell.substitution_pipe(redir, mut saved)? ?? shell.open_target(redir, mut saved)?
             if redir.operator == syntax.RedirOp.Both || redir.operator == syntax.RedirOp.BothAppend {
-                saved.remember(shell, 1)
-                saved.remember(shell, 2)
-                shell.fds[1] = descriptor
-                shell.fds[2] = descriptor
+                shell.map_output(descriptor, mut saved)
             } else {
                 saved.remember(shell, slot)
                 shell.fds[slot] = descriptor
@@ -1385,6 +1364,30 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
             let _ = shell.run_text("{redir.name}={slot}")
         }
     }
+}
+
+/// Opens the file that `redir` names.
+fn open_target(shell: *Shell, redir: syntax.Redir, mut saved: Saved) -> i64 ! Fault {
+    let target = shell.redirect_target(redir.target)?
+    if (redir.operator == syntax.RedirOp.Out || redir.operator == syntax.RedirOp.Both) && shell.opts.noclobber {
+        let stat: sys.Stat? = host.stat(shell.io_quick(), target, true) or none
+        match stat {
+            some(info) => {
+                if info.kind == sys.Kind.Regular {
+                    fail fault("{target}: cannot overwrite existing file")
+                }
+            }
+            none => {}
+        }
+    }
+    let how = match redir.operator {
+        In => sys.Open.Read
+        Append => sys.Open.Append
+        BothAppend => sys.Open.Append
+        ReadWrite => sys.Open.Update
+        _ => sys.Open.Truncate
+    }
+    shell.open_redirect(target, how, mut saved)?
 }
 
 /// Closes shell descriptor `slot` for `{name}>&-`, which lasts after the command too.
@@ -1406,7 +1409,24 @@ fn redirect_target(shell: *Shell, word: syntax.Word) -> str ! Fault {
     fields[0]
 }
 
+/// Makes `descriptor` both the standard output and the standard error.
+fn map_output(shell: *Shell, descriptor: i64, mut saved: Saved) {
+    for slot in 1..3 {
+        saved.remember(shell, slot)
+        shell.fds[slot] = descriptor
+    }
+}
+
 fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! Fault {
+    if redir.operator == syntax.RedirOp.DupOut {
+        match shell.substitution_pipe(redir, mut saved)? {
+            some(descriptor) => {
+                shell.map_output(descriptor, mut saved)
+                return
+            }
+            none => {}
+        }
+    }
     let target = shell.expand_one(redir.target)?
     if target == "-" {
         saved.remember(shell, slot)
@@ -1438,10 +1458,7 @@ fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! 
                 fail fault("{target}: ambiguous redirect")
             }
             let descriptor = shell.open_redirect(target, sys.Open.Truncate, mut saved)?
-            saved.remember(shell, 1)
-            saved.remember(shell, 2)
-            shell.fds[1] = descriptor
-            shell.fds[2] = descriptor
+            shell.map_output(descriptor, mut saved)
         }
     }
 }
@@ -1561,6 +1578,13 @@ pub fn process_substitution(shell: *Shell, body: *syntax.List, output: bool) -> 
     if host.windows {
         return shell.file_substitution(body, output)
     }
+    let mine = shell.start_substitution(body, output)?
+    shell.process_subs.substituted.push(mine)
+    "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
+}
+
+/// Starts `body` with a pipe on its standard input for an `output` substitution, or else on its standard output, and returns the other end.
+fn start_substitution(shell: *Shell, body: *syntax.List, output: bool) -> i64 ! Fault {
     let pair = sys.pipe(false) catch {
         failure => fail fault("pipe: {host.reason(failure)}")
     }
@@ -1570,11 +1594,60 @@ pub fn process_substitution(shell: *Shell, body: *syntax.List, output: bool) -> 
     child.fds[1 when !output else 0] = theirs
     child.tasks.held = child.hold_fds()
     child.tasks.owned.push(theirs)
-    spawn child.run_capture(body, shell.note_substitution(child))
-    shell.process_subs.substituted.push(mine)
-    "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
+    let done = shell.note_substitution(child)
+    if output {
+        sync.add(shell.tasks.readers, 1)
+        spawn child.run_reader(body, done)
+    } else {
+        spawn child.run_capture(body, done)
+    }
+    mine
 }
 
+/// Runs the body of an output substitution, which the shell lets finish before the process ends.
+fn run_reader(shell: *Shell, body: *syntax.List, done: chan[i64]) {
+    let readers = shell.tasks.readers
+    shell.run_capture(body, done)
+    sync.done(readers)
+}
+
+/// Lets the output substitutions read what the shell wrote to them, before the process ends and they with it. While a background job runs, which can keep their pipes open, they have one second.
+pub fn await_readers(shell: *Shell) {
+    shell.close_owned()
+    let finished = chan[bool](1)
+    spawn report_readers(shell.tasks.readers, finished)
+    if shell.has_running_jobs() {
+        select {
+            <-finished => {}
+            after(1000) => {}
+        }
+        return
+    }
+    <-finished
+}
+
+fn report_readers(readers: sync.WaitGroup, finished: chan[bool]) {
+    sync.wait(readers)
+    finished <- true
+}
+
+/// The pipe to the process substitution that is the whole target of `redir`, or none for any other target. No path is opened, so it also works on Windows, where a pipe has none.
+fn substitution_pipe(shell: *Shell, redir: syntax.Redir, mut saved: Saved) -> i64? ! Fault {
+    if redir.target.parts.len != 1 || redir.operator == syntax.RedirOp.ReadWrite {
+        return none
+    }
+    match redir.target.parts[0] {
+        Process(body, output) => {
+            if output == (redir.operator == syntax.RedirOp.In) {
+                return none
+            }
+            let descriptor = shell.start_substitution(body, output)?
+            saved.opened.push(descriptor)
+            some(descriptor)
+        }
+        _ => none
+    }
+}
 
 /// Process substitution through a temporary file, for Windows, where a pipe end has no path: `<(...)` runs to the end into the file first, and `>(...)` reads the file once the command ends.
 fn file_substitution(shell: *Shell, body: *syntax.List, output: bool) -> str ! Fault {
@@ -2414,6 +2487,7 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     child.tasks.inside = shell.tasks.inside
     child.tasks.terminals = shell.tasks.terminals
     child.tasks.holds = shell.tasks.holds
+    child.tasks.readers = shell.tasks.readers
     child.interrupts = shell.interrupts
     shell.adopt(child)
     let _ = child.run_source(src)

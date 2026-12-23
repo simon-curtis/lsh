@@ -294,6 +294,15 @@ fn own_jobs(shell: *Shell) -> *Job[] {
     own
 }
 
+fn has_running_jobs(shell: *Shell) -> bool {
+    for job in shell.own_jobs() {
+        if !job.is_over() {
+            return true
+        }
+    }
+    false
+}
+
 fn substitutions_running(shell: *Shell) -> *Job[] {
     var running: *Job[] = []
     for job in shell.tasks.unlisted {
