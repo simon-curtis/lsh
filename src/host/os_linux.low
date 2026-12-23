@@ -153,3 +153,8 @@ pub fn process_users(pids: i64[]) -> [i64: str] {
 pub fn physical_memory() -> i64? {
     none
 }
+
+/// Whether `descriptor` reads from a position that a seek moves.
+pub fn seekable(descriptor: i64) -> bool {
+    (sys.seek(descriptor, 0, sys.Seek.FromCurrent) or -1) >= 0
+}

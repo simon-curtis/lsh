@@ -1725,8 +1725,7 @@ struct Input {
 }
 
 fn input(shell: *Shell, descriptor: i64) -> *Input {
-    let seekable = (sys.seek(descriptor, 0, sys.Seek.FromCurrent) or -1) >= 0
-    new(Input { shell, descriptor, block: io.buffer(512 when seekable else 1), filled: 0, used: 0 })
+    new(Input { shell, descriptor, block: io.buffer(512 when host.seekable(descriptor) else 1), filled: 0, used: 0 })
 }
 
 fn next_input(input: *Input) -> u8? {

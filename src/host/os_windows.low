@@ -1,4 +1,5 @@
 import std/io
+import std/sys
 
 extern "kernel32" {
     fn GetUserDefaultLocaleName(name: ptr, size: i32) -> i32
@@ -36,4 +37,10 @@ pub fn user_locale() -> str? {
         out.push('_' when buf[index * 2] == '-' else buf[index * 2])
     }
     none when out.len == 0 else some(str(out))
+}
+
+/// Whether `descriptor` reads from a position that a seek moves. Windows reports success for a seek on a pipe, which moves nothing, so only a regular file counts.
+pub fn seekable(descriptor: i64) -> bool {
+    let stat = sys.fstat(descriptor) or return false
+    stat.kind == sys.Kind.Regular
 }
