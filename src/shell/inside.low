@@ -40,7 +40,7 @@ fn run_inside(child: *Shell, job: *Job) {
     child.trapping.pending = chan[str](16)
     child.trapping.arrived = atomic.flag()
     child.trapping.wake = chan[bool](1)
-    child.trapping.fatal = atomic.int(0)
+    child.trapping.ending = new_ending(atomic.int(0))
     child.trapping.trapped = atomic.int(0)
     for name, _ in child.trapping.traps {
         child.note_trap(name, true)
@@ -284,7 +284,10 @@ fn stay_inside(shell: *Shell) {
 fn see_through(shell: *Shell, child: *process.ChildHandle) -> process.Exit? {
     let taken = shell.tasks.becomes_program
     shell.hand_over_held()
-    let inside = shell.tasks.inside ?? return some(process.wait_on(child) or process.Exit.Exited(1))
+    let job = shell.tasks.inside
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    let inside = job ?? return some(process.wait_on(child) or process.Exit.Exited(1))
     if !taken {
         return inside.await_child(child)
     }

@@ -112,7 +112,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - On Windows, a job started in the background ignores Ctrl+C after `fg`, and `suspend` reports that it cannot suspend.
 - A background job that runs inside the shell, such as a loop of builtins, has a made-up process id in `$!` and `jobs -l`. `kill` ends it at its next command, but it cannot be stopped.
 - A `CHLD` trap runs for a background job that ends but not for one that stops, where bash under `set -m` runs it for both. A trap that is one `( ... )` runs once for each child, where bash runs it again after every command that follows.
-- A signal that `kill` sends to `$$` from a subshell ends the whole shell at once, so the rest of that subshell does not run, where bash's subshell process goes on.
+- A signal that `kill` sends to `$$` from a subshell ends the whole shell, at once while it waits and otherwise after the command it runs, so the rest of that subshell does not run, where bash's subshell process goes on.
+- A signal that ends the shell also ends the shell scripts it runs inside its own process, after their `EXIT` traps, where bash's child process goes on.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
 - `declare -f` cannot keep some spellings the parser does not record. Backquotes print as `$(...)`, and quoting such as `\x` against `'x'` is chosen per character.

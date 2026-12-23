@@ -25,7 +25,7 @@ pub fn builtin_for(shell: *Shell, name: str) -> (fn(*Shell, str[]) -> i64)? {
 }
 
 fn usage_error(shell: *Shell, name: str) -> i64 {
-    sys.write_all(shell.fd(2), bytes("{name}: usage: {synopsis(name) ?? name}\n")) or {}
+    shell.tell(shell.fd(2), "{name}: usage: {synopsis(name) ?? name}\n")
     2
 }
 

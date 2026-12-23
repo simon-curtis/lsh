@@ -1,0 +1,7 @@
+status 0
+outer
+in a substitution: 143
+inner
+outer
+after it: 143
+without a trap around it: 143

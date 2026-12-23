@@ -975,9 +975,10 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now(), counted_from: time.now() -% seconds })
         tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds() })
         session: new(Session {})
-        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watched: [], trapped: atomic.int(0), fatal: atomic.int(0), ending: atomic.int(0), killed: false, children: children_of(atomic.int(uncounted)) })
+        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watched: [], trapped: atomic.int(0), ending: new_ending(atomic.int(0)), killed: false, children: children_of(atomic.int(uncounted)) })
         process_subs: new(ProcessSubs {})
     })
+    shell.trapping.ending.shells = [shell]
     shell.import_functions(inherited)
     let _ = shell.set("PWD", cwd)
     shell.export_name("PWD")
@@ -1126,19 +1127,21 @@ fn forward(shell: *Shell, arrivals: chan[signals.Signal]) {
     var ending = false
     for which in arrivals {
         let number = signals.number(which)
-        if which == signals.Signal.Interrupt {
-            let _ = atomic.add_int(shell.interrupts, 1)
-        }
         if shell.outlives(number) {
+            if which == signals.Signal.Interrupt {
+                let _ = atomic.add_int(shell.interrupts, 1)
+            }
             shell.trapping.pending <- trap_name(which)
             shell.trapping.rouse()
             continue
         }
-        if ending || (atomic.load_int(shell.trapping.ending) == -1 && which != signals.Signal.Hangup) {
+        if ending || (atomic.load_int(shell.trapping.ending.state) == state_over && which != signals.Signal.Hangup) {
             die_of(number)
         }
         ending = true
-        spawn shell.end_soon(number)
+        if shell.request_end(number, number) {
+            spawn shell.trapping.ending.end_by_signal(number)
+        }
     }
 }
 
@@ -1148,44 +1151,139 @@ fn outlives(shell: *Shell, number: i64) -> bool {
     trapped || number == 3 || (shell.opts.interactive && (number == 2 || number == 15))
 }
 
-/// Ends the shell for the signal `number`. The shell does so itself between two commands. One that waits for a program or for input ends from here, as bash does not let either finish.
-fn end_soon(shell: *Shell, number: i64) {
-    atomic.store_int(shell.trapping.fatal, number)
-    shell.trapping.rouse()
-    for _ in 0..10 {
-        if atomic.load_int(shell.trapping.ending) != 0 {
-            return
-        }
-        time.sleep_for(duration.milliseconds(5))
-    }
-    if atomic.compare_and_swap_int(shell.trapping.ending, 0, number) {
-        shell.end_by_signal(number)
+/// The shell's own task runs its commands.
+const state_running: i64 = 0
+/// The shell's own task waits and leaves the shell alone, so another task may end it.
+const state_aside: i64 = -1000
+/// The shell ends by itself.
+const state_over: i64 = 1000
+
+fn new_ending(enders: atomic.Int) -> *Ending {
+    new(Ending { state: atomic.int(state_running), enders })
+}
+
+/// Lets a signal end the shell from another task while the caller waits for a program, for input or for a job, and leaves the shell alone until `step_back`. Returns whether it did, which `step_back` takes: a subshell has nothing to give up, and neither does a shell that ends already.
+pub fn step_aside(shell: *Shell) -> bool {
+    shell.subshell == 0 && (atomic.compare_and_swap_int(shell.trapping.ending.state, state_running, state_aside) || shell.heed_fatal())
+}
+
+/// Takes the shell back after `step_aside`, or never returns when a signal ends the shell from another task.
+pub fn step_back(shell: *Shell, stepped: bool) {
+    if stepped && !atomic.compare_and_swap_int(shell.trapping.ending.state, state_aside, state_running) {
+        await_end_of_process()
     }
 }
 
-/// Makes the caller the one that ends the shell, for `reason`. When another task ends it already, this waits for the process to end.
-pub fn claim_end(shell: *Shell, reason: i64) {
-    for !atomic.compare_and_swap_int(shell.trapping.ending, 0, reason) {
+/// Asks for the end of the shell by the signal `number`. Returns true when its own task stands aside, which makes the caller the one that ends it, for `reason`. Otherwise the shell's own task ends it before it next waits or after the command it runs.
+fn request_end(shell: *Shell, number: i64, reason: i64) -> bool {
+    let state = shell.trapping.ending.state
+    for {
+        if atomic.compare_and_swap_int(state, state_aside, reason) {
+            return true
+        }
+        if atomic.compare_and_swap_int(state, state_running, -number) {
+            shell.trapping.rouse()
+            return false
+        }
+        let seen = atomic.load_int(state)
+        if seen != state_aside && seen != state_running {
+            return false
+        }
+    }
+}
+
+/// Gives the shell up for good when a signal asks for that, for another task to end it, and otherwise returns false. A task that ran the EXIT trap here would make `error` and each of its callers recursive, which the compiler does not inline.
+fn heed_fatal(shell: *Shell) -> bool {
+    let ending = shell.trapping.ending
+    let state = atomic.load_int(ending.state)
+    if state < 0 && state != state_aside && atomic.compare_and_swap_int(ending.state, state, -state) {
+        spawn ending.end_by_signal(-state)
+        await_end_of_process()
+    }
+    false
+}
+
+/// Notes that the shell ends by itself, so that a signal which arrives now kills it. A signal that came first ends the shell here.
+pub fn claim_end(shell: *Shell) {
+    if !atomic.compare_and_swap_int(shell.trapping.ending.state, state_running, state_over) {
+        let _ = shell.heed_fatal()
+    }
+}
+
+/// Makes the caller, which runs a subshell of `shell`, the one that ends the shell for the signal `number`. When the shell's own task is busy, this leaves the end to it and never returns. Returns false when the shell ends already.
+fn claim_from_subshell(shell: *Shell, number: i64) -> bool {
+    if !shell.trapping.ending.is_unclaimed() {
+        return false
+    }
+    if !shell.request_end(number, state_over) {
+        await_end_of_process()
+    }
+    true
+}
+
+fn await_end_of_process() {
+    for {
         time.sleep_for(duration.seconds(1))
     }
 }
 
-fn end_by_signal(shell: *Shell, number: i64) {
+/// Runs the EXIT traps of the shells of `ending`, from the innermost out, and ends the process by the signal `number`. The caller has claimed `ending`. A script in a task of its own leaves the process to the shell that waits for it, which lets the traps of such scripts finish.
+fn end_by_signal(ending: *Ending, number: i64) {
+    let _ = atomic.add_int(ending.enders, 1)
+    if number == 2 && ending.outer == none {
+        let _ = atomic.add_int(ending.shells[0].interrupts, 1)
+    }
+    var index = ending.shells.len - 1
+    for index >= 0 {
+        ending.shells[index].finish_for_signal(number)
+        index -= 1
+    }
+    let _ = atomic.add_int(ending.enders, -1)
+    match ending.outer {
+        some(outer) => {
+            if outer.request_end(number, number) {
+                outer.trapping.ending.end_by_signal(number)
+            }
+            await_end_of_process()
+        }
+        none => {}
+    }
+    for atomic.load_int(ending.enders) > 0 {
+        time.sleep_for(duration.milliseconds(5))
+    }
+    host.clear_temp()
+    die_of(number)
+}
+
+/// Whether nothing ends the shell yet.
+fn is_unclaimed(ending: *Ending) -> bool {
+    atomic.load_int(ending.state) <= 0
+}
+
+fn finish_for_signal(shell: *Shell, number: i64) {
+    if number == 9 {
+        shell.trapping.traps.delete("EXIT")
+    }
     if shell.opts.interactive {
         match shell.tasks.control {
             some(control) => sys.set_termios(control.tty, control.modes, false) or {}
             none => {}
         }
         shell.end_interactive()
-    } else {
-        match shell.trapping.redirected {
-            some(saved) => shell.undo(saved)
-            none => {}
-        }
-        shell.run_exit_trap()
+        return
     }
-    host.clear_temp()
-    die_of(number)
+    match shell.trapping.redirected {
+        some(saved) => shell.undo(saved)
+        none => {}
+    }
+    shell.run_exit_trap()
+}
+
+/// Writes `content` to the system descriptor `descriptor`, letting a signal end the shell while the write blocks. A failed write is ignored.
+pub fn tell(shell: *Shell, descriptor: i64, content: str) {
+    let stepped = shell.step_aside()
+    sys.write_all(descriptor, bytes(content)) or {}
+    shell.step_back(stepped)
 }
 
 /// Ends the process by the signal `number`, so its parent sees what ended it. Windows ends a process for any signal with status 1, so there the process exits with the status that names the signal.
@@ -1294,15 +1392,18 @@ fn interrupt_wait(shell: *Shell, name: str) {
 
 /// Runs the traps of signals that arrived since the last check.
 pub fn poll_signals(shell: *Shell) {
-    if shell.trapping.in_trap || !atomic.is_set(shell.trapping.arrived) {
+    if atomic.is_set(shell.trapping.arrived) {
+        shell.take_arrivals()
+    }
+}
+
+fn take_arrivals(shell: *Shell) {
+    if shell.trapping.in_trap {
+        let _ = shell.heed_fatal()
         return
     }
     let _ = atomic.clear(shell.trapping.arrived)
-    let fatal = atomic.load_int(shell.trapping.fatal)
-    if fatal != 0 {
-        shell.claim_end(fatal)
-        shell.end_by_signal(fatal)
-    }
+    let _ = shell.heed_fatal()
     for {
         let name = select {
             arrived = <-shell.trapping.pending => arrived ?? ""

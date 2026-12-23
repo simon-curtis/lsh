@@ -119,16 +119,24 @@ fn out(shell: *Shell, content: str) -> i64 {
         shell.error("write error: Bad file descriptor")
         return 1
     }
+    let stepped = shell.step_aside()
+    var problem: io.Error? = none
     sys.write_all(descriptor, bytes(content)) catch {
         failure => {
+            problem = some(failure)
+        }
+    }
+    shell.step_back(stepped)
+    match problem {
+        some(failure) => {
             if failure == io.Error.BrokenPipe {
                 return shell.broken_pipe()
             }
             shell.error("write error: {host.reason(failure)}")
-            return 1
+            1
         }
+        none => 0
     }
-    0
 }
 
 /// Ends the shell or the pipeline stage as SIGPIPE ends a process that writes to a closed pipe.
@@ -1053,7 +1061,7 @@ fn number_arg(shell: *Shell, argv: str[], fallback: i64) -> i64? {
 
 fn exit_builtin(shell: *Shell, argv: str[]) -> i64 {
     if shell.opts.interactive && shell.subshell == 0 && shell.invocation.reading != 'c' {
-        sys.write_all(shell.fd(2), bytes("exit\n")) or {}
+        shell.tell(shell.fd(2), "exit\n")
     }
     if shell.keeps_stopped_jobs() {
         return 1
@@ -1711,7 +1719,7 @@ fn source(shell: *Shell, argv: str[]) -> i64 {
 
 /// Runs the file at the native path `path`, which messages call `name`, in the current shell with `args`, if any, as its positional parameters.
 fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
-    let src = file_text(path) ?? {
+    let src = shell.text_of(path) ?? {
         shell.error("{name}: No such file or directory")
         return 1
     }
@@ -1796,7 +1804,7 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
         }
     }
     if options.prompt.len > 0 && sys.is_terminal(descriptor) {
-        sys.write_all(shell.fd(2), bytes(options.prompt)) or {}
+        shell.tell(shell.fd(2), options.prompt)
     }
     let line = shell.read_line(descriptor, options) catch {
         failure => {
@@ -2159,6 +2167,13 @@ fn trimmed_end(cutter: *Cutter, start: i64) -> i64 {
     end
 }
 
+/// Everything left to read from `descriptor`.
+fn read_rest(shell: *Shell, descriptor: i64) -> u8[] {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    host.read_all(descriptor) or []
+}
+
 fn mapfile(shell: *Shell, argv: str[]) -> i64 {
     var strip = false
     var delim: u8 = '\n'
@@ -2208,7 +2223,7 @@ fn mapfile(shell: *Shell, argv: str[]) -> i64 {
     }
     let name = argv[argument_index] when argument_index < argv.len else "MAPFILE"
     let descriptor = shell.fd(fd_number)
-    let data = shell.read_lines(descriptor, skip + count, delim) when count > 0 else host.read_all(descriptor) or []
+    let data = shell.read_lines(descriptor, skip + count, delim) when count > 0 else shell.read_rest(descriptor)
     var items: [i64: str] = [:]
     let variable = shell.var_for(name)
     if keep {
@@ -2635,15 +2650,24 @@ fn signal_self(shell: *Shell, sig: str) {
         return
     }
     let status = 128 + signal_number(sig)
-    if sig == "KILL" {
-        root.trapping.traps.delete("EXIT")
-    }
     if root.tasks.inline {
+        if sig == "KILL" {
+            root.trapping.traps.delete("EXIT")
+        }
         for target in [shell, root] {
             target.status = status
             target.flow = Flow.Exit
         }
         return
+    }
+    if shell.root == none {
+        shell.claim_end()
+    } else if !root.claim_from_subshell(signal_number(sig)) {
+        host.clear_temp()
+        os.exit(status)
+    }
+    if sig == "KILL" {
+        root.trapping.traps.delete("EXIT")
     }
     root.status = status
     if root.opts.interactive {
@@ -2894,7 +2918,7 @@ fn hash(shell: *Shell, argv: str[]) -> i64 {
     if given.len > 0 {
         if names.len == 0 {
             let usage = synopsis("hash") ?? "hash"
-            sys.write_all(shell.fd(2), bytes("hash: usage: {usage}\n")) or {}
+            shell.tell(shell.fd(2), "hash: usage: {usage}\n")
             return 2
         }
         for name in names {

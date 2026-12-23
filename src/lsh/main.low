@@ -108,7 +108,10 @@ fn run_input(session: *shell.Shell, line: CommandLine) {
         os.exit(session.status)
         return
     }
-    session.finish(str(host.read_all(0) or []))
+    let stepped = session.step_aside()
+    let source = str(host.read_all(0) or [])
+    session.step_back(stepped)
+    session.finish(source)
 }
 
 fn run_script(session: *shell.Shell, line: CommandLine) {
@@ -167,6 +170,8 @@ fn read_script(session: *shell.Shell, name: str) -> str ! ScriptFault {
     if info.kind == sys.Kind.Dir {
         fail ScriptFault.NotScript("Is a directory")
     }
+    let stepped = session.step_aside()
+    defer session.step_back(stepped)
     let data = host.read_input(session.io_quick(), path) catch {
         cause => fail ScriptFault.Unopened(cause)
     }
@@ -190,7 +195,7 @@ fn finish(session: *shell.Shell, source: str) {
         let _ = session.run_source(source)
     }
     session.flow = shell.Flow.Normal
-    session.claim_end(-1)
+    session.claim_end()
     session.run_exit_trap()
     host.clear_temp()
     os.exit(session.status)

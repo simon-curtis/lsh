@@ -87,7 +87,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
         shell.await_start(job)
     }
     if shell.tasks.runs_jobs {
-        sys.write_all(shell.fd(2), bytes("[{job.number}] {job.process_id}\n")) or {}
+        shell.tell(shell.fd(2), "[{job.number}] {job.process_id}\n")
     }
     shell.status = 0
 }
@@ -295,6 +295,8 @@ pub fn syntax_error(shell: *Shell, problem: syntax.Problem, origin: str) {
 }
 
 fn parse_error(shell: *Shell, origin: str, line: i64, message: str) {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
     if origin.len == 0 && shell.opts.interactive && shell.sources == 0 {
         host.complain(shell.io_quick(), shell.invocation.arg0, message)
         return
@@ -326,7 +328,7 @@ fn run_timed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
     let format = "real %2R\nuser %2U\nsys %2S" when pipeline.posix_time else shell.get("TIMEFORMAT") ?? "\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS"
     let report = time_report(format, real, after[0] - cpu[0], after[1] - cpu[1])
     if report.len > 0 || shell.get("TIMEFORMAT") == none {
-        sys.write_all(shell.fd(2), bytes(report + "\n")) or {}
+        shell.tell(shell.fd(2), report + "\n")
     }
     status
 }
@@ -717,12 +719,14 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
 pub fn subshell(shell: *Shell, list: *syntax.List) -> i64 {
     let child = shell.fork_state()
     child.enter_subshell(false)
+    let stepped = shell.step_aside()
     let _ = child.run_list(list)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
     }
     child.run_exit_trap()
     child.close_owned()
+    shell.step_back(stepped)
     child.trapping.children.parent.count_end()
     shell.status = child.status
     child.status
@@ -805,11 +809,11 @@ fn run_select(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.Lis
             for index, item in items {
                 listing += "{index + 1}) {item}\n"
             }
-            sys.write_all(shell.fd(2), bytes(listing)) or {}
+            shell.tell(shell.fd(2), listing)
         }
-        sys.write_all(shell.fd(2), bytes(shell.get("PS3") ?? "#? ")) or {}
+        shell.tell(shell.fd(2), shell.get("PS3") ?? "#? ")
         let line = shell.read_menu_line() ?? {
-            sys.write_all(shell.fd(1), bytes("\n")) or {}
+            shell.tell(shell.fd(1), "\n")
             status = 1
             break
         }
@@ -1139,6 +1143,8 @@ fn open_path(shell: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
     if shell.tasks.last_in_job && is_fifo(native) {
         shell.may_block()
     }
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
     let handle = sys.open(native, how, 0o666) catch {
         failure => fail fault("{path}: {host.reason(failure)}")
     }
@@ -1339,7 +1345,7 @@ fn read_only_redirect(body: *syntax.List) -> syntax.Word? {
 fn read_redirect(shell: *Shell, target: syntax.Word) -> str ! Fault {
     let name = shell.expand_one(target)?
     shell.substitutions += 1
-    let data = file_text(host.native(shell.io_quick(), name)) ?? {
+    let data = shell.text_of(host.native(shell.io_quick(), name)) ?? {
         shell.error("{name}: No such file or directory")
         shell.status = 1
         return ""
@@ -1364,9 +1370,12 @@ pub fn capture(shell: *Shell, body: *syntax.List) -> str ! Fault {
     child.fds[1] = pair.second
     let done = chan[i64](1)
     spawn child.run_capture(body, pair.second, done)
+    let stepped = shell.step_aside()
     let data = host.read_all(pair.first) or []
+    let status = (<-done) ?? 1
+    shell.step_back(stepped)
     sys.close_on(sys.wrap(pair.first))
-    shell.status = (<-done) ?? 1
+    shell.status = status
     shell.substitutions += 1
     str(data)
 }
@@ -1443,7 +1452,10 @@ fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i6
     let child = shell.fork_state()
     child.trapping.children.parent = counted
     child.fds[slot] = descriptor
-    child.run_capture(body, descriptor, shell.note_substitution(child))
+    let done = shell.note_substitution(child)
+    let stepped = shell.step_aside()
+    child.run_capture(body, descriptor, done)
+    shell.step_back(stepped)
 }
 
 fn finish_deferred(shell: *Shell, mark: i64) {
@@ -1550,7 +1562,7 @@ fn trace(shell: *Shell, argv: str[]) {
 }
 
 fn trace_line(shell: *Shell, line: str) {
-    sys.write_all(shell.fd(2), bytes(shell.trace_prefix() + line + "\n")) or {}
+    shell.tell(shell.fd(2), shell.trace_prefix() + line + "\n")
 }
 
 /// Traces an assignment as bash shows it: the value added for `+=`, and the elements of an array.
@@ -1761,7 +1773,7 @@ fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extr
     }
     var context = shell.io()
     context.may_pass = true
-    let status = utility(context, argv)
+    let status = shell.run_aside(utility, context, argv)
     if status != host.passed_on {
         return status
     }
@@ -1770,7 +1782,28 @@ fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extr
         none => {}
     }
     context.may_pass = false
-    utility(context, argv)
+    shell.run_aside(utility, context, argv)
+}
+
+/// Runs `utility` while a signal may end the shell. The tool has a descriptor table of its own, and takes the shell back only to copy it for a command that it runs.
+fn run_aside(shell: *Shell, utility: fn(host.Io, str[]) -> i64, context: host.Io, argv: str[]) -> i64 {
+    if shell.subshell > 0 {
+        return utility(context, argv)
+    }
+    var apart = context
+    apart.fds = copy_fds(context.fds)
+    let stepped = shell.step_aside()
+    if stepped {
+        apart.run = fn(inner: host.Io, command: str[]) -> i64 {
+            shell.step_back(true)
+            let child = shell.fork_for(inner)
+            let _ = shell.step_aside()
+            child.run_forked(inner, command)
+        }
+    }
+    let status = utility(apart, argv)
+    shell.step_back(stepped)
+    status
 }
 
 /// The real program that can run `argv` in a tool's place, or none. On Windows it is an executable, since a script may call the tool again. It is not lsh by another name or a program of Windows itself, such as `sort.exe`.
@@ -1851,9 +1884,11 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
 
 /// Runs a command line given as words, for utilities such as `xargs` that start commands.
 pub fn run_argv(shell: *Shell, context: host.Io, argv: str[]) -> i64 {
-    if argv.len == 0 {
-        return 0
-    }
+    shell.fork_for(context).run_forked(context, argv)
+}
+
+/// Copies the shell for a command that a tool runs, with the streams and directory of `context`.
+fn fork_for(shell: *Shell, context: host.Io) -> *Shell {
     let child = shell.fork_state()
     child.tasks.last_in_job = shell.tasks.becomes_program
     child.fds[0] = context.stdin
@@ -1861,6 +1896,14 @@ pub fn run_argv(shell: *Shell, context: host.Io, argv: str[]) -> i64 {
     child.fds[2] = context.stderr
     child.cwd = context.cwd
     child.drive = context.drive
+    child
+}
+
+/// Runs `argv` in `child`, the copy made for it, with the environment of `context`.
+fn run_forked(child: *Shell, context: host.Io, argv: str[]) -> i64 {
+    if argv.len == 0 {
+        return 0
+    }
     for key, _ in child.environment() {
         if context.env[key] == none {
             child.forget(key)
@@ -2159,7 +2202,7 @@ fn base_name(path: str) -> str {
 
 /// Runs the shell script at `path` inside this process, as a child shell that sees only exported variables.
 pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
-    let src = file_text(path) ?? {
+    let src = shell.text_of(path) ?? {
         shell.error("{argv[0]}: cannot read")
         return 126
     }
@@ -2175,13 +2218,46 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     child.tasks.inline = true
     child.tasks.inside = shell.tasks.inside
     child.interrupts = shell.interrupts
+    shell.adopt(child)
     let _ = child.run_source(src)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
     }
     child.run_exit_trap()
     child.close_owned()
+    shell.disown_script(child)
     child.status
+}
+
+/// Makes a signal that ends the process run the EXIT trap of the script `child` too. The script shares what ends the shell when both run in the same task.
+fn adopt(shell: *Shell, child: *Shell) {
+    if shell.subshell > 0 {
+        let root = shell.root ?? shell
+        child.trapping.ending.enders = root.trapping.ending.enders
+        child.trapping.ending.outer = some(root)
+        return
+    }
+    child.trapping.ending = shell.trapping.ending
+    child.trapping.arrived = shell.trapping.arrived
+    child.trapping.wake = shell.trapping.wake
+    shell.trapping.ending.shells.push(child)
+}
+
+/// Ends what `adopt` began. A script in a task of its own leaves the end of the process to any signal that its traps still receive.
+fn disown_script(shell: *Shell, child: *Shell) {
+    if shell.subshell > 0 {
+        let _ = child.step_aside()
+        return
+    }
+    shell.trapping.ending.shells.truncate(shell.trapping.ending.shells.len - 1)
+    shell.trapping.rouse()
+}
+
+/// The text of the file at `path`, which may be a pipe that blocks.
+fn text_of(shell: *Shell, path: str) -> str? {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    file_text(path)
 }
 
 fn file_text(path: str) -> str? {

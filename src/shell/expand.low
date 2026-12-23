@@ -196,7 +196,7 @@ fn expand_into(shell: *Shell, word: syntax.Word, mut out: str[]) ! Fault {
             continue
         }
         let ignore = shell.get_or("GLOBIGNORE", "")
-        let found = shell.glob_ignore(ignore, expand_paths(shell.io_quick(), field.pat, GlobOptions { dotglob: shell.opts.dotglob || ignore.len > 0, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating(), encoding: shell.encoding() }))
+        let found = shell.glob_ignore(ignore, shell.paths_aside(field.pat, GlobOptions { dotglob: shell.opts.dotglob || ignore.len > 0, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating(), encoding: shell.encoding() }))
         if found.len > 0 {
             for path in found {
                 out.push(path)
@@ -210,6 +210,15 @@ fn expand_into(shell: *Shell, word: syntax.Word, mut out: str[]) ! Fault {
             out.push(field.text)
         }
     }
+}
+
+/// The paths that match `pat`, letting a signal end the shell during a long search.
+fn paths_aside(shell: *Shell, pat: str, options: GlobOptions) -> str[] {
+    var context = shell.io_quick()
+    context.fds = copy_fds(shell.fds)
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    expand_paths(context, pat, options)
 }
 
 /// Drops the paths that match a pattern of `GLOBIGNORE`.

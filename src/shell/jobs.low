@@ -288,10 +288,12 @@ pub fn run_in_job(shell: *Shell, group: *Group, cmd: process.Command, name: str)
             }
             none => {}
         }
+        let stepped = shell.step_aside()
         select {
             <-program.changed => {}
             after(1000) => control.poll_children()
         }
+        shell.step_back(stepped)
     }
 }
 
@@ -347,7 +349,7 @@ pub fn run_job(shell: *Shell, control: *Control, pipeline: syntax.Pipeline) -> i
         control.stops += 1
         job.stopped_at = control.stops
         sys.set_termios(control.tty, control.modes, false) or {}
-        sys.write_all(shell.fd(2), bytes("\n" + shell.job_line(job, false) + "\n")) or {}
+        shell.tell(shell.fd(2), "\n" + shell.job_line(job, false) + "\n")
         return status
     }
     if group.signaled() {
@@ -707,7 +709,7 @@ pub fn report_jobs(shell: *Shell) {
         return
     }
     shell.tasks.jobs = kept
-    sys.write_all(shell.fd(2), bytes(lines)) or {}
+    shell.tell(shell.fd(2), lines)
 }
 
 /// The job a job spec names: `%n`, `%+`, `%%`, `%-`, `%name` for a command that starts with name, `%?text` for one that contains text, or a process id.
@@ -764,7 +766,7 @@ pub fn fg(shell: *Shell, argv: str[]) -> i64 {
     }
     let job = shell.job_or_error("fg", argv) ?? return 1
     job.settle()
-    sys.write_all(shell.fd(1), bytes(job.command + "\n")) or {}
+    shell.tell(shell.fd(1), job.command + "\n")
     match job.group {
         some(group) => {
             group.interrupted = false
@@ -780,7 +782,7 @@ pub fn fg(shell: *Shell, argv: str[]) -> i64 {
     if g_stopped(job) {
         control.stops += 1
         job.stopped_at = control.stops
-        sys.write_all(shell.fd(2), bytes("\n" + shell.job_line(job, false) + "\n")) or {}
+        shell.tell(shell.fd(2), "\n" + shell.job_line(job, false) + "\n")
         return status
     }
     shell.drop_job(job)
@@ -814,6 +816,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
         if atomic.load_int(shell.interrupts) != interrupted || job.interrupted_group() {
             let _ = job.signal_inside(signals.number(signals.Signal.Interrupt))
         }
+        let _ = shell.heed_fatal()
         select {
             value = <-job.done => job.record(value ?? 0)
             <-changed => {}
@@ -882,7 +885,7 @@ pub fn bg(shell: *Shell, argv: str[]) -> i64 {
             some(group) => group.resume()
             none => {}
         }
-        sys.write_all(shell.fd(1), bytes(line)) or {}
+        shell.tell(shell.fd(1), line)
     }
     status
 }
@@ -1101,7 +1104,7 @@ pub fn read_input(shell: *Shell, descriptor: i64, buf: u8[], deadline: i64?) -> 
         if deadline != none && !shell.await_input(descriptor, deadline)? {
             return 0
         }
-        return sys.read(descriptor, buf)
+        return shell.read_blocking(descriptor, buf)
     }
     let terminal = sys.is_terminal(descriptor)
     if (terminal || deadline != none) && !shell.await_input(descriptor, deadline)? {
@@ -1114,7 +1117,7 @@ pub fn read_input(shell: *Shell, descriptor: i64, buf: u8[], deadline: i64?) -> 
             control.lent = holder
         }
     }
-    sys.read(descriptor, buf)
+    shell.read_blocking(descriptor, buf)
 }
 
 /// The longest pause between two looks at whether input has arrived, in nanoseconds.
@@ -1136,9 +1139,18 @@ fn await_input(shell: *Shell, descriptor: i64, deadline: i64?) -> bool ! io.Erro
         if left <= 0 {
             fail io.Error.TimedOut
         }
+        let stepped = shell.step_aside()
         time.sleep_for(duration.nanoseconds(pause when pause < left else left))
+        shell.step_back(stepped)
         pause = pause * 2 when pause * 2 < longest_pause else longest_pause
     }
+}
+
+/// Reads from `descriptor`, letting a signal end the shell while nothing comes.
+fn read_blocking(shell: *Shell, descriptor: i64, buf: u8[]) -> i64 ! io.Error {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    sys.read(descriptor, buf)
 }
 
 /// Gives the terminal back to the job `read_input` took it from.
@@ -1166,7 +1178,7 @@ pub fn keeps_stopped_jobs(shell: *Shell) -> bool {
         return false
     }
     shell.session.stop_warned_at = shell.session.lines_run
-    sys.write_all(shell.fd(2), bytes("There are stopped jobs.\n")) or {}
+    shell.tell(shell.fd(2), "There are stopped jobs.\n")
     true
 }
 
@@ -1179,7 +1191,9 @@ fn signal_inside(job: *Job, signal: i64) -> bool {
 /// Waits for a job's only command to start its program, so `$!` is the program's process id.
 fn await_program(shell: *Shell, job: *Job) {
     let inside = job.inside ?? return
+    let stepped = shell.step_aside()
     let pid = (<-inside.started) ?? 0
+    shell.step_back(stepped)
     if pid > 0 {
         job.process_id = pid
         shell.tasks.last_job = pid
@@ -1197,7 +1211,10 @@ pub fn is_over(job: *Job) -> bool {
 
 /// Waits for a pipeline stage. When a job at the prompt stops, a stage that runs inside the shell may wait on the stopped programs, so the wait gives up and the stop's status stands for the stage.
 pub fn stage_status(shell: *Shell, done: chan[i64]) -> i64 {
-    let group = shell.tasks.job ?? return (<-done) ?? 1
+    let job = shell.tasks.job
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
+    let group = job ?? return (<-done) ?? 1
     if !group.inline {
         return (<-done) ?? 1
     }

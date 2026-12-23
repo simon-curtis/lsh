@@ -468,15 +468,24 @@ pub struct Trapping {
     pub watched: str[]
     /// The signals that have a trap, one bit each, for the task that receives them.
     pub trapped: atomic.Int
-    /// A signal that waits to end the shell, or 0.
-    pub fatal: atomic.Int
-    /// What ends the shell: 0 while it runs, a signal's number, or -1 once it ends by itself.
-    pub ending: atomic.Int
+    pub ending: *Ending
     /// What the redirections of the program that runs now replaced, which a trap must not write through.
     pub redirected: Saved? = none
     /// The shell ends because a signal without a trap killed it.
     pub killed: bool
     pub children: Children
+}
+
+/// What ends the process. The task that runs the shell's commands shares it with the task that receives signals, and only one of the two may use the shell at a time.
+pub struct Ending {
+    /// `state_running`, `state_aside` or `state_over`, the number of the signal that ends the shell, or minus the number of one that asks the shell's own task to end it.
+    pub state: atomic.Int
+    /// The shell and the scripts it runs inside its own task, the innermost last.
+    pub shells: *Shell[] = []
+    /// How many tasks run EXIT traps for a signal, for which the process waits before it ends.
+    pub enders: atomic.Int
+    /// The shell that waits for the script this ends, when the script runs in a task of its own.
+    pub outer: *Shell? = none
 }
 
 /// What process substitutions leave to clean up once the command that made them ends.
@@ -503,6 +512,14 @@ pub struct Hashed {
     pub hits: i64
 }
 
+fn copy_fds(fds: [i64: i64]) -> [i64: i64] {
+    let copied: [i64: i64] = [:]
+    for number, descriptor in fds {
+        copied[number] = descriptor
+    }
+    copied
+}
+
 /// Copies `shell` for a subshell. Variables, functions and descriptors are copied so changes stay inside it.
 pub fn fork_state(shell: *Shell) -> *Shell {
     let globals = copy_vars(shell.globals)
@@ -517,10 +534,6 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     let aliases: [str: str] = [:]
     for key, value in shell.aliases {
         aliases[key] = value
-    }
-    let fds: [i64: i64] = [:]
-    for key, value in shell.fds {
-        fds[key] = value
     }
     let traps: [str: str] = [:]
     for key, value in shell.trapping.traps {
@@ -559,7 +572,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     }
     child.exported_functions = exported_functions
     child.aliases = aliases
-    child.fds = fds
+    child.fds = copy_fds(shell.fds)
     child.trapping.traps = traps
     child.trapping.parent_traps = shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps
     child.trapping.own_traps = false
@@ -1091,6 +1104,8 @@ pub fn io(shell: *Shell) -> host.Io {
 
 /// Reports `message` on standard error as bash does: after the line number of the running command, except at the interactive prompt.
 pub fn error(shell: *Shell, message: str) {
+    let stepped = shell.step_aside()
+    defer shell.step_back(stepped)
     if shell.opts.interactive || shell.lineno == 0 {
         host.complain(shell.io_quick(), shell.invocation.arg0, message)
         return

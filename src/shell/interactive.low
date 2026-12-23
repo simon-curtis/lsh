@@ -157,7 +157,7 @@ pub fn interactive(shell: *Shell) {
                 if buffer.len > 0 {
                     shell.error("syntax error: unexpected end of file")
                 }
-                sys.write_all(shell.fd(2), bytes("exit\n")) or {}
+                shell.tell(shell.fd(2), "exit\n")
                 if shell.keeps_stopped_jobs() {
                     buffer = ""
                     shell.session.lines_run += 1
@@ -178,7 +178,7 @@ pub fn interactive(shell: *Shell) {
                     }
                     line = expanded.line
                     if expanded.changed {
-                        sys.write_all(shell.fd(2), bytes(line + "\n")) or {}
+                        shell.tell(shell.fd(2), line + "\n")
                     }
                     if expanded.print_only {
                         shell.add_history(line)
@@ -205,13 +205,13 @@ pub fn interactive(shell: *Shell) {
                 }
                 if shell.flow == Flow.Interrupt {
                     shell.status = 130
-                    sys.write_all(shell.fd(2), bytes("\n")) or {}
+                    shell.tell(shell.fd(2), "\n")
                 }
                 shell.flow = Flow.Normal
             }
         }
     }
-    shell.claim_end(-1)
+    shell.claim_end()
     shell.end_interactive()
 }
 

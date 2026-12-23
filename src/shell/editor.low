@@ -355,6 +355,8 @@ fn next_key(editor: *Editor) -> Press? {
             after(15) => {}
         }
     }
+    let stepped = editor.shell.step_aside()
+    defer editor.shell.step_back(stepped)
     read_press(0)
 }
 
@@ -765,7 +767,7 @@ fn search(editor: *Editor) -> term.Key? {
 }
 
 fn show(editor: *Editor, content: str) {
-    sys.write_all(editor.shell.fd(2), bytes(content)) or {}
+    editor.shell.tell(editor.shell.fd(2), content)
 }
 
 /// Moves the cursor past the end of the line and onto a new row.
@@ -1189,11 +1191,11 @@ fn host_path(shell: *Shell, path: str) -> str {
 
 /// Reads a line without editing, for input that is not a terminal.
 fn read_plain(shell: *Shell, prompt: str) -> Read {
-    sys.write_all(shell.fd(2), bytes(visible(prompt))) or {}
+    shell.tell(shell.fd(2), visible(prompt))
     let one: u8[] = [0]
     var line: u8[] = []
     for {
-        let count = sys.read(0, one) or 0
+        let count = shell.read_blocking(0, one) or 0
         if count == 0 {
             return Read.End when line.len == 0 else Read.Line(str(line))
         }

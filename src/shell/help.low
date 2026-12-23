@@ -225,7 +225,7 @@ fn operands(argv: str[]) -> str[] {
 
 fn bad_option(shell: *Shell, name: str, message: str) -> i64 {
     shell.error("{name}: {message}")
-    sys.write_all(shell.fd(2), bytes("{name}: usage: {synopsis(name) ?? name}\n")) or {}
+    shell.tell(shell.fd(2), "{name}: usage: {synopsis(name) ?? name}\n")
     2
 }
 

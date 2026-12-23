@@ -1,0 +1,23 @@
+status 0
+143 bye: env sleep 3
+143 bye: sleep 3
+143 bye: read -r line <&"${COPROC[0]}"
+143 bye: mapfile lines <&"${COPROC[0]}"
+143 bye: select word in one two; do :; done <&"${COPROC[0]}"
+143 bye: wait
+143 bye: wait -n
+143 bye: sleep 3 | cat
+143 bye: shopt -s lastpipe; sleep 3 | read -r line
+143 bye: while :; do :; done
+143 bye: while :; do continue; done
+143 bye: sort <&"${COPROC[0]}"
+143 bye: awk "{ print }" <&"${COPROC[0]}"
+143 bye: awk "BEGIN { while (++count < 30000000); }"
+143 bye: grep never <&"${COPROC[0]}"
+143 bye: find . -maxdepth 0 -exec sleep 3 \;
+143 bye: (sleep 3)
+143 bye: (for ((turn = 0; turn < 300; turn++)); do sleep 0.01; done)
+143 bye: value=$(sleep 3)
+143 bye: cat <(sleep 3)
+143 bye: trap "while :; do :; done" USR1; kill -USR1 $$
+143 bye: trap "sleep 3 & wait" USR1; kill -USR1 $$
