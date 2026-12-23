@@ -761,7 +761,7 @@ fn declaration(name: str, variable: *Var) -> str {
 /// Prints the declarations of `names`, or of every variable that has the attributes in `enabled`. `local` knows only the locals of the running function, and lists them whatever their attributes are.
 fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -> i64 {
     let in_function = command == "local"
-    let seen = shell.own_locals() when in_function else shell.visible_vars()
+    let seen = shell.own_locals() when in_function else shell.listed_vars()
     if names.len > 0 {
         var status = 0
         var output = ""
@@ -828,6 +828,11 @@ fn can_be_ordinary(name: str) -> bool {
     }
 }
 
+/// The variables that list the options that are on.
+fn option_variables() -> str[] {
+    ["SHELLOPTS", "BASHOPTS"]
+}
+
 /// Whether bash refuses to unset `name`.
 fn is_permanent(name: str) -> bool {
     name == "BASH_SOURCE" || name == "BASH_LINENO"
@@ -850,6 +855,9 @@ pub fn is_computed(shell: *Shell, name: str) -> bool {
 pub fn unset_reason(shell: *Shell, name: str) -> str? {
     if is_permanent(name) {
         return some("cannot unset")
+    }
+    if syntax.one_of(name, option_variables()) {
+        return some("cannot unset: readonly variable")
     }
     if shell.is_computed(name) {
         let ordinary = copy_flags(shell.ordinary)
@@ -878,6 +886,14 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
             let variable = number("{time.now() -% shell.invocation.counted_from}")
             variable.computed = Computed.Seconds
             variable
+        }
+        "SHELLOPTS" => {
+            shell.option_lists.set.value = Value.Scalar(text.join(shell.enabled_options(), ":"))
+            shell.option_lists.set
+        }
+        "BASHOPTS" => {
+            shell.option_lists.shopt.value = Value.Scalar(text.join(shell.enabled_shopts(), ":"))
+            shell.option_lists.shopt
         }
         "EPOCHSECONDS" => scalar("{time.now()}")
         "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
@@ -978,6 +994,9 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         if name != key && env[name] != none {
             continue
         }
+        if syntax.one_of(name, option_variables()) {
+            continue
+        }
         if can_be_ordinary(name) {
             if !is_inheritable(name) {
                 continue
@@ -1028,6 +1047,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     let _ = shell.set("SHLVL", "{level when level >= 0 && level < 1000 else (0 when level < 0 else 1)}")
     shell.export_name("SHLVL")
     shell.set_option_defaults()
+    shell.inherit_options(env)
     if shell.get("SHELL") == none {
         let _ = shell.set("SHELL", login_shell(self_path))
     }
@@ -1046,6 +1066,31 @@ fn login_shell(self_path: str) -> str {
     }
     let user = os.lookup_user(os.uid()) ?? return "/bin/sh"
     user.shell
+}
+
+/// Sets the options that `SHELLOPTS`, `BASHOPTS` and `POSIXLY_CORRECT` name in the environment, and passes the lists on.
+fn inherit_options(shell: *Shell, env: [str: str]) {
+    if shell.is_posix() {
+        shell.follow_posix(true)
+    }
+    match env["SHELLOPTS"] {
+        some(listed) => {
+            for name in text.split(listed, ':') {
+                let _ = shell.set_option(name, true)
+            }
+            shell.option_lists.set.exported = true
+        }
+        none => {}
+    }
+    match env["BASHOPTS"] {
+        some(listed) => {
+            for name in text.split(listed, ':') {
+                let _ = shell.set_shopt(name, true)
+            }
+            shell.option_lists.shopt.exported = true
+        }
+        none => {}
+    }
 }
 
 fn set_option_defaults(shell: *Shell) {

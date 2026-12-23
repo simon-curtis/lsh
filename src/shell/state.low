@@ -181,6 +181,16 @@ pub struct Options {
     pub errtrace: bool = false
     pub functrace: bool = false
     pub physical: bool = false
+    pub braceexpand: bool = true
+    pub hashall: bool = true
+    pub interactive_comments: bool = true
+    pub onecmd: bool = false
+    pub emacs: bool = false
+    pub vi: bool = false
+    pub keyword: bool = false
+    pub nolog: bool = false
+    pub notify: bool = false
+    pub privileged: bool = false
     pub noglob: bool = false
     pub noclobber: bool = false
     pub xtrace: bool = false
@@ -362,6 +372,8 @@ pub struct Shell {
     pub handing_off: bool = false
     /// The `shopt` options set that lsh remembers without acting on.
     pub shopts: [str: bool] = [:]
+    /// `SHELLOPTS` and `BASHOPTS`, whose values are the names of the options that are on when they are read.
+    option_lists: OptionLists = option_lists()
     /// The `complete` specifications by command name, with `-D` for the default.
     pub completions: [str: *CompSpec] = [:]
     /// The completion function asked, by returning 124, for completion to start again with the specifications it loaded.
@@ -381,6 +393,15 @@ pub struct Shell {
     pub session: *Session
     pub trapping: *Trapping
     pub process_subs: *ProcessSubs
+}
+
+struct OptionLists {
+    set: *Var
+    shopt: *Var
+}
+
+fn option_lists() -> OptionLists {
+    OptionLists { set: new(Var { value: Value.Scalar(""), readonly: true }), shopt: new(Var { value: Value.Scalar(""), readonly: true }) }
 }
 
 /// How the shell was started.
@@ -591,6 +612,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.trapping.announced = false
     child.trapping.leaving = none
     child.own_completions = false
+    child.option_lists = OptionLists { set: new(*shell.option_lists.set), shopt: new(*shell.option_lists.shopt) }
     child.disabled = copy_flags(shell.disabled)
     child.labels = copy_pairs(shell.labels)
     child.handoffs = copy_handoffs(shell.handoffs)
@@ -1100,6 +1122,16 @@ pub fn environment(shell: *Shell) -> [str: str] {
     for key, variable in shell.globals {
         if variable.exported && !variable.unset {
             env[key] = values(variable)[0] when values(variable).len > 0 else ""
+        }
+    }
+    for name in option_variables() {
+        match shell.dynamic(name) {
+            some(variable) => {
+                if variable.exported {
+                    env[name] = variable.first() ?? ""
+                }
+            }
+            none => {}
         }
     }
     for vars in shell.layers() {

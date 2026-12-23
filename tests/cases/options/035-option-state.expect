@@ -1,0 +1,70 @@
+status 0
+allexport           	on
+allexport           	off
+braceexpand         	on
+braceexpand         	off
+emacs               	on
+emacs               	off
+errtrace            	on
+errtrace            	off
+functrace           	on
+functrace           	off
+hashall             	on
+hashall             	off
+histexpand          	on
+histexpand          	off
+history             	on
+history             	off
+ignoreeof           	on
+ignoreeof           	off
+interactive-comments	on
+interactive-comments	off
+keyword             	on
+keyword             	off
+monitor             	on
+monitor             	off
+noclobber           	on
+noclobber           	off
+noglob              	on
+noglob              	off
+nolog               	on
+nolog               	off
+notify              	on
+notify              	off
+nounset             	on
+nounset             	off
+physical            	on
+physical            	off
+pipefail            	on
+pipefail            	off
+posix               	on
+posix               	off
+privileged          	on
+privileged          	off
+vi                  	on
+vi                  	off
+braceexpand:hashall:interactive-comments
+bhkpBEPT
+braceexpand:emacs:hashall:interactive-comments
+{one,two}
+ignoreeof           	on
+braceexpand:hashall:interactive-comments:noglob
+declare -r SHELLOPTS="braceexpand:hashall:interactive-comments"
+braceexpand:hashall:interactive-comments:nounset
+braceexpand:hashall:interactive-comments
+unset: SHELLOPTS: cannot unset: readonly variable
+1
+set: -Z: invalid option
+set: usage: set [-abefhkmnptuvxBCEHPT] [-o option-name] [--] [-] [arg ...]
+2
+hash: hashing disabled
+1
+set: missing: invalid option name
+2
+huBc
+baceexpand:hashall:inteactive-comments:nounset
+checkwinsize:cmdhist:complete_fullquote:extquote:foce_fignoe:globasciianges:globskipdots:hostcomplete:inheit_eexit:inteactive_comments:nullglob:patsub_eplacement:pogcomp:pomptvas:soucepath
+nullglob            	on
+* braceexpand:hashall:interactive-comments:noglob
+one two
+three

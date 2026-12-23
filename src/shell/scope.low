@@ -103,6 +103,23 @@ pub fn visible_vars(shell: *Shell) -> [str: *Var] {
     seen
 }
 
+/// Every variable that `set` and `declare -p` list.
+fn listed_vars(shell: *Shell) -> [str: *Var] {
+    let listed: [str: *Var] = [:]
+    for name, variable in shell.visible_vars() {
+        listed[name] = variable
+    }
+    for name in option_variables() {
+        match shell.dynamic(name) {
+            some(variable) => {
+                listed[name] = variable
+            }
+            none => {}
+        }
+    }
+    listed
+}
+
 /// The variables that the running function declared.
 fn own_locals(shell: *Shell) -> [str: *Var] {
     let found: [str: *Var] = [:]

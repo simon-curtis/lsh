@@ -127,6 +127,7 @@ pub fn interactive(shell: *Shell) {
     var buffer = ""
     var number = 1
     var took_ms = 0
+    var ends = 0
     for {
         if buffer.len == 0 {
             let _ = sys.enable_ansi(1)
@@ -157,6 +158,12 @@ pub fn interactive(shell: *Shell) {
                 if buffer.len > 0 {
                     shell.error("syntax error: unexpected end of file")
                 }
+                ends += 1
+                if shell.ignores_end(ends) {
+                    shell.tell(shell.fd(2), "Use \"exit\" to leave the shell.\n")
+                    buffer = ""
+                    continue
+                }
                 shell.tell(shell.fd(2), "exit\n")
                 if shell.keeps_stopped_jobs() {
                     buffer = ""
@@ -170,6 +177,7 @@ pub fn interactive(shell: *Shell) {
                 shell.status = 130
             }
             Line(typed) => {
+                ends = 0
                 var line = typed
                 if shell.opts.histexpand && (text.index_byte(typed, '!') >= 0 || (typed.len > 0 && typed[0] == '^')) {
                     let expanded = shell.expand_history(typed) ?? {
@@ -213,6 +221,12 @@ pub fn interactive(shell: *Shell) {
     }
     shell.claim_end()
     shell.end_interactive()
+}
+
+/// Whether `IGNOREEOF` keeps the shell from ending at the end of input number `ends` in a row. A value that is no number stands for 10.
+fn ignores_end(shell: *Shell, ends: i64) -> bool {
+    let limit = shell.get("IGNOREEOF") ?? return false
+    ends <= (text.parse_int(limit) or 10)
 }
 
 /// What an interactive shell does as it ends: its EXIT trap, a hang-up to its stopped jobs, and the terminal and the console's code pages given back.

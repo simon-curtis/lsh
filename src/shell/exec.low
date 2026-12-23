@@ -2104,7 +2104,9 @@ pub fn find_program(shell: *Shell, name: str) -> str? {
         none => {}
     }
     let found = shell.search_path(name) ?? return none
-    shell.hash[name] = new(Hashed { path: found, hits: 1 })
+    if shell.opts.hashall {
+        shell.hash[name] = new(Hashed { path: found, hits: 1 })
+    }
     found
 }
 

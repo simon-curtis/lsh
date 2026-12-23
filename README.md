@@ -89,8 +89,9 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 ## Differences from bash
 
-- lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger`, `--noediting` and `--posix`, which do nothing.
-- The `set` options `emacs`, `ignoreeof`, `keyword`, `nolog`, `notify`, `onecmd`, `posix`, `privileged`, `verbose` and `vi` are accepted and do nothing. `braceexpand`, `hashall` and `interactive-comments` are always on.
+- lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger` and `--noediting`, which do nothing.
+- lsh keeps and reports the `set` options `emacs`, `interactive-comments`, `keyword`, `nolog`, `notify`, `privileged` and `vi`, but does not act on them.
+- `set -o posix` makes `.` search only `PATH` for a name without a slash and end a script when the file is missing, keeps `set -e` on in command substitutions, expands aliases in scripts and makes `shift` report a count out of range. The other changes of bash's POSIX mode are not made.
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.
 - On Windows, a junction counts as a symbolic link: `rm` removes it and leaves the directory it leads to, and `rmdir` refuses it.

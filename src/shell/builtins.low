@@ -985,7 +985,11 @@ fn exit_builtin(shell: *Shell, argv: str[]) -> i64 {
     if shell.keeps_stopped_jobs() {
         return 1
     }
-    let code = shell.number_arg(argv, shell.status) ?? 2
+    if argv.len > 2 {
+        shell.error("{argv[0]}: too many arguments")
+        return shell.discard()
+    }
+    let code = shell.number_arg(argv, shell.status) ?? return 2
     shell.status = code & 255
     shell.flow = Flow.Exit
     shell.status
@@ -995,6 +999,10 @@ fn return_builtin(shell: *Shell, argv: str[]) -> i64 {
     if shell.frames.len == 0 && shell.sources == 0 {
         shell.error("return: can only `return' from a function or sourced script")
         return 2
+    }
+    if argv.len > 2 {
+        shell.error("return: too many arguments")
+        return shell.discard()
     }
     let code = shell.number_arg(argv, shell.status) ?? 2
     shell.trapping.before_return = shell.status
@@ -1043,9 +1051,16 @@ fn discard(shell: *Shell) -> i64 {
 }
 
 fn shift(shell: *Shell, argv: str[]) -> i64 {
-    let count = shell.number_arg(argv, 1) ?? return 1
+    let count = shell.number_arg(argv, 1) ?? return 2
     let args = shell.positional()
+    if argv.len > 2 {
+        shell.error("shift: too many arguments")
+        return shell.discard()
+    }
     if count < 0 || count > args.len {
+        if count < 0 || shell.shopt_value("shift_verbose") == some(true) {
+            shell.error("shift: {argv[1] when argv.len > 1 else ""}: shift count out of range")
+        }
         return 1
     }
     shell.set_positional(args[count..])
@@ -1073,17 +1088,19 @@ pub fn option_value(shell: *Shell, name: str) -> bool? {
         "histexpand" => shell.opts.histexpand
         "history" => shell.opts.history
         "monitor" => shell.opts.monitor
-        "braceexpand" => true
-        "hashall" => true
-        "interactive-comments" => true
-        _ => {
-            for known in option_names() {
-                if known == name {
-                    return false
-                }
-            }
-            none
-        }
+        "braceexpand" => shell.opts.braceexpand
+        "hashall" => shell.opts.hashall
+        "interactive-comments" => shell.opts.interactive_comments
+        "onecmd" => shell.opts.onecmd
+        "emacs" => shell.opts.emacs
+        "vi" => shell.opts.vi
+        "keyword" => shell.opts.keyword
+        "nolog" => shell.opts.nolog
+        "notify" => shell.opts.notify
+        "privileged" => shell.opts.privileged
+        "posix" => shell.is_posix()
+        "ignoreeof" => shell.get("IGNOREEOF") != none
+        _ => none
     }
 }
 
@@ -1134,11 +1151,80 @@ pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
         "monitor" => {
             shell.opts.monitor = enabled
         }
+        "braceexpand" => {
+            shell.opts.braceexpand = enabled
+        }
+        "hashall" => {
+            shell.opts.hashall = enabled
+        }
+        "interactive-comments" => {
+            shell.opts.interactive_comments = enabled
+        }
+        "onecmd" => {
+            shell.opts.onecmd = enabled
+        }
+        "emacs" => {
+            shell.opts.emacs = enabled
+            shell.opts.vi = shell.opts.vi && !enabled
+        }
+        "vi" => {
+            shell.opts.vi = enabled
+            shell.opts.emacs = shell.opts.emacs && !enabled
+        }
+        "keyword" => {
+            shell.opts.keyword = enabled
+        }
+        "nolog" => {
+            shell.opts.nolog = enabled
+        }
+        "notify" => {
+            shell.opts.notify = enabled
+        }
+        "privileged" => {
+            shell.opts.privileged = enabled
+        }
+        "posix" => {
+            if shell.is_posix() == enabled || shell.choose_variable("POSIXLY_CORRECT", "y", enabled) {
+                shell.follow_posix(enabled)
+            }
+        }
+        "ignoreeof" => {
+            let _ = shell.choose_variable("IGNOREEOF", "10", enabled)
+        }
         _ => {
-            return shell.option_value(name) != none
+            return false
         }
     }
     true
+}
+
+/// Whether the shell is in POSIX mode, which is the case while `POSIXLY_CORRECT` is set.
+pub fn is_posix(shell: *Shell) -> bool {
+    shell.get("POSIXLY_CORRECT") != none
+}
+
+/// Sets the options that POSIX mode turns on, and gives them back their defaults as it ends.
+fn follow_posix(shell: *Shell, enabled: bool) {
+    shell.opts.expand_aliases = enabled || shell.opts.interactive
+    shell.opts.inherit_errexit = shell.opts.inherit_errexit || enabled
+    shell.shopts["shift_verbose"] = enabled
+}
+
+/// Gives the variable `name`, which stands for an option, the value `value`, or unsets it, and returns whether it could.
+fn choose_variable(shell: *Shell, name: str, value: str, enabled: bool) -> bool {
+    let changed = shell.set(name, value) when enabled else shell.unset(name)
+    if !changed {
+        shell.error("{name}: readonly variable")
+    }
+    changed
+}
+
+fn enabled_options(shell: *Shell) -> str[] {
+    slices.filter(option_names(), fn(name: str) -> bool { shell.option_value(name) == some(true) })
+}
+
+fn enabled_shopts(shell: *Shell) -> str[] {
+    slices.filter(shopt_names(), fn(name: str) -> bool { shell.shopt_value(name) == some(true) })
 }
 
 pub fn letter_option(letter: u8) -> str {
@@ -1166,9 +1252,32 @@ pub fn letter_option(letter: u8) -> str {
     }
 }
 
+/// The first option among the arguments of `set` that it does not have.
+fn unknown_option(argv: str[]) -> str? {
+    for index in 1..argv.len {
+        let argument = argv[index]
+        if argument == "--" || argument == "-" || argument.len < 2 || (argument[0] != '-' && argument[0] != '+') {
+            if argv[index - 1].len > 1 && text.ends_with(argv[index - 1], "o") && (argv[index - 1][0] == '-' || argv[index - 1][0] == '+') {
+                continue
+            }
+            return none
+        }
+        for offset in 1..argument.len {
+            if argument[offset] != 'o' && letter_option(argument[offset]).len == 0 {
+                return argument[..1] + argument[offset..offset + 1]
+            }
+        }
+    }
+    none
+}
+
 fn set_builtin(shell: *Shell, argv: str[]) -> i64 {
     if argv.len == 1 {
         return shell.print_variables()
+    }
+    match unknown_option(argv) {
+        some(option) => return shell.bad_option("set", "{option}: invalid option")
+        none => {}
     }
     var index = 1
     var positional = false
@@ -1182,8 +1291,8 @@ fn set_builtin(shell: *Shell, argv: str[]) -> i64 {
         if argument == "-" {
             shell.opts.xtrace = false
             shell.opts.verbose = false
-            positional = true
             index += 1
+            positional = index < argv.len
             break
         }
         if argument.len < 2 || (argument[0] != '-' && argument[0] != '+') {
@@ -1194,22 +1303,18 @@ fn set_builtin(shell: *Shell, argv: str[]) -> i64 {
         for offset in 1..argument.len {
             let letter = argument[offset]
             if letter == 'o' {
-                index += 1
-                if index >= argv.len {
-                    return shell.print_options(enabled)
+                if index + 1 >= argv.len || argv[index + 1].len == 0 || argv[index + 1][0] == '-' || argv[index + 1][0] == '+' {
+                    let _ = shell.print_options(enabled)
+                    continue
                 }
+                index += 1
                 if !shell.set_option(argv[index], enabled) {
                     shell.error("set: {argv[index]}: invalid option name")
                     return 2
                 }
                 continue
             }
-            let name = letter_option(letter)
-            if name.len == 0 {
-                shell.error("set: -{text.from_char(u32(letter))}: invalid option")
-                return 2
-            }
-            shell.set_option(name, enabled)
+            shell.set_option(letter_option(letter), enabled)
         }
         index += 1
     }
@@ -1235,7 +1340,7 @@ pub fn print_options(shell: *Shell, enabled: bool) -> i64 {
 }
 
 fn print_variables(shell: *Shell) -> i64 {
-    let seen = shell.visible_vars()
+    let seen = shell.listed_vars()
     var names: str[] = []
     for name in seen {
         names.push(name)
@@ -1430,77 +1535,129 @@ pub fn set_shopt(shell: *Shell, name: str, enabled: bool) -> bool {
 pub fn print_shopts(shell: *Shell, table: bool) -> i64 {
     var listing = ""
     for name in shopt_names() {
-        let enabled = shell.shopt_value(name) ?? false
-        if table {
-            let state = "on" when enabled else "off"
-            listing += "{name,-20}\t{state}\n"
-        } else {
-            let flag = "-s" when enabled else "-u"
-            listing += "shopt {flag} {name}\n"
-        }
+        listing += option_line(name, shell.shopt_value(name) ?? false, !table, false, 20)
     }
     shell.out(listing)
 }
 
-fn shopt(shell: *Shell, argv: str[]) -> i64 {
-    var mode: u8 = 0
-    var quiet = false
-    var options = false
+/// The line `shopt` shows for an option: its state in a table whose names take `width` columns, or with `commands` the command that sets it so.
+fn option_line(name: str, enabled: bool, commands: bool, set: bool, width: i64) -> str {
+    if !commands {
+        return text.pad_right(name, width, u32(' ')) + "\t" + ("on" when enabled else "off") + "\n"
+    }
+    if set {
+        return "set " + ("-o" when enabled else "+o") + " {name}\n"
+    }
+    "shopt " + ("-s" when enabled else "-u") + " {name}\n"
+}
+
+struct ShoptOptions {
+    enable: bool = false
+    disable: bool = false
+    quiet: bool = false
+    commands: bool = false
+    /// `-o`: the options of `set -o`.
+    set: bool = false
+    names: str[] = []
+}
+
+fn shopt_options(argv: str[]) -> ShoptOptions {
+    var options = ShoptOptions {}
     var index = 1
-    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
-        for offset in 1..argv[index].len {
-            match argv[index][offset] {
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' && argv[index] != "--" {
+        for letter in bytes(argv[index][1..]) {
+            match letter {
                 's' => {
-                    mode = 's'
+                    options.enable = true
                 }
                 'u' => {
-                    mode = 'u'
+                    options.disable = true
                 }
                 'q' => {
-                    quiet = true
+                    options.quiet = true
                 }
-                'o' => {
-                    options = true
+                'p' => {
+                    options.commands = true
                 }
-                _ => {}
+                _ => {
+                    options.set = true
+                }
             }
         }
         index += 1
     }
-    let names = argv[index..]
-    if mode != 0 {
-        var status = 0
-        for name in names {
-            let succeeded = shell.set_option(name, mode == 's') when options else shell.set_shopt(name, mode == 's')
-            if !succeeded {
-                shell.error("shopt: {name}: invalid shell option name")
-                status = 1
-            }
-        }
-        return status
+    if index < argv.len && argv[index] == "--" {
+        index += 1
     }
-    let listed = names when names.len > 0 else shopt_names()
+    options.names = argv[index..]
+    options
+}
+
+fn shopt(shell: *Shell, argv: str[]) -> i64 {
+    let options = shopt_options(argv)
+    if options.enable && options.disable {
+        shell.error("shopt: cannot set and unset shell options simultaneously")
+        return 1
+    }
+    if options.names.len == 0 {
+        return shell.list_shopts(options)
+    }
+    if options.enable || options.disable {
+        return shell.change_shopts(options)
+    }
     var status = 0
     var listing = ""
-    for name in listed {
-        let value = shell.option_value(name) when options else shell.shopt_value(name)
-        match value {
-            some(enabled) => {
-                if !enabled {
-                    status = 1
-                }
-                if !quiet {
-                    let state = "on" when enabled else "off"
-                    listing += "{name,-20}\t{state}\n"
-                }
-            }
-            none => {
-                shell.error("shopt: {name}: invalid shell option name")
-                status = 1
-            }
+    for name in options.names {
+        let enabled = shell.shopt_state(name, options.set) ?? {
+            status = 1
+            continue
+        }
+        if !enabled {
+            status = 1
+        }
+        listing += option_line(name, enabled, options.commands, options.set, 20)
+    }
+    if !options.quiet {
+        let _ = shell.out(listing)
+    }
+    status
+}
+
+/// Whether the option `name` is on, or none after reporting that there is no such option.
+fn shopt_state(shell: *Shell, name: str, set: bool) -> bool? {
+    let value = shell.option_value(name) when set else shell.shopt_value(name)
+    if value == none {
+        shell.unknown_shopt(name, set)
+    }
+    value
+}
+
+fn unknown_shopt(shell: *Shell, name: str, set: bool) {
+    shell.error("shopt: {name}: invalid option name" when set else "shopt: {name}: invalid shell option name")
+}
+
+fn list_shopts(shell: *Shell, options: ShoptOptions) -> i64 {
+    var listing = ""
+    for name in option_names() when options.set else shopt_names() {
+        let enabled = shell.shopt_state(name, options.set) ?? continue
+        if (options.enable && !enabled) || (options.disable && enabled) {
+            continue
+        }
+        listing += option_line(name, enabled, options.commands, options.set, 15 when options.set else 20)
+    }
+    0 when options.quiet else shell.out(listing)
+}
+
+/// Changes the options named, and succeeds with `-o` even for a name that `set -o` does not have, as bash does.
+fn change_shopts(shell: *Shell, options: ShoptOptions) -> i64 {
+    var status = 0
+    for name in options.names {
+        let changed = shell.set_option(name, options.enable) when options.set else shell.set_shopt(name, options.enable)
+        if !changed {
+            shell.unknown_shopt(name, options.set)
+            status = 0 when options.set else 1
         }
     }
-    let _ = shell.out(listing)
     status
 }
 
@@ -1625,7 +1782,11 @@ fn eval(shell: *Shell, argv: str[]) -> i64 {
 
 /// Finds a file named `name` in a `PATH` directory, readable or not executable, as `source` does.
 pub fn source_path(shell: *Shell, name: str) -> str? {
-    for dir in path_entries(shell.get_or("PATH", "")) {
+    shell.file_among(shell.get_or("PATH", ""), name)
+}
+
+fn file_among(shell: *Shell, search: str, name: str) -> str? {
+    for dir in path_entries(search) {
         if is_tool_dir(dir) {
             continue
         }
@@ -1637,23 +1798,55 @@ pub fn source_path(shell: *Shell, name: str) -> str? {
     none
 }
 
+/// The native path of the file `source` reads for `name`: one in the directories `search` lists, if given, where it has to be, or else in `PATH`, and otherwise the path itself.
+fn file_to_source(shell: *Shell, name: str, search: str?) -> str? {
+    let direct = host.native(shell.io_quick(), name)
+    if text.index_byte(name, '/') >= 0 {
+        return direct
+    }
+    match search {
+        some(path) => shell.file_among(path, name)
+        none => shell.source_path(name) ?? {
+            if shell.is_posix() {
+                return none
+            }
+            direct
+        }
+    }
+}
+
 fn source(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len < 2 {
-        shell.error("{argv[0]}: filename argument required")
-        return 2
+    let chosen = argv.len > 1 && argv[1] == "-p"
+    let operands = argv[3..] when chosen && argv.len > 2 else argv[1..]
+    if operands.len == 0 {
+        return shell.bad_option(argv[0], "filename argument required")
     }
-    let name = argv[1]
-    var path = host.native(shell.io_quick(), name)
-    if text.index_byte(name, '/') < 0 {
-        path = shell.source_path(name) ?? path
+    let name = operands[0]
+    let search: str? = argv[2] when chosen else none
+    let path = shell.file_to_source(name, search) ?? {
+        shell.end_if_posix()
+        shell.error("{argv[0]}: {name}: file not found")
+        return 1
     }
-    shell.source_file(name, path, argv[2..])
+    if shell.is_directory(name) {
+        shell.error("{argv[0]}: {name}: is a directory")
+        return 1
+    }
+    shell.source_file(name, path, operands[1..])
+}
+
+/// Ends a script in POSIX mode, where a special builtin that fails does so.
+fn end_if_posix(shell: *Shell) {
+    if shell.is_posix() && !shell.opts.interactive {
+        shell.flow = Flow.Exit
+    }
 }
 
 /// Runs the file at the native path `path`, which messages call `name`, in the current shell with `args`, if any, as its positional parameters.
 fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
     let src = shell.text_of(path) ?? {
         shell.error("{name}: No such file or directory")
+        shell.end_if_posix()
         return 1
     }
     let saved = shell.positional()
@@ -2856,6 +3049,10 @@ fn files_of(shell: *Shell, name: str, all: bool) -> Kind[] {
 }
 
 fn hash(shell: *Shell, argv: str[]) -> i64 {
+    if !shell.opts.hashall {
+        shell.error("hash: hashing disabled")
+        return 1
+    }
     var flags = ""
     var given = ""
     var index = 1

@@ -1,0 +1,34 @@
+status 0
+shift: too many arguments
+shift: word: numeric argument required
+2 2
+1 2
+shift: -1: shift count out of range
+1 2
+shift: 5: shift count out of range
+1 2
+return: too many arguments
+exit: too many arguments
+exit: word: numeric argument required
+2 2
+in parts first
+0 2
+in parts a
+0 2
+.: one: file not found
+1 2
+.: -p: option requires an argument
+.: usage: . [-p path] filename [arguments]
+2 2
+here
+0 2
+.: filename argument required
+.: usage: . [-p path] filename [arguments]
+2 2
+.: ./parts: is a directory
+1 2
+source: filename argument required
+source: usage: source [-p path] filename [arguments]
+2 2
+2
+2
