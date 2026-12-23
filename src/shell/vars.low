@@ -776,7 +776,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now() })
         tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds() })
         session: new(Session {})
-        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), watched: [], trapped: atomic.int(0), fatal: atomic.int(0), ending: atomic.int(0), killed: false })
+        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watched: [], trapped: atomic.int(0), fatal: atomic.int(0), ending: atomic.int(0), killed: false })
         process_subs: new(ProcessSubs {})
     })
     shell.import_functions(inherited)
@@ -925,7 +925,7 @@ fn forward(shell: *Shell, watch: signals.WatchHandle) {
         }
         if shell.outlives(number) {
             shell.trapping.pending <- trap_name(which)
-            let _ = atomic.set(shell.trapping.arrived)
+            shell.trapping.rouse()
             continue
         }
         if ending || (atomic.load_int(shell.trapping.ending) == -1 && which != signals.Signal.Hangup) {
@@ -945,7 +945,7 @@ fn outlives(shell: *Shell, number: i64) -> bool {
 /// Ends the shell for the signal `number`. The shell does so itself between two commands. One that waits for a program or for input ends from here, as bash does not let either finish.
 fn end_soon(shell: *Shell, number: i64) {
     atomic.store_int(shell.trapping.fatal, number)
-    let _ = atomic.set(shell.trapping.arrived)
+    shell.trapping.rouse()
     for _ in 0..10 {
         if atomic.load_int(shell.trapping.ending) != 0 {
             return
@@ -1031,7 +1031,7 @@ pub fn deliver(shell: *Shell, name: str) {
         some(action) => {
             if action.len > 0 {
                 shell.trapping.pending <- name
-                let _ = atomic.set(shell.trapping.arrived)
+                shell.trapping.rouse()
             }
         }
         none => {
@@ -1043,6 +1043,38 @@ pub fn deliver(shell: *Shell, name: str) {
             shell.trapping.killed = true
         }
     }
+}
+
+/// Adds the signal `name` to those that wait for their traps, unless too many wait already.
+fn note_arrival(trapping: *Trapping, name: str) {
+    select {
+        trapping.pending <- name => {}
+        else => {}
+    }
+    trapping.rouse()
+}
+
+/// Tells the shell that a signal arrived, also one that waits in `wait`.
+fn rouse(trapping: *Trapping) {
+    let _ = atomic.set(trapping.arrived)
+    select {
+        trapping.wake <- true => {}
+        else => {}
+    }
+}
+
+/// Whether this shell runs traps itself, as the shell and a background job do and another subshell does not.
+pub fn takes_signals(shell: *Shell) -> bool {
+    shell.subshell == 0 || shell.leads_job()
+}
+
+/// Ends the `wait` that runs, with the status of the signal `name`, whose trap runs next.
+fn interrupt_wait(shell: *Shell, name: str) {
+    if !shell.trapping.waiting || name == "CHLD" {
+        return
+    }
+    shell.trapping.waiting = false
+    shell.status = 128 + signal_number(name)
 }
 
 /// Runs the traps of signals that arrived since the last check.
@@ -1067,6 +1099,7 @@ pub fn poll_signals(shell: *Shell) {
         match shell.trapping.traps[name] {
             some(action) => {
                 if action.len > 0 {
+                    shell.interrupt_wait(name)
                     shell.run_trap(action, "trap")
                 }
             }

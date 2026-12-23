@@ -19,7 +19,7 @@ pub fn run_list(shell: *Shell, list: *syntax.List) -> i64 {
         } else {
             shell.run_and_or(item.body)
         }
-        if shell.subshell == 0 || shell.leads_job() {
+        if shell.takes_signals() {
             shell.poll_signals()
         }
         if shell.job_signal() != 0 {
@@ -1289,8 +1289,7 @@ pub fn process_substitution(shell: *Shell, body: *syntax.List, output: bool) -> 
     let mine = pair.first when !output else pair.second
     let theirs = pair.second when !output else pair.first
     child.fds[1 when !output else 0] = theirs
-    let done = chan[i64](1)
-    spawn child.run_capture(body, theirs, done)
+    spawn child.run_capture(body, theirs, shell.note_substitution(child))
     shell.process_subs.substituted.push(mine)
     "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
 }
@@ -1336,9 +1335,7 @@ fn fresh_temp_file(shell: *Shell, dir: str) -> TempFile ! Fault {
 fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i64) {
     let child = shell.fork_state()
     child.fds[slot] = descriptor
-    let done = chan[i64](1)
-    child.run_capture(body, descriptor, done)
-    let _ = <-done
+    child.run_capture(body, descriptor, shell.note_substitution(child))
 }
 
 fn finish_deferred(shell: *Shell, mark: i64) {

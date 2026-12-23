@@ -1,0 +1,355 @@
+import std/slices
+import std/text
+import signals = std/os/signal
+import syntax
+
+/// How many ended background processes the shell remembers.
+const remembered_processes: i64 = 32768
+
+/// A background process that ended and left the job table, whose status `wait` can still give.
+pub struct Ended {
+    id: i64
+    status: i64
+}
+
+/// What `wait` found: a status, and the process it is the status of or 0.
+struct Waited {
+    status: i64
+    id: i64 = 0
+    /// The id starts as a number and is none, so `wait` looks at no more of them.
+    malformed: bool = false
+}
+
+struct WaitOptions {
+    /// `-n`: wait for the one that ends first.
+    next: bool = false
+    /// `-f`: a job that stops has not ended.
+    force: bool = false
+    /// `-p`: the variable that receives the process id.
+    variable: str = ""
+}
+
+fn wait(shell: *Shell, argv: str[]) -> i64 {
+    var options = WaitOptions {}
+    let first = options.parse_wait(argv)
+    if options.variable.len > 0 && !shell.clear_target(options.variable) {
+        return 1
+    }
+    let outer = shell.trapping.waiting
+    shell.trapping.waiting = true
+    let waited = shell.wait_as(options, argv[first..])
+    let interrupted = !shell.trapping.waiting
+    shell.trapping.waiting = outer
+    if interrupted || shell.flow != Flow.Normal {
+        return shell.status
+    }
+    if options.variable.len > 0 && waited.id > 0 && !shell.assign_target(options.variable, "{waited.id}") {
+        return 1
+    }
+    waited.status
+}
+
+/// Reads the options in `argv` and returns where the ids start.
+fn parse_wait(mut options: WaitOptions, argv: str[]) -> i64 {
+    var index = 1
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
+        let argument = argv[index]
+        index += 1
+        if argument == "--" {
+            break
+        }
+        for position in 1..argument.len {
+            match argument[position] {
+                'n' => {
+                    options.next = true
+                }
+                'f' => {
+                    options.force = true
+                }
+                _ => {
+                    options.variable = argument[position + 1..]
+                    if options.variable.len == 0 && index < argv.len {
+                        options.variable = argv[index]
+                        index += 1
+                    }
+                    break
+                }
+            }
+        }
+    }
+    index
+}
+
+/// Unsets the variable or array element `target` that `wait -p` assigns to, and returns whether it can be assigned.
+fn clear_target(shell: *Shell, target: str) -> bool {
+    let open = text.index_byte(target, '[')
+    let name = target[..open] when open > 0 && target[target.len - 1] == ']' else target
+    if !syntax.is_name(name) {
+        shell.error("wait: `{target}': not a valid identifier")
+        return false
+    }
+    if name != target {
+        return shell.unset_element(name, target[open + 1..target.len - 1])
+    }
+    let resolved = shell.resolve(name)
+    if !shell.unset(resolved) {
+        shell.error("wait: {resolved}: cannot unset: readonly variable")
+        return false
+    }
+    true
+}
+
+fn wait_as(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
+    if options.next {
+        return shell.wait_next(options, ids)
+    }
+    if ids.len == 0 {
+        return shell.wait_all()
+    }
+    var last = Waited { status: 0 }
+    for name in ids {
+        last = shell.wait_for(name, options.force)
+        if last.malformed || !shell.trapping.waiting {
+            break
+        }
+    }
+    last
+}
+
+/// Waits for every job, and for the last process substitution while `$!` names it.
+fn wait_all(shell: *Shell) -> Waited {
+    var awaited = shell.own_jobs()
+    for job in shell.tasks.unlisted {
+        if job.id == shell.tasks.last_job && !job.disowned {
+            awaited.push(job)
+        }
+    }
+    for job in awaited {
+        if shell.await_or_wake(job, true) == none {
+            return Waited { status: 0 }
+        }
+    }
+    shell.tasks.jobs = []
+    shell.tasks.ended = []
+    Waited { status: 0 }
+}
+
+/// Waits for the process id or job spec `name`, or reports that it names none.
+fn wait_for(shell: *Shell, name: str, force: bool) -> Waited {
+    match shell.child_job(name) {
+        some(job) => {
+            let status = shell.await_or_wake(job, force) ?? 0
+            if job.status != none {
+                shell.drop_job(job)
+            }
+            return Waited { status, id: job.id }
+        }
+        none => {}
+    }
+    if name.len > 0 && name[0] == '%' {
+        shell.error("wait: {name}: no such job")
+        return Waited { status: 127 }
+    }
+    let id = text.parse_int(name) or -1
+    if id < 0 {
+        shell.error("wait: `{name}': not a pid or valid job spec")
+        return Waited { status: 1, malformed: name.len > 0 && is_digit(name[0]) }
+    }
+    match shell.ended_process(id) {
+        some(ended) => Waited { status: ended.status, id }
+        none => {
+            shell.error("wait: pid {id} is not a child of this shell")
+            Waited { status: 127 }
+        }
+    }
+}
+
+/// Waits for whichever of `ids`, or of all jobs that no `wait` has reported, ends first.
+fn wait_next(shell: *Shell, options: WaitOptions, ids: str[]) -> Waited {
+    var awaited = slices.concat(shell.own_jobs(), shell.substitutions_running()) when ids.len == 0 else []
+    for name in ids {
+        match shell.child_job(name) {
+            some(job) => {
+                awaited.push(job)
+                continue
+            }
+            none => {}
+        }
+        match shell.ended_process(text.parse_int(name) or -1) {
+            some(ended) => return Waited { status: ended.status, id: ended.id }
+            none => shell.reject_id(name)
+        }
+    }
+    slices.sort_stable_by(mut awaited, fn(left: *Job, right: *Job) left.number < right.number)
+    for {
+        if shell.roused() {
+            return Waited { status: 127 }
+        }
+        var pending = false
+        for job in awaited {
+            job.settle()
+            match job.status {
+                some(status) => {
+                    shell.drop_job(job)
+                    return Waited { status, id: job.id }
+                }
+                none => {
+                    pending = pending || options.force || !g_stopped(job)
+                }
+            }
+        }
+        if !pending {
+            return Waited { status: 127 }
+        }
+        select {
+            after(1) => {}
+        }
+    }
+}
+
+/// Reports an id that `wait -n` cannot wait for.
+fn reject_id(shell: *Shell, name: str) {
+    if name.len > 0 && name[0] == '%' {
+        shell.error("wait: {name}: no such job")
+        return
+    }
+    let id = text.parse_int(name) or -1
+    if id < 0 {
+        shell.error("wait: warning: {name}: job specification requires leading `%'")
+    }
+    shell.error("wait: `{name}': not a pid or valid job spec")
+}
+
+/// Waits for `job` to end, or without `force` to stop, and returns its status. Returns none when a trap or an interrupt cuts the wait short.
+fn await_or_wake(shell: *Shell, job: *Job, force: bool) -> i64? {
+    let ended = match job.inside {
+        some(inside) => inside.ended
+        none => chan[bool](1)
+    }
+    let wake = shell.trapping.wake when shell.takes_signals() else chan[bool](1)
+    let pause = 3600000 when job.group == none else 20
+    for {
+        if shell.roused() {
+            return none
+        }
+        job.settle()
+        match job.status {
+            some(status) => return some(status)
+            none => {}
+        }
+        if !force && g_stopped(job) {
+            return some(128 + signals.number(job.job_stop() ?? signals.Signal.TerminalStop))
+        }
+        select {
+            value = <-job.done => job.record(value ?? 0)
+            <-ended => return some(job.await_job())
+            <-wake => {}
+            after(pause) => {}
+        }
+    }
+}
+
+/// Runs the traps of signals that arrived, and returns whether they end the wait.
+fn roused(shell: *Shell) -> bool {
+    if !shell.takes_signals() {
+        return false
+    }
+    shell.poll_signals()
+    if shell.job_signal() != 0 {
+        shell.flow = Flow.Exit
+    }
+    !shell.trapping.waiting || shell.flow != Flow.Normal
+}
+
+/// The job, disowned process or process substitution of this shell that `name` names.
+fn child_job(shell: *Shell, name: str) -> *Job? {
+    match shell.find_job(name) {
+        some(job) => {
+            if !job.inherited {
+                return some(job)
+            }
+        }
+        none => {}
+    }
+    let id = text.parse_int(name) or return none
+    for job in shell.tasks.unlisted {
+        if job.id == id {
+            return some(job)
+        }
+    }
+    none
+}
+
+fn own_jobs(shell: *Shell) -> *Job[] {
+    var own: *Job[] = []
+    for job in shell.tasks.jobs {
+        if !job.inherited {
+            own.push(job)
+        }
+    }
+    own
+}
+
+fn substitutions_running(shell: *Shell) -> *Job[] {
+    var running: *Job[] = []
+    for job in shell.tasks.unlisted {
+        if !job.disowned {
+            running.push(job)
+        }
+    }
+    running
+}
+
+fn ended_process(shell: *Shell, id: i64) -> Ended? {
+    var index = shell.tasks.ended.len - 1
+    for index >= 0 {
+        if shell.tasks.ended[index].id == id {
+            return some(shell.tasks.ended[index])
+        }
+        index -= 1
+    }
+    none
+}
+
+/// Takes `job` out of the job table and remembers how it ended.
+pub fn drop_job(shell: *Shell, job: *Job) {
+    shell.tasks.jobs = without(shell.tasks.jobs, job)
+    shell.tasks.unlisted = without(shell.tasks.unlisted, job)
+    shell.keep_status(job)
+}
+
+fn without(jobs: *Job[], job: *Job) -> *Job[] {
+    var kept: *Job[] = []
+    for other in jobs {
+        if other != job {
+            kept.push(other)
+        }
+    }
+    kept
+}
+
+/// Remembers the status of `job`, if it has ended, for a later `wait` by process id.
+pub fn keep_status(shell: *Shell, job: *Job) {
+    let status = job.status ?? return
+    if job.inherited {
+        return
+    }
+    if shell.tasks.ended.len >= remembered_processes {
+        shell.tasks.ended = shell.tasks.ended[remembered_processes / 2..]
+    }
+    shell.tasks.ended.push(Ended { id: job.id, status })
+}
+
+/// Makes the process substitution that `child` runs the process `$!` names, and returns where its status goes.
+pub fn note_substitution(shell: *Shell, child: *Shell) -> chan[i64] {
+    for earlier in shell.tasks.unlisted {
+        earlier.settle()
+        if earlier.status != none {
+            shell.drop_job(earlier)
+        }
+    }
+    let job = new(Job { id: child.tasks.id, done: chan[i64](1), status: none, command: "" })
+    shell.tasks.unlisted.push(job)
+    shell.tasks.last_job = job.id
+    job.done
+}

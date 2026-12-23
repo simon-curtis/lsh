@@ -318,12 +318,7 @@ fn job_status(shell: *Shell, group: *Group, exit: process.Exit) -> i64 {
         Exited(code) => code
         Signaled(signal) => {
             if group.inline && signal == signals.Signal.Interrupt {
-                select {
-                    shell.trapping.pending <- "INT" => {
-                        let _ = atomic.set(shell.trapping.arrived)
-                    }
-                    else => {}
-                }
+                shell.trapping.note_arrival("INT")
             }
             128 + signals.number(signal)
         }
@@ -694,6 +689,7 @@ pub fn report_jobs(shell: *Shell) {
         if job.status == none {
             kept.push(job)
         } else {
+            shell.keep_status(job)
             lines += shell.job_line(job, false) + "\n"
         }
     }
@@ -738,16 +734,6 @@ pub fn find_job(shell: *Shell, spec: str) -> *Job? {
         }
     }
     none
-}
-
-fn drop_job(shell: *Shell, job: *Job) {
-    var kept: *Job[] = []
-    for other in shell.tasks.jobs {
-        if other != job {
-            kept.push(other)
-        }
-    }
-    shell.tasks.jobs = kept
 }
 
 fn job_or_error(shell: *Shell, name: str, argv: str[]) -> *Job? {
@@ -829,12 +815,7 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
     match job.group {
         some(group) => {
             if group.end_signal() == some(signals.Signal.Interrupt) {
-                select {
-                    shell.trapping.pending <- "INT" => {
-                        let _ = atomic.set(shell.trapping.arrived)
-                    }
-                    else => {}
-                }
+                shell.trapping.note_arrival("INT")
             }
             if group.stopped() || group.signaled() {
                 sys.set_termios(control.tty, control.modes, false) or {}
@@ -955,6 +936,8 @@ pub fn jobs(shell: *Shell, argv: str[]) -> i64 {
         for job in shell.tasks.jobs {
             if job.status == none {
                 kept.push(job)
+            } else {
+                shell.keep_status(job)
             }
         }
         shell.tasks.jobs = kept
@@ -1074,6 +1057,10 @@ pub fn disown(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         shell.drop_job(job)
+        if job.status == none && !job.inherited {
+            job.disowned = true
+            shell.tasks.unlisted.push(job)
+        }
     }
     status
 }

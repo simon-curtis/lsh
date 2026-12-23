@@ -31,6 +31,7 @@ fn run_inside(child: *Shell, job: *Job) {
     child.interrupts = atomic.int(0)
     child.trapping.pending = chan[str](16)
     child.trapping.arrived = atomic.flag()
+    child.trapping.wake = chan[bool](1)
     child.trapping.fatal = atomic.int(0)
     child.trapping.trapped = atomic.int(0)
     for name, _ in child.trapping.traps {
@@ -173,15 +174,11 @@ fn receive(inside: *Inside, signal: i64) {
     if first {
         close(inside.ended)
         let _ = atomic.add_int(inside.shell.interrupts, 1)
+        inside.shell.trapping.rouse()
         return
     }
     if !ends && inside.traps(signal) {
-        let trapping = inside.shell.trapping
-        select {
-            trapping.pending <- signal_of_number(signal) => {}
-            else => {}
-        }
-        let _ = atomic.set(trapping.arrived)
+        inside.shell.trapping.note_arrival(signal_of_number(signal))
     }
 }
 

@@ -1,0 +1,11 @@
+status 0
+none left: 127
+one: 3
+two: 4
+one again: 3
+first of both: 4
+after a bare wait: 127
+after jobs: 7
+after its job spec: 8
+in a subshell: 127
+disowned: 6

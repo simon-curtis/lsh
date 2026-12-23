@@ -1,0 +1,35 @@
+status 0
+first of two: 4
+the other: 3
+only the slow one: 3
+then: 4
+then: 127
+5 1
+127 <unset>
+7 1
+0 <unset>
+127 <unset>
+2 1
+force: 1
+after --: 1
+readonly: 1
+wait: `1x': not a valid identifier
+1
+wait: `a-b': not a valid identifier
+1
+wait: %7: no such job
+127
+wait: `99999999': not a pid or valid job spec
+127
+wait: warning: abc: job specification requires leading `%'
+wait: `abc': not a pid or valid job spec
+127
+wait: %7: no such job
+127
+wait: pid 99999999 is not a child of this shell
+127
+wait: `abc': not a pid or valid job spec
+wait: pid 1 is not a child of this shell
+127
+wait: `1x': not a pid or valid job spec
+1

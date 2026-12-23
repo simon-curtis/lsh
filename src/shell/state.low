@@ -205,6 +205,7 @@ pub struct Job {
     pub killed_with: i64 = 0
     /// A job of the shell this subshell copies, which `jobs` lists but `wait` cannot wait for.
     pub inherited: bool = false
+    pub disowned: bool = false
 }
 
 pub struct Frame {
@@ -352,6 +353,10 @@ const highest_pid = 4194304
 
 pub struct Tasks {
     pub jobs: *Job[]
+    /// The background processes that are not in the job table: process substitutions and disowned jobs.
+    pub unlisted: *Job[] = []
+    /// The background processes that ended and left the job table, the oldest first.
+    pub ended: Ended[] = []
     /// The process id of the last background job, which `$!` gives, or 0.
     pub last_job: i64 = 0
     /// The number that stands for this subshell's process id.
@@ -402,6 +407,10 @@ pub struct Trapping {
     pub pending: chan[str]
     /// Set after each signal joins `pending`, so a shell with none waiting need not lock the channel to know.
     pub arrived: atomic.Flag
+    /// Receives a value after `arrived` is set, for a `wait` to go on.
+    pub wake: chan[bool]
+    /// `wait` waits, until a trap other than CHLD's runs.
+    pub waiting: bool = false
     pub watched: str[]
     /// The signals that have a trap, one bit each, for the task that receives them.
     pub trapped: atomic.Int
@@ -509,6 +518,8 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.tasks.runs_jobs = false
     child.flow = Flow.Normal
     child.tasks.jobs = inherited_jobs(shell.tasks.jobs)
+    child.tasks.unlisted = []
+    child.tasks.ended = []
     child.dirstack = copy_strs(shell.dirstack)
     child.tasks.owned = []
     child.tasks.held = []
