@@ -1,0 +1,36 @@
+status 0
+script
+late
+status 3
+script
+nested
+status 0
+script
+outer
+inner
+status 0
+script
+disowned
+status 0
+script
+kill 1
+status 0
+script
+status 0
+script
+status 0
+script
+late
+end
+status 0
+inside
+status 0
+script
+exit
+late
+status 0
+script
+ended
+status 0
+script
+status 0

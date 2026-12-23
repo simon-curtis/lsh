@@ -28,12 +28,17 @@ pub struct Inside {
     counted: atomic.Flag
     /// Where the end of the job is counted, which is nowhere for a pipeline whose stages count instead.
     parent: atomic.Int
+    /// What the process outlasts, where the job is part of that.
+    remains: *Remains? = none
+    /// Set once the process can end without the job.
+    released: atomic.Flag
 }
 
 /// Makes `child` the copy of the shell that runs `job`, with signals of its own.
 fn run_inside(child: *Shell, job: *Job) {
     let parent = atomic.int(uncounted) when child.trapping.children.stages_only else child.trapping.children.parent
-    let inside = new(Inside { shell: child, lock: sync.mutex(), signal: atomic.int(0), ended: chan[bool](1), started: chan[i64](1), leaving: atomic.flag(), finished: atomic.flag(), counted: atomic.flag(), parent })
+    let inside = new(Inside { shell: child, lock: sync.mutex(), signal: atomic.int(0), ended: chan[bool](1), started: chan[i64](1), leaving: atomic.flag(), finished: atomic.flag(), counted: atomic.flag(), parent, released: atomic.flag() })
+    child.tasks.remains.enlist(inside)
     job.inside = some(inside)
     child.tasks.inside = some(inside)
     child.interrupts = atomic.int(0)
@@ -76,6 +81,10 @@ fn finish_inside(shell: *Shell, done: chan[i64]) {
         none => {}
     }
     done <- shell.status
+    match inside {
+        some(job) => job.let_go_of_process()
+        none => {}
+    }
 }
 
 /// Whether this shell runs a whole background job, not a subshell of one.
@@ -206,6 +215,7 @@ fn receive(inside: *Inside, signal: i64) {
     }
     if first {
         close(inside.ended)
+        spawn inside.release_ended()
         let _ = atomic.add_int(inside.shell.interrupts, 1)
         inside.shell.trapping.rouse()
         return
@@ -291,8 +301,12 @@ fn see_through(shell: *Shell, child: *process.ChildHandle) -> process.Exit? {
     if !taken {
         return inside.await_child(child)
     }
+    let programs = shell.tasks.remains.programs
+    let _ = atomic.add_int(programs, 1)
     inside.become_program(child)
+    inside.let_go_of_process()
     let exit = inside.ended_as(process.wait_on(child) or process.Exit.Exited(1))
+    let _ = atomic.add_int(programs, -1)
     inside.note_exit(exit)
     some(exit)
 }

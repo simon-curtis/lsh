@@ -1,5 +1,6 @@
 import chars
 import host
+import std/atomic
 import std/io
 import std/os
 import std/sys
@@ -2843,6 +2844,11 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         if pid == shell.invocation.pid {
+            if atomic.is_set(shell.tasks.remains.script_over) {
+                shell.error("kill: ({pid}) - No such process")
+                status = 1
+                continue
+            }
             if sig != "0" {
                 shell.signal_self(sig)
             }

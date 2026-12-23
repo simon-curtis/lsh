@@ -1,0 +1,87 @@
+import std/atomic
+import std/sync
+import std/time
+import std/time/duration
+
+/// What still runs in this process when the script ends, shared by every shell in it. Bash runs these in processes of their own, which go on after it.
+pub struct Remains {
+    /// The background jobs that run inside the shell.
+    jobs: sync.WaitGroup
+    /// The output substitutions, which read what the shell wrote to them.
+    readers: sync.WaitGroup
+    /// How many programs that background jobs became still run. They need nothing from this process.
+    programs: atomic.Int
+    /// Set once the script has ended, so that `$$` names no process for the jobs that go on.
+    pub script_over: atomic.Flag
+}
+
+fn new_remains() -> *Remains {
+    new(Remains { jobs: sync.wait_group(), readers: sync.wait_group(), programs: atomic.int(0), script_over: atomic.flag() })
+}
+
+/// Lets background jobs and output substitutions finish once the script is over, before the process ends and they with it. An interactive shell does not wait for its jobs.
+pub fn finish_remains(shell: *Shell) {
+    let remains = shell.tasks.remains
+    let _ = atomic.set(remains.script_over)
+    shell.close_owned()
+    if shell.opts.interactive {
+        shell.await_readers()
+        return
+    }
+    sync.wait(remains.jobs)
+    shell.await_readers()
+    sync.wait(remains.jobs)
+}
+
+/// Waits for the output substitutions, for one second at most while a program or a job goes on that can keep their pipes open.
+fn await_readers(shell: *Shell) {
+    let remains = shell.tasks.remains
+    if atomic.load_int(remains.programs) == 0 && !shell.has_running_jobs() {
+        sync.wait(remains.readers)
+        return
+    }
+    let finished = chan[bool](1)
+    spawn remains.report_readers(finished)
+    select {
+        <-finished => {}
+        after(1000) => {}
+    }
+}
+
+fn report_readers(remains: *Remains, finished: chan[bool]) {
+    sync.wait(remains.readers)
+    finished <- true
+}
+
+/// Counts `inside` as a job the process has to outlast.
+fn enlist(remains: *Remains, inside: *Inside) {
+    sync.add(remains.jobs, 1)
+    inside.remains = some(remains)
+}
+
+/// Lets the process end without the job.
+fn let_go_of_process(inside: *Inside) {
+    let remains = inside.remains ?? return
+    if atomic.set(inside.released) {
+        sync.done(remains.jobs)
+    }
+}
+
+/// Lets the process end without the job this shell runs.
+fn leave_process(shell: *Shell) {
+    match shell.tasks.inside {
+        some(inside) => inside.let_go_of_process()
+        none => {}
+    }
+}
+
+/// Lets the process end without a job that a signal ended while it waits for input, as `await_done` does.
+fn release_ended(inside: *Inside) {
+    for {
+        time.sleep_for(duration.milliseconds(100))
+        if !atomic.is_set(inside.leaving) || atomic.is_set(inside.finished) {
+            inside.let_go_of_process()
+            return
+        }
+    }
+}

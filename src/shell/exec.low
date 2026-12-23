@@ -87,6 +87,9 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     child.run_inside(job)
     child.tasks.held = child.hold_fds()
     let lone = lone_command(body)
+    if lone && only_sleeps(body.first.commands[0]) {
+        child.leave_process()
+    }
     child.tasks.last_in_job = lone
     child.enter_subshell(lone_command(command))
     spawn child.run_background(body, job.done)
@@ -105,6 +108,14 @@ fn lone_command(body: syntax.AndOr) -> bool {
         return false
     }
     body.first.commands[0].is_simple()
+}
+
+/// Whether `command` is a plain `sleep`, whose end means nothing once the script is over.
+fn only_sleeps(command: syntax.Command) -> bool {
+    match command {
+        Simple(simple) => simple.words.len > 0 && syntax.plain_text(simple.words[0]) == "sleep"
+        _ => false
+    }
 }
 
 fn is_simple(command: syntax.Command) -> bool {
@@ -1596,7 +1607,7 @@ fn start_substitution(shell: *Shell, body: *syntax.List, output: bool) -> i64 ! 
     child.tasks.owned.push(theirs)
     let done = shell.note_substitution(child)
     if output {
-        sync.add(shell.tasks.readers, 1)
+        sync.add(shell.tasks.remains.readers, 1)
         spawn child.run_reader(body, done)
     } else {
         spawn child.run_capture(body, done)
@@ -1606,29 +1617,8 @@ fn start_substitution(shell: *Shell, body: *syntax.List, output: bool) -> i64 ! 
 
 /// Runs the body of an output substitution, which the shell lets finish before the process ends.
 fn run_reader(shell: *Shell, body: *syntax.List, done: chan[i64]) {
-    let readers = shell.tasks.readers
     shell.run_capture(body, done)
-    sync.done(readers)
-}
-
-/// Lets the output substitutions read what the shell wrote to them, before the process ends and they with it. While a background job runs, which can keep their pipes open, they have one second.
-pub fn await_readers(shell: *Shell) {
-    shell.close_owned()
-    let finished = chan[bool](1)
-    spawn report_readers(shell.tasks.readers, finished)
-    if shell.has_running_jobs() {
-        select {
-            <-finished => {}
-            after(1000) => {}
-        }
-        return
-    }
-    <-finished
-}
-
-fn report_readers(readers: sync.WaitGroup, finished: chan[bool]) {
-    sync.wait(readers)
-    finished <- true
+    sync.done(shell.tasks.remains.readers)
 }
 
 /// The pipe to the process substitution that is the whole target of `redir`, or none for any other target. No path is opened, so it also works on Windows, where a pipe has none.
@@ -2487,7 +2477,7 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     child.tasks.inside = shell.tasks.inside
     child.tasks.terminals = shell.tasks.terminals
     child.tasks.holds = shell.tasks.holds
-    child.tasks.readers = shell.tasks.readers
+    child.tasks.remains = shell.tasks.remains
     child.interrupts = shell.interrupts
     shell.adopt(child)
     let _ = child.run_source(src)

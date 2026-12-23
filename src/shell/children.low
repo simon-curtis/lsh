@@ -1,5 +1,4 @@
 import std/atomic
-import std/sync
 
 /// What a counter of ended children holds while the shell has no CHLD trap, so ends are not counted.
 const uncounted: i64 = -1
@@ -55,7 +54,6 @@ fn fork_job(shell: *Shell) -> *Shell {
     if shell.trapping.children.running {
         child.trapping.children.parent = shell.trapping.children.ended
     }
-    child.tasks.readers = sync.wait_group()
     child
 }
 

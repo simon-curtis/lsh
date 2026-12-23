@@ -123,7 +123,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - A `CHLD` trap runs for a background job that ends but not for one that stops, where bash under `set -m` runs it for both. A trap that is one `( ... )` runs once for each child, where bash runs it again after every command that follows.
 - A signal that `kill` sends to `$$` from a subshell ends the whole shell, at once while it waits and otherwise after the command it runs, so the rest of that subshell does not run, where bash's subshell process goes on.
 - A signal that ends the shell also ends the shell scripts it runs inside its own process, after their `EXIT` traps, where bash's child process goes on.
-- At the end of a script, lsh waits until each `>(...)` has read its input, as in `exec > >(tee log)`, where bash ends at once and leaves the process behind. While a background job still runs, lsh waits one second at most.
+- At the end of a script, lsh waits for the background jobs that run inside it, such as `{ sleep 1; echo late; } &`, and until each `>(...)` has read its input, where bash ends at once and leaves their processes behind. For such a job `$$` then names no process, so `kill $$` fails. lsh does not wait for a program that a job became, as `server &` or by `exec`, for a job that is only `sleep` or for one that waits for a key at the terminal, and an interactive shell does not wait for its jobs. While such a program runs, a `>(...)` has one second.
 - `ulimit` and `times` report fixed values.
 - `bind` accepts readline settings and ignores them.
 - `read -e` has the keys of the prompt's editor and completes file names on Tab. `-E` does the same.

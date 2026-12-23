@@ -119,7 +119,7 @@ fn run_from_input(session: *shell.Shell, line: CommandLine) {
     session.startup(line.start)
     if session.opts.interactive {
         shell.interactive(session)
-        session.await_readers()
+        session.finish_remains()
         session.quit(session.status)
         return
     }
@@ -216,6 +216,6 @@ fn finish(session: *shell.Shell) {
     session.flow = shell.Flow.Normal
     session.claim_end()
     session.run_exit_trap()
-    session.await_readers()
+    session.finish_remains()
     session.quit(session.status)
 }

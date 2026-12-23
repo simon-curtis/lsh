@@ -210,9 +210,18 @@ fn idle(input: *Input, pause: i64) ! io.Error {
     if left <= 0 {
         fail io.Error.TimedOut
     }
+    input.stop_outlasting()
     let stepped = input.shell.step_aside()
     time.sleep_for(duration.nanoseconds(pause when pause < left else left))
     input.shell.step_back(stepped)
+}
+
+/// Lets the process end without a job that waits for a key once the script is over, since nobody may ever press one.
+fn stop_outlasting(input: *Input) {
+    let tasks = input.shell.tasks
+    if input.terminal && input.deadline == none && atomic.is_set(tasks.remains.script_over) {
+        input.shell.leave_process()
+    }
 }
 
 /// Runs the traps of signals that arrived, as bash does while `read` waits, and returns whether one of them or Ctrl+C ends the read.
