@@ -1,0 +1,11 @@
+status 0
+rc=0
+new
+rc=0
+two
+read-only
+rc=0
+new
+edited
+kept
+old

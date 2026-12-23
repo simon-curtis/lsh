@@ -628,7 +628,7 @@ pub fn rename(context: Io, origin: str, target: str) ! io.Error {
                 sys.rmdir(destination)?
             } else if present.kind == Dir {
                 fail IsDir
-            } else if moved.kind == Symlink || present.kind == Symlink {
+            } else if moved.kind == Symlink || present.kind == Symlink || present.mode & 0o200 == 0 {
                 rename_over(source, destination)?
                 return
             }
@@ -693,7 +693,7 @@ fn respell(source: str, destination: str) ! io.Error {
     }
 }
 
-/// Renames `source` over `destination` where one is a link, which Windows refuses for a link to a directory. The old entry waits under another name, and returns to its own if the rename fails.
+/// Renames `source` over `destination` where one is a link or the old entry is read-only, since Windows refuses to replace a link to a directory or a read-only file. The old entry waits under another name, and returns to its own if the rename fails.
 fn rename_over(source: str, destination: str) ! io.Error {
     let aside = fresh_beside(destination)
     sys.rename(destination, aside)?
