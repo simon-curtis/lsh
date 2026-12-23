@@ -179,6 +179,7 @@ pub struct Options {
     pub nounset: bool = false
     pub pipefail: bool = false
     pub errtrace: bool = false
+    pub functrace: bool = false
     pub noglob: bool = false
     pub noclobber: bool = false
     pub xtrace: bool = false
@@ -319,6 +320,8 @@ pub struct Shell {
     patterns: [str: *regexp.Regex] = [:]
     /// The functions `export -f` marks, passed to programs as `BASH_FUNC_name%%`.
     pub exported_functions: [str: bool] = [:]
+    /// The functions `declare -ft` marks, which inherit the DEBUG and RETURN traps, in a map that subshells share and that is replaced rather than changed.
+    traced_functions: [str: bool] = [:]
     pub aliases: [str: str]
     pub opts: *Options
     pub cwd: str
@@ -455,6 +458,12 @@ pub struct Trapping {
     pub parent_traps: [str: str] = [:]
     pub own_traps: bool = true
     pub in_trap: bool
+    /// The DEBUG, ERR and RETURN traps that run now, none of which runs inside itself.
+    pub running: str[] = []
+    /// The parent shell ran the DEBUG trap for the command of this pipeline stage or background job.
+    pub announced: bool = false
+    /// The status before `return`, which the RETURN trap sees.
+    pub before_return: i64 = 0
     /// The status the shell ends with while its EXIT trap runs.
     pub leaving: i64? = none
     /// The names of signals that arrived and whose traps have not run yet.
@@ -537,7 +546,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     }
     let traps: [str: str] = [:]
     for key, value in shell.trapping.traps {
-        if key != "EXIT" && value.len == 0 {
+        if key != "EXIT" && (value.len == 0 || shell.reaches_subshells(key)) {
             traps[key] = value
         }
     }
@@ -576,6 +585,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.trapping.traps = traps
     child.trapping.parent_traps = shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps
     child.trapping.own_traps = false
+    child.trapping.announced = false
     child.trapping.leaving = none
     child.own_completions = false
     child.disabled = copy_flags(shell.disabled)
@@ -603,6 +613,20 @@ pub fn fork_state(shell: *Shell) -> *Shell {
         child.quiet_errexit = shell.quiet_errexit
     }
     child
+}
+
+/// Sets the trap `name` in a new table, since a subshell may still read the one it was copied from.
+fn set_trap(trapping: *Trapping, name: str, action: str) {
+    let traps = copy_pairs(trapping.traps)
+    traps[name] = action
+    trapping.traps = traps
+}
+
+/// Takes the trap `name` out, in a new table as `set_trap` does.
+fn clear_trap(trapping: *Trapping, name: str) {
+    var traps = copy_pairs(trapping.traps)
+    traps.delete(name)
+    trapping.traps = traps
 }
 
 fn copy_flags(flags: [str: bool]) -> [str: bool] {

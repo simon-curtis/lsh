@@ -63,6 +63,9 @@ fn forks(compound: *syntax.Compound) -> bool {
 fn background(shell: *Shell, command: syntax.AndOr) {
     let body = unwrapped(command)
     let child = shell.fork_job()
+    if lone_command(command) {
+        shell.forewarn(child, command.first.commands[0])
+    }
     if command.rest.len == 0 && command.first.commands.len > 1 && !command.first.timed {
         child.trapping.children.count_stages()
     }
@@ -126,10 +129,11 @@ fn run_command_alone(shell: *Shell, command: syntax.Command) -> i64 {
 
 /// Runs an and-or list. `set -e` applies only to the last pipeline, and only when it runs.
 pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
+    let armed = shell.has_err_trap()
     if and_or.rest.len == 0 {
         let status = shell.run_command_alone(and_or.first.commands[0]) when is_lone(and_or.first) && !shell.tasks.runs_jobs else shell.run_pipeline(and_or.first)
         if shell.flow == Flow.Normal {
-            shell.check_errexit(and_or.first, status)
+            shell.check_errexit(and_or.first, status, armed)
         }
         return status
     }
@@ -156,7 +160,7 @@ pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
         }
         status = shell.run_pipeline(pipeline)
         if last && shell.flow == Flow.Normal {
-            shell.check_errexit(pipeline, status)
+            shell.check_errexit(pipeline, status, armed)
         }
     }
     if quiet {
@@ -166,7 +170,12 @@ pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
     status
 }
 
-fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64) {
+fn has_err_trap(shell: *Shell) -> bool {
+    shell.trapping.traps.len > 0 && shell.trapping.traps["ERR"] != none
+}
+
+/// Applies `set -e` and, when it was set before the pipeline ran, the ERR trap.
+fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64, armed: bool) {
     if status == 0 || pipeline.negate {
         return
     }
@@ -176,13 +185,15 @@ fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64) {
     if pipeline.commands.len == 1 && !is_leaf(pipeline.commands[0]) {
         return
     }
-    if shell.opts.errexit || shell.trapping.traps["ERR"] != none {
+    if shell.opts.errexit || armed {
         shell.run_child_trap()
     }
     if shell.flow != Flow.Normal {
         return
     }
-    shell.run_err_trap()
+    if armed {
+        let _ = shell.run_hook("ERR", "error trap")
+    }
     if shell.opts.errexit {
         shell.flow = Flow.Exit
     }
@@ -203,23 +214,128 @@ fn is_leaf(command: syntax.Command) -> bool {
     }
 }
 
-fn run_err_trap(shell: *Shell) {
-    let action = shell.trapping.traps["ERR"] ?? return
-    if action.len == 0 || shell.trapping.in_trap || (shell.frames.len > 0 && !shell.opts.errtrace) {
+/// Runs the DEBUG trap for the command at `line`, and returns whether the command is to be skipped, as a trap that fails asks for under `extdebug`.
+fn debug_skips(shell: *Shell, line: i64) -> bool {
+    if shell.trapping.traps.len == 0 || shell.trapping.traps["DEBUG"] == none {
+        return false
+    }
+    if shell.trapping.announced {
+        shell.trapping.announced = false
+        return false
+    }
+    if line > 0 {
+        shell.lineno = line
+    }
+    let result = shell.run_hook("DEBUG", "debug trap")
+    if shell.flow != Flow.Normal {
+        return true
+    }
+    if result == 0 || shell.shopts["extdebug"] != some(true) {
+        return false
+    }
+    if result == 2 && (shell.frames.len > 0 || shell.sources > 0) {
+        shell.trapping.before_return = shell.status
+        shell.flow = Flow.Return
+    }
+    true
+}
+
+/// Runs the DEBUG trap before the shell copies itself for `command`, so that the copy does not.
+fn forewarn(shell: *Shell, child: *Shell, command: syntax.Command) {
+    match command {
+        Simple(simple) => {
+            let _ = shell.debug_skips(simple.line)
+            child.trapping.announced = true
+        }
+        _ => {}
+    }
+}
+
+/// Runs the trap `name`, one of DEBUG, ERR and RETURN, unless it is running, and returns the status of its action.
+fn run_hook(shell: *Shell, name: str, origin: str) -> i64 {
+    let action = shell.trapping.traps[name] ?? ""
+    if action.len == 0 || shell.trapping.running.contains(name) {
+        return 0
+    }
+    let line = shell.lineno
+    let in_trap = shell.trapping.in_trap
+    shell.trapping.running.push(name)
+    let result = shell.run_trap(action, origin)
+    shell.trapping.running = shell.trapping.running[..shell.trapping.running.len - 1]
+    shell.trapping.in_trap = in_trap
+    shell.lineno = line
+    result
+}
+
+/// Whether a function leaves the trap `name` alone: with `set -T`, `set -E` or, when `traced`, its own `declare -ft` it does, and otherwise the trap waits until the function returns.
+fn keeps_trap(shell: *Shell, name: str, traced: bool) -> bool {
+    shell.opts.errtrace when name == "ERR" else traced || shell.opts.functrace
+}
+
+/// Whether a subshell inherits the action of the trap `name`.
+fn reaches_subshells(shell: *Shell, name: str) -> bool {
+    syntax.one_of(name, ["DEBUG", "ERR", "RETURN"]) && shell.keeps_trap(name, false)
+}
+
+/// Takes the traps among `names` that a function or sourced file does not inherit out of the table, and returns them.
+fn withhold_traps(shell: *Shell, names: str[], traced: bool) -> [str: str]? {
+    let traps = shell.trapping.traps
+    if traps.len == 0 {
+        return none
+    }
+    var withheld: [str: str]? = none
+    for name in names {
+        let action = traps[name] ?? continue
+        if shell.keeps_trap(name, traced) {
+            continue
+        }
+        let held = withheld ?? [:]
+        held[name] = action
+        withheld = some(held)
+        shell.trapping.clear_trap(name)
+    }
+    withheld
+}
+
+/// Puts back the traps `withheld`, except where the function set one of its own.
+fn give_back_traps(shell: *Shell, withheld: [str: str]?) {
+    let held = withheld ?? return
+    for name, action in held {
+        if shell.trapping.traps[name] == none {
+            shell.trapping.set_trap(name, action)
+        }
+    }
+}
+
+fn run_return_trap(shell: *Shell) {
+    if shell.flow != Flow.Normal && shell.flow != Flow.Return {
         return
     }
-    shell.run_trap(action, "error trap")
+    let status = shell.status
+    let returned = shell.flow == Flow.Return
+    shell.flow = Flow.Normal
+    if shell.trapping.traps.len == 0 || shell.trapping.traps["RETURN"] == none {
+        return
+    }
+    if returned {
+        shell.status = shell.trapping.before_return
+    }
+    let _ = shell.run_hook("RETURN", "return trap")
+    if shell.flow != Flow.Exit {
+        shell.status = status
+    }
 }
 
 /// Runs a trap's `action`; `origin` is what bash calls the trap in a syntax error.
-pub fn run_trap(shell: *Shell, action: str, origin: str) {
+pub fn run_trap(shell: *Shell, action: str, origin: str) -> i64 {
     let saved = shell.status
     shell.trapping.in_trap = true
-    let _ = shell.eval_text(action, origin)
+    let result = shell.eval_text(action, origin)
     shell.trapping.in_trap = false
     if shell.flow != Flow.Exit {
         shell.status = saved
     }
+    result
 }
 
 pub fn run_exit_trap(shell: *Shell) {
@@ -255,7 +371,7 @@ fn end_abandon(shell: *Shell) {
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
 pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
     let parser = syntax.parser(src)
-    parser.base_line = shell.lineno when origin == "eval" && shell.lineno > 0 else 1
+    parser.base_line = shell.lineno when shell.lineno > 0 && syntax.one_of(origin, ["eval", "error trap", "debug trap", "return trap"]) else 1
     parser.aliases = shell.aliases
     parser.expand_aliases = shell.opts.expand_aliases
     for {
@@ -514,6 +630,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
             break
         }
         let child = shell.fork_state()
+        shell.forewarn(child, command)
         child.enter_subshell(command.is_simple())
         var ends: i64[] = []
         if index > 0 {
@@ -679,16 +796,19 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
             }
         }
         While(cond, list, until) => shell.run_while(cond, list, until)
-        For(name, words, list) => shell.run_for(name, words, list)
-        Select(name, words, list) => shell.run_select(name, words, list)
+        For(name, words, list, line) => shell.run_for(name, words, list, line)
+        Select(name, words, list, line) => shell.run_select(name, words, list, line)
         Coproc(name, body) => shell.start_coproc(name, body)
         ArithFor(init, test, step, list, line) => {
             shell.lineno = line
             shell.run_arith_for(init, test, step, list)
         }
-        Case(subject, arms) => shell.run_case(subject, arms)
+        Case(subject, arms, line) => shell.run_case(subject, arms, line)
         Arith(word, line) => {
             shell.lineno = line
+            if shell.debug_skips(line) {
+                return 0
+            }
             let expr = shell.expand_one(word) catch {
                 failure => return shell.fault_status(failure)
             }
@@ -700,6 +820,9 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
         }
         Test(condition, line) => {
             shell.lineno = line
+            if shell.debug_skips(line) {
+                return 0
+            }
             let succeeded = shell.cond(condition) catch {
                 failure => {
                     let _ = shell.fault_status(failure when shell.flow != Flow.Normal else failure.within("[["))
@@ -790,7 +913,8 @@ fn run_while(shell: *Shell, cond: *syntax.List, body: *syntax.List, until: bool)
 }
 
 /// Runs a `select` loop: shows the numbered menu and `PS3` on standard error, reads a line into `REPLY` and sets `name` to the chosen item, or to empty for a bad choice. An empty line shows the menu again, and end of input ends the loop after a newline on standard output, as bash writes it.
-fn run_select(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+fn run_select(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List, line: i64) -> i64 {
+    shell.lineno = line
     let items = match words {
         some(given) => shell.expand_words(given) catch {
             failure => return shell.fault_status(failure)
@@ -907,7 +1031,8 @@ fn free_fd(shell: *Shell, from: i64) -> i64 {
     descriptor
 }
 
-fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List, line: i64) -> i64 {
+    shell.lineno = line
     let items = match words {
         some(given) => shell.expand_words(given) catch {
             failure => return shell.fault_status(failure)
@@ -917,6 +1042,12 @@ fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) 
     var status = 0
     shell.loops += 1
     for item in items {
+        if shell.debug_skips(line) {
+            if shell.flow != Flow.Normal {
+                break
+            }
+            continue
+        }
         if !shell.set(name, item) {
             shell.error("{name}: readonly variable")
             status = 1
@@ -936,6 +1067,9 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
     let first = shell.expand_one(init) catch {
         failure => return shell.fault_status(failure)
     }
+    if text.trim(first).len > 0 && shell.debug_skips(0) {
+        return 0
+    }
     shell.arith(first) catch {
         failure => return shell.fault_status(failure.within("(("))
     }
@@ -949,6 +1083,9 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
             }
         }
         if text.trim(condition).len > 0 {
+            if shell.debug_skips(0) {
+                break
+            }
             let value = shell.arith(condition) catch {
                 failure => {
                     status = shell.fault_status(failure.within("(("))
@@ -969,6 +1106,9 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
                 break
             }
         }
+        if text.trim(advance).len > 0 && shell.debug_skips(0) {
+            break
+        }
         shell.arith(advance) catch {
             failure => {
                 status = shell.fault_status(failure.within("(("))
@@ -981,7 +1121,11 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
     status
 }
 
-fn run_case(shell: *Shell, subject: syntax.Word, arms: syntax.Arm[]) -> i64 {
+fn run_case(shell: *Shell, subject: syntax.Word, arms: syntax.Arm[], line: i64) -> i64 {
+    shell.lineno = line
+    if shell.debug_skips(line) {
+        return 0
+    }
     let value = shell.expand_one(subject) catch {
         failure => return shell.fault_status(failure)
     }
@@ -1478,6 +1622,9 @@ fn finish_deferred(shell: *Shell, mark: i64) {
 
 fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
     shell.lineno = simple.line
+    if shell.trapping.traps.len > 0 && shell.debug_skips(simple.line) {
+        return shell.status when shell.flow != Flow.Normal else 0
+    }
     let substitutions = shell.substitutions
     let argv = if simple.words.len > 0 {
         shell.expand_words(simple.words) catch {
@@ -1859,15 +2006,15 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
     let loops = shell.loops
     let scan = shell.scan
     shell.loops = 0
-    let _ = shell.run_command(*definition.body)
+    let withheld = shell.withhold_traps(["DEBUG", "ERR", "RETURN"], shell.traced_functions[definition.name] != none)
+    if !shell.debug_skips(definition.line) {
+        let _ = shell.run_command(*definition.body)
+    }
     shell.run_child_trap()
-    if shell.flow == Flow.Return {
-        shell.flow = Flow.Normal
-    }
-    let returning = shell.trapping.traps["RETURN"] ?? ""
-    if returning.len > 0 && !shell.trapping.in_trap && shell.flow == Flow.Normal {
-        shell.run_trap(returning, "return trap")
-    }
+    shell.lineno = definition.line
+    shell.run_return_trap()
+    shell.lineno = shell.frames[shell.frames.len - 1].line
+    shell.give_back_traps(withheld)
     shell.loops = loops
     match shell.frames[shell.frames.len - 1].options {
         some(options) => {

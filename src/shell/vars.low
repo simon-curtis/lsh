@@ -573,6 +573,8 @@ fn apply_attributes(variable: *Var, enabled: str, disabled: str) {
 
 /// `declare -f` and `-F`, and `export -f`: marks the named functions exported with `x` in `enabled` and not with it in `disabled`, or prints them, or every function, as bash does.
 fn declare_functions(shell: *Shell, command: str, names: str[], only_names: bool, enabled: str, disabled: str) -> i64 {
+    let traced = text.index_byte(enabled, 't') >= 0
+    let untraced = text.index_byte(disabled, 't') >= 0
     let export = command == "export" || text.index_byte(enabled, 'x') >= 0
     let unexport = text.index_byte(disabled, 'x') >= 0 || (command == "export" && text.index_byte(enabled, 'n') >= 0)
     if names.len == 0 {
@@ -585,7 +587,7 @@ fn declare_functions(shell: *Shell, command: str, names: str[], only_names: bool
         all.sort_strs()
         var output = ""
         for name in all {
-            let flags = "fx" when shell.exported_functions[name] != none else "f"
+            let flags = shell.function_letters(name)
             if !only_names {
                 output += syntax.function_text(shell.functions[name] ?? continue) + "\n"
                 if flags == "f" {
@@ -606,18 +608,37 @@ fn declare_functions(shell: *Shell, command: str, names: str[], only_names: bool
             status = 1
             continue
         }
+        if traced || untraced {
+            shell.trace_function(name, traced)
+        }
         if unexport {
             shell.exported_functions.delete(name)
         } else if export {
             shell.exported_functions[name] = true
         } else if only_names {
             output += "{name}\n"
-        } else {
+        } else if !traced && !untraced {
             output += syntax.function_text(function) + "\n"
         }
     }
     let _ = shell.out(output)
     status
+}
+
+/// The letters `declare -F` shows for the function `name`.
+fn function_letters(shell: *Shell, name: str) -> str {
+    "f{"t" when shell.traced_functions[name] != none else ""}{"x" when shell.exported_functions[name] != none else ""}"
+}
+
+/// Sets or takes back the trace attribute of the function `name`.
+fn trace_function(shell: *Shell, name: str, traced: bool) {
+    var functions = copy_flags(shell.traced_functions)
+    if traced {
+        functions[name] = true
+    } else {
+        functions.delete(name)
+    }
+    shell.traced_functions = functions
 }
 
 /// Defines the functions a parent shell exported as `BASH_FUNC_name%%=() {...}`, and keeps the other entries of `inherited` to pass on.

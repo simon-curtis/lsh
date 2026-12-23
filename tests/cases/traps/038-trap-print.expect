@@ -1,0 +1,15 @@
+status 0
+trap -- 'echo "bye"' EXIT
+trap -- 'echo hup' SIGHUP
+trap -- 'echo term' SIGTERM
+trap -- ':' ERR
+trap -- ':;' RETURN
+trap -- 'echo term' SIGTERM
+trap -- 'echo hup' SIGHUP
+echo hup
+-P requires at least one signal name
+2
+NONE: invalid signal specification
+1
+trap -- 'echo term' SIGTERM
+bye

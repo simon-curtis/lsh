@@ -678,7 +678,7 @@ pub fn abandoning(shell: *Shell, failure: Fault) -> Fault {
 fn flags(shell: *Shell) -> str {
     let options = shell.opts
     var out = ""
-    for flag in [Flag { set: options.allexport, letter: "a" }, Flag { set: options.errexit, letter: "e" }, Flag { set: options.noglob, letter: "f" }, Flag { set: true, letter: "h" }, Flag { set: options.interactive, letter: "i" }, Flag { set: options.monitor, letter: "m" }, Flag { set: options.noexec, letter: "n" }, Flag { set: options.nounset, letter: "u" }, Flag { set: options.verbose, letter: "v" }, Flag { set: options.xtrace, letter: "x" }, Flag { set: true, letter: "B" }, Flag { set: options.noclobber, letter: "C" }, Flag { set: options.errtrace, letter: "E" }, Flag { set: options.histexpand, letter: "H" }] {
+    for flag in [Flag { set: options.allexport, letter: "a" }, Flag { set: options.errexit, letter: "e" }, Flag { set: options.noglob, letter: "f" }, Flag { set: true, letter: "h" }, Flag { set: options.interactive, letter: "i" }, Flag { set: options.monitor, letter: "m" }, Flag { set: options.noexec, letter: "n" }, Flag { set: options.nounset, letter: "u" }, Flag { set: options.verbose, letter: "v" }, Flag { set: options.xtrace, letter: "x" }, Flag { set: true, letter: "B" }, Flag { set: options.noclobber, letter: "C" }, Flag { set: options.errtrace, letter: "E" }, Flag { set: options.histexpand, letter: "H" }, Flag { set: options.functrace, letter: "T" }] {
         if flag.set {
             out += flag.letter
         }

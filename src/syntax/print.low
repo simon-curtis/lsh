@@ -409,8 +409,8 @@ fn put_compound(printer: *Printer, compound: *Compound) {
         }
         If(clauses, otherwise) => printer.put_if(clauses, otherwise)
         While(cond, body, until) => printer.put_while(cond, body, "until" when until else "while")
-        For(name, words, body) => printer.put_for("for", name, words, body)
-        Select(name, words, body) => printer.put_for("select", name, words, body)
+        For(name, words, body, _) => printer.put_for("for", name, words, body)
+        Select(name, words, body, _) => printer.put_for("select", name, words, body)
         Coproc(name, body) => {
             printer.put("coproc ")
             match *body {
@@ -424,7 +424,7 @@ fn put_compound(printer: *Printer, compound: *Compound) {
             printer.put("for ((" + arith_for_part(init, Quoting.Bare) + "; " + arith_for_part(test, Quoting.Bare) + "; " + arith_for_part(step, Quoting.Arith) + "))")
             printer.put_do_done(body)
         }
-        Case(subject, arms) => printer.put_case(subject, arms)
+        Case(subject, arms, _) => printer.put_case(subject, arms)
         Arith(expr, _) => printer.put("((" + parts_text(expr.parts, Quoting.Arith) + "))")
         Test(cond, _) => printer.put("[[ " + cond_text(cond) + " ]]")
     }

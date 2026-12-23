@@ -3,6 +3,7 @@ import host
 import std/io
 import std/os
 import std/sys
+import std/slices
 import std/text
 import std/time
 import std/unicode
@@ -1078,6 +1079,7 @@ fn return_builtin(shell: *Shell, argv: str[]) -> i64 {
         return 2
     }
     let code = shell.number_arg(argv, shell.status) ?? 2
+    shell.trapping.before_return = shell.status
     shell.status = code & 255
     shell.flow = Flow.Return
     shell.status
@@ -1142,6 +1144,7 @@ pub fn option_value(shell: *Shell, name: str) -> bool? {
         "nounset" => shell.opts.nounset
         "pipefail" => shell.opts.pipefail
         "errtrace" => shell.opts.errtrace
+        "functrace" => shell.opts.functrace
         "noglob" => shell.opts.noglob
         "noclobber" => shell.opts.noclobber
         "xtrace" => shell.opts.xtrace
@@ -1178,6 +1181,9 @@ pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
         }
         "errtrace" => {
             shell.opts.errtrace = enabled
+        }
+        "functrace" => {
+            shell.opts.functrace = enabled
         }
         "noglob" => {
             shell.opts.noglob = enabled
@@ -1481,6 +1487,11 @@ pub fn set_shopt(shell: *Shell, name: str, enabled: bool) -> bool {
             let breaks = text.replace(shell.get_or("COMP_WORDBREAKS", ""), "@", "")
             let _ = shell.set("COMP_WORDBREAKS", "@" + breaks when enabled else breaks)
         }
+        "extdebug" => {
+            shell.shopts[name] = enabled
+            shell.opts.functrace = enabled
+            shell.opts.errtrace = enabled
+        }
         "login_shell" => {}
         "restricted_shell" => {}
         _ => {
@@ -1729,14 +1740,14 @@ fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
     }
     shell.sources += 1
     shell.files.push(name)
+    let withheld = shell.withhold_traps(["DEBUG"], false)
     let _ = shell.run_text(src)
+    shell.run_return_trap()
+    shell.give_back_traps(withheld)
     shell.files.truncate(shell.files.len - 1)
     shell.sources -= 1
     if args.len > 0 {
         shell.set_positional(saved)
-    }
-    if shell.flow == Flow.Return {
-        shell.flow = Flow.Normal
     }
     shell.status
 }
@@ -2501,27 +2512,56 @@ fn list_signals(shell: *Shell, args: str[]) -> i64 {
     status
 }
 
+/// Prints the traps of the signals `requested`, or every trap, as the commands that set them, or with `bare` as their actions alone.
+fn list_traps(shell: *Shell, requested: str[], bare: bool) -> i64 {
+    let traps = shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps
+    if bare && requested.len == 0 {
+        shell.error("trap: -P requires at least one signal name")
+        return 2
+    }
+    var names: str[] = []
+    if requested.len == 0 {
+        for name in traps {
+            names.push(name)
+        }
+        slices.sort_by_key(mut names, trap_order)
+    }
+    var status = 0
+    for given in requested {
+        match signal_name(given) {
+            some(name) => names.push(name)
+            none => {
+                shell.error("trap: {given}: invalid signal specification")
+                status = 1
+            }
+        }
+    }
+    var listing = ""
+    for name in names {
+        let action = traps[name] ?? continue
+        let shown = name when signal_number(name) == 0 else "SIG" + name
+        listing += "{action}\n" when bare else "trap -- {shell_quote(action)} {shown}\n"
+    }
+    let _ = shell.out(listing)
+    status
+}
+
+/// Where `trap` lists the trap `name`: the EXIT trap first, then the signals by number, and last DEBUG, ERR and RETURN.
+fn trap_order(name: str) -> i64 {
+    let last = slices.index(["DEBUG", "ERR", "RETURN"], name) ?? -1
+    signal_number(name) when last < 0 else 65 + last
+}
+
 fn trap(shell: *Shell, argv: str[]) -> i64 {
     var args = argv[1..]
     if args.len > 0 && args[0] == "--" {
         args = args[1..]
     }
-    if args.len == 0 || (args.len >= 1 && args[0] == "-p") {
-        let only = args[1..] when args.len > 0 else []
-        var listing = ""
-        for name, action in shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps {
-            var wanted = only.len == 0
-            for requested in only {
-                if signal_name(requested) == some(name) {
-                    wanted = true
-                }
-            }
-            if wanted {
-                let shown = name when syntax.one_of(name, ["EXIT", "ERR", "DEBUG", "RETURN"]) else "SIG" + name
-                listing += "trap -- {shell_quote(action)} {shown}\n"
-            }
-        }
-        return shell.out(listing)
+    if args.len == 0 {
+        return shell.list_traps([], false)
+    }
+    if args[0] == "-p" || args[0] == "-P" {
+        return shell.list_traps(args[1..], args[0] == "-P")
     }
     if args[0] == "-l" {
         return shell.out(signal_table())
@@ -2543,9 +2583,9 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         if action == "-" {
-            shell.trapping.traps.delete(name)
+            shell.trapping.clear_trap(name)
         } else {
-            shell.trapping.traps[name] = action
+            shell.trapping.set_trap(name, action)
         }
         if name == "CHLD" {
             shell.trapping.children.count_ends(action != "-" && action.len > 0)
@@ -2598,7 +2638,7 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
             continue
         }
         let pid = text.parse_int(argument) or {
-            shell.error("kill: {argument}: arguments must be process or job IDs")
+            shell.error("kill: `{argument}': not a pid or valid job spec")
             status = 1
             continue
         }
