@@ -6,8 +6,9 @@ touch -d '2024-01-01 00:00:00' t/new
 find t -newer t/old -type f
 find t -mtime +365 -type f | sort
 find t -mmin -5 -type d
-chmod 600 t/old
-chmod 755 t/new
-find t -perm 600
-find t -perm -u+x -type f
-find t -perm /o+r -type f
+chmod 444 t/old
+chmod 644 t/new
+find t -perm 444
+find t -perm -u+w -type f
+find t -perm /a+w -type f
+find t -perm -a+w -type f

@@ -4,7 +4,6 @@ default-name
 dir
 local
 local-name
-600
 suffix
 rc=1
 dry

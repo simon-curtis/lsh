@@ -1,3 +1,4 @@
+# needs: symlinks
 mkdir -p d/e
 ln -s e d/le
 ln -s ../d d/e/up

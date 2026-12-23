@@ -1,3 +1,4 @@
+# needs: symlinks
 mkdir -p a/b
 touch a/b/f
 ln -s a/b/f l1

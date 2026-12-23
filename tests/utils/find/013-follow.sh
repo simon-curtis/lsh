@@ -1,3 +1,4 @@
+# needs: symlinks
 mkdir -p real/sub
 touch real/sub/f
 ln -s real link

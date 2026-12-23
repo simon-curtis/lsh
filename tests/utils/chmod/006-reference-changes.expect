@@ -1,4 +1,4 @@
 status 0
-600
-mode of 'b' changed from 0600 (rw-------) to 0640 (rw-r-----)
+444
+mode of 'b' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
 rc=1

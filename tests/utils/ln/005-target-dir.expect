@@ -1,10 +1,7 @@
 status 0
 x
 y
-ln: failed to create symbolic link 'd/x': File exists
-x
-y
-z
-ln: failed to create symbolic link 'd': File exists
+2
+2
+ln: failed to create hard link 'd/x': File exists
 rc=1
-'lx' -> 'x'

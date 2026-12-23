@@ -1,3 +1,4 @@
+# needs: symlinks
 printf 'one\n' > a
 ln -s a link
 printf 'two\n' > b

@@ -1,3 +1,4 @@
+# needs: symlinks
 mkdir d
 touch f
 ln -s f d/f

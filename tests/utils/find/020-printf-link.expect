@@ -1,0 +1,6 @@
+status 0
+t/a/x|x|t/a|a/x|2|f
+t/a|a|t|a|1|d
+t/link|link|t|link|1|l
+t|t|.||0|d
+link a/x f

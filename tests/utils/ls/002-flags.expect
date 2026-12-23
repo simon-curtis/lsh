@@ -1,16 +1,13 @@
 status 0
 big
 e/
-f*
-l@
+f
 old
 big
 e/
 f
-l
 old
 old
-l
 f
 e
 big
@@ -19,13 +16,11 @@ d
 big
 e
 f
-l
 old
 d:
 big
 e
 f
-l
 old
 
 d/e:

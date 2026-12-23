@@ -1,5 +1,3 @@
 status 0
 ../a/b/t
 ..
-ln: cannot do --relative without --symbolic
-rc=1

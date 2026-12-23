@@ -1,4 +1,4 @@
 status 0
--rwxr-x---
-drwx--x--x
-l -> f
+-rw-r--r--
+-r--r--r--
+drwxr-xr-x

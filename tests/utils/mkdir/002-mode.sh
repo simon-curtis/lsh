@@ -1,3 +1,4 @@
+# needs: file-modes
 mkdir -m 700 p
 stat -c %a p
 mkdir -m u=rwx,g=rx,o= q

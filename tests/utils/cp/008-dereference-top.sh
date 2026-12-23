@@ -1,3 +1,4 @@
+# needs: symlinks
 mkdir src
 printf 'x\n' > src/f
 ln -s src top

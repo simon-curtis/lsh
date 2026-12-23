@@ -1,3 +1,4 @@
+# needs: file-modes
 touch f
 chmod 640 f
 chmod g=u f

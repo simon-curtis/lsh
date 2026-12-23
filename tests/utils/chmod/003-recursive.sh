@@ -1,3 +1,4 @@
+# needs: file-modes
 mkdir -p d/e
 touch d/f d/e/g
 chmod -R 700 d

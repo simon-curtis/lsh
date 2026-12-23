@@ -1,0 +1,8 @@
+status 0
+444 d/f
+444 d/e/g
+755 d
+644 d/f
+755 d/e
+644 d/e/g
+mode of 'd/f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)

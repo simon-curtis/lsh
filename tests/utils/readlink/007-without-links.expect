@@ -1,0 +1,13 @@
+status 0
+rc=1
+rc=1
+PWD/a/b/f
+PWD/a/b/f
+PWD/a/missing
+rc=1
+PWD/a/missing/deeper
+PWD/a/b
+rc=1
+rc=1
+readlink: nope: No such file or directory
+rc=1

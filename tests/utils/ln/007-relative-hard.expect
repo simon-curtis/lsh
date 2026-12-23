@@ -1,0 +1,3 @@
+status 0
+ln: cannot do --relative without --symbolic
+rc=1

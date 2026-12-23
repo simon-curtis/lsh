@@ -1,3 +1,4 @@
+# needs: symlinks
 printf 'target\n' > t
 ln -s t l
 readlink l
@@ -11,4 +12,4 @@ ln -s ../t d/
 readlink d/t
 cat d/t
 ln -s /nonexistent dangling
-readlink dangling
+readlink dangling | sed 's|^/[a-z]/|/|'

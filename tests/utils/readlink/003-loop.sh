@@ -1,3 +1,4 @@
+# needs: symlinks
 ln -s b a
 ln -s a b
 readlink a

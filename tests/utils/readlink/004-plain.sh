@@ -1,3 +1,4 @@
+# needs: symlinks
 mkdir d
 ln -s d ld
 ln -s nonexist dangling

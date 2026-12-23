@@ -1,6 +1,6 @@
 printf 'x\n' > a
-chmod 640 a
 touch -d @1000000000 a
+chmod 444 a
 cp a b
 stat -c %a b
 cp -p a c

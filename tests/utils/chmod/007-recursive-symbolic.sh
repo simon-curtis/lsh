@@ -1,3 +1,4 @@
+# needs: file-modes
 mkdir -p d/e
 touch d/f
 chmod -R u=rwx,go= d

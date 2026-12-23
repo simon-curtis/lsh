@@ -1,3 +1,4 @@
+# needs: file-modes
 touch f
 chmod 600 f
 stat -c %a f

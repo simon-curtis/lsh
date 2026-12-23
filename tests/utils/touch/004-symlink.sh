@@ -1,3 +1,4 @@
+# needs: symlinks
 touch -d @1000 t
 ln -s t l
 touch -h -d @2000 l
