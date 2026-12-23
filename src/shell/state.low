@@ -173,6 +173,8 @@ pub struct Frame {
 
 pub struct Shell {
     pub globals: [str: *Var]
+    /// The global `PIPESTATUS`, kept from its first use until it is unset.
+    pub pipestatus: *Var? = none
     pub frames: Frame[]
     pub top_positional: str[]
     pub functions: [str: *syntax.Function]
@@ -364,6 +366,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.trapping = new(*shell.trapping)
     child.process_subs = new(*shell.process_subs)
     child.globals = globals
+    child.pipestatus = none
     child.frames = frames
     child.functions = functions
     let exported_functions: [str: bool] = [:]
@@ -631,6 +634,9 @@ pub fn unset(shell: *Shell, name: str) -> bool {
                 return false
             }
             shell.globals.delete(name)
+            if name == "PIPESTATUS" {
+                shell.pipestatus = none
+            }
         }
         none => {}
     }

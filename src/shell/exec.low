@@ -365,8 +365,18 @@ fn run_untimed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
     status
 }
 
+fn pipestatus_var(shell: *Shell) -> *Var {
+    match shell.pipestatus {
+        some(variable) => return variable
+        none => {}
+    }
+    let variable = shell.global_var("PIPESTATUS")
+    shell.pipestatus = some(variable)
+    variable
+}
+
 fn set_lone_pipestatus(shell: *Shell, status: i64) {
-    if !shell.global_var("PIPESTATUS").replace_only(status) {
+    if !shell.pipestatus_var().replace_only(status) {
         shell.set_pipestatus([status])
     }
 }
@@ -376,7 +386,7 @@ fn set_pipestatus(shell: *Shell, statuses: i64[]) {
     for position, status in statuses {
         items[position] = "{status}"
     }
-    shell.global_var("PIPESTATUS").set_array(items)
+    shell.pipestatus_var().set_array(items)
 }
 
 /// Sets the only element of `variable` to `status`, or returns false when it is not an array of one.
@@ -529,6 +539,11 @@ fn fault_status(shell: *Shell, failure: Fault) -> i64 {
 }
 
 fn run_compound(shell: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -> i64 {
+    if redirs.len == 0 {
+        let status = shell.run_compound_body(body)
+        shell.status = status
+        return status
+    }
     let saved = shell.apply_redirs(redirs) catch {
         failure => return shell.fault_status(failure)
     }
@@ -1318,10 +1333,12 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
                 shell.trace_assignment(assignment, before)
             }
         }
-        let saved = shell.apply_redirs(simple.redirs) catch {
-            failure => return shell.fault_status(failure)
+        if simple.redirs.len > 0 {
+            let saved = shell.apply_redirs(simple.redirs) catch {
+                failure => return shell.fault_status(failure)
+            }
+            shell.restore(saved)
         }
-        shell.restore(saved)
         let status = shell.status when shell.substitutions != substitutions else 0
         shell.status = status
         return status
