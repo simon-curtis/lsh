@@ -412,7 +412,11 @@ fn replace_only(variable: *Var, status: i64) -> bool {
             if items.len != 1 {
                 return false
             }
-            let shown = "0" when status == 0 else "{status}"
+            let shown = match status {
+                0 => "0"
+                1 => "1"
+                _ => "{status}"
+            }
             if held != shown {
                 items[0] = shown
             }
