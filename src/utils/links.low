@@ -1,4 +1,5 @@
 import host
+import std/filepath
 import std/io
 import std/os
 import std/sys
@@ -119,11 +120,35 @@ fn can_link(utility: *Tool, target: str, link: str, symbolic: bool) -> bool {
     true
 }
 
-/// `target` written relative to the directory that will hold `link`, both resolved as `realpath -m` does.
+/// `target` written relative to the directory that will hold `link`, both resolved as `realpath -m` does. On Windows, which has no relative path from one drive to another, a target on another drive keeps its absolute path.
 fn ln_relative(utility: *Tool, target: str, link: str) -> str {
     let full = canonical(utility, target, Canon.Missing, true) or return target
     let base = canonical(utility, dir_name(link), Canon.Missing, true) or return target
-    relative_path(full, base)
+    if !host.windows {
+        return relative_path(full, base)
+    }
+    let place = host.native(utility.context, full)
+    let from = host.native(utility.context, base)
+    if text.lower(filepath.volume(place)) != text.lower(filepath.volume(from)) {
+        return full
+    }
+    relative_path(utility.spelled_from(place, from), from)
+}
+
+/// The Windows path `path` with the directories it shares with `base` spelled as `base` spells them.
+fn spelled_from(utility: *Tool, path: str, base: str) -> str {
+    let parts = text.split(path, '/')
+    let base_parts = text.split(base, '/')
+    var common = 1
+    for common < parts.len && common < base_parts.len {
+        let own = text.join(parts[..common + 1], "/")
+        let other = text.join(base_parts[..common + 1], "/")
+        if own != other && !host.same_entry(utility.context, own, other) {
+            break
+        }
+        common += 1
+    }
+    text.join(base_parts[..common], "/") + "/" + text.join(parts[common..], "/")
 }
 
 fn lstat_kind(utility: *Tool, path: str) -> sys.Kind? {
@@ -459,7 +484,8 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
                 continue
             }
         }
-        if stat.kind == sys.Kind.Symlink && resolve {
+        let volume = stat.kind == sys.Kind.Symlink && host.is_mounted_volume(utility.context, candidate)
+        if stat.kind == sys.Kind.Symlink && resolve && !volume {
             if seen[candidate] != none {
                 if need != Missing {
                     fail io.Error.Invalid
@@ -468,7 +494,7 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
                 continue
             }
             seen[candidate] = true
-            let target = host.readlink(utility.context, candidate)?
+            let target = host.target_from(utility.context, "/" + text.join(resolved, "/"), host.readlink(utility.context, candidate)?)
             var next: str[] = []
             for segment in text.split(target, '/') {
                 next.push(segment)
@@ -483,7 +509,7 @@ fn canonical(utility: *Tool, path: str, need: Canon, resolve: bool) -> str ! io.
             }
             continue
         }
-        if stat.kind != sys.Kind.Dir && index < pending.len && need != Missing {
+        if stat.kind != sys.Kind.Dir && !volume && index < pending.len && need != Missing {
             fail io.Error.NotDir
         }
         resolved.push(part)

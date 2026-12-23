@@ -440,8 +440,36 @@ pub fn readlink(context: Io, path: str) -> str ! io.Error {
         let _ = stat(context, path, true)?
         fail Invalid
     }
-    let target = sys.readlink(native(context, path))?
+    shell_target(context, link_text(native(context, path))?)
+}
+
+/// The text of the link at the path `path`. A volume mounted in a directory is a link to the volume's device path.
+fn link_text(path: str) -> str ! io.Error {
+    let target = sys.readlink(path)?
+    "\\\\?\\" + target when windows && text.starts_with(target, "Volume{{") else target
+}
+
+fn shell_target(context: Io, target: str) -> str {
     shell_path(without_device_prefix(target), context.mounts) when windows else target
+}
+
+/// Whether the link `path` is a volume mounted in a directory, such as a second disk at `C:\\data`, and so leads to no other path. Wine gives a mounted file system the same mark and no text.
+pub fn is_mounted_volume(context: Io, path: str) -> bool {
+    if !windows {
+        return false
+    }
+    let target = link_text(native(context, path)) catch {
+        failure => return failure == Invalid
+    }
+    text.starts_with(target, "\\\\?\\Volume{{")
+}
+
+/// The target `target` of a link in the directory `parent`, both in shell form, with a relative one that leaves `/tmp` made absolute, since the parent of `%TEMP%` is not `/`.
+pub fn target_from(context: Io, parent: str, target: str) -> str {
+    if !windows || is_absolute(target) || parent != "/tmp" && !text.starts_with(parent, "/tmp/") {
+        return target
+    }
+    shell_path(clean("{native(context, parent)}/{target}"), context.mounts)
 }
 
 /// `target` without the `\\?\` that a Windows link may hold before a drive or a network share.
