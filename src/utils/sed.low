@@ -242,7 +242,8 @@ fn sp_replacement(source: str) -> SedPiece[] {
         }
         if byte == '\\' && index + 1 < source.len {
             let next_byte = source[index + 1]
-            index += 2
+            let escape = regexp.byte_escape(source, index)
+            index += math.max(escape.width, 2)
             if next_byte >= '0' && next_byte <= '9' {
                 pieces.push(SedPiece.Literal(str(lit)))
                 lit = []
@@ -252,11 +253,7 @@ fn sp_replacement(source: str) -> SedPiece[] {
                 lit = []
                 pieces.push(SedPiece.Case(next_byte))
             } else {
-                lit.push(match next_byte {
-                    'n' => '\n'
-                    't' => '\t'
-                    _ => next_byte
-                })
+                lit.push(escape.byte when escape.width > 0 else next_byte)
             }
             continue
         }
@@ -272,12 +269,9 @@ fn sp_unescape(content: str) -> u8[] {
     var index = 0
     for index < content.len {
         if content[index] == '\\' && index + 1 < content.len {
-            out.push(match content[index + 1] {
-                'n' => '\n'
-                't' => '\t'
-                _ => content[index + 1]
-            })
-            index += 2
+            let escape = regexp.byte_escape(content, index)
+            out.push(escape.byte when escape.width > 0 else content[index + 1])
+            index += math.max(escape.width, 2)
             continue
         }
         out.push(content[index])
@@ -346,7 +340,7 @@ fn sp_transliterate(parser: *SedParser, mut cmd: SedCmd) {
         parser.sp_fail("'y' command strings have different lengths")
         return
     }
-    if from.len != sources.len || target.len != targets.len {
+    if parser.encoding == Utf8 && !(text.is_ascii(str(from)) && text.is_ascii(str(target))) {
         for index, letter in sources {
             cmd.letters[letter] = cmd.letters[letter] ?? targets[index]
         }

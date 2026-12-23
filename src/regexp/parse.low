@@ -370,7 +370,7 @@ fn parse_escape(parser: *Parser) -> Node ! Error {
     if parser.position + 1 >= parser.source.len {
         fail Error.Invalid("Trailing backslash")
     }
-    if is_sed(parser.grammar) && parser.byte_escape().width > 0 {
+    if is_sed(parser.grammar) && byte_escape(parser.source, parser.position).width > 0 {
         return parser.parse_bytes()
     }
     let letter = parser.source[parser.position + 1]
@@ -405,57 +405,70 @@ fn parse_escape(parser: *Parser) -> Node ! Error {
     item
 }
 
-/// A byte that a pattern of `sed` spells with an escape, or a width of zero.
-struct ByteEscape {
-    byte: u8
-    width: i64
+/// A byte that a script of `sed` spells with an escape, or a width of zero.
+pub struct ByteEscape {
+    pub byte: u8
+    pub width: i64
 }
 
-fn byte_escape(parser: *Parser) -> ByteEscape {
-    let start = parser.position
-    if start + 1 >= parser.source.len || parser.source[start] != '\\' {
+/// The byte escape at `start` in `source`, such as `\n`, `\xff` or `\o377`.
+pub fn byte_escape(source: str, start: i64) -> ByteEscape {
+    if start + 1 >= source.len || source[start] != '\\' {
         return ByteEscape { byte: 0, width: 0 }
     }
-    match parser.source[start + 1] {
+    match source[start + 1] {
         'a' => ByteEscape { byte: 7, width: 2 }
         'f' => ByteEscape { byte: 12, width: 2 }
         'n' => ByteEscape { byte: '\n', width: 2 }
         'r' => ByteEscape { byte: '\r', width: 2 }
         't' => ByteEscape { byte: '\t', width: 2 }
         'v' => ByteEscape { byte: 11, width: 2 }
-        'x' => parser.numbered_byte(16, 2)
-        'o' => parser.numbered_byte(8, 3)
-        'd' => parser.numbered_byte(10, 3)
+        'x' => numbered_byte(source, start, 16, 2)
+        'o' => numbered_byte(source, start, 8, 3)
+        'd' => numbered_byte(source, start, 10, 3)
         'c' => {
-            if start + 2 >= parser.source.len {
+            if start + 2 >= source.len {
                 return ByteEscape { byte: 0, width: 0 }
             }
-            ByteEscape { byte: text.upper_byte(parser.source[start + 2]) ^ 64, width: 3 }
+            ByteEscape { byte: text.upper_byte(source[start + 2]) ^ 64, width: 3 }
         }
         _ => ByteEscape { byte: 0, width: 0 }
     }
 }
 
-fn numbered_byte(parser: *Parser, base: i64, most_digits: i64) -> ByteEscape {
-    let start = parser.position + 2
+fn numbered_byte(source: str, escape: i64, base: i64, most_digits: i64) -> ByteEscape {
+    let start = escape + 2
     var value = 0
     var index = start
-    for index < parser.source.len && index - start < most_digits {
-        let digit = text.digit(parser.source[index], base)
+    for index < source.len && index - start < most_digits {
+        let digit = text.digit(source[index], base)
         if digit < 0 {
             break
         }
         value = value * base + digit
         index += 1
     }
-    ByteEscape { byte: u8(value & 255), width: index - parser.position when index > start else 0 }
+    ByteEscape { byte: u8(value & 255), width: index - escape when index > start else 0 }
 }
 
 /// Reads a run of byte escapes, which may spell characters of several bytes.
 fn parse_bytes(parser: *Parser) -> Node {
+    let letters = parser.spelled_bytes()
+    var parts: Node[] = []
+    var index = 0
+    for index < letters.len {
+        let letter = parser.encoding.letter_at(letters, index)
+        parts.push(parser.literal(letter.code))
+        index += letter.width
+    }
+    sequence(parts)
+}
+
+/// The bytes that the escapes from here on spell, up to the end of a character.
+fn spelled_bytes(parser: *Parser) -> str {
     var spelled: u8[] = []
     for {
-        let escape = parser.byte_escape()
+        let escape = byte_escape(parser.source, parser.position)
         if escape.width == 0 || spelled.len > 0 && (escape.byte < 128 || spelled[0] < 128) {
             break
         }
@@ -465,15 +478,7 @@ fn parse_bytes(parser: *Parser) -> Node {
             break
         }
     }
-    let letters = str(spelled)
-    var parts: Node[] = []
-    var index = 0
-    for index < letters.len {
-        let letter = parser.encoding.letter_at(letters, index)
-        parts.push(parser.literal(letter.code))
-        index += letter.width
-    }
-    sequence(parts)
+    str(spelled)
 }
 
 fn at_letter_end(parser: *Parser, spelled: u8[]) -> bool {
@@ -553,10 +558,14 @@ fn parse_element(parser: *Parser) -> Element ! Error {
                 }
             }
         }
-        let escape = parser.byte_escape()
+        let escape = byte_escape(parser.source, start)
         if is_sed(parser.grammar) && escape.width > 0 {
-            parser.position += escape.width
-            return Element { code: parser.encoding.letter_at(str([escape.byte]), 0).code }
+            let spelled = parser.spelled_bytes()
+            let letter = parser.encoding.letter_at(spelled, 0)
+            if letter.width < spelled.len {
+                parser.position = start + escape.width
+            }
+            return Element { code: letter.code }
         }
     }
     if parser.at_end() {

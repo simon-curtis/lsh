@@ -1,0 +1,15 @@
+status 0
+s/a/\x41\o102\d67/:  A B C b \ 303 251 \a \n 
+s/a/\x26&/:  & a b \ 303 251 \a \n 
+s/a/\x5cn/:  \ n b \ 303 251 \a \n 
+s/a/\xc3\xa9/:  303 251 b \ 303 251 \a \n 
+s/a/\a\f\v\r\t\n/:  \a \f \v \r \t \n b \ 303 251 \a \n 
+s/a/\cA/:  001 b \ 303 251 \a \n 
+s/a/\xg/:  x g b \ 303 251 \a \n 
+s/a/\U\x62/:  B b \ 303 251 \a \n 
+y/\x61\d98/\o101B/:  A B \ 303 251 \a \n 
+y/\a/x/:  a b \ 303 251 x \n 
+y/a/\x26/:  & b \ 303 251 \a \n 
+y/\\/x/:  a b x 303 251 \a \n 
+s/[\x61\xc3\xa9]/X/g:  X b \ X \a \n 
+s/[\n]/X/:  a b \ 303 251 \a \n 
