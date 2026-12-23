@@ -342,7 +342,7 @@ fn sort_emit(utility: *Tool, config: SortConfig, entries: SortEntry[]) {
 }
 
 fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output: str) {
-    let handle = utility.context.mask.create(host.native(utility.context, output), sys.Open.Truncate, 0o666) catch {
+    let handle = host.open(utility.context, output, sys.Open.Truncate, 0o666) catch {
         failure => {
             utility.warn("open failed: {shell_quote(output)}: {host.reason(failure)}")
             utility.status = 2

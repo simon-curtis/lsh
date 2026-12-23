@@ -1,0 +1,28 @@
+status 0
+touch refused
+touch refused
+into refused
+into refused
+add refused
+add refused
+tee refused
+tee refused
+cp refused
+cp refused
+ln refused
+mv refused
+mv refused
+sort refused
+sort refused
+uniq refused
+sed refused
+sed refused
+awk refused
+awk refused
+cat refused
+touch made it
+cp made it
+rm refused
+kept
+kept
+dir file

@@ -278,9 +278,9 @@ fn remove_dir_entry(utility: *Tool, path: str, verbose: bool, reported: io.Error
 
 /// Copies the bytes of the regular file `from` to `destination`, creating `destination` with `mode` or truncating it.
 fn copy_bytes(utility: *Tool, from: str, destination: str, mode: i64) ! io.Error {
-    let source = sys.open(host.native(utility.context, from), sys.Open.Read, 0)?
+    let source = host.open(utility.context, from, sys.Open.Read, 0)?
     defer sys.close_on(source)
-    let dest = utility.context.mask.create(host.native(utility.context, destination), sys.Open.Truncate, mode)?
+    let dest = host.open(utility.context, destination, sys.Open.Truncate, mode)?
     defer sys.close_on(dest)
     let buf = io.buffer(65536)
     for {

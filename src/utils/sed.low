@@ -708,7 +708,7 @@ fn sed_open_writers(sed: *Sed) -> bool {
             sed.writers[name] = host.out(sed.utility.context.stderr)
             continue
         }
-        let handle = sed.utility.context.mask.create(host.native(sed.utility.context, name), sys.Open.Truncate, 0o666) catch {
+        let handle = host.open(sed.utility.context, name, sys.Open.Truncate, 0o666) catch {
             failure => {
                 sed.utility.warn("couldn't open file {name}: {host.reason(failure)}")
                 return false
@@ -722,7 +722,7 @@ fn sed_open_writers(sed: *Sed) -> bool {
 fn sed_in_place(sed: *Sed, path: str, suffix: str, delim: u8) {
     let utility = sed.utility
     let target = host.native(utility.context, path)
-    let info = sys.stat(target, true) catch {
+    let info = stat_of(utility, path) catch {
         failure => {
             utility.warn("can't read {path}: {host.reason(failure)}")
             sed.input.failed = true

@@ -213,7 +213,7 @@ fn ak_open_output(awk: *Awk, kind: u8, name: str) -> *AwkStream? {
             return awk.stderr_stream
         }
         let how = sys.Open.Append when kind == 'a' else sys.Open.Truncate
-        let handle = awk.utility.context.mask.create(host.native(awk.utility.context, name), how, 0o666) catch {
+        let handle = host.open(awk.utility.context, name, how, 0o666) catch {
             failure => {
                 awk.ak_fatal("can't redirect to `{name}' ({host.reason(failure)})")
                 return none
@@ -290,7 +290,7 @@ fn ak_input_file(awk: *Awk, name: str) -> *AwkReader? {
     }
     var line_reader = awk_reader(awk.utility.context, awk.utility.context.stdin, none)
     if name != "-" && name != "/dev/stdin" {
-        let handle = sys.open(host.native(awk.utility.context, name), sys.Open.Read, 0) catch {
+        let handle = host.open(awk.utility.context, name, sys.Open.Read, 0) catch {
             _ => return none
         }
         line_reader = awk_reader(awk.utility.context, handle.fd, handle)

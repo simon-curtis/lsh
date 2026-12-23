@@ -488,7 +488,7 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
     }
     var src = Source { descriptor: utility.context.stdin, handle: none }
     if path != "-" {
-        let handle = sys.open(host.native(utility.context, path), sys.Open.Read, 0) catch {
+        let handle = host.open(utility.context, path, sys.Open.Read, 0) catch {
             failure => {
                 run.grep_problem("{path}: {host.reason(failure)}")
                 return

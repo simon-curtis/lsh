@@ -392,13 +392,12 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
         return utility.bad_usage(1)
     }
     for path in parsed.operands {
-        let native = host.native(context, path)
         let missing = !exists(utility, path)
         if missing && !create {
             continue
         }
         if missing && follow {
-            let handle = context.mask.create(native, sys.Open.Update, 0o666) catch {
+            let handle = host.open(context, path, sys.Open.Update, 0o666) catch {
                 failure => {
                     utility.warn("cannot touch {shell_quote_always(path)}: {host.reason(failure)}")
                     continue
@@ -406,7 +405,7 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
             }
             sys.close_on(handle)
         }
-        sys.set_times(native, (stamp when access), (stamp when modify), follow) catch {
+        host.set_times(context, path, (stamp when access), (stamp when modify), follow) catch {
             failure => utility.warn("setting times of {shell_quote_always(path)}: {host.reason(failure)}")
         }
     }

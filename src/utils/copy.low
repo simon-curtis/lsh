@@ -233,7 +233,7 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
         return
     }
     if settings.remove_first {
-        sys.unlink(host.native(utility.context, dst)) or {}
+        host.unlink(utility.context, dst) or {}
     }
     let mode = stat.mode & (0o700 when settings.preserve else 0o777)
     copy_bytes(utility, src, dst, mode) catch {
@@ -242,7 +242,7 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
                 utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(failure)}")
                 return
             }
-            sys.unlink(host.native(utility.context, dst)) or {}
+            host.unlink(utility.context, dst) or {}
             copy_bytes(utility, src, dst, mode) catch {
                 again => {
                     utility.warn("cannot create regular file {shell_quote_always(dst)}: {host.reason(again)}")

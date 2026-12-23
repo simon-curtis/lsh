@@ -1596,8 +1596,7 @@ fn ak_open_main(awk: *Awk, name: str) -> bool {
     if name == "-" || name == "/dev/stdin" {
         awk.main = awk_reader(awk.utility.context, awk.utility.context.stdin, none)
     } else {
-        let native = host.native(awk.utility.context, name)
-        let stat: sys.Stat? = sys.stat(native, true) or none
+        let stat: sys.Stat? = stat_of(awk.utility, name) or none
         match stat {
             some(info) => {
                 if info.kind == sys.Kind.Dir {
@@ -1607,7 +1606,7 @@ fn ak_open_main(awk: *Awk, name: str) -> bool {
             }
             none => {}
         }
-        let handle = sys.open(native, sys.Open.Read, 0) catch {
+        let handle = host.open(awk.utility.context, name, sys.Open.Read, 0) catch {
             failure => {
                 awk.ak_fatal("cannot open file `{name}' for reading: {host.reason(failure)}")
                 return false

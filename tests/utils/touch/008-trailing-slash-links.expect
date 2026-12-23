@@ -1,0 +1,20 @@
+status 0
+ln -s refused new/
+ln -sf refused new/
+cp -P refused new/
+touch refused new/
+cp refused new/
+ln -s refused link/
+ln -sf refused link/
+cp -P refused link/
+touch refused link/
+cp refused link/
+ln -s refused dangling/
+ln -sf refused dangling/
+cp -P refused dangling/
+touch refused dangling/
+cp refused dangling/
+dangling file link
+file
+nowhere
+kept

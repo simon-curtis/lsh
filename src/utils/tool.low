@@ -297,7 +297,7 @@ fn open_file(utility: *Tool, path: str) -> Source? {
         some(descriptor) => return Source { descriptor, handle: some(sys.wrap(descriptor)) }
         none => {}
     }
-    let handle = sys.open(host.native(utility.context, path), sys.Open.Read, 0) catch {
+    let handle = host.open(utility.context, path, sys.Open.Read, 0) catch {
         failure => {
             utility.warn("{path}: {host.reason(failure)}")
             return none

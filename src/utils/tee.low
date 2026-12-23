@@ -37,7 +37,7 @@ fn tee_main(context: host.Io, args: str[]) -> i64 {
     let how = sys.Open.Append when append else sys.Open.Truncate
     var targets: TeeTarget[] = []
     for path in parsed.operands {
-        let handle = context.mask.create(host.native(context, path), how, 0o666) catch {
+        let handle = host.open(context, path, how, 0o666) catch {
             failure => {
                 utility.warn("{path}: {host.reason(failure)}")
                 continue

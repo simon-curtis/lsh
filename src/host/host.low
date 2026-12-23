@@ -243,7 +243,7 @@ pub fn read_input(context: Io, path: str) -> u8[] ! io.Error {
         }
         none => {}
     }
-    let handle = sys.open(native(context, path), sys.Open.Read, 0)?
+    let handle = open(context, path, sys.Open.Read, 0)?
     defer sys.close_on(handle)
     read_all(handle.fd)
 }
@@ -462,9 +462,34 @@ fn vacant(context: Io, path: str) -> str ! io.Error {
     full
 }
 
+/// Opens the file `path` as `sys.open` does, and gives a new one `mode` under the mask. On Windows a name with a slash after it opens nothing but a directory, and creates nothing, as on POSIX.
+pub fn open(context: Io, path: str, how: sys.Open, mode: i64) -> sys.FdHandle ! io.Error {
+    if windows && ends_in_slash(path) && creates(how) {
+        let _ = sys.stat(filepath.dir(native(context, path)), true)?
+        fail IsDir
+    }
+    context.mask.create(existing(context, path)?, how, mode)
+}
+
+fn creates(how: sys.Open) -> bool {
+    match how {
+        Truncate => true
+        Append => true
+        Update => true
+        Fresh => true
+        FreshNoFollow => true
+        _ => false
+    }
+}
+
 /// Removes the file or link `path`.
 pub fn unlink(context: Io, path: str) ! io.Error {
     sys.unlink(existing(context, path)?)?
+}
+
+/// Sets the times of the file `path` as `sys.set_times` does.
+pub fn set_times(context: Io, path: str, accessed: i64?, modified: i64?, follow: bool) ! io.Error {
+    sys.set_times(existing(context, path)?, accessed, modified, follow)?
 }
 
 /// Makes `path` a hard link to the file `origin`.
@@ -587,6 +612,9 @@ pub fn rename(context: Io, origin: str, target: str) ! io.Error {
         return
     }
     let moved = sys.stat(source, false)?
+    if ends_in_slash(target) {
+        let _ = sys.stat(filepath.dir(destination), true)?
+    }
     if (ends_in_slash(origin) || ends_in_slash(target)) && moved.kind != Dir || ends_in_slash(target) && is_link(destination) {
         fail NotDir
     }

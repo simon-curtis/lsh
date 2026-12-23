@@ -1145,7 +1145,7 @@ fn open_path(shell: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
     }
     let stepped = shell.step_aside()
     defer shell.step_back(stepped)
-    let handle = shell.mask.create(native, how, 0o666) catch {
+    let handle = host.open(shell.io_quick(), path, how, 0o666) catch {
         failure => fail fault("{path}: {host.reason(failure)}")
     }
     handle.fd
