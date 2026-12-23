@@ -115,6 +115,8 @@ pub struct Out {
     pub broken: bool
     /// Ctrl+C arrived, so the output stopped.
     pub interrupted: bool = false
+    /// Why the output failed, when the system said so.
+    failure: io.Error? = none
     stopped: fn() -> bool = fn() -> bool { false }
 }
 
@@ -165,9 +167,15 @@ pub fn flush(output: *Out) {
         failure => {
             output.failed = true
             output.broken = failure == io.Error.BrokenPipe
+            output.failure = some(failure)
         }
     }
     output.buf.truncate(0)
+}
+
+/// Why `output` failed, as the coreutils print it.
+pub fn reason_of(output: *Out) -> str {
+    reason(output.failure ?? return "")
 }
 
 /// Writes `prog: message` and a newline to standard error.

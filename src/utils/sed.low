@@ -56,6 +56,8 @@ struct SedParser {
     source: str
     index: i64
     extended: bool
+    /// Whether commands that read, write or run other files are refused.
+    sandbox: bool
     encoding: chars.Encoding
     sed: SedProgram
     blocks: i64[]
@@ -312,6 +314,11 @@ fn sp_substitute(parser: *SedParser, mut cmd: SedCmd) {
             occurrence = parser.sp_number()
             continue
         }
+        if parser.sandbox && (flag == 'w' || flag == 'e') {
+            parser.index += 1
+            parser.sp_fail("e/r/w commands disabled in sandbox mode")
+            return
+        }
         if flag == 'w' {
             parser.index += 1
             cmd.write = parser.sp_file_name()
@@ -392,6 +399,10 @@ fn sp_command(parser: *SedParser) {
     let name = sp_peek(parser)
     parser.index += 1
     cmd.name = name
+    if parser.sandbox && text.contains("rRwWe", str([name])) {
+        parser.sp_fail("e/r/w commands disabled in sandbox mode")
+        return
+    }
     match name {
         '{' => {
             parser.blocks.push(parser.sed.cmds.len)
@@ -479,8 +490,8 @@ fn sp_command(parser: *SedParser) {
     }
 }
 
-fn sed_parse(script: str, extended: bool, encoding: chars.Encoding) -> SedProgram {
-    let parser = new(SedParser { source: script, index: 0, extended, encoding, sed: SedProgram { cmds: [], regexes: [], quiet: false, problem: "" }, blocks: [] })
+fn sed_parse(script: str, extended: bool, sandbox: bool, encoding: chars.Encoding) -> SedProgram {
+    let parser = new(SedParser { source: script, index: 0, extended, sandbox, encoding, sed: SedProgram { cmds: [], regexes: [], quiet: false, problem: "" }, blocks: [] })
     for !sp_eof(parser) && parser.sed.problem.len == 0 {
         let byte = sp_peek(parser)
         if byte == ' ' || byte == '\t' || byte == '\n' || byte == ';' {
@@ -509,6 +520,8 @@ struct SedInput {
     ahead: Line?
     delim: u8
     failed: bool
+    /// Reading a file failed after it was opened, which ends the run.
+    broken: bool = false
 }
 
 fn si_fill(src_in: *SedInput) {
@@ -518,6 +531,14 @@ fn si_fill(src_in: *SedInput) {
                 src_in.ahead = line_reader.next_line()
                 if src_in.ahead != none {
                     return
+                }
+                match line_reader.failure {
+                    some(failure) => {
+                        src_in.utility.warn("read error on {src_in.files[src_in.next_file - 1]}: {host.reason(failure)}")
+                        src_in.broken = true
+                        src_in.next_file = src_in.files.len
+                    }
+                    none => {}
                 }
                 close_source(src_in.src ?? Source { descriptor: -1, handle: none })
                 src_in.reader = none
@@ -568,6 +589,8 @@ struct Sed {
     last_re: i64
     quit: bool
     exit: i64
+    /// The script asked for what cannot be done, so an edit in place is given up.
+    broken: bool = false
     missing: bool
     writers: [str: *host.Out]
     line_width: i64
@@ -588,6 +611,8 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
     var extended = false
     var separate = false
     var in_place = false
+    var follow = false
+    var sandbox = false
     var suffix = ""
     var delim: u8 = '\n'
     var width = 70
@@ -621,6 +646,12 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
             "z" => {
                 delim = 0
             }
+            "follow-symlinks" => {
+                follow = true
+            }
+            "sandbox" => {
+                sandbox = true
+            }
             _ => {}
         }
     }
@@ -638,12 +669,16 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         quiet = true
     }
     let encoding = utility.encoding()
-    var prog = sed_parse(script, extended, encoding)
+    var prog = sed_parse(script, extended, sandbox, encoding)
     if prog.problem.len > 0 {
         utility.warn(prog.problem)
         return utility.give_up(1)
     }
     prog.quiet = quiet
+    if files.len == 0 && in_place {
+        utility.warn("no input files")
+        return utility.give_up(4)
+    }
     if files.len == 0 {
         files = ["-"]
     }
@@ -656,7 +691,8 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
     }
     if in_place {
         for path in files {
-            sed.sed_in_place(path, suffix, delim)
+            let place = (sed.sed_link_end(path) ?? break) when follow else path
+            sed.sed_in_place(place, suffix)
             if sed.quit {
                 break
             }
@@ -666,7 +702,7 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
             sed.input = sed_input(utility, [path], delim)
             sed.line = 0
             sed.sed_run()
-            if sed.quit {
+            if sed.quit || sed.input.broken {
                 break
             }
         }
@@ -674,8 +710,8 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         sed.input = sed_input(utility, files, delim)
         sed.sed_run()
     }
-    for _, writer in sed.writers {
-        writer.flush()
+    if sed.exit != 4 {
+        let _ = sed.sed_flush_writers()
     }
     let status = utility.finish()
     if sed.exit != 0 {
@@ -683,6 +719,9 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
     }
     if utility.output.failed {
         return utility.write_failure(1)
+    }
+    if sed.input.broken {
+        return 4
     }
     if sed.input.failed || status != 0 {
         return 2
@@ -719,48 +758,129 @@ fn sed_open_writers(sed: *Sed) -> bool {
     true
 }
 
-fn sed_in_place(sed: *Sed, path: str, suffix: str, delim: u8) {
+/// Edits the file `path` in place: the output goes to a new file beside it, which takes its name once all of it is written. Any failure before that leaves the file as it was.
+fn sed_in_place(sed: *Sed, path: str, suffix: str) {
     let utility = sed.utility
-    let target = host.native(utility.context, path)
     let info = stat_of(utility, path) catch {
         failure => {
-            utility.warn("can't read {path}: {host.reason(failure)}")
-            sed.input.failed = true
+            sed.sed_unreadable(path, failure)
             return
         }
     }
     if info.kind != sys.Kind.Regular {
-        utility.warn("couldn't edit {path}: not a regular file")
-        sed.exit = 4
-        sed.quit = true
+        sed.sed_abandon("couldn't edit {path}: not a regular file")
         return
     }
-    let temp = target + ".sed" + text.encode_hex(sys.random_bytes(4) or [0, 0, 0, 0])
-    let handle = sys.open(temp, sys.Open.Fresh, info.mode) catch {
+    let source = host.open(utility.context, path, sys.Open.Read, 0) catch {
         failure => {
-            utility.warn("couldn't open temporary file {temp}: {host.reason(failure)}")
-            sed.input.failed = true
+            sed.sed_unreadable(path, failure)
             return
         }
     }
-    sed.input = sed_input(utility, [path], delim)
-    sed.line = 0
-    sed.out = host.out(handle.fd)
-    sed.sed_run()
-    sed.out.flush()
-    sys.close_on(handle)
-    sys.chmod(temp, info.mode) or {}
-    sed.out = utility.output
-    if suffix.len > 0 {
-        let backup = text.replace(suffix, "*", base_name(path)) when text.contains(suffix, "*") else path + suffix
-        sys.rename(target, host.native(utility.context, backup)) or {}
-    }
-    sys.rename(temp, target) catch {
+    let input = sed.input
+    input.files = [path]
+    input.next_file = 1
+    input.src = some(Source { descriptor: source.fd, handle: some(source) })
+    input.reader = some(reader(utility.context, source.fd, input.delim))
+    input.ahead = none
+    let temp = join_path(dir_name(path), "sed" + text.encode_hex(sys.random_bytes(4) or [0, 0, 0, 0]))
+    let native = host.native(utility.context, temp)
+    let handle = host.create_private(native) catch {
         failure => {
-            utility.warn("cannot rename {temp}: {host.reason(failure)}")
-            sys.unlink(temp) or {}
+            sys.close_on(source)
+            sed.sed_abandon("couldn't open temporary file {temp}: {host.reason(failure)}")
+            return
         }
     }
+    sed.line = 0
+    sed.missing = false
+    sed.out = host.out_for(utility.context, handle.fd)
+    sed.sed_run()
+    sed.out.flush()
+    let written = sed.out
+    sed.out = utility.output
+    sys.close_on(source)
+    sys.close_on(handle)
+    if input.broken || sed.broken || written.failed || !sed.sed_flush_writers() || utility.output.failed || !sed.sed_replace(path, temp, info, suffix) {
+        host.unlink(utility.context, temp) or {}
+        if utility.is_stopped() || input.broken || sed.broken {
+            sed.quit = true
+        } else if written.failed {
+            sed.sed_abandon("couldn't flush {temp}: {written.reason_of()}")
+        }
+    }
+}
+
+/// Writes out what the `w` commands hold back, and returns false after reporting a file that does not take it.
+fn sed_flush_writers(sed: *Sed) -> bool {
+    for name, writer in sed.writers {
+        writer.flush()
+        if writer.failed && writer != sed.utility.output {
+            sed.sed_abandon("couldn't flush {name}: {writer.reason_of()}")
+            return false
+        }
+    }
+    true
+}
+
+/// Gives the finished file `temp` the owner and mode of `path`, whose attributes are `info`, and puts it at `path`, after the old file went to its backup name when there is a `suffix`.
+fn sed_replace(sed: *Sed, path: str, temp: str, info: sys.Stat, suffix: str) -> bool {
+    let context = sed.utility.context
+    let native = host.native(context, temp)
+    sys.chmod(native, info.mode & 0o7777) or {}
+    sys.chown(native, info.uid, info.gid, false) catch {
+        _ => sys.chown(native, -1, info.gid, false) or {}
+    }
+    let backup = text.replace(suffix, "*", path) when text.contains(suffix, "*") else path + suffix
+    if suffix.len > 0 {
+        host.rename(context, path, backup) catch {
+            failure => {
+                sed.sed_abandon("cannot rename {path} to {backup}: {host.reason(failure)}")
+                return false
+            }
+        }
+    }
+    host.rename(context, temp, path) catch {
+        failure => {
+            sed.sed_abandon("cannot rename {temp} to {path}: {host.reason(failure)}")
+            if suffix.len > 0 {
+                host.rename(context, backup, path) or {}
+            }
+            return false
+        }
+    }
+    true
+}
+
+/// Reports that the file `path` cannot be read, which leaves the other files to be edited.
+fn sed_unreadable(sed: *Sed, path: str, failure: io.Error) {
+    sed.utility.warn("can't read {path}: {host.reason(failure)}")
+    sed.input.failed = true
+}
+
+/// Reports `message` and ends the run with the status of a failed input or output.
+fn sed_abandon(sed: *Sed, message: str) {
+    sed.utility.warn(message)
+    sed.exit = 4
+    sed.quit = true
+}
+
+/// The file `path` leads to in the end, for `--follow-symlinks`, or none after reporting that there is none.
+fn sed_link_end(sed: *Sed, path: str) -> str? {
+    let utility = sed.utility
+    let _ = stat_of(utility, path) catch {
+        failure => {
+            sed.sed_abandon("couldn't {"follow symlink" when host.is_link_loop(failure) else "readlink"} {path}: {host.reason(failure)}")
+            return none
+        }
+    }
+    var end = path
+    for is_link(utility, end) {
+        let target = host.readlink(utility.context, end) or return some(path)
+        let directory = text.last_index_byte(end, '/') + 1
+        end = target when host.is_absolute(target) else end[..directory] + target
+    }
+    some(end)
 }
 
 fn sed_emit(sed: *Sed, output: *host.Out, value: str, newline: bool) {
@@ -824,6 +944,7 @@ fn sed_regex(sed: *Sed, index: i64) -> *regexp.Regex? {
     if use < 0 {
         sed.utility.warn("no previous regular expression")
         sed.quit = true
+        sed.broken = true
         sed.exit = 1
         return none
     }
@@ -1030,7 +1151,16 @@ fn sed_cycle(sed: *Sed) -> u8 {
                 return 'Q'
             }
             'r' => {
-                let data = host.read_input(sed.utility.context, cmd.text) or []
+                let data = host.read_input(sed.utility.context, cmd.text) catch {
+                    NotFound => []
+                    Denied => []
+                    NotDir => []
+                    failure => {
+                        sed.sed_abandon("read error on {cmd.text}: {host.reason(failure)}")
+                        sed.broken = true
+                        return 'Q'
+                    }
+                }
                 if data.len > 0 {
                     sed.appends.push(str(data))
                 }

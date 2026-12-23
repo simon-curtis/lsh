@@ -1,0 +1,28 @@
+status 0
+rc=1
+one
+two
+rc=4
+one
+two
+rc=2
+1
+two
+1
+2
+1
+two
+1
+two
+1
+2
+no End
+sEcond
+rc=4
+rc=4
+directory
+file
+file.bak
+first
+saved
+second
