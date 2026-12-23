@@ -1,0 +1,17 @@
+status 0
+declare -a list=([0]="5x" [1]="y")
+declare -a list=([0]="qz" [3]="w")
+declare -ai sums=([0]="8" [2]="8" [4]="2" [5]="4" [6]="10")
+declare -Ai counts=([k]="5" )
+declare -Ai counts=([k]="9" )
+declare -Ai counts=([k]="10" )
+declare -A words=([a]="13" )
+declare -A words=([a]="134" )
+declare -Ai pairs=([k]="6" )
+declare -au upper=([0]="ABCD")
+shown () 
+{ 
+    local list=([1]=a [1]+="b c");
+    echo "${list[1]}"
+}
+ab c

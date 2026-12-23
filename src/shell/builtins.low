@@ -1957,7 +1957,7 @@ fn fill_elements(shell: *Shell, name: str, words: str[]) ! Fault {
     }
     variable.set_array([:])
     for position, word in words {
-        let value = shell.element_value(variable, word) catch {
+        let value = shell.element_value(variable, "", word) catch {
             failure => fail shell.abandoning(failure.within("read"))
         }
         variable.put_element(position, value)

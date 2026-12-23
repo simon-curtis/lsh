@@ -152,15 +152,14 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
         _ => {}
     }
     if assoc {
-        var items: [str: str] = [:]
-        if append && !target.unset {
-            match target.value {
-                Assoc(old) => {
-                    items = old
-                }
-                _ => {}
+        var held: [str: str] = [:]
+        match target.value {
+            Assoc(old) => {
+                held = old
             }
+            _ => {}
         }
+        let items: [str: str] = held when append else [:]
         var pending: str? = none
         for element in elements {
             match element.key {
@@ -171,13 +170,14 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
                         target.unset = false
                         fail element.bad_key()
                     }
-                    items[key] = shell.shape(target, shell.expand_value(element.value)?)
+                    let value = shell.expand_value(element.value)?
+                    items[key] = shell.element_value(target, held[key] ?? "" when element.append else "", value)?
                 }
                 none => {
                     let word = shell.expand_value(element.value)?
                     match pending {
                         some(key) => {
-                            items[key] = shell.shape(target, word)
+                            items[key] = shell.element_value(target, "", word)?
                             pending = none
                         }
                         none => {
@@ -222,7 +222,8 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
                         fail failure
                     }
                 }
-                items[index] = shell.element_value(target, shell.expand_value(element.value)?)?
+                let value = shell.expand_value(element.value)?
+                items[index] = shell.element_value(target, items[index] ?? "" when element.append else "", value)?
                 next = index +% 1
                 passed_largest = passed_largest || next < 0
             }
@@ -231,7 +232,7 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
                     if next < 0 {
                         fail Fault.Error("{name}[{next}]: bad array subscript", 1, false)
                     }
-                    items[next] = shell.element_value(target, word)?
+                    items[next] = shell.element_value(target, "", word)?
                     next = next +% 1
                 }
             }
@@ -261,14 +262,16 @@ fn element_place(shell: *Shell, element: syntax.Element, key_word: syntax.Word, 
 
 fn bad_key(element: syntax.Element) -> Fault {
     let key = syntax.word_text(element.key ?? syntax.lit(""))
-    fault("[{key}]={syntax.word_text(element.value)}: bad array subscript")
+    fault("[{key}]{"+=" when element.append else "="}{syntax.word_text(element.value)}: bad array subscript")
 }
 
-fn element_value(shell: *Shell, target: *Var, raw: str) -> str ! Fault {
+/// What an element of `target` that holds `old` becomes when `raw` is added to it, where an empty `old` makes that an assignment.
+fn element_value(shell: *Shell, target: *Var, old: str, raw: str) -> str ! Fault {
     if target.integer {
-        return "{shell.arith(raw)?}"
+        let added = shell.arith(raw)?
+        return "{added when old.len == 0 else shell.arith(old)? +% added}"
     }
-    shell.shape(target, raw)
+    shell.shape(target, old + raw)
 }
 
 /// Assigns `value` to element `subscript` of the array `name`, making it an array when needed.
@@ -291,16 +294,14 @@ fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word,
             if key.len == 0 {
                 fail bad_subscript(name, subscript)
             }
-            let old = items[key] ?? ""
-            items[key] = shell.shape(target, old + value when append else value)
+            items[key] = shell.element_value(target, items[key] ?? "" when append else "", value)?
         }
         _ => {
             if subscript.parts.len == 0 {
                 fail bad_subscript(name, subscript)
             }
             let index = target.place_index(shell.expansion_arith(shell.expand_one(subscript)?)?) ?? fail bad_subscript(name, subscript)
-            let old = target.element(index) ?? ""
-            target.put_element(index, shell.element_value(target, old + value when append else value)?)
+            target.put_element(index, shell.element_value(target, target.element(index) ?? "" when append else "", value)?)
         }
     }
     target.unset = false

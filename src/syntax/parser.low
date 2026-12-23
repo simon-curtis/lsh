@@ -1089,19 +1089,21 @@ fn array_elements(parser: *Parser) -> Element[] ! Problem {
             unclosed(")", opened)?
         }
         var key: Word? = none
+        var append = false
         if parser.peek() == '[' {
             let start = parser.pos
             parser.pos += 1
             let key_parts = parser.parts(Mode.Subscript, "")?
-            if parser.peek() == ']' && parser.peek_at(1) == '=' {
-                parser.pos += 2
+            append = parser.looking_at("]+=")
+            if append || parser.looking_at("]=") {
+                parser.pos += 3 when append else 2
                 key = some(Word { parts: key_parts })
             } else {
                 parser.pos = start
             }
         }
         let value = parser.word(Mode.Bare)? ?? Word { parts: [] }
-        out.push(Element { key, value })
+        out.push(Element { key, append, value })
     }
 }
 

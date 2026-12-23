@@ -114,8 +114,9 @@ pub struct Assign {
 }
 
 pub struct Element {
-    /// `[key]=` before the value, or `none`.
+    /// `[key]=` or `[key]+=` before the value, or `none`.
     pub key: Word?
+    pub append: bool = false
     pub value: Word
 }
 

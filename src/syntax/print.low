@@ -700,7 +700,7 @@ fn assign_text(assign: Assign) -> str {
 
 fn element_text(element: Element) -> str {
     match element.key {
-        some(key) => "[" + word_text(key) + "]=" + word_text(element.value)
+        some(key) => "[" + word_text(key) + ("]+=" when element.append else "]=") + word_text(element.value)
         none => word_text(element.value)
     }
 }
