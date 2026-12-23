@@ -1,0 +1,44 @@
+status 1
+== -login -c shopt login_shell
+profile
+login_shell         	on
+status 0
+== --login -c shopt login_shell
+profile
+login_shell         	on
+status 0
+== +l -c shopt login_shell
+profile
+login_shell         	on
+status 0
+== --login --noprofile -c shopt login_shell
+login_shell         	on
+status 0
+== -norc -noprofile -c echo ran
+ran
+status 0
+== --debug --noediting --posix -c echo ran
+ran
+status 0
+verbose             	on
+== --rcfile missing -c echo ran
+ran
+status 0
+== --norc -- -c
+SHELL: -c: No such file or directory
+status 127
+== --norc - -c
+SHELL: -c: No such file or directory
+status 127
+2
+status 0
+2
+status 0
+2
+status 0
+2
+status 0
+2
+status 0
+1
+0

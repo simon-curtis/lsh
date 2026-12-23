@@ -1,0 +1,39 @@
+status 0
+== -i
+bashrc
+input
+== --norc -i
+input
+== --rcfile custom
+custom
+input
+== --init-file custom
+custom
+input
+== --rcfile  -i
+input
+== --rcfile missing -i
+input
+== --rcfile custom --norc -i
+input
+== --login --noprofile -i
+input
+== --login
+profile
+input
+status 4
+ended 3
+custom name
+command
+profile
+custom name
+command
+status 4
+ended 3
+ended 3
+histexpand          	off
+history             	on
+histexpand          	on
+history             	off
+expand_aliases      	off
+expand_aliases      	on

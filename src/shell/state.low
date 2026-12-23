@@ -377,6 +377,8 @@ pub struct Invocation {
     pub mounts: [str: str] = [:]
     /// `c` when the commands came from `-c`, `s` when they come from standard input, else 0.
     pub reading: u8 = 0
+    /// `-s` was given, which `$-` shows beside the `c` of `-c`.
+    pub asked_input: bool = false
     pub self_path: str
     pub pid: i64
     /// Started as a login shell.

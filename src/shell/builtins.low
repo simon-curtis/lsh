@@ -1117,7 +1117,7 @@ pub fn option_value(shell: *Shell, name: str) -> bool? {
     }
 }
 
-fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
+pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
     match name {
         "errexit" => {
             shell.opts.errexit = enabled
@@ -1165,7 +1165,7 @@ fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
     true
 }
 
-fn letter_option(letter: u8) -> str {
+pub fn letter_option(letter: u8) -> str {
     match letter {
         'e' => "errexit"
         'u' => "nounset"
@@ -1184,6 +1184,7 @@ fn letter_option(letter: u8) -> str {
         'T' => "functrace"
         'P' => "physical"
         'k' => "keyword"
+        'p' => "privileged"
         't' => "onecmd"
         _ => ""
     }
@@ -1242,7 +1243,7 @@ fn set_builtin(shell: *Shell, argv: str[]) -> i64 {
     0
 }
 
-fn print_options(shell: *Shell, enabled: bool) -> i64 {
+pub fn print_options(shell: *Shell, enabled: bool) -> i64 {
     var listing = ""
     for name in option_names() {
         let value = shell.option_value(name) ?? false
@@ -1427,14 +1428,32 @@ pub fn set_shopt(shell: *Shell, name: str, enabled: bool) -> bool {
             let breaks = text.replace(shell.get_or("COMP_WORDBREAKS", ""), "@", "")
             let _ = shell.set("COMP_WORDBREAKS", "@" + breaks when enabled else breaks)
         }
+        "login_shell" => {}
+        "restricted_shell" => {}
         _ => {
-            if shopt_default(name) == none || name == "login_shell" {
+            if shopt_default(name) == none {
                 return false
             }
             shell.shopts[name] = enabled
         }
     }
     true
+}
+
+/// Lists every `shopt` option as a table, or as the commands that set them so.
+pub fn print_shopts(shell: *Shell, table: bool) -> i64 {
+    var listing = ""
+    for name in shopt_names() {
+        let enabled = shell.shopt_value(name) ?? false
+        if table {
+            let state = "on" when enabled else "off"
+            listing += "{name,-20}\t{state}\n"
+        } else {
+            let flag = "-s" when enabled else "-u"
+            listing += "shopt {flag} {name}\n"
+        }
+    }
+    shell.out(listing)
 }
 
 fn shopt(shell: *Shell, argv: str[]) -> i64 {
@@ -1619,7 +1638,7 @@ fn eval(shell: *Shell, argv: str[]) -> i64 {
 }
 
 /// Finds a file named `name` in a `PATH` directory, readable or not executable, as `source` does.
-fn source_path(shell: *Shell, name: str) -> str? {
+pub fn source_path(shell: *Shell, name: str) -> str? {
     for dir in path_entries(shell.get_or("PATH", "")) {
         if is_tool_dir(dir) {
             continue
@@ -1642,20 +1661,25 @@ fn source(shell: *Shell, argv: str[]) -> i64 {
     if text.index_byte(name, '/') < 0 {
         path = shell.source_path(name) ?? path
     }
+    shell.source_file(name, path, argv[2..])
+}
+
+/// Runs the file at the native path `path`, which messages call `name`, in the current shell with `args`, if any, as its positional parameters.
+fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
     let src = file_text(path) ?? {
         shell.error("{name}: No such file or directory")
         return 1
     }
     let saved = shell.positional()
-    if argv.len > 2 {
-        shell.set_positional(argv[2..])
+    if args.len > 0 {
+        shell.set_positional(args)
     }
     shell.sources += 1
     shell.files.push(name)
     let _ = shell.run_text(src)
     shell.files.truncate(shell.files.len - 1)
     shell.sources -= 1
-    if argv.len > 2 {
+    if args.len > 0 {
         shell.set_positional(saved)
     }
     if shell.flow == Flow.Return {
@@ -2907,13 +2931,4 @@ fn caller(shell: *Shell, argv: str[]) -> i64 {
         return shell.out("{frame.line} {file when file.len > 0 else shell.invocation.arg0}\n")
     }
     shell.out("{frame.line} {outer} {file when file.len > 0 else shell.invocation.arg0}\n")
-}
-
-
-/// Sets an option named by its `set` letter or its long name, for the command line.
-pub fn set_builtin_option(shell: *Shell, name: str, enabled: bool) {
-    let long = letter_option(name[0]) when name.len == 1 else name
-    if long.len > 0 {
-        shell.set_option(long, enabled)
-    }
 }

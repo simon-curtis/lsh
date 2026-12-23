@@ -1,0 +1,43 @@
+status 0
+errexit        	off
+noglob         	off
+pipefail       	off
+xtrace         	off
+status 0
+set +o errexit
+set +o noglob
+set +o pipefail
+set +o xtrace
+status 0
+errexit        	off
+noglob         	off
+pipefail       	off
+xtrace         	on
+status 0
+dotglob             	off
+extglob             	off
+extquote            	on
+failglob            	off
+globasciiranges     	on
+globskipdots        	on
+globstar            	off
+login_shell         	off
+nocaseglob          	off
+nullglob            	off
+sourcepath          	on
+status 0
+shopt -u dotglob
+shopt -u extglob
+shopt -s extquote
+shopt -u failglob
+shopt -s globasciiranges
+shopt -s globskipdots
+shopt -u globstar
+shopt -u login_shell
+shopt -u nocaseglob
+shopt -u nullglob
+shopt -s sourcepath
+status 0
+from input
+errexit        	off
+status 2

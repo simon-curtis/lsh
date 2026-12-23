@@ -4,8 +4,8 @@ echo 'echo hi' | "$BASH" -i 2>/dev/null
 echo 'echo from-lshrc' > .lshrc
 echo 'echo hi' | "$BASH" -i 2>/dev/null
 echo 'echo from-rcfile' > custom.rc
-echo 'echo hi' | "$BASH" -i --rcfile custom.rc 2>/dev/null
-echo 'echo hi' | "$BASH" -i --norc 2>/dev/null
+echo 'echo hi' | "$BASH" --rcfile custom.rc -i 2>/dev/null
+echo 'echo hi' | "$BASH" --norc -i 2>/dev/null
 "$BASH" -c 'echo scripted'
 echo 'echo from-profile' > .profile
 echo 'echo hi' | "$BASH" --login -i 2>/dev/null

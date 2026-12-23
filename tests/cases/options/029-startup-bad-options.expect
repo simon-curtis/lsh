@@ -1,0 +1,134 @@
+status 0
+== --bogus
+SHELL: --bogus: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== --bogus -c echo "ran $-"
+SHELL: --bogus: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== ---
+SHELL: ---: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== --norc=1
+SHELL: --norc=1: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== --norc --bogus
+SHELL: --bogus: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== --version --bogus
+SHELL: --bogus: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== -x --norc -c echo "ran $-"
+SHELL: --: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== -c --version
+SHELL: --: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== --rcfile
+SHELL: rcfile: option requires an argument
+status 2
+== --init-file
+SHELL: init-file: option requires an argument
+status 2
+== --norc --rcfile
+SHELL: rcfile: option requires an argument
+status 2
+== -Z
+SHELL: -Z: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== +Z
+SHELL: +Z: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== -Z -c echo "ran $-"
+SHELL: -Z: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== -xZ -c echo "ran $-"
+SHELL: -Z: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== -c -Z echo "ran $-"
+SHELL: -Z: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== +login -c echo "ran $-"
+SHELL: line 0: SHELL: -c: invalid option name
+status 2
+== -o nope -c echo "ran $-"
+SHELL: line 0: SHELL: nope: invalid option name
+status 2
+== +o nope
+SHELL: line 0: SHELL: nope: invalid option name
+status 2
+== -o 
+SHELL: line 0: SHELL: : invalid option name
+status 2
+== -o e -c echo "ran $-"
+SHELL: line 0: SHELL: e: invalid option name
+status 2
+== -o -c echo "ran $-"
+SHELL: line 0: SHELL: -c: invalid option name
+status 2
+== -ox nope
+SHELL: line 0: SHELL: nope: invalid option name
+status 2
+== -O nope -c echo "ran $-"
+SHELL: line 0: nope: invalid shell option name
+status 2
+== +O nope
+SHELL: line 0: nope: invalid shell option name
+status 2
+== -O 
+SHELL: line 0: : invalid shell option name
+status 2
+== -O nope -Z
+SHELL: -Z: invalid option
+Usage:	SHELL [GNU long option] [option] ...
+	SHELL [GNU long option] [option] script-file ...
+status 2
+== -O nope missing
+SHELL: line 0: nope: invalid shell option name
+status 2
+== -c
+SHELL: -c: option requires an argument
+status 2
+== -c -c
+SHELL: -c: option requires an argument
+status 2
+== -c --
+SHELL: -c: option requires an argument
+status 2
+== -e -Z
+SHELL: -Z: invalid option
+status 1
+== -ec
+SHELL: -c: option requires an argument
+status 1
+== -eo nope
+SHELL: line 0: SHELL: nope: invalid option name
+status 2
+== -eO nope
+SHELL: line 0: nope: invalid shell option name
+status 2

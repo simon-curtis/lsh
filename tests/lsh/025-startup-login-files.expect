@@ -1,0 +1,13 @@
+status 0
+== --login
+from-profile
+from-lshrc
+hi
+== --login --noprofile
+from-lshrc
+hi
+== --login --norc
+from-profile
+hi
+== --login --noprofile --norc
+hi

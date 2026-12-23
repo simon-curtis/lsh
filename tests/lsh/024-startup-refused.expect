@@ -1,0 +1,57 @@
+status 0
+lsh: -r: lsh does not have this option
+status 2
+lsh: --restricted: lsh does not have this option
+status 2
+lsh: -D: lsh does not have this option
+status 2
+lsh: +D: lsh does not have this option
+status 2
+lsh: --dump-strings: lsh does not have this option
+status 2
+lsh: --dump-po-strings: lsh does not have this option
+status 2
+lsh: --pretty-print: lsh does not have this option
+status 2
+ran
+lsh 0.1.0 (GNU bash 5.3 compatible)
+lsh: --bogus: invalid option
+Usage:	lsh [GNU long option] [option] ...
+	lsh [GNU long option] [option] script-file ...
+GNU long options:
+	--debug
+	--debugger
+	--help
+	--init-file
+	--login
+	--noediting
+	--noprofile
+	--norc
+	--posix
+	--rcfile
+	--verbose
+	--version
+Shell options:
+	-ils or -c command or -O shopt_option		(invocation only)
+	-abefhkmnptuvxBCEHPT or -o option
+lsh 0.1.0 (GNU bash 5.3 compatible)
+Usage:	lsh [GNU long option] [option] ...
+	lsh [GNU long option] [option] script-file ...
+GNU long options:
+	--debug
+	--debugger
+	--help
+	--init-file
+	--login
+	--noediting
+	--noprofile
+	--norc
+	--posix
+	--rcfile
+	--verbose
+	--version
+Shell options:
+	-ils or -c command or -O shopt_option		(invocation only)
+	-abefhkmnptuvxBCEHPT or -o option
+Type `lsh -c "help set"' for more information about shell options.
+Type `lsh -c help' for more information about shell builtin commands.

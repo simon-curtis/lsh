@@ -1,0 +1,77 @@
+status 0
+== script -e -- --bogus
+script [3][-e -- --bogus]
+status 0
+== -- script -x
+script [1][-x]
+status 0
+== - script -x
+script [1][-x]
+status 0
+== -e script +e
+script [1][+e]
+errexit
+status 0
+== -- -- script
+SHELL: --: No such file or directory
+status 127
+== - -c echo ran
+SHELL: -c: No such file or directory
+status 127
+== -x 
+SHELL: : No such file or directory
+status 127
+== 
+SHELL: : No such file or directory
+status 127
+== missing one
+SHELL: missing: No such file or directory
+status 127
+== ./onpath
+SHELL: ./onpath: No such file or directory
+status 127
+== onpath one
+found onpath one
+status 0
+== dir
+dir: dir: Is a directory
+status 126
+== dir/missing
+SHELL: dir/missing: No such file or directory
+status 127
+== elf
+elf: elf: cannot execute binary file
+status 126
+== zero
+zero: zero: cannot execute binary file
+status 126
+== later
+text
+status 0
+== -- -
+SHELL: -: No such file or directory
+status 127
+[0][]
+status 0
+[0][]
+status 0
+[0][]
+status 0
+[0][]
+status 0
+[2][one two]
+status 0
+[1][one]
+status 0
+[2][-e two]
+status 0
+[1][-e]
+status 0
+[1][script]
+errexit
+status 0
+[1][script]
+status 0
+[0][]
+status 0
+not

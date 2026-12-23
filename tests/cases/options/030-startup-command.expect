@@ -1,0 +1,100 @@
+status 0
+== -c COMMAND name one -x
+name [2][one -x]
+extglob             	off
+status 0
+== -c COMMAND -- one
+-- [1][one]
+extglob             	off
+status 0
+== -c COMMAND --login
+--login [0][]
+extglob             	off
+status 0
+== -c COMMAND -e
+-e [0][]
+extglob             	off
+status 0
+== -c -e COMMAND name
+name [0][]
+errexit
+extglob             	off
+status 0
+== -ec COMMAND name
+name [0][]
+errexit
+extglob             	off
+status 0
+== -ce COMMAND name
+name [0][]
+errexit
+extglob             	off
+status 0
+== -c -- COMMAND name -x
+name [1][-x]
+extglob             	off
+status 0
+== -c - COMMAND name
+name [0][]
+extglob             	off
+status 0
+== -cc COMMAND name
+name [0][]
+extglob             	off
+status 0
+== +c COMMAND name
+name [0][]
+extglob             	off
+status 0
+== -c -c COMMAND name
+name [0][]
+extglob             	off
+status 0
+== -oc errexit COMMAND name
+name [0][]
+errexit
+extglob             	off
+status 0
+== -c -o errexit +e COMMAND name
+name [0][]
+extglob             	off
+status 0
+== -oO errexit extglob -c COMMAND name
+name [0][]
+errexit
+extglob             	on
+status 0
+== -c -O extglob COMMAND name
+name [0][]
+extglob             	on
+status 0
+== -O extglob +O extglob -c COMMAND name
+name [0][]
+extglob             	off
+status 0
+== + -c COMMAND name
+name [0][]
+extglob             	off
+status 0
+== -cs COMMAND name one
+name [1][one]
+extglob             	off
+status 0
+== -c 
+status 0
+== -c  name
+status 0
+== -c case $- in *c*s*) echo both;; esac -s
+status 0
+== -cs case $- in *c*s*) echo both;; esac
+both
+status 0
+== -O login_shell -c shopt login_shell
+login_shell         	off
+status 1
+== +O login_shell -lc shopt login_shell
+login_shell         	on
+status 0
+== -O restricted_shell -c shopt restricted_shell
+restricted_shell    	off
+status 1

@@ -34,7 +34,7 @@ low build --target windows/amd64 src/lsh -o out/lsh.exe
 
 ## Using lsh on Windows
 
-Start lsh as an interactive login shell so it reads `~/.bash_profile` and then `~/.lshrc`. As an interactive shell that is not a login shell, it reads `~/.lshrc`, or `~/.bashrc` where there is no `~/.lshrc`. Windows has no `/etc` that only administrators can write, so lsh does not read `/etc/profile` or `/etc/bash.bashrc` there:
+Start lsh as an interactive login shell so it reads `~/.bash_profile` and then `~/.lshrc`. As an interactive shell that is not a login shell, it reads `~/.lshrc`, or `~/.bashrc` where there is no `~/.lshrc`. `--norc` skips these files, and `--rcfile FILE` names another for a shell that is not a login shell. As in bash, options with two dashes come before those with one, as in `lsh --norc -i`. Windows has no `/etc` that only administrators can write, so lsh does not read `/etc/profile` or `/etc/bash.bashrc` there:
 
 ```
 lsh --login -i
@@ -89,6 +89,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 ## Differences from bash
 
+- lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger`, `--noediting` and `--posix`, which do nothing.
+- The `set` options `emacs`, `functrace`, `ignoreeof`, `keyword`, `nolog`, `notify`, `onecmd`, `physical`, `posix`, `privileged`, `verbose` and `vi` are accepted and do nothing. `braceexpand`, `hashall` and `interactive-comments` are always on.
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.
 - On Windows, a junction counts as a symbolic link: `rm` removes it and leaves the directory it leads to, and `rmdir` refuses it.

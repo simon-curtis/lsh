@@ -7,24 +7,44 @@ import std/time
 import syntax
 import utils
 
-/// Which startup files a shell reads.
+/// What the command line chooses for a shell as it starts.
 pub struct Startup {
-    pub login: bool
-    pub profile: bool
-    pub interactive: bool
+    pub login: bool = false
+    pub profile: bool = true
+    pub interactive: bool = true
     /// The file `--rcfile` names in place of `~/.lshrc` and `~/.bashrc`.
-    pub rcfile: str
+    pub rcfile: str? = none
+    /// The `set` options given, by long name.
+    pub options: [str: bool] = [:]
+    pub shopts: Choice[] = []
 }
 
-/// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, followed by `~/.lshrc` when it is interactive, `/etc/bash.bashrc` and `~/.lshrc`, or `~/.bashrc` where there is none, for an interactive one, as the bash of Arch and Debian is built to, and `BASH_ENV` for any other. Windows has no `/etc` that only administrators can write, so lsh reads only the user's files there.
+pub struct Choice {
+    pub name: str
+    pub enabled: bool
+}
+
+/// Gives an interactive shell its options, except where the command line says otherwise, and sets the `shopt` options the command line names. Returns the first name that bash does not have.
+pub fn choose_options(shell: *Shell, files: *Startup) -> str? {
+    if shell.opts.interactive {
+        shell.opts.monitor = true
+        shell.opts.expand_aliases = true
+        shell.opts.histexpand = files.options["histexpand"] ?? true
+        shell.opts.history = files.options["history"] ?? true
+    }
+    for choice in files.shopts {
+        if !shell.set_shopt(choice.name, choice.enabled) {
+            return some(choice.name)
+        }
+    }
+    none
+}
+
+/// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, followed by `~/.lshrc` when it is interactive, and `/etc/bash.bashrc` and `~/.lshrc`, or `~/.bashrc` where there is none, for any other interactive one, as the bash of Arch and Debian is built to. A shell that is not interactive reads `BASH_ENV`. Windows has no `/etc` that only administrators can write, so lsh reads only the user's files there.
 pub fn startup(shell: *Shell, files: *Startup) {
     if shell.opts.interactive {
         shell.tasks.runs_jobs = true
-        shell.opts.monitor = true
         shell.tasks.control = start_control()
-        shell.opts.expand_aliases = true
-        shell.opts.histexpand = true
-        shell.opts.history = true
         if shell.get("PS1") == none {
             let _ = shell.set("PS1", themed_ps1 when term.is_tty(0) && term.is_tty(2) else "\\s-\\v\\$ ")
         }
@@ -35,47 +55,64 @@ pub fn startup(shell: *Shell, files: *Startup) {
             let _ = shell.set("HISTFILE", shell.get_or("HOME", ".") + "/.bash_history")
         }
     }
-    let home = shell.get_or("HOME", "")
     shell.invocation.login = files.login
     if files.login && files.profile {
-        if !host.windows {
-            shell.source_existing("/etc/profile")
-        }
-        for name in [".bash_profile", ".bash_login", ".profile"] {
-            if shell.source_existing(home + "/" + name) {
-                break
-            }
-        }
-        if shell.opts.interactive {
-            shell.source_existing(home + "/.lshrc")
-        }
-        return
+        shell.read_profile()
     }
     if shell.opts.interactive {
-        if files.interactive && files.rcfile.len > 0 {
-            shell.source_existing(files.rcfile)
-        } else if files.interactive {
-            if !host.windows {
-                shell.source_existing("/etc/bash.bashrc")
-            }
+        if files.interactive {
+            shell.read_interactive_files(files)
+        }
+    } else {
+        let env = shell.get_or("BASH_ENV", "")
+        if env.len > 0 {
+            shell.source_existing(env)
+        }
+    }
+}
+
+fn read_profile(shell: *Shell) {
+    if !host.windows {
+        shell.source_existing("/etc/profile")
+    }
+    for name in [".bash_profile", ".bash_login", ".profile"] {
+        if shell.source_existing(shell.get_or("HOME", "") + "/" + name) {
+            return
+        }
+    }
+}
+
+fn read_interactive_files(shell: *Shell, files: *Startup) {
+    let home = shell.get_or("HOME", "")
+    if files.login {
+        let _ = shell.source_existing(home + "/.lshrc")
+        return
+    }
+    if !host.windows {
+        shell.source_existing("/etc/bash.bashrc")
+    }
+    match files.rcfile {
+        some(path) => {
+            shell.source_existing(path)
+        }
+        none => {
             if !shell.source_existing(home + "/.lshrc") {
                 shell.source_existing(home + "/.bashrc")
             }
         }
-        return
-    }
-    let env = shell.get_or("BASH_ENV", "")
-    if env.len > 0 {
-        shell.source_existing(env)
     }
 }
 
+/// Runs the startup file `path` if there is one, unless an earlier file has ended the shell.
 fn source_existing(shell: *Shell, path: str) -> bool {
+    if path.len == 0 || shell.flow == Flow.Exit {
+        return false
+    }
     let stat = host.stat(shell.io_quick(), path, true) or return false
     if stat.kind == sys.Kind.Dir {
         return false
     }
-    let _ = shell.source([".", path])
+    let _ = shell.source_file(path, host.native(shell.io_quick(), path), [])
     if shell.flow != Flow.Exit {
         shell.flow = Flow.Normal
     }

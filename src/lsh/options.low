@@ -1,0 +1,195 @@
+import shell
+import std/slices
+
+/// What the command line asks for.
+struct CommandLine {
+    start: *shell.Startup
+    interactive: bool = false
+    runs_command: bool = false
+    reads_input: bool = false
+    help: bool = false
+    version: bool = false
+    /// The arguments after the options.
+    operands: str[] = []
+}
+
+/// Why the command line cannot be carried out.
+enum Refusal {
+    Unknown(option: str)
+    NoArgument(option: str)
+    OptionName(name: str)
+    ShoptName(name: str)
+    /// An option bash has, which would run the wrong commands if lsh ignored it.
+    Unsupported(option: str)
+}
+
+fn ignored_options() -> str[] {
+    ["debug", "debugger", "noediting", "posix"]
+}
+
+fn unsupported_options() -> str[] {
+    ["dump-po-strings", "dump-strings", "pretty-print", "restricted"]
+}
+
+/// Reads the command line as bash does: the long options, spelled with one `-` or two, come before the clusters of short ones. The `set` options take effect in `session` at once.
+fn read_command_line(session: *shell.Shell, args: str[]) -> CommandLine ! Refusal {
+    var line = CommandLine { start: new(shell.Startup { login: args[0].len > 0 && args[0][0] == '-' }) }
+    let index = session.read_long_options(args, 1, mut line)?
+    if line.help || line.version {
+        return line
+    }
+    let first = session.read_short_options(args, index, mut line)?
+    line.operands = args[first..]
+    line
+}
+
+fn read_long_options(session: *shell.Shell, args: str[], first: i64, mut line: CommandLine) -> i64 ! Refusal {
+    var index = first
+    var unsupported = ""
+    for index < args.len {
+        let argument = args[index]
+        if argument.len < 2 || argument[0] != '-' || argument == "--" {
+            break
+        }
+        let doubled = argument[1] == '-'
+        let name = argument[2 when doubled else 1..]
+        match name {
+            "help" => {
+                line.help = true
+            }
+            "version" => {
+                line.version = true
+            }
+            "login" => {
+                line.start.login = true
+            }
+            "noprofile" => {
+                line.start.profile = false
+            }
+            "norc" => {
+                line.start.interactive = false
+            }
+            "rcfile" => {
+                index += 1
+                line.start.rcfile = some(argument_of(args, index, name)?)
+            }
+            "init-file" => {
+                index += 1
+                line.start.rcfile = some(argument_of(args, index, name)?)
+            }
+            "verbose" => {
+                let _ = session.set_option("verbose", true)
+            }
+            _ => {
+                if slices.contains(unsupported_options(), name) {
+                    unsupported = argument
+                } else if !slices.contains(ignored_options(), name) {
+                    if doubled {
+                        fail Refusal.Unknown(argument)
+                    }
+                    break
+                }
+            }
+        }
+        index += 1
+    }
+    if unsupported.len > 0 && !line.help && !line.version {
+        fail Refusal.Unsupported(unsupported)
+    }
+    index
+}
+
+fn argument_of(args: str[], index: i64, option: str) -> str ! Refusal {
+    if index >= args.len {
+        fail Refusal.NoArgument(option)
+    }
+    args[index]
+}
+
+/// Reads the option clusters from `first`, whose arguments follow the cluster, and gives the index of the first operand.
+fn read_short_options(session: *shell.Shell, args: str[], first: i64, mut line: CommandLine) -> i64 ! Refusal {
+    var next = first
+    for next < args.len {
+        let cluster = args[next]
+        if cluster.len == 0 || (cluster[0] != '-' && cluster[0] != '+') {
+            break
+        }
+        next += 1
+        if cluster == "-" || cluster == "--" {
+            break
+        }
+        let enabled = cluster[0] == '-'
+        for offset in 1..cluster.len {
+            let option = cluster[..1] + cluster[offset..offset + 1]
+            match cluster[offset] {
+                'c' => {
+                    line.runs_command = true
+                }
+                's' => {
+                    line.reads_input = true
+                }
+                'l' => {
+                    line.start.login = true
+                }
+                'i' => {
+                    line.interactive = enabled
+                }
+                'o' => {
+                    if next >= args.len {
+                        let _ = session.print_options(enabled)
+                        continue
+                    }
+                    let name = args[next]
+                    next += 1
+                    if session.option_value(name) == none {
+                        fail Refusal.OptionName(name)
+                    }
+                    line.choose(session, name, enabled)
+                }
+                'O' => {
+                    if next >= args.len {
+                        let _ = session.print_shopts(enabled)
+                        continue
+                    }
+                    line.start.shopts.push(shell.Choice { name: args[next], enabled })
+                    next += 1
+                }
+                'D' => fail Refusal.Unsupported(option)
+                'r' => {
+                    if enabled {
+                        fail Refusal.Unsupported(option)
+                    }
+                }
+                _ => {
+                    let name = shell.letter_option(cluster[offset])
+                    if name.len == 0 {
+                        fail Refusal.Unknown(option)
+                    }
+                    line.choose(session, name, enabled)
+                }
+            }
+        }
+    }
+    next
+}
+
+fn choose(line: CommandLine, session: *shell.Shell, name: str, enabled: bool) {
+    let _ = session.set_option(name, enabled)
+    line.start.options[name] = enabled
+}
+
+/// The usage and options, as `--help` and an unknown option print them.
+fn usage(program: str) -> str {
+    "Usage:\t{program} [GNU long option] [option] ...\n\t{program} [GNU long option] [option] script-file ...\nGNU long options:\n\t--debug\n\t--debugger\n\t--help\n\t--init-file\n\t--login\n\t--noediting\n\t--noprofile\n\t--norc\n\t--posix\n\t--rcfile\n\t--verbose\n\t--version\nShell options:\n\t-ils or -c command or -O shopt_option\t\t(invocation only)\n\t-abefhkmnptuvxBCEHPT or -o option\n"
+}
+
+/// What the shell started as `program` says about `refusal`.
+fn message(refusal: Refusal, program: str) -> str {
+    match refusal {
+        Unknown(option) => "{program}: {option}: invalid option\n"
+        NoArgument(option) => "{program}: {option}: option requires an argument\n"
+        OptionName(name) => "{program}: line 0: {program}: {name}: invalid option name\n"
+        ShoptName(name) => "{program}: line 0: {name}: invalid shell option name\n"
+        Unsupported(option) => "{program}: {option}: lsh does not have this option\n"
+    }
+}

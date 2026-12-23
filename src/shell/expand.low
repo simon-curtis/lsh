@@ -677,6 +677,9 @@ fn flags(shell: *Shell) -> str {
     if shell.invocation.reading != 0 {
         out += text.from_char(u32(shell.invocation.reading))
     }
+    if shell.invocation.asked_input && shell.invocation.reading == 'c' {
+        out += "s"
+    }
     out
 }
 

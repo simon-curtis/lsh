@@ -1,14 +1,12 @@
 import host
 import signals = std/os/signal
+import std/io
 import std/os
 import std/sys
 import std/text
 import shell
 
-fn usage() {
-    sys.write_all(2, bytes("usage: lsh [-eux] [-o option] [-O shopt_option] [-c command [name [args...]] | script [args...] | -s [args...]]\n")) or {}
-    os.exit(2)
-}
+const version: str = "lsh 0.1.0 (GNU bash 5.3 compatible)\n"
 
 /// Catches SIGPIPE, so a write to a closed pipe fails with an error the shell handles; Windows has no SIGPIPE.
 fn main() {
@@ -23,149 +21,174 @@ fn main() {
     run()
 }
 
-/// The name the shell was started as, without its directory or a Windows `.exe`, for `$0` under `-c`.
+/// The name the shell was started as, without its directory or a Windows `.exe`, for `$0` and error messages.
 fn program_name(arg: str) -> str {
     let slash = text.last_index_byte(text.replace(arg, "\\", "/"), '/')
     let base = arg[slash + 1..]
     text.trim_suffix(text.trim_suffix(base, ".exe"), ".EXE")
 }
 
+/// Ends a shell whose command line cannot be carried out. As in bash, `-e` before a bad option makes the status 1 and leaves the usage out.
+fn refuse(session: *shell.Shell, refusal: Refusal) {
+    let program = session.invocation.arg0
+    var report = message(refusal, program)
+    var status = 2
+    match refusal {
+        Unknown(_) => {
+            if session.opts.errexit {
+                status = 1
+            } else {
+                report += usage(program)
+            }
+        }
+        NoArgument(_) => {
+            status = 1 when session.opts.errexit else 2
+        }
+        _ => {}
+    }
+    sys.write_all(2, bytes(report)) or {}
+    os.exit(status)
+}
+
 fn run() {
-    let args = os.args()
+    let args = os.args() when os.args().len > 0 else ["lsh"]
     let self = os.executable() or args[0]
     let raw_cwd = os.getcwd() or "/"
     let env = os.environment()
     let session = shell.new_shell(host.from_windows(self) when host.windows else self, env, host.shell_path(raw_cwd, env))
-    var command: str? = none
-    var read_stdin = false
-    let start = new(shell.Startup { login: args[0].len > 0 && args[0][0] == '-', profile: true, interactive: true, rcfile: "" })
-    var index = 1
-    for index < args.len {
-        let argument = args[index]
-        if argument == "--" {
-            index += 1
-            break
-        }
-        if argument == "--version" {
-            print("lsh 0.1.0 (GNU bash 5.3 compatible)")
+    session.invocation.arg0 = program_name(args[0])
+    let line = session.read_command_line(args) catch {
+        refusal => return refuse(session, refusal)
+    }
+    if line.help {
+        let program = session.invocation.arg0
+        sys.write_all(1, bytes(version + usage(program) + "Type `{program} -c \"help set\"' for more information about shell options.\nType `{program} -c help' for more information about shell builtin commands.\n")) or {}
+        return
+    }
+    if line.version {
+        sys.write_all(1, bytes(version)) or {}
+        return
+    }
+    if line.runs_command && line.operands.len == 0 {
+        return refuse(session, Refusal.NoArgument("-c"))
+    }
+    let from_input = !line.runs_command && (line.reads_input || line.operands.len == 0)
+    session.opts.interactive = line.interactive || (from_input && sys.is_terminal(0) && sys.is_terminal(2))
+    match session.choose_options(line.start) {
+        some(name) => return refuse(session, Refusal.ShoptName(name))
+        none => {}
+    }
+    session.invocation.asked_input = line.reads_input
+    if line.runs_command {
+        session.run_command(line)
+    } else if from_input {
+        session.run_input(line)
+    } else {
+        session.run_script(line)
+    }
+}
+
+fn run_command(session: *shell.Shell, line: CommandLine) {
+    session.invocation.reading = 'c'
+    if line.operands.len > 1 {
+        session.invocation.arg0 = line.operands[1]
+        session.top_positional = line.operands[2..]
+    }
+    session.startup(line.start)
+    session.finish(line.operands[0])
+}
+
+fn run_input(session: *shell.Shell, line: CommandLine) {
+    session.invocation.reading = 's'
+    session.top_positional = line.operands
+    session.startup(line.start)
+    if session.opts.interactive {
+        shell.interactive(session)
+        host.clear_temp()
+        os.exit(session.status)
+        return
+    }
+    session.finish(str(host.read_all(0) or []))
+}
+
+fn run_script(session: *shell.Shell, line: CommandLine) {
+    let program = session.invocation.arg0
+    let script = line.operands[0]
+    session.invocation.arg0 = script
+    session.top_positional = line.operands[1..]
+    session.startup(line.start)
+    if session.flow == shell.Flow.Exit {
+        return session.finish("")
+    }
+    let source = session.read_script(script) catch {
+        failure => {
+            var status = 126
+            match failure {
+                Unopened(cause) => {
+                    host.complain(session.io_quick(), program, "{script}: {host.reason(cause)}")
+                    status = 127 when cause == io.Error.NotFound else 126
+                }
+                NotScript(problem) => host.complain(session.io_quick(), script, "{script}: {problem}")
+            }
+            host.clear_temp()
+            os.exit(status)
             return
         }
-        if argument == "--help" {
-            usage()
-        }
-        if argument == "--norc" || argument == "--noprofile" || argument == "--login" || argument == "--posix" || argument == "--rcfile" || argument == "--init-file" {
-            match argument {
-                "--norc" => {
-                    start.interactive = false
-                }
-                "--noprofile" => {
-                    start.profile = false
-                }
-                "--login" => {
-                    start.login = true
-                }
-                _ => {
-                    index += 1
-                    if index < args.len {
-                        start.rcfile = args[index]
-                    }
-                }
-            }
-            index += 1
-            continue
-        }
-        if argument.len < 2 || (argument[0] != '-' && argument[0] != '+') {
-            break
-        }
-        let enable = argument[0] == '-'
-        var offset = 1
-        for offset < argument.len {
-            let flag = argument[offset]
-            offset += 1
-            match flag {
-                'c' => {
-                    index += 1
-                    if index >= args.len {
-                        sys.write_all(2, bytes("lsh: -c: option requires an argument\n")) or {}
-                        os.exit(2)
-                    }
-                    command = some(args[index])
-                }
-                's' => {
-                    read_stdin = true
-                }
-                'o' => {
-                    index += 1
-                    if index < args.len {
-                        session.set_builtin_option(args[index], enable)
-                    }
-                }
-                'O' => {
-                    index += 1
-                    if index < args.len && !session.set_shopt(args[index], enable) {
-                        sys.write_all(2, bytes("lsh: {args[index]}: invalid shell option name\n")) or {}
-                        usage()
-                    }
-                }
-                'l' => {
-                    start.login = true
-                }
-                'i' => {
-                    session.opts.interactive = true
-                }
-                _ => {
-                    session.set_builtin_option(text.from_char(u32(flag)), enable)
-                }
-            }
-        }
-        index += 1
     }
-    var source = ""
-    match command {
-        some(given) => {
-            source = given
-            if index < args.len {
-                session.invocation.arg0 = args[index]
-                session.top_positional = args[index + 1..]
-            } else {
-                session.invocation.arg0 = program_name(args[0])
-            }
-            session.invocation.reading = 'c'
-        }
-        none => {
-            if index < args.len && !read_stdin {
-                let script = args[index]
-                session.invocation.arg0 = script
-                session.files.push(script)
-                session.top_positional = args[index + 1..]
-                let path = host.native(session.io_quick(), script)
-                let data = host.read_input(session.io_quick(), path) catch {
-                    failure => {
-                        sys.write_all(2, bytes("lsh: {script}: {host.reason(failure)}\n")) or {}
-                        os.exit(127)
-                        return
-                    }
-                }
-                source = str(data)
-            } else {
-                session.top_positional = args[index..]
-                if sys.is_terminal(0) && sys.is_terminal(2) {
-                    session.opts.interactive = true
-                }
-                if session.opts.interactive {
-                    session.invocation.reading = 's'
-                    session.startup(start)
-                    shell.interactive(session)
-                    host.clear_temp()
-                    os.exit(session.status)
-                }
-                session.invocation.reading = 's'
-                source = str(host.read_all(0) or [])
-            }
-        }
+    session.files.push(script)
+    session.finish(source)
+}
+
+enum ScriptFault {
+    Unopened(cause: io.Error)
+    NotScript(problem: str)
+}
+
+/// The path of the script `name`: a file in a `PATH` directory where the name is no path and the working directory has no such file.
+fn script_path(session: *shell.Shell, name: str) -> str {
+    let direct = "./-" when name == "-" else name
+    if text.index_byte(name, '/') >= 0 {
+        return direct
     }
-    session.startup(start)
-    let _ = session.run_source(source)
+    let _ = host.stat(session.io_quick(), name, true) catch {
+        _ => return session.source_path(name) ?? direct
+    }
+    direct
+}
+
+fn read_script(session: *shell.Shell, name: str) -> str ! ScriptFault {
+    if name.len == 0 {
+        fail ScriptFault.Unopened(io.Error.NotFound)
+    }
+    let path = session.script_path(name)
+    let info = host.stat(session.io_quick(), path, true) catch {
+        cause => fail ScriptFault.Unopened(cause)
+    }
+    if info.kind == sys.Kind.Dir {
+        fail ScriptFault.NotScript("Is a directory")
+    }
+    let data = host.read_input(session.io_quick(), path) catch {
+        cause => fail ScriptFault.Unopened(cause)
+    }
+    if is_binary(data) {
+        fail ScriptFault.NotScript("cannot execute binary file")
+    }
+    str(data)
+}
+
+/// Whether bash refuses to run `data` as a script: its first 80 bytes hold a zero byte on the first line, or anywhere after `#!`.
+fn is_binary(data: u8[]) -> bool {
+    let sample = str(data[..80 when data.len > 80 else data.len])
+    let zero = text.index_byte(sample, 0)
+    let newline = text.index_byte(sample, '\n')
+    text.starts_with(sample, "\x7fELF") || (zero >= 0 && (newline < 0 || zero < newline || text.starts_with(sample, "#!")))
+}
+
+/// Runs `source`, unless a startup file has ended the shell, then the EXIT trap, and exits.
+fn finish(session: *shell.Shell, source: str) {
+    if session.flow != shell.Flow.Exit {
+        let _ = session.run_source(source)
+    }
     session.flow = shell.Flow.Normal
     session.claim_end(-1)
     session.run_exit_trap()
