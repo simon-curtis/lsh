@@ -1683,9 +1683,22 @@ fn unset_element(shell: *Shell, name: str, key: str) -> bool {
         return false
     }
     let variable = shell.lookup(name) ?? return true
-    if key == "@" || key == "*" {
-        let _ = shell.unset(name)
-        return true
+    if variable.readonly {
+        shell.error("unset: {name}: cannot unset: readonly variable")
+        return false
+    }
+    if is_whole(key) {
+        match variable.value {
+            Indexed(_) => {
+                variable.set_array([:])
+                return true
+            }
+            Assoc(_) => {}
+            _ => {
+                shell.error("unset: {name}: not an array variable")
+                return false
+            }
+        }
     }
     match variable.value {
         Assoc(items) => {

@@ -1,0 +1,10 @@
+status 0
+unset: readonly variable
+1 1 2
+1 1
+unset: plain: not an array variable
+text
+declare -a list=([0]="1" [2]="3")
+declare -a list=()
+declare -A map=([one]="1" )
+declare -A map=([one]="1" )
