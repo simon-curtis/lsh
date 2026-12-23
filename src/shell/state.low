@@ -830,7 +830,7 @@ pub fn note_change(shell: *Shell, name: str) {
 pub fn unset(shell: *Shell, name: str) -> bool {
     shell.note_change(name)
     match shell.holder(name) {
-        some(found) => return found.release(name)
+        some(found) => return found.release(name, shell.shopts["localvar_unset"] == some(true))
         none => {}
     }
     match shell.globals[name] {
@@ -849,16 +849,14 @@ pub fn unset(shell: *Shell, name: str) -> bool {
     true
 }
 
-/// Unsets the variable `name` that `holder` has. A local of the running function stays local, and any other goes, which shows the one it hid.
-fn release(holder: Holder, name: str) -> bool {
+/// Unsets the variable `name` that `holder` has. A local of the running function stays local, as one of a calling function does with `outer`, and any other goes, which shows the one it hid.
+fn release(holder: Holder, name: str, outer: bool) -> bool {
     let variable = holder.variable
     if variable.readonly {
         return false
     }
-    if holder.running && variable.local {
-        variable.value = Value.Scalar("")
-        variable.unset = true
-        variable.nameref = false
+    if (holder.running || outer) && variable.local {
+        *variable = Var { value: Value.Scalar(""), unset: true, local: true, exported: variable.exported }
         return true
     }
     var vars = holder.vars
