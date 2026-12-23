@@ -33,6 +33,7 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
     match assignment.array {
         some(elements) => {
             shell.assign_array(assignment.name, target, elements, assignment.append)?
+            shell.set_computed(target)
             return
         }
         none => {}
@@ -41,6 +42,7 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
         some(subscript) => {
             let value = shell.expand_value(assignment.value)?
             shell.store_element(assignment.name, target, subscript, value, assignment.append)?
+            shell.set_computed(target)
             return
         }
         none => {}
@@ -150,18 +152,40 @@ fn note_assigned(shell: *Shell, variable: *Var) {
     shell.set_computed(variable)
 }
 
-/// Seeds `RANDOM` or sets the clock of `SECONDS` when `variable`, just assigned, is one of them.
+/// Carries an assignment to `variable`, when the shell computes it, over to what it is computed from.
 fn set_computed(shell: *Shell, variable: *Var) {
-    if variable.computed == Computed.Nothing {
-        return
+    match variable.computed {
+        Nothing => {}
+        Fixed => {}
+        Element(_) => {}
+        Random => {
+            shell.seed = some(whole_number(variable) & 0xFFFFFFFF)
+            shell.last_random = 0
+        }
+        Seconds => {
+            shell.invocation.counted_from = time.now() -% whole_number(variable)
+        }
+        Name => {
+            shell.invocation.arg0 = scalar_of(variable)
+        }
+        Depth => {
+            shell.subshell_shift = whole_number(variable) -% shell.subshell
+        }
+        Aliases => shell.add_aliases(variable.pairs())
+        Commands => shell.remember_commands(variable.pairs())
     }
-    let value = text.parse_int(scalar_of(variable)) or 0
-    if variable.computed == Computed.Random {
-        shell.seed = some(value & 0xFFFFFFFF)
-        shell.last_random = 0
-        return
+}
+
+fn whole_number(variable: *Var) -> i64 {
+    text.parse_int(scalar_of(variable)) or 0
+}
+
+/// The elements of `variable` when it is an associative array.
+fn pairs(variable: *Var) -> [str: str] {
+    match variable.value {
+        Assoc(items) => items
+        _ => [:]
     }
-    shell.invocation.counted_from = time.now() -% value
 }
 
 /// The next value of `RANDOM`, from bash's generator, so a seed gives the values it gives there.
@@ -686,6 +710,7 @@ fn declare_plain(shell: *Shell, declaring: Declaring, name: str) -> bool {
     if emptied {
         variable.unset = false
     }
+    shell.keep_attributes(name, variable)
     if !declaring.enables('n') && syntax.one_of(command, ["declare", "typeset", "local"]) {
         shell.note_change(name when declaring.in_function else shell.resolve(name))
     }
@@ -756,6 +781,7 @@ fn declare_value(shell: *Shell, declaring: Declaring, given_assignment: syntax.A
     if declaring.enables('r') {
         variable.readonly = true
     }
+    shell.keep_attributes(name, variable)
     status
 }
 
@@ -1279,6 +1305,10 @@ fn can_be_ordinary(name: str) -> bool {
         "BASHPID" => true
         "BASH_SUBSHELL" => true
         "BASH_ARGV0" => true
+        "BASH_ALIASES" => true
+        "BASH_CMDS" => true
+        "BASH_MONOSECONDS" => true
+        "HISTCMD" => true
         "DIRSTACK" => true
         "GROUPS" => true
         "FUNCNAME" => true
@@ -1288,7 +1318,7 @@ fn can_be_ordinary(name: str) -> bool {
 
 /// Whether bash refuses to unset `name`.
 fn is_permanent(name: str) -> bool {
-    name == "BASH_SOURCE" || name == "BASH_LINENO"
+    syntax.one_of(name, ["BASH_SOURCE", "BASH_LINENO", "BASH_ARGC", "BASH_ARGV"])
 }
 
 /// Whether a value that `name` has in the environment makes it an ordinary variable from the start.
@@ -1309,7 +1339,11 @@ pub fn unset_reason(shell: *Shell, name: str) -> str? {
     if is_permanent(name) {
         return some("cannot unset")
     }
-    if shell.is_computed(name) {
+    let computed = shell.is_computed(name)
+    if lists_options(name) || (computed && shell.is_fixed(name)) {
+        return some("cannot unset: readonly variable")
+    }
+    if computed {
         let ordinary = copy_flags(shell.ordinary)
         ordinary[name] = true
         shell.ordinary = ordinary
@@ -1321,11 +1355,8 @@ pub fn unset_reason(shell: *Shell, name: str) -> str? {
     none
 }
 
-/// A variable whose value the shell computes when it is read, or `none`.
-pub fn dynamic(shell: *Shell, name: str) -> *Var? {
-    if shell.ordinary.len > 0 && shell.ordinary[name] != none {
-        return none
-    }
+/// The value the shell gives the variable `name` now, or `none` when it does not compute it.
+fn compute(shell: *Shell, name: str) -> *Var? {
     match name {
         "RANDOM" => {
             let variable = number("{shell.next_random()}")
@@ -1341,7 +1372,19 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
         "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
         "BASHPID" => number("{shell.process_id()}")
         "SRANDOM" => number("{random_bits()}")
-        "BASH_ARGV0" => scalar(shell.invocation.arg0)
+        "BASH_ARGV0" => {
+            let variable = scalar(shell.invocation.arg0)
+            variable.computed = Computed.Name
+            variable
+        }
+        "SHELLOPTS" => shell.options_on()
+        "BASHOPTS" => shell.shopts_on()
+        "HISTCMD" => number("{shell.session.history.len when shell.opts.interactive else 0}")
+        "BASH_MONOSECONDS" => scalar("{time.monotonic() / 1000000000}")
+        "BASH_ALIASES" => new(Var { value: Value.Assoc(copy_pairs(shell.aliases)), computed: Computed.Aliases })
+        "BASH_CMDS" => shell.remembered_commands()
+        "BASH_ARGC" => shell.counted_arguments()
+        "BASH_ARGV" => shell.listed_arguments()
         "DIRSTACK" => {
             let items: [i64: str] = [0: shell.cwd]
             var index = shell.dirstack.len - 1
@@ -1358,7 +1401,11 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
             }
             new(Var { value: Value.Indexed(items) })
         }
-        "BASH_SUBSHELL" => scalar("{shell.subshell}")
+        "BASH_SUBSHELL" => {
+            let variable = scalar("{shell.subshell +% shell.subshell_shift}")
+            variable.computed = Computed.Depth
+            variable
+        }
         "LINENO" => scalar("{shell.lineno}")
         "_" => scalar(shell.last_arg)
         "BASH_SOURCE" => {
@@ -1384,9 +1431,6 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
         }
         "BASH_LINENO" => {
             let items: [i64: str] = [:]
-            if shell.frames.len == 0 {
-                return new(Var { value: Value.Indexed(items) })
-            }
             var position: i64 = 0
             var index = shell.frames.len - 1
             for index >= 0 {
@@ -1425,6 +1469,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> 
     let globals: [str: *Var] = [:]
     let inherited: [str: str] = [:]
     let ordinary: [str: bool] = [:]
+    let declared: [str: *Var] = [:]
     for key, value in env {
         if !syntax.is_name(key) {
             if key != "_" {
@@ -1433,11 +1478,15 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> 
             continue
         }
         let name = inherited_name(key)
+        if lists_options(name) {
+            continue
+        }
         if name != key && env[name] != none {
             continue
         }
         if can_be_ordinary(name) {
             if !is_inheritable(name) {
+                declared[name] = new(Var { value: Value.Scalar(""), exported: true, integer: syntax.one_of(name, ["RANDOM", "SRANDOM", "SECONDS", "BASHPID", "HISTCMD"]) })
                 continue
             }
             ordinary[name] = true
@@ -1448,7 +1497,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> 
     }
     let seconds = text.parse_int(env["SECONDS"] ?? "0") or 0
     let shell = new(Shell {
-        globals, ordinary, frames: [], top_positional: [], functions: [:], aliases: [:], opts: new(Options {}), cwd, mask, fds: [0: 0, 1: 1, 2: 2],
+        globals, ordinary, declared, frames: [], top_positional: [], functions: [:], aliases: [:], opts: new(Options {}), cwd, mask, fds: [0: 0, 1: 1, 2: 2],
         status: 0, flow: Flow.Normal, subshell: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0,
         exiting: false, sources: 0, seed: none, interrupts: atomic.int(0)
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now(), counted_from: time.now() -% seconds })
@@ -1486,6 +1535,10 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str, mask: host.Mask) -> 
     let _ = shell.set("SHLVL", "{level when level >= 0 && level < 1000 else (0 when level < 0 else 1)}")
     shell.export_name("SHLVL")
     shell.set_option_defaults()
+    shell.inherit_options(env)
+    if shell.globals["OLDPWD"] == none {
+        shell.globals["OLDPWD"] = new(Var { value: Value.Scalar(""), unset: true, exported: true })
+    }
     if shell.get("SHELL") == none {
         let _ = shell.set("SHELL", login_shell(self_path))
     }

@@ -484,7 +484,7 @@ fn variable_names(shell: *Shell, exported: bool, arrays: bool) -> str[] {
     var names: str[] = []
     let seen: [str: bool] = [:]
     let add = fn(name: str, variable: *Var) {
-        if variable.unset || seen[name] != none || (exported && !variable.exported) {
+        if !variable.is_named() || seen[name] != none || (exported && !variable.exported) {
             return
         }
         if arrays {

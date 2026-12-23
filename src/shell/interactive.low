@@ -42,6 +42,7 @@ pub fn choose_options(shell: *Shell, files: *Startup) -> str? {
 
 /// Reads the startup files bash reads for a shell started this way: the profile files for a login shell, followed by `~/.lshrc` when it is interactive, and `/etc/bash.bashrc` and `~/.lshrc`, or `~/.bashrc` where there is none, for any other interactive one, as the bash of Arch and Debian is built to. A shell that is not interactive reads `BASH_ENV`. Windows has no `/etc` that only administrators can write, so lsh reads only the user's files there.
 pub fn startup(shell: *Shell, files: *Startup) {
+    shell.invocation.arguments = shell.top_positional
     if shell.opts.interactive {
         shell.tasks.runs_jobs = true
         shell.tasks.control = start_control()

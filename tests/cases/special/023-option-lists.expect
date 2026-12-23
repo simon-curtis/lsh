@@ -1,0 +1,15 @@
+status 0
+checkwinsize:cmdhist:complete_fullquote:extglob:extquote:force_fignore:globasciiranges:globskipdots:hostcomplete:interactive_comments:nullglob:patsub_replacement:progcomp:promptvars:sourcepath
+braceexpand:hashall:interactive-comments:noglob:nounset
+SHELLOPTS: readonly variable
+1
+SHELLOPTS: readonly variable
+BASHOPTS: readonly variable
+1
+unset: SHELLOPTS: cannot unset: readonly variable
+1
+local: BASHOPTS: readonly variable
+1
+declare -r SHELLOPTS="braceexpand:hashall:interactive-comments"
+SHELLOPTS=braceexpand:hashall:interactive-comments
+SHELLOPTS=braceexpand:hashall:interactive-comments:noglob

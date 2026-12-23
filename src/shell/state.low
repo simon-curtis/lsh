@@ -37,9 +37,19 @@ pub struct Var {
     pub computed: Computed = Computed.Nothing
 }
 
-/// A variable whose value the shell computes from something an assignment sets.
+/// What an assignment to a variable changes when the shell computes its value.
 pub enum Computed {
     Nothing
+    /// It has no effect.
+    Fixed
+    /// `$0`.
+    Name
+    /// `BASH_SUBSHELL`.
+    Depth
+    /// `BASH_ALIASES`.
+    Aliases
+    /// `BASH_CMDS`.
+    Commands
     Random
     Seconds
     /// A name reference to an element reads as a variable that stands for this element.
@@ -202,6 +212,7 @@ pub struct Options {
     pub xpg_echo: bool = false
     pub inherit_errexit: bool = false
     pub localvar_inherit: bool = false
+    pub extdebug: bool = false
     pub histexpand: bool = false
     pub history: bool = false
     pub interactive: bool = false
@@ -311,6 +322,12 @@ pub struct Shell {
     pub pipestatus: *Var? = none
     /// The names `dynamic` computes that `unset` made ordinary variables, in a map that subshells share and that is replaced rather than changed.
     ordinary: [str: bool] = [:]
+    /// The attributes declared for names `dynamic` computes, in a map that is shared and replaced in the same way.
+    declared: [str: *Var] = [:]
+    /// What an assignment to `BASH_SUBSHELL` added to the depth it shows.
+    subshell_shift: i64 = 0
+    /// The arguments of the running functions and sourced files that started under `extdebug`.
+    arguments: str[][] = []
     pub frames: Frame[]
     /// The variables given to the commands that run, innermost last.
     pub scopes: Scope[] = []
@@ -389,6 +406,8 @@ pub struct Invocation {
     /// Environment entries whose names are not shell names, as `ProgramFiles(x86)`, passed on to programs unchanged.
     pub inherited: [str: str] = [:]
     pub arg0: str
+    /// The positional parameters the shell started with.
+    pub arguments: str[] = []
     /// The variables Windows paths map through, fixed at startup.
     pub mounts: [str: str] = [:]
     /// `c` when the commands came from `-c`, `s` when they come from standard input, else 0.
@@ -599,6 +618,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.tasks.unlisted = []
     child.tasks.ended = []
     child.dirstack = copy_strs(shell.dirstack)
+    child.arguments = shell.arguments[..]
     child.tasks.owned = []
     child.tasks.held = []
     child.tasks.last_in_job = false
@@ -1146,6 +1166,7 @@ pub fn environment(shell: *Shell) -> [str: str] {
             none => {}
         }
     }
+    shell.export_computed(mut env)
     shell.globals.export_into(mut env)
     for vars in shell.layers() {
         vars.export_into(mut env)

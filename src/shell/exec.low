@@ -1860,6 +1860,10 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
         return 1
     }
     shell.frames.push(Frame { vars, positional: argv[1..], name: definition.name, line: shell.lineno, file: definition.file })
+    let arguments = shell.arguments.len
+    if shell.opts.extdebug {
+        shell.arguments.push(argv[1..])
+    }
     let loops = shell.loops
     let scan = shell.scan
     shell.loops = 0
@@ -1883,6 +1887,7 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
         shell.scan = scan
     }
     shell.frames.truncate(shell.frames.len - 1)
+    shell.arguments.truncate(arguments)
     shell.status
 }
 

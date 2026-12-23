@@ -788,7 +788,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         Replace(_, _, _, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
         Case(_, _, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
         Slice(offset_word, length_word) => {
-            if !got.isset || (got.multi && got.vals.len == 0) {
+            if !got.isset && param.name != "@" && param.name != "*" {
                 if got.multi {
                     builder.emit_list(got, quoted)
                 } else {
@@ -820,8 +820,8 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         }
         Names(at_sign) => {
             var names: str[] = []
-            for variable_name in shell.visible_vars() {
-                if text.starts_with(variable_name, param.name) {
+            for variable_name, variable in shell.visible_vars() {
+                if text.starts_with(variable_name, param.name) && variable.is_named() {
                     names.push(variable_name)
                 }
             }

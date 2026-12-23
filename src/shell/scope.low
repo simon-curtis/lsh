@@ -88,10 +88,7 @@ fn layers(shell: *Shell) -> [str: *Var][] {
 
 /// Every variable that the running command sees, by name.
 pub fn visible_vars(shell: *Shell) -> [str: *Var] {
-    if shell.frames.len == 0 && shell.scopes.len == 0 {
-        return shell.globals
-    }
-    let seen: [str: *Var] = [:]
+    var seen: [str: *Var] = [:]
     for name, variable in shell.globals {
         seen[name] = variable
     }
@@ -100,6 +97,7 @@ pub fn visible_vars(shell: *Shell) -> [str: *Var] {
             seen[name] = variable
         }
     }
+    shell.add_computed(mut seen)
     seen
 }
 
@@ -166,7 +164,7 @@ fn give_all(shell: *Shell, assigns: syntax.Assign[], extra: [str: str], command:
         let name = shell.resolve(assignment.name)
         let held: *Var? = none when shell.is_computed(name) else shell.find_var(name)
         let variable = held ?? absent()
-        if variable.readonly {
+        if variable.readonly || shell.is_fixed(name) {
             shell.refuse_readonly(name)
             continue
         }
@@ -280,5 +278,6 @@ fn cover(outer: *Var, inherits: bool) -> *Var {
     }
     let variable = copy_var(outer)
     variable.nameref = false
+    variable.computed = Computed.Nothing
     variable
 }

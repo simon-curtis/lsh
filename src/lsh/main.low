@@ -90,6 +90,7 @@ fn run() {
 
 fn run_command(session: *shell.Shell, line: CommandLine) {
     session.invocation.reading = 'c'
+    let _ = session.set("BASH_EXECUTION_STRING", line.operands[0])
     if line.operands.len > 1 {
         session.invocation.arg0 = line.operands[1]
         session.top_positional = line.operands[2..]

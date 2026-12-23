@@ -1,0 +1,16 @@
+status 0
+b c one
+alias one='b c'
+alias two='echo hi'
+alias one='b c'
+alias three='r'
+alias two='echo hi'
+alias one='b c'
+`x y': invalid alias name
+alias: `x y': invalid alias name
+1
+alias: four: not found
+1
+/none/here
+/none/there
+0

@@ -1,0 +1,10 @@
+status 0
+2 0|b c a
+2 0|b c a
+1 2 0|x z y
+1 2 0|x z y
+1 0|1
+1 0|1
+sourced 1 0|./src
+sourced 2 0|w q
+0|

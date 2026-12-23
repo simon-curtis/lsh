@@ -1,0 +1,246 @@
+import std/text
+import syntax
+
+/// The variables the shell computes.
+fn computed_names() -> str[] {
+    ["BASHOPTS", "BASHPID", "BASH_ALIASES", "BASH_ARGC", "BASH_ARGV", "BASH_ARGV0", "BASH_CMDS", "BASH_LINENO", "BASH_MONOSECONDS", "BASH_SOURCE", "BASH_SUBSHELL", "DIRSTACK", "EPOCHREALTIME", "EPOCHSECONDS", "FUNCNAME", "GROUPS", "HISTCMD", "LINENO", "RANDOM", "SECONDS", "SHELLOPTS", "SRANDOM", "_"]
+}
+
+/// A variable whose value the shell computes when it is read, with the attributes that declarations gave it, or `none`.
+pub fn dynamic(shell: *Shell, name: str) -> *Var? {
+    if name.len == 0 || !(name[0] == '_' || (name[0] >= 'A' && name[0] <= 'Z')) {
+        return none
+    }
+    if shell.ordinary.len > 0 && shell.ordinary[name] != none {
+        return none
+    }
+    let variable = shell.compute(name) ?? return none
+    if variable.computed == Computed.Nothing {
+        variable.computed = Computed.Fixed
+    }
+    if shell.declared.len > 0 {
+        match shell.declared[name] {
+            some(kept) => variable.take_attributes(kept)
+            none => {}
+        }
+    }
+    some(variable)
+}
+
+fn take_attributes(variable: *Var, kept: *Var) {
+    variable.exported = kept.exported
+    variable.readonly = kept.readonly
+    variable.integer = kept.integer
+    variable.case = kept.case
+    variable.traced = kept.traced
+}
+
+/// Remembers the attributes that a declaration gave `variable`, called `name`, when the shell computes it.
+fn keep_attributes(shell: *Shell, name: str, variable: *Var) {
+    match variable.computed {
+        Nothing => return
+        Element(_) => return
+        _ => {}
+    }
+    let declared: [str: *Var] = [:]
+    for other, kept in shell.declared {
+        declared[other] = kept
+    }
+    let kept = new(Var { value: Value.Scalar("") })
+    kept.take_attributes(variable)
+    declared[name] = kept
+    shell.declared = declared
+}
+
+/// Whether a computed variable `name` was made read-only.
+fn is_fixed(shell: *Shell, name: str) -> bool {
+    if shell.declared.len == 0 {
+        return false
+    }
+    let kept = shell.declared[name] ?? return false
+    kept.readonly
+}
+
+/// Whether `name` is a list of options, which is always read-only.
+fn lists_options(name: str) -> bool {
+    name == "SHELLOPTS" || name == "BASHOPTS"
+}
+
+/// Adds the computed variables that are exported to `env`.
+fn export_computed(shell: *Shell, mut env: [str: str]) {
+    for name, kept in shell.declared {
+        if !kept.exported || shell.globals[name] != none {
+            continue
+        }
+        let variable = shell.dynamic(name) ?? continue
+        if !variable.is_array() {
+            env[name] = scalar_of(variable)
+        }
+    }
+}
+
+/// Adds the computed variables to `seen` for a listing. One that changes by itself has no value there, unless it is exported.
+fn add_computed(shell: *Shell, mut seen: [str: *Var]) {
+    for name in computed_names() {
+        if seen[name] != none || shell.ordinary[name] != none {
+            continue
+        }
+        match shell.listed(name) {
+            some(variable) => {
+                seen[name] = variable
+            }
+            none => {}
+        }
+    }
+}
+
+fn listed(shell: *Shell, name: str) -> *Var? {
+    let kept = shell.declared[name]
+    if lists_options(name) || syntax.one_of(name, ["BASH_ALIASES", "BASH_CMDS", "BASH_LINENO", "BASH_SOURCE"]) || (kept ?? absent()).exported {
+        return shell.dynamic(name)
+    }
+    match name {
+        "_" => return shell.dynamic(name) when shell.last_arg.len > 0
+        "FUNCNAME" => {
+            let variable = shell.dynamic(name) ?? return none
+            variable.computed = Computed.Nothing
+            return some(variable)
+        }
+        "BASH_ARGC" => return some(shell.counted_arguments()) when shell.opts.extdebug else some(empty_array())
+        "BASH_ARGV" => return some(shell.listed_arguments()) when shell.opts.extdebug else some(empty_array())
+        "DIRSTACK" => return some(empty_array())
+        "GROUPS" => return some(empty_array())
+        _ => {}
+    }
+    let variable = new(Var { value: Value.Scalar(""), unset: true, computed: Computed.Fixed })
+    match kept {
+        some(attributes) => variable.take_attributes(attributes)
+        none => {
+            variable.integer = syntax.one_of(name, ["BASHPID", "HISTCMD", "RANDOM", "SRANDOM"])
+        }
+    }
+    some(variable)
+}
+
+/// Whether completion and `${!prefix*}` give the name of `variable`: it has a value, or the shell computes one.
+fn is_named(variable: *Var) -> bool {
+    !variable.unset || variable.computed != Computed.Nothing
+}
+
+fn empty_array() -> *Var {
+    let items: [i64: str] = [:]
+    new(Var { value: Value.Indexed(items) })
+}
+
+fn array_of(words: str[]) -> *Var {
+    new(Var { value: Value.Indexed(words.indexed()) })
+}
+
+/// `BASH_ARGC`: how many arguments each running function and file was given, innermost first, and then the shell itself.
+fn counted_arguments(shell: *Shell) -> *Var {
+    var counts: str[] = []
+    var index = shell.arguments.len - 1
+    for index >= 0 {
+        counts.push("{shell.arguments[index].len}")
+        index -= 1
+    }
+    counts.push("{shell.invocation.arguments.len}")
+    array_of(counts)
+}
+
+/// `BASH_ARGV`: those arguments, the last one first.
+fn listed_arguments(shell: *Shell) -> *Var {
+    var words: str[] = []
+    var index = shell.arguments.len
+    for index >= 0 {
+        let given = shell.arguments[index] when index < shell.arguments.len else []
+        var last = given.len - 1
+        for last >= 0 {
+            words.push(given[last])
+            last -= 1
+        }
+        index -= 1
+    }
+    var last = shell.invocation.arguments.len - 1
+    for last >= 0 {
+        words.push(shell.invocation.arguments[last])
+        last -= 1
+    }
+    array_of(words)
+}
+
+/// The names of the options that are on, as `SHELLOPTS` gives them.
+fn options_on(shell: *Shell) -> *Var {
+    var names: str[] = []
+    for name in option_names() {
+        if shell.option_value(name) == some(true) {
+            names.push(name)
+        }
+    }
+    new(Var { value: Value.Scalar(text.join(names, ":")), readonly: true })
+}
+
+/// The names of the `shopt` options that are on, as `BASHOPTS` gives them.
+fn shopts_on(shell: *Shell) -> *Var {
+    var names: str[] = []
+    for name in shopt_names() {
+        if shell.shopt_value(name) == some(true) {
+            names.push(name)
+        }
+    }
+    new(Var { value: Value.Scalar(text.join(names, ":")), readonly: true })
+}
+
+/// Turns on the options that `SHELLOPTS` and `BASHOPTS` list in the environment `env`, and goes on exporting each.
+fn inherit_options(shell: *Shell, env: [str: str]) {
+    for name in ["SHELLOPTS", "BASHOPTS"] {
+        let given = env[name] ?? continue
+        for option in text.split(given, ':') {
+            let _ = shell.set_option(option, true) when name == "SHELLOPTS" else shell.set_shopt(option, true)
+        }
+        shell.keep_attributes(name, new(Var { value: Value.Scalar(""), readonly: true, exported: true, computed: Computed.Fixed }))
+    }
+}
+
+/// `BASH_CMDS`: the path remembered for each command.
+fn remembered_commands(shell: *Shell) -> *Var {
+    let paths: [str: str] = [:]
+    for name, hashed in shell.hash {
+        paths[name] = hashed.path
+    }
+    new(Var { value: Value.Assoc(paths), computed: Computed.Commands })
+}
+
+/// Remembers the commands of `paths`, which `BASH_CMDS` holds after an assignment.
+fn remember_commands(shell: *Shell, paths: [str: str]) {
+    for name, path in paths {
+        let held = shell.hash[name]
+        if held == none || (held ?? continue).path != path {
+            shell.hash[name] = new(Hashed { path, hits: 0 })
+        }
+    }
+}
+
+/// Adds the aliases of `given`, which `BASH_ALIASES` holds after a change, and refuses a name that no command line could use.
+fn add_aliases(shell: *Shell, given: [str: str]) {
+    var refused: str[] = []
+    for name, value in given {
+        if is_alias_name(name) {
+            shell.aliases[name] = value
+        } else {
+            refused.push(name)
+        }
+    }
+    for name in refused {
+        shell.error("`{name}': invalid alias name")
+    }
+}
+
+fn is_alias_name(name: str) -> bool {
+    for byte in bytes(name) {
+        if text.index_byte(" \t\n;&|()<>'\"\\$`/", byte) >= 0 {
+            return false
+        }
+    }
+    name.len > 0
+}

@@ -1,0 +1,17 @@
+status 0
+1
+RANDOM: readonly variable
+1
+unset: RANDOM: cannot unset: readonly variable
+1
+RANDOM: readonly variable
+declare -irx RANDOM=
+2
+0
+declare -il BASHPID=
+EPOCHSECONDS: readonly variable
+1
+7
+unset: BASH_ARGC: cannot unset
+1
+x
