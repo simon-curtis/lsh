@@ -168,7 +168,9 @@ fn run_command_alone(shell: *Shell, command: syntax.Command) -> i64 {
         _ => {}
     }
     let status = shell.run_command(command)
-    shell.set_lone_pipestatus(status)
+    if is_leaf(command) {
+        shell.set_lone_pipestatus(status)
+    }
     shell.status = status
     status
 }
@@ -334,6 +336,7 @@ fn run_return_trap(shell: *Shell) {
 pub fn run_trap(shell: *Shell, action: str, origin: str, signal: i64) -> i64 {
     let saved = shell.status
     let line = shell.lineno
+    let statuses = copy_var(shell.pipestatus_var())
     let in_trap = shell.trapping.in_trap
     let outer = shell.trapping.signal
     shell.trapping.in_trap = true
@@ -344,6 +347,7 @@ pub fn run_trap(shell: *Shell, action: str, origin: str, signal: i64) -> i64 {
     shell.lineno = line
     if shell.flow != Flow.Exit {
         shell.status = saved
+        *shell.pipestatus_var() = *statuses
     }
     result
 }

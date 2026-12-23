@@ -1,3 +1,7 @@
+import host
+import std/math
+import std/slices
+import std/sys
 import std/text
 
 /// A prompt line after history expansion.
@@ -336,4 +340,198 @@ fn quick_substitution(shell: *Shell, line: str) -> Expanded? {
         return none
     }
     some(Expanded { line: replace_first(last, change.old, change.new) + line[change.end..], changed: true, print_only: false })
+}
+
+/// `history`: shows the history list, changes it, or moves it to and from a file.
+fn history(shell: *Shell, argv: str[]) -> i64 {
+    var groups: str[] = []
+    var position = ""
+    var index = 1
+    for index < argv.len && argv[index].len > 1 && argv[index][0] == '-' {
+        let option = argv[index]
+        index += 1
+        if option == "--" {
+            break
+        }
+        let split = text.index_byte(option, 'd')
+        groups.push(option[1..split + 1 when split > 0 else option.len])
+        if split > 0 {
+            position = option[split + 1..]
+            if position.len == 0 {
+                position = argv[index]
+                index += 1
+            }
+        }
+    }
+    let letters = text.join(groups, "")
+    let words = argv[index..]
+    let has = fn(letter: u8) -> bool { text.index_byte(letters, letter) >= 0 }
+    var transfer: u8 = 0
+    for letter in bytes("anrw") {
+        if has(letter) {
+            if transfer != 0 {
+                shell.error("history: cannot use more than one of -anrw")
+                return 1
+            }
+            transfer = letter
+        }
+    }
+    if has('c') {
+        shell.session.history = []
+        shell.session.unwritten = 0
+        if words.len == 0 {
+            return 0
+        }
+    }
+    if has('s') || has('p') {
+        shell.drop_own_line(letters)
+        if words.len == 0 {
+            return 0
+        }
+        return shell.store_history(text.join(words, " ")) when has('s') else shell.show_expanded(words)
+    }
+    if has('d') {
+        return shell.delete_history(position)
+    }
+    if transfer != 0 {
+        return shell.transfer_history(transfer, words)
+    }
+    0 when has('c') else shell.list_history(words)
+}
+
+/// Takes the line of this very command out of the list at the prompt, as bash does for the options in `letters`, `-s` and `-p`.
+fn drop_own_line(shell: *Shell, letters: str) {
+    let last = shell.session.history.len - 1
+    if shell.opts.interactive && shell.opts.history && shell.subshell == 0 && last >= 0 && text.contains(shell.session.history[last], "history -{letters}") {
+        shell.session.history.truncate(last)
+        shell.session.unwritten = math.max(shell.session.unwritten - 1, 0)
+    }
+}
+
+/// Adds `line` as one entry. At the prompt it joins the history file at once, as the lines typed there do.
+fn store_history(shell: *Shell, line: str) -> i64 {
+    if shell.opts.interactive {
+        shell.add_history(line)
+    } else {
+        let _ = shell.remember_line(line)
+    }
+    0
+}
+
+/// Shows what history expansion makes of each of `words`.
+fn show_expanded(shell: *Shell, words: str[]) -> i64 {
+    var listing = ""
+    var status = 0
+    for word in words {
+        match shell.expand_history(word) {
+            some(expanded) => {
+                listing += expanded.line + "\n"
+            }
+            none => {
+                status = 1
+            }
+        }
+    }
+    math.max(shell.out(listing), status)
+}
+
+/// Lists the entries, or the last ones when `words` holds their number.
+fn list_history(shell: *Shell, words: str[]) -> i64 {
+    let entries = shell.session.history
+    var count = entries.len
+    if words.len > 0 {
+        count = text.parse_int(text.trim(words[0])) or {
+            shell.error("history: {words[0]}: numeric argument required")
+            return 2
+        }
+        if words.len > 1 {
+            shell.error("history: too many arguments")
+            return shell.discard()
+        }
+        count = -count when count < 0 else count
+    }
+    var listing = ""
+    for index in math.max(entries.len - count, 0)..entries.len {
+        listing += "{text.pad_left("{index + 1}", 5, ' ')}  {entries[index]}\n"
+    }
+    shell.out(listing)
+}
+
+/// Deletes the entry at `position`, or a range of them such as `2-5`. A negative number counts from the end.
+fn delete_history(shell: *Shell, position: str) -> i64 {
+    let hyphen = text.index_byte(position[1..], '-') + 1 when position.len > 1 else 0
+    let first = position[..hyphen] when hyphen > 0 else position
+    let last = position[hyphen + 1..] when hyphen > 0 else position
+    if !is_number(first) || !is_number(last) {
+        shell.error("history: {position}: {"history position out of range" when hyphen > 0 else "invalid number"}")
+        return 1
+    }
+    let start = shell.history_place(first) ?? return 1
+    let end = shell.history_place(last) ?? return 1
+    if end < start {
+        shell.error("history: {position}: history position out of range")
+        return 1
+    }
+    let entries = shell.session.history
+    shell.session.unwritten -= math.max(end + 1 - math.max(start, entries.len - shell.session.unwritten), 0)
+    shell.session.history = slices.concat(entries[..start], entries[end + 1..])
+    0
+}
+
+fn is_number(input: str) -> bool {
+    let _ = text.parse_int(input) or return false
+    true
+}
+
+/// The index of the entry that `spelled` names, reporting one that is not there.
+fn history_place(shell: *Shell, spelled: str) -> i64? {
+    let number = text.parse_int(spelled) or 0
+    let index = shell.session.history.len + number when number < 0 else number - 1
+    if number == 0 || index < 0 || index >= shell.session.history.len {
+        shell.error("history: {spelled}: history position out of range")
+        return none
+    }
+    index
+}
+
+/// Writes the list to a file (`w`), adds its new lines there (`a`), or adds a file's lines (`r`) or only its new ones (`n`) to the list. The file is the first of `words` or `HISTFILE`.
+fn transfer_history(shell: *Shell, action: u8, words: str[]) -> i64 {
+    let named = words[0] when words.len > 0 else shell.get_or("HISTFILE", shell.history_file() when shell.opts.interactive else "")
+    if named.len == 0 {
+        shell.error("history: empty filename" when words.len > 0 else "history: HISTFILE: parameter null or not set")
+        return 1
+    }
+    let session = shell.session
+    if action == 'r' || action == 'n' {
+        let data = host.read_input(shell.io_quick(), named) or return 1
+        let lines = text.split(text.trim_suffix(str(data), "\n"), '\n')
+        for line in lines[math.min(session.file_lines, lines.len) when action == 'n' else 0..] {
+            if line.len > 0 {
+                session.history.push(line)
+            }
+        }
+        session.file_lines = lines.len
+        shell.trim_history()
+        return 0
+    }
+    let entries = session.history
+    let pending = math.min(session.unwritten, entries.len)
+    if action == 'a' && (pending == 0 || shell.opts.interactive && words.len == 0) {
+        session.unwritten = 0
+        return 0
+    }
+    let handle = host.open(shell.io_quick(), named, sys.Open.Append when action == 'a' else sys.Open.Truncate, 0o600) or return 1
+    defer sys.close_on(handle)
+    var content = ""
+    for line in entries[entries.len - pending when action == 'a' else 0..] {
+        content += line + "\n"
+    }
+    sys.write_all(handle.fd, bytes(content)) or return 1
+    if action == 'a' {
+        session.unwritten = 0
+        session.file_lines += pending
+    } else {
+        session.file_lines = entries.len
+    }
+    0
 }

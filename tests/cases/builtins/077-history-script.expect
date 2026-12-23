@@ -1,0 +1,63 @@
+status 0
+    1  one two
+    2  three  x
+rc 0
+    2  three  x
+    1  one two
+    2  three  x
+rc 0
+one two
+three  x
+rc 0
+one two
+three  x
+one two
+three  x
+a
+one two
+three  x
+one two
+three  x
+four
+one two
+three  x
+one two
+three  x
+four
+    1  one two
+    2  three  x
+    3  four
+    4  f1
+    5  f2
+    4  f1
+    5  f2
+rc 0
+    1  one two
+    2  four
+    3  f1
+    4  f2
+    1  one two
+    2  four
+    3  f1
+rc 1
+    1  one two
+0 h
+rc 2
+rc 2
+rc 0
+    1  
+rc 2
+rc 1
+rc 1
+rc 1
+rc 1
+
+q
+
+q
+
+q
+r
+    1  q
+    2  q
+    3  r

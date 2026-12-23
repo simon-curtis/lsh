@@ -90,18 +90,6 @@ fn builtin_names(shell: *Shell) -> str[] {
     names
 }
 
-fn history(shell: *Shell, argv: str[]) -> i64 {
-    if argv.len > 1 && argv[1] == "-c" {
-        shell.session.history = []
-        return 0
-    }
-    var listing = ""
-    for index, line in shell.session.history {
-        listing += "{text.pad_left("{index + 1}", 5, ' ')}  {line}\n"
-    }
-    shell.out(listing)
-}
-
 fn keywords() -> str[] {
     ["if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until", "do", "done", "in", "function", "time", "{{", "}}", "!", "[[", "]]", "coproc"]
 }
@@ -2715,6 +2703,12 @@ fn list_traps(shell: *Shell, requested: str[], bare: bool) -> i64 {
         for name in traps {
             names.push(name)
         }
+        for number in 1..64 {
+            let name = signal_name("{number}") ?? continue
+            if traps[name] == none && shell.starts_ignored(name) {
+                names.push(name)
+            }
+        }
         slices.sort_by_key(mut names, trap_order)
     }
     var status = 0
@@ -2729,7 +2723,7 @@ fn list_traps(shell: *Shell, requested: str[], bare: bool) -> i64 {
     }
     var listing = ""
     for name in names {
-        let action = traps[name] ?? continue
+        let action = traps[name] ?? ("" when shell.starts_ignored(name) else continue)
         let shown = name when signal_number(name) == 0 else "SIG" + name
         listing += "{action}\n" when bare else "trap -- {shell_quote(action)} {shown}\n"
     }
@@ -2771,6 +2765,9 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
         let name = signal_name(given) ?? {
             shell.error("trap: {given}: invalid signal specification")
             status = 1
+            continue
+        }
+        if shell.starts_ignored(name) {
             continue
         }
         if action == "-" {
@@ -2878,14 +2875,14 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
     shell.status when shell.flow == Flow.Exit else status
 }
 
-/// Sends `sig` to the shell `$$` names. A trapped or harmless signal goes to that shell's traps. An interactive shell ignores TERM and QUIT, and INT abandons the line it runs, unless a subshell sent it, as bash goes on when the program it waits for survives INT. Any other signal ends that shell as it would end bash, after the EXIT trap except for KILL, which no trap sees: the process at once, after an interactive shell's teardown, or only the script when the shell is a script running inside another's process.
+/// Sends `sig` to the shell `$$` names. A trapped or harmless signal goes to that shell's traps. A signal ignored when the shell started has no effect. An interactive shell ignores TERM and QUIT, and INT abandons the line it runs, unless a subshell sent it, as bash goes on when the program it waits for survives INT. Any other signal ends that shell as it would end bash, after the EXIT trap except for KILL, which no trap sees: the process at once, after an interactive shell's teardown, or only the script when the shell is a script running inside another's process.
 fn signal_self(shell: *Shell, sig: str) {
     let root = shell.root ?? shell
     if root.trapping.traps[sig] != none || sig == "CHLD" || sig == "WINCH" || sig == "CONT" {
         root.deliver(sig)
         return
     }
-    if root.opts.interactive && (sig == "TERM" || sig == "QUIT") {
+    if root.opts.interactive && (sig == "TERM" || sig == "QUIT") || root.starts_ignored(sig) {
         return
     }
     if root.opts.interactive && sig == "INT" {

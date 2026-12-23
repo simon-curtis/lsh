@@ -1373,19 +1373,25 @@ pub fn load_history(shell: *Shell) {
     shell.trim_history()
 }
 
-/// Adds `line` to the history and appends it to the history file, skipping blank lines and repeats.
-/// Records `line` in the history and the history file, as `HISTCONTROL` allows.
+/// Records `line`, unless it is blank, in the history and the history file, as `HISTCONTROL` allows.
 pub fn add_history(shell: *Shell, line: str) {
+    if !shell.opts.history || text.trim(line).len == 0 || !shell.remember_line(line) {
+        return
+    }
+    let handle = shell.mask.create(host_path(shell, shell.history_file()), sys.Open.Append, 0o600) or return
+    sys.write_all(handle.fd, bytes(line + "\n")) or {}
+    sys.close_on(handle)
+}
+
+/// Adds `line` to the history list and returns true, or returns false when `HISTCONTROL` keeps it out.
+fn remember_line(shell: *Shell, line: str) -> bool {
     let control = shell.get_or("HISTCONTROL", "")
     let both = text.index(control, "ignoreboth") >= 0
-    if !shell.opts.history || text.trim(line).len == 0 {
-        return
-    }
-    if (both || text.index(control, "ignorespace") >= 0) && (line[0] == ' ' || line[0] == '\t') {
-        return
+    if (both || text.index(control, "ignorespace") >= 0) && line.len > 0 && (line[0] == ' ' || line[0] == '\t') {
+        return false
     }
     if (both || text.index(control, "ignoredups") >= 0) && shell.session.history.len > 0 && shell.session.history[shell.session.history.len - 1] == line {
-        return
+        return false
     }
     if text.index(control, "erasedups") >= 0 {
         var kept: str[] = []
@@ -1397,10 +1403,9 @@ pub fn add_history(shell: *Shell, line: str) {
         shell.session.history = kept
     }
     shell.session.history.push(line)
+    shell.session.unwritten += 1
     shell.trim_history()
-    let handle = shell.mask.create(host_path(shell, shell.history_file()), sys.Open.Append, 0o600) or return
-    sys.write_all(handle.fd, bytes(line + "\n")) or {}
-    sys.close_on(handle)
+    true
 }
 
 fn history_file(shell: *Shell) -> str {

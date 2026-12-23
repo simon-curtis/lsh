@@ -866,7 +866,7 @@ fn slice_into(shell: *Shell, builder: *Builder, param: *syntax.Param, got: Got, 
             }
             list = with_zero
         }
-        let picked = shell.slice_elements(param.name, offset, length)? ?? slice_list(list, offset, length)?
+        let picked = shell.slice_elements(param.name, list, offset, length)? ?? slice_list(list, offset, length)?
         builder.emit_list(Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
     } else {
         let value = got.vals[0] when got.vals.len > 0 else ""
@@ -1253,15 +1253,27 @@ fn slice_str(encoding: chars.Encoding, value: str, offset: i64, length: i64?) ->
     rest[..encoding.offset_of(rest, kept)]
 }
 
-/// Slices an indexed array by subscript, so `${a[@]:2}` starts at the first element whose index is at least 2.
-fn slice_elements(shell: *Shell, name: str, offset: i64, length: i64?) -> str[]? ! Fault {
+/// Slices an indexed array by subscript, so `${a[@]:2}` starts at the first element whose index is at least 2. The values `vals` of an associative array count from 1, and a scalar gives a part of its text.
+fn slice_elements(shell: *Shell, name: str, vals: str[], offset: i64, length: i64?) -> str[]? ! Fault {
     if name == "@" || name == "*" {
         return none
     }
     let variable = shell.lookup(name) ?? return none
     let items = match variable.value {
         Indexed(items) => items
-        _ => return none
+        Assoc(_) => {
+            let first = offset + vals.len + 1 when offset < 0 else offset
+            return some([]) when first < 0 else some(slice_list(vals, math.max(first - 1, 0), length)?)
+        }
+        _ => {
+            let content = vals[0] when vals.len > 0 else ""
+            let encoding = shell.encoding_of_text(content)
+            let count = encoding.count(content)
+            if variable.unset || offset > count || offset < -count {
+                return some([])
+            }
+            return some([encoding.slice_str(content, offset, length)?])
+        }
     }
     let positions = indices(items)
     var start = offset

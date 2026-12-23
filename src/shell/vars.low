@@ -1662,7 +1662,7 @@ pub fn watch_signals(shell: *Shell, names: str[]) {
             }
         }
     }
-    let ignored = 0 when fresh.len == 0 || shell.opts.interactive else host.ignored_signals()
+    let ignored = 0 when fresh.len == 0 else shell.ignored_at_start()
     var chosen: signals.Signal[] = []
     for which in fresh {
         if (ignored >> (signals.number(which) - 1)) & 1 == 0 {
@@ -1677,6 +1677,27 @@ pub fn watch_signals(shell: *Shell, names: str[]) {
     }
     let watch = signals.notify_handle(host.system_signals(chosen)) or return
     spawn shell.forward_system(watch)
+}
+
+/// The signals that were ignored when the shell started, where bit `n - 1` stands for signal `n`. An interactive shell sets aside that they were.
+fn ignored_at_start(shell: *Shell) -> i64 {
+    if shell.opts.interactive {
+        return 0
+    }
+    match shell.trapping.ignored {
+        some(mask) => mask
+        none => {
+            let mask = host.ignored_signals()
+            shell.trapping.ignored = some(mask)
+            mask
+        }
+    }
+}
+
+/// Whether the signal behind the trap `name` was ignored when the shell started.
+pub fn starts_ignored(shell: *Shell, name: str) -> bool {
+    let number = signal_number(name)
+    number > 0 && number < 64 && (shell.ignored_at_start() >> (number - 1)) & 1 == 1
 }
 
 fn trap_name(which: signals.Signal) -> str {

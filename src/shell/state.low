@@ -503,6 +503,10 @@ pub struct Session {
     pub code_pages: host.CodePages? = none
     /// The lines entered at the interactive prompt, oldest first.
     pub history: str[] = []
+    /// How many of the last lines `history -a` has not written.
+    pub unwritten: i64 = 0
+    /// How many lines of the history file `history -n` has read or `history -a` written.
+    pub file_lines: i64 = 0
     /// The text the line editor last cut, which Ctrl+Y yanks.
     pub kill_buffer: str = ""
     /// The lines the interactive shell has run, which tell whether the last one warned of stopped jobs.
@@ -528,6 +532,8 @@ pub struct Trapping {
     pub before_return: i64 = 0
     /// The status the shell ends with while its EXIT trap runs.
     pub leaving: i64? = none
+    /// The signals that were ignored when the shell started, as a bit for each, once a script has asked. No trap changes them.
+    pub ignored: i64? = none
     /// The names of signals that arrived and whose traps have not run yet.
     pub pending: chan[str]
     /// Set after each signal joins `pending`, so a shell with none waiting need not lock the channel to know.

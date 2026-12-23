@@ -1,0 +1,8 @@
+status 0
+trap -- '' SIGINT
+trap -- '' SIGUSR1
+0
+trap -- '' SIGUSR1
+alive
+trap -- '' SIGINT
+trap -- '' SIGUSR1
