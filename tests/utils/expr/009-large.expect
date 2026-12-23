@@ -1,0 +1,32 @@
+status 2
+> expr $big '*' $big
+9999999999999999999800000000000000000001
+> expr -9223372036854775808 - 1
+-9223372036854775809
+> expr -- -$big / 7
+-14285714285714285714
+> expr -- -$big % 7
+-1
+> expr $big % -7
+1
+> expr $big / 0 2>&1
+expr: division by zero
+> expr $big - $big; echo $?
+0
+1
+> expr 0$big = $big
+1
+> expr $big '>' 100000000000000000000
+0
+> expr -$big '<' -1
+1
+> expr $big '<' a
+1
+> expr substr abc 2 $big
+bc
+> expr substr abc $big 1
+
+> expr substr abc -$big 1
+
+> expr $big + a 2>&1
+expr: non-integer argument

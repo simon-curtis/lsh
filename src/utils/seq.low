@@ -1,5 +1,7 @@
 import host
+import std/big
 import std/math
+import std/slices
 import std/text
 
 struct SeqNumber {
@@ -8,7 +10,7 @@ struct SeqNumber {
     integer: bool
     precision: i64
     /// A whole number too large for 64 bits.
-    wide: bool = false
+    wide: big.Int? = none
 }
 
 fn seq_number(input: str) -> SeqNumber? {
@@ -37,7 +39,8 @@ fn seq_number(input: str) -> SeqNumber? {
         }
     }
     let exact: i64? = text.parse_int(body) or none
-    SeqNumber { value, whole: exact ?? 0, integer: exact != none, precision, wide: exact == none && point < 0 && exponent_index < 0 }
+    let wide: big.Int? = big.parse(body, 10) or none when exact == none && point < 0 && exponent_index < 0 else none
+    SeqNumber { value, whole: exact ?? 0, integer: exact != none, precision, wide }
 }
 
 fn seq_main(context: host.Io, args: str[]) -> i64 {
@@ -76,10 +79,6 @@ fn seq_main(context: host.Io, args: str[]) -> i64 {
             utility.warn("invalid floating point argument: '{operand}'")
             return utility.bad_usage(1)
         }
-        if number.wide {
-            utility.refuse("{operand}: number is too large")
-            return host.passed_on when utility.passed else utility.give_up(1)
-        }
         numbers.push(number)
     }
     let one = SeqNumber { value: 1.0, whole: 1, integer: true, precision: 0 }
@@ -89,6 +88,17 @@ fn seq_main(context: host.Io, args: str[]) -> i64 {
     if step.value == 0.0 {
         utility.warn("invalid Zero increment value: '{ops[1]}'")
         return utility.bad_usage(1)
+    }
+    if slices.any(numbers, fn(number: SeqNumber) -> bool { number.wide != none }) {
+        if format.len > 0 || !slices.all(numbers, fn(number: SeqNumber) -> bool { number.wide != none || number.integer }) {
+            utility.refuse("numbers past 64 bits work only with whole numbers and no format")
+            return host.passed_on when utility.passed else utility.give_up(1)
+        }
+        if context.may_pass && (equal || separator.len != 1 || !gnu_exact(ops)) {
+            return host.passed_on
+        }
+        utility.seq_wide(slices.map(numbers, whole_number), separator, equal)
+        return utility.finish()
     }
     if format.len > 0 {
         let template = picture(format) ?? {
@@ -126,6 +136,37 @@ fn zero_pad(number: str, width: i64) -> str {
         return "-" + fill + number[1..]
     }
     fill + number
+}
+
+/// Whether GNU `seq` counts these whole numbers exactly: digits alone, in steps of 1 to 200. It rounds any others past 64 bits.
+fn gnu_exact(operands: str[]) -> bool {
+    let step = text.parse_int(operands[1]) or 0 when operands.len == 3 else 1
+    step > 0 && step <= 200 && slices.all(operands, text.is_digits)
+}
+
+fn whole_number(number: SeqNumber) -> big.Int {
+    number.wide ?? big.from_i64(number.whole)
+}
+
+/// Counts between whole numbers of any size.
+fn seq_wide(utility: *Tool, numbers: big.Int[], separator: str, equal: bool) {
+    let first = numbers[0] when numbers.len > 1 else big.one()
+    let step = numbers[1] when numbers.len == 3 else big.one()
+    let last = numbers[numbers.len - 1]
+    let width = math.max(big.to_str(first, 10).len, big.to_str(last, 10).len) when equal else 0
+    var current = first
+    var started = false
+    for big.cmp(current, last) * big.sign(step) <= 0 && !utility.o.failed {
+        if started {
+            utility.o.put(separator)
+        }
+        started = true
+        utility.o.put(zero_pad(big.to_str(current, 10), width))
+        current = big.add(current, step)
+    }
+    if started {
+        utility.o.put("\n")
+    }
 }
 
 fn seq_integers(utility: *Tool, first: i64, step: i64, last: i64, separator: str, width: i64) {

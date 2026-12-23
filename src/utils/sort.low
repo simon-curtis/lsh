@@ -1,4 +1,6 @@
 import host
+import std/crypto
+import std/crypto/md5
 import std/math
 import std/slices
 import std/sys
@@ -26,6 +28,8 @@ struct SortKey {
     dictionary: bool = false
     printable: bool = false
     reverse: bool = false
+    /// Keys order by a hash of their text and the run's salt, so equal keys stay together.
+    random: bool = false
 }
 
 struct SortConfig {
@@ -37,12 +41,13 @@ struct SortConfig {
     delim: u8
     /// Text keys compare as the locale orders text, through `host.collation_key`.
     collate: bool = false
+    salt: u8[] = []
 }
 
 struct SortEntry {
     line: str
     fields: str[]
-    /// The collation key of each text field, and of the whole line, when the locale orders text.
+    /// The collation key of each text field, and of the whole line, when the locale orders text. A random key has its hash.
     keys: str[]
     line_key: str
 }
@@ -78,6 +83,9 @@ fn key_letters(mut key: SortKey, letters: str, mut blank: bool) -> bool {
             'r' => {
                 key.reverse = true
             }
+            'R' => {
+                key.random = true
+            }
             'V' => {
                 key.order = Version
             }
@@ -96,7 +104,7 @@ fn digits_at(input: str, position: i64) -> i64 {
 }
 
 fn has_options(key: SortKey) -> bool {
-    key.order != Bytes || key.fold || key.dictionary || key.printable || key.reverse || key.skip_start_blanks || key.skip_end_blanks
+    key.order != Bytes || key.fold || key.dictionary || key.printable || key.reverse || key.random || key.skip_start_blanks || key.skip_end_blanks
 }
 
 fn parse_key(spec: str) -> SortKey? {
@@ -167,6 +175,7 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
     var check = ""
     var output = ""
     var merge = false
+    var random_source = false
     var config = SortConfig { keys: [], tab: -1, reverse: false, unique: false, stable: false, delim: '\n', collate: host.collating_locale(host.collation_of(context.env)) }
     for opt in parsed.list {
         match opt.key {
@@ -202,7 +211,9 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
             "u" => {
                 config.unique = true
             }
-            "R" => return utility.unsupported(opt.key, 2)
+            "random-source" => {
+                random_source = true
+            }
             "files0-from" => return utility.unsupported(opt.key, 2)
             "z" => {
                 config.delim = 0
@@ -213,13 +224,14 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
                     "human-numeric" => "h"
                     "month" => "M"
                     "numeric" => "n"
+                    "random" => "R"
                     "version" => "V"
                     _ => ""
                 }
                 let _ = global.key_letters(letter, mut global_blank)
             }
             _ => {
-                if opt.key.len == 1 && text.contains("bdfghiMnrV", opt.key) {
+                if opt.key.len == 1 && text.contains("bdfghiMnrRV", opt.key) {
                     let _ = global.key_letters(opt.key, mut global_blank)
                 }
             }
@@ -243,6 +255,19 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     config.keys = keys
+    if slices.any(keys, fn(key: SortKey) -> bool { key.random }) {
+        if random_source {
+            return utility.unsupported("random-source", 2)
+        }
+        for key in keys {
+            let letter = numeric_letter(key.order)
+            if key.random && letter.len > 0 {
+                utility.refuse("options '-{letter}R' are incompatible")
+                return host.passed_on when utility.passed else utility.give_up(2)
+            }
+        }
+        config.salt = crypto.random(16)
+    }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     if check.len > 0 {
         return utility.sort_check(config, files, check == "quiet")
@@ -274,6 +299,17 @@ fn sort_main(context: host.Io, args: str[]) -> i64 {
     }
     utility.sort_emit(cfg, entries)
     utility.finish()
+}
+
+/// The option letter of an order that `-R` cannot be combined with, or empty.
+fn numeric_letter(order: Order) -> str {
+    match order {
+        Numeric => "n"
+        General => "g"
+        Human => "h"
+        Month => "M"
+        _ => ""
+    }
 }
 
 fn sort_merge(config: SortConfig, inputs: SortEntry[][]) -> SortEntry[] {
@@ -348,7 +384,9 @@ fn sort_entry(config: SortConfig, line: str) -> SortEntry {
     for key in config.keys {
         let field = key_text(config.tab, key, line)
         fields.push(field)
-        if config.collate && key.order == Order.Bytes {
+        if key.random {
+            keys.push(str(md5.sum(slices.concat(config.salt, bytes(filtered(key, field))))))
+        } else if config.collate && key.order == Order.Bytes {
             keys.push(host.collation_key(filtered(key, field)))
         } else {
             keys.push("")
@@ -462,7 +500,7 @@ fn sort_compare(config: SortConfig, left: SortEntry, right: SortEntry) -> i64 {
 
 fn sort_keys_compare(config: SortConfig, left: SortEntry, right: SortEntry) -> i64 {
     for index, key in config.keys {
-        let diff = math.compare(left.keys[index], right.keys[index]) when config.collate && key.order == Order.Bytes else key_compare(key, left.fields[index], right.fields[index])
+        let diff = math.compare(left.keys[index], right.keys[index]) when key.random || config.collate && key.order == Order.Bytes else key_compare(key, left.fields[index], right.fields[index])
         if diff != 0 {
             return -diff when key.reverse else diff
         }

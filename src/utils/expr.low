@@ -1,6 +1,7 @@
 import chars
 import host
 import regexp
+import std/big
 import std/math
 import std/text
 
@@ -15,19 +16,21 @@ struct ExprState {
     i: i64
     problem: str
     status: i64
-    /// A number did not fit 64 bits, so the result is wrong.
-    wide: bool = false
 }
 
-fn expr_int(state: *ExprState, value: ExprValue) -> i64? {
+fn expr_int(value: ExprValue) -> big.Int? {
     let content = value.s
     let body = content[1..] when content.len > 1 && content[0] == '-' else content
     if body.len == 0 || !text.is_digits(body) {
         return none
     }
-    let number: i64? = text.parse_int(content) or none
-    state.wide = state.wide || number == none
-    some(number ?? 0)
+    big.parse(content, 10) or none
+}
+
+/// The character position or count `value` holds: -1 when it is no number, and the largest number when it is past 64 bits.
+fn expr_count(value: ExprValue) -> i64 {
+    let number = expr_int(value) ?? return -1
+    big.to_i64(number) or (-1 when big.is_negative(number) else largest)
 }
 
 fn expr_null(value: ExprValue) -> bool {
@@ -73,10 +76,6 @@ fn expr_main(context: host.Io, args: str[]) -> i64 {
     let result = state.expr_or()
     if state.problem.len == 0 && state.i < rest.len {
         let _ = state.expr_fail("syntax error: unexpected argument {shell_quote_always(rest[state.i])}", 2)
-    }
-    if state.wide {
-        utility.refuse("integer is too large")
-        return host.passed_on when utility.passed else utility.give_up(2)
     }
     if state.problem.len > 0 {
         utility.warn(state.problem)
@@ -124,11 +123,11 @@ fn expr_compare(state: *ExprState) -> ExprValue {
         state.i += 1
         let right = state.expr_sum()
         var order = 0
-        match state.expr_int(left) {
+        match expr_int(left) {
             some(left_number) => {
-                match state.expr_int(right) {
+                match expr_int(right) {
                     some(right_number) => {
-                        order = -1 when left_number < right_number else (1 when left_number > right_number else 0)
+                        order = big.cmp(left_number, right_number)
                     }
                     none => {
                         order = math.compare(left.s, right.s)
@@ -152,22 +151,16 @@ fn expr_compare(state: *ExprState) -> ExprValue {
     left
 }
 
-fn expr_numbers(state: *ExprState, left: ExprValue, right: ExprValue) -> i64[]? {
-    let left_number = state.expr_int(left) ?? {
+fn expr_numbers(state: *ExprState, left: ExprValue, right: ExprValue) -> big.Int[]? {
+    let left_number = expr_int(left) ?? {
         let _ = state.expr_fail("non-integer argument", 2)
         return none
     }
-    let right_number = state.expr_int(right) ?? {
+    let right_number = expr_int(right) ?? {
         let _ = state.expr_fail("non-integer argument", 2)
         return none
     }
     [left_number, right_number]
-}
-
-/// `result`, or 0 with a note that it did not fit.
-fn fitting(state: *ExprState, result: i64?) -> i64 {
-    state.wide = state.wide || result == none
-    result ?? 0
 }
 
 fn expr_sum(state: *ExprState) -> ExprValue {
@@ -180,7 +173,8 @@ fn expr_sum(state: *ExprState) -> ExprValue {
         state.i += 1
         let right = state.expr_product()
         let numbers = state.expr_numbers(left, right) ?? return left
-        left = ExprValue { s: "{state.fitting(math.checked_add(numbers[0], numbers[1]) when operator == "+" else math.checked_sub(numbers[0], numbers[1]))}" }
+        let sum = big.add(numbers[0], numbers[1]) when operator == "+" else big.sub(numbers[0], numbers[1])
+        left = ExprValue { s: big.to_str(sum, 10) }
     }
     left
 }
@@ -195,15 +189,12 @@ fn expr_product(state: *ExprState) -> ExprValue {
         state.i += 1
         let right = state.expr_match()
         let numbers = state.expr_numbers(left, right) ?? return left
-        if operator != "*" && numbers[1] == 0 {
-            return state.expr_fail("division by zero", 2)
+        if operator == "*" {
+            left = ExprValue { s: big.to_str(big.mul(numbers[0], numbers[1]), 10) }
+            continue
         }
-        let product = match operator {
-            "*" => state.fitting(math.checked_mul(numbers[0], numbers[1]))
-            "/" => state.fitting(math.checked_mul(numbers[0], -1)) when numbers[1] == -1 else numbers[0] / numbers[1]
-            _ => 0 when numbers[1] == -1 else numbers[0] % numbers[1]
-        }
-        left = ExprValue { s: "{product}" }
+        let division = big.divmod(numbers[0], numbers[1]) or return state.expr_fail("division by zero", 2)
+        left = ExprValue { s: big.to_str(division.quotient when operator == "/" else division.remainder, 10) }
     }
     left
 }
@@ -283,8 +274,8 @@ fn expr_primary(state: *ExprState) -> ExprValue {
         }
         "substr" => {
             let subject = state.expr_primary()
-            let pos = state.expr_int(state.expr_primary()) ?? -1
-            let len = state.expr_int(state.expr_primary()) ?? -1
+            let pos = expr_count(state.expr_primary())
+            let len = expr_count(state.expr_primary())
             if pos < 1 || len < 1 {
                 return ExprValue { s: "" }
             }
