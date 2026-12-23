@@ -1,0 +1,118 @@
+import std/file
+import std/io
+import std/slices
+import std/sys
+import std/text
+
+/// Something a case needs of the machine, which its script declares as `# needs: NAME` in the comments at its top.
+struct Need {
+    name: str
+    /// Why a case that needs it is skipped.
+    lack: str
+    /// Whether the machine has it, found by trying it in the empty directory given.
+    tried: fn(str) -> bool
+}
+
+/// Every need a case can declare.
+fn known_needs() -> Need[] {
+    [
+        Need { name: "file-modes", lack: "files here do not keep all their permission bits", tried: keeps_modes },
+        Need { name: "symlinks", lack: "this account cannot create symbolic links here", tried: makes_links },
+        Need { name: "symlink-parents", lack: "`..` after a symbolic link does not lead to the parent of the link's target here", tried: follows_parents },
+        Need { name: "case-names", lack: "names that differ only by case are one file here", tried: tells_case_apart },
+        Need { name: "special-names", lack: "a file name cannot hold `*` or `\\` here", tried: allows_special_names },
+    ]
+}
+
+/// The names on the `# needs:` lines among the comments that start `script`, which separate them by commas.
+fn declared_needs(script: str) -> str[] {
+    var names: str[] = []
+    for line in text.split(script, '\n') {
+        if !text.starts_with(line, "#") {
+            break
+        }
+        if text.starts_with(line, "# needs:") {
+            for name in text.split(line["# needs:".len..], ',') {
+                names.push(text.trim(name))
+            }
+        }
+    }
+    names
+}
+
+/// The names of the needs this machine meets, each tried in a directory of its own.
+fn met_needs() -> str[] ! io.Error {
+    var met: str[] = []
+    for need in known_needs() {
+        let dir = file.temp_dir("lshtest-needs-")?
+        if need.tried(dir) {
+            met.push(need.name)
+        }
+        file.remove_all(dir) or {}
+    }
+    met
+}
+
+/// Why a case that declares `names` cannot run on a machine that meets `met`, or none when it can.
+fn unmet(names: str[], met: str[]) -> str? {
+    var lacks: str[] = []
+    for need in known_needs() {
+        if names.contains(need.name) && !met.contains(need.name) {
+            lacks.push("needs {need.name}: {need.lack}")
+        }
+    }
+    none when lacks.len == 0 else some(text.join(lacks, "; "))
+}
+
+/// The first of `names` that no need has, or none.
+fn unknown_need(names: str[]) -> str? {
+    let known = known_needs()
+    for name in names {
+        if !known.any(fn(need) need.name == name) {
+            return some(name)
+        }
+    }
+    none
+}
+
+fn keeps_modes(dir: str) -> bool {
+    let path = file.child_path(dir, "file")
+    file.write_text(path, "") or return false
+    for mode in [0o640, 0o751, 0o400] {
+        file.chmod(path, mode) or return false
+        let stat = sys.stat(path, true) or return false
+        if stat.mode & 0o777 != mode {
+            return false
+        }
+    }
+    true
+}
+
+fn makes_links(dir: str) -> bool {
+    let link = file.child_path(dir, "link")
+    file.symlink("target", link) or return false
+    file.is_symlink(link)
+}
+
+fn follows_parents(dir: str) -> bool {
+    file.mkdir_all("{dir}/real/sub") or return false
+    file.write_text("{dir}/real/file", "") or return false
+    file.symlink("real/sub", "{dir}/link") or return false
+    file.exists("{dir}/link/../file")
+}
+
+fn tells_case_apart(dir: str) -> bool {
+    holds_names(dir, ["name", "NAME"])
+}
+
+fn allows_special_names(dir: str) -> bool {
+    holds_names(dir, ["*", "back\\slash"])
+}
+
+fn holds_names(dir: str, names: str[]) -> bool {
+    for name in names {
+        file.write_text("{dir}/{name}", "") or return false
+    }
+    let held = file.list(dir) or return false
+    held.len == names.len && names.all(fn(name) held.contains(name))
+}

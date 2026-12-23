@@ -117,6 +117,18 @@ out/lshtest --shell out/lsh tests/cases tests/holdout tests/lsh tests/utils
 out/lshtest --shell /usr/bin/bash --record --filter NAME tests/cases
 ```
 
+A test that relies on something a machine may lack declares it in the comments at the top of its script, such as `# needs: symlinks, file-modes`. `lshtest` tries each need once in a temporary directory, so what counts is what the machine and the account can do, not which system it is. It skips a test whose needs are not met, prints `SKIP` with the reason and counts it apart from the passes. `--record` refuses to record such a test, and a need `lshtest` does not know fails the test.
+
+| Need | What the machine must do |
+|---|---|
+| `file-modes` | keep all the permission bits of a file |
+| `symlinks` | let this account create symbolic links, as Windows does in developer mode |
+| `symlink-parents` | resolve `..` after a symbolic link to the parent of the link's target |
+| `case-names` | keep names that differ only by case apart |
+| `special-names` | allow `*` and `\` in a file name |
+
+Declare a need only for what the test cannot check without it, and keep the rest in a test of its own that runs everywhere. Windows keeps a read-only flag, so modes `444` and `644` work there without `file-modes`.
+
 - `tests/cases` covers the language and builtins.
 - `tests/holdout` holds scripts written apart from the implementation.
 - `tests/lsh` covers what only lsh does, with hand-written expectations that drive an interactive shell through standard input.

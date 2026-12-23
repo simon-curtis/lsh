@@ -1,0 +1,29 @@
+import host
+import std/testing
+import std/text
+
+fn test_needs_are_read_from_the_comments_at_the_top(test: *testing.T) {
+    test.equal(text.join(declared_needs("# needs: symlinks, file-modes\necho\n"), "|"), "symlinks|file-modes")
+    test.equal(text.join(declared_needs("# what it checks\n# needs: symlinks\r\necho\n"), "|"), "symlinks")
+    test.equal(text.join(declared_needs("echo\n# needs: symlinks\n"), "|"), "")
+}
+
+fn test_a_need_no_probe_answers_is_unknown(test: *testing.T) {
+    test.equal(unknown_need(["symlinks", "case-names"]), none)
+    test.equal(unknown_need(["symlinks", "symlink"]), some("symlink"))
+    test.equal(unknown_need([""]), some(""))
+}
+
+fn test_only_a_need_the_machine_lacks_skips_a_case(test: *testing.T) {
+    test.equal(unmet([], []), none)
+    test.equal(unmet(["symlinks"], ["symlinks"]), none)
+    test.equal(unmet(["symlinks", "file-modes"], ["file-modes"]), some("needs symlinks: this account cannot create symbolic links here"))
+}
+
+fn test_linux_meets_every_need(test: *testing.T) {
+    if host.windows {
+        return
+    }
+    let met = met_needs() or []
+    test.equal(met.len, known_needs().len)
+}

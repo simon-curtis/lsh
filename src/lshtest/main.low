@@ -11,6 +11,8 @@ import std/text
 /// lshtest runs each `.sh` case under the given directories with one shell and compares its exit status and standard output with the case's `.expect` file.
 ///
 /// An `.expect` file is the line `status N` followed by the standard output, byte for byte. `--record` writes the files from the shell instead. On Windows a `.windows.expect` file, where a case has one, takes the place of the `.expect` file.
+///
+/// A case whose script declares `# needs: NAME` is skipped on a machine that lacks NAME, and `--record` refuses it there.
 
 struct Options {
     shell: str = ""
@@ -28,10 +30,19 @@ struct Outcome {
     timed_out: bool
 }
 
+enum Result {
+    Passed
+    Failed
+    Skipped
+}
+
 struct Verdict {
     case: str
-    passed: bool
-    detail: str
+    result: Result
+    /// What is shown beside the case's name.
+    reason: str = ""
+    /// What `-v` adds for a failure.
+    detail: str = ""
 }
 
 fn usage() {
@@ -175,30 +186,44 @@ fn expectation(outcome: Outcome) -> str {
     "status {outcome.status}\n{outcome.stdout}"
 }
 
-fn judge(settings: Options, case: str) -> Verdict {
+fn judge(settings: Options, case: str, met: str[]) -> Verdict {
+    let script = file.read_text(case) catch {
+        failure => return Verdict { case, result: Result.Failed, detail: "could not read: {failure}" }
+    }
+    let needs = declared_needs(script)
+    match unknown_need(needs) {
+        some(name) => return Verdict { case, result: Result.Failed, reason: "unknown need {text.quote(name)}" }
+        none => {}
+    }
+    match unmet(needs, met) {
+        some(reason) => {
+            return Verdict { case, result: Result.Failed when settings.record else Result.Skipped, reason: "not recorded, {reason}" when settings.record else reason }
+        }
+        none => {}
+    }
     let outcome = execute(settings, case) catch {
-        failure => return Verdict { case, passed: false, detail: "could not run: {failure}" }
+        failure => return Verdict { case, result: Result.Failed, detail: "could not run: {failure}" }
     }
     let expect_path = case[..case.len - 3] + ".expect"
     if settings.record {
         file.write_text(expect_path, expectation(outcome)) catch {
-            failure => return Verdict { case, passed: false, detail: "could not write: {failure}" }
+            failure => return Verdict { case, result: Result.Failed, detail: "could not write: {failure}" }
         }
-        return Verdict { case, passed: true, detail: "" }
+        return Verdict { case, result: Result.Passed }
     }
     let windows_path = case[..case.len - 3] + ".windows.expect"
     let expected_path = windows_path when host.windows && file.exists(windows_path) else expect_path
     let expected = file.read_text(expected_path) catch {
-        failure => return Verdict { case, passed: false, detail: "no .expect file: {failure}" }
+        failure => return Verdict { case, result: Result.Failed, detail: "no .expect file: {failure}" }
     }
     let actual = expectation(outcome)
     if outcome.timed_out {
-        return Verdict { case, passed: false, detail: "timed out\n" + describe(expected, actual, outcome.stderr) }
+        return Verdict { case, result: Result.Failed, detail: "timed out\n" + describe(expected, actual, outcome.stderr) }
     }
     if actual == expected {
-        return Verdict { case, passed: true, detail: "" }
+        return Verdict { case, result: Result.Passed }
     }
-    Verdict { case, passed: false, detail: describe(expected, actual, outcome.stderr) }
+    Verdict { case, result: Result.Failed, detail: describe(expected, actual, outcome.stderr) }
 }
 
 fn describe(expected: str, actual: str, stderr: str) -> str {
@@ -243,25 +268,52 @@ fn main() {
     }
     var verdicts: Verdict[] = []
     for case in cases {
-        verdicts.push(Verdict { case, passed: false, detail: "" })
+        verdicts.push(Verdict { case, result: Result.Failed })
+    }
+    let met = met_needs() catch {
+        failure => {
+            sys.write_all(2, bytes("lshtest: cannot try what the cases need: {failure}\n")) or {}
+            os.exit(2)
+            return
+        }
     }
     let opts = settings
     let all = cases
     parallel.each(all.len, fn(index: i64) {
-        verdicts[index] = judge(opts, all[index])
+        verdicts[index] = judge(opts, all[index], met)
     })
+    var passed = 0
     var failed = 0
+    var skipped = 0
     for verdict in verdicts {
-        if !verdict.passed {
-            failed += 1
-            print("FAIL {verdict.case}")
-            if settings.verbose {
-                sys.write_all(1, bytes(verdict.detail)) or {}
+        match verdict.result {
+            Passed => {
+                passed += 1
+            }
+            Failed => {
+                failed += 1
+            }
+            Skipped => {
+                skipped += 1
             }
         }
+        verdict.show(settings.verbose)
     }
-    print("passed {verdicts.len - failed} failed {failed}")
+    print("passed {passed} failed {failed} skipped {skipped}")
     if failed > 0 {
         os.exit(1)
+    }
+}
+
+fn show(verdict: Verdict, verbose: bool) {
+    let label = match verdict.result {
+        Passed => return
+        Failed => "FAIL"
+        Skipped => "SKIP"
+    }
+    let reason = ": {verdict.reason}" when verdict.reason.len > 0 else ""
+    print("{label} {verdict.case}{reason}")
+    if verbose {
+        sys.write_all(1, bytes(verdict.detail)) or {}
     }
 }
