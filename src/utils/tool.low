@@ -245,7 +245,7 @@ fn bad_choice(utility: *Tool, value: str, flag: str, choices: str[]) {
     for choice in choices {
         message += "\n  - {shell_quote_always(choice)}"
     }
-    utility.refuse(message)
+    utility.warn(message)
 }
 
 /// Refuses an option GNU has and this utility does not carry out, so a script stops with an error rather than getting a different result.

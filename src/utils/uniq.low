@@ -101,8 +101,8 @@ fn uniq_method(utility: *Tool, value: str, fallback: str, choices: str[], flag: 
         return fallback
     }
     for choice in choices {
-        if choice == value {
-            return value
+        if text.starts_with(choice, value) {
+            return choice
         }
     }
     utility.bad_choice(value, flag, choices)
