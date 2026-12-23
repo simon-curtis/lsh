@@ -545,7 +545,11 @@ fn declare_all(shell: *Shell, declaring: Declaring, names: str[], decls: syntax.
             status = shell.declare_value(declaring, assignment, status)?
             continue
         }
-        assigns.push(shell.expanded(assignment)?)
+        for value in brace_expand(assignment.value) {
+            var one = assignment
+            one.value = value
+            assigns.push(shell.expanded(one)?)
+        }
     }
     for name in names {
         match assignment_word(name) {
