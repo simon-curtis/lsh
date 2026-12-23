@@ -131,38 +131,7 @@ pub fn start(mask: Mask, command: process.Command) -> *process.ChildHandle ! io.
     }
     let ticket = mask.hold("")
     defer mask.release(ticket)
-    let copies: *Copies = new(Copies {})
-    defer copies.close()
-    var ready = command
-    ready.stdout = copies.kept(command.stdout, 1)?
-    ready.stderr = copies.kept(command.stderr, 2)?
-    process.start_handle(ready)?
-}
-
-/// Copies of descriptors for a program that starts.
-struct Copies {
-    made: i64[] = []
-}
-
-/// `stream` for the program's descriptor `slot`, or a copy where it names a lower one. The program's descriptors are set in order, so by then that number stands for what the program gets there.
-fn kept(copies: *Copies, stream: process.Stdio, slot: i64) -> process.Stdio ! io.Error {
-    match stream {
-        Descriptor(source) => {
-            if source >= slot {
-                return stream
-            }
-            let copy = sys.write_view(source)?
-            copies.made.push(copy)
-            process.Stdio.Descriptor(copy)
-        }
-        _ => stream
-    }
-}
-
-fn close(copies: *Copies) {
-    for copy in copies.made {
-        sys.close_fd(copy)
-    }
+    process.start_handle(command)?
 }
 
 /// Opens a new file at the native path `path` that only this user can read and write, whatever the mask.

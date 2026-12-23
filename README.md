@@ -23,7 +23,7 @@ Any other command runs as a normal program, found through `PATH` and `PATHEXT`. 
 
 ## Building
 
-lsh builds with the `low` compiler, v0.3.201 or later.
+lsh builds with the `low` compiler, v0.3.203 or later.
 
 ```
 low build src/lsh -o out/lsh
