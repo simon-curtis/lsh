@@ -1,0 +1,8 @@
+status 0
+src:
+./src:
+src/:
+src/a:hi
+src/deep/b:hi
+src/deep:
+src/deep/b:hi

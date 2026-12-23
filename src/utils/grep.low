@@ -379,7 +379,8 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
         }
         return
     }
-    if !top && run.encoding.glob_any(run.c.exclude_dirs, base_name(path)) {
+    let named = path when top && text.ends_with(path, "/") else base_name(path)
+    if !(implicit && top) && run.encoding.glob_any(run.c.exclude_dirs, named) {
         return
     }
     let entries = sys.list_dir(host.native_dir(run.t.x, path)) catch {
