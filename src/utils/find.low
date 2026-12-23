@@ -397,7 +397,7 @@ fn find_perm(parser: *FindParser, value: str) -> i64 {
         compare = -1 when body[0] == '-' else 1
         body = body[1..]
     }
-    let mode = mode_value(body, 0, false) ?? {
+    let mode = mode_value(body, 0, false, 0) ?? {
         parser.find_error("invalid mode '{value}'")
         return -1
     }

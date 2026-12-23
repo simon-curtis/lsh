@@ -192,114 +192,188 @@ fn put_in_place(fresh: str, path: str) ! io.Error {
     sys.unlink(fresh) or {}
 }
 
+enum ChmodReport {
+    Nothing
+    Changes
+    Everything
+}
+
+struct ChmodRun {
+    utility: *Tool
+    changes: ModeChange[] = []
+    mask: i64
+    recursive: bool = false
+    quiet: bool = false
+    report: ChmodReport = ChmodReport.Nothing
+    /// The mode is an option such as `-w`, where a bit the umask keeps is an error.
+    strict: bool = false
+}
+
 fn chmod_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "chmod")
     var rest: str[] = []
-    var mode_text = ""
-    for argument in args[1..] {
-        if mode_text.len == 0 && argument.len > 1 && argument[0] == '-' && mode_like(argument[1..]) {
-            mode_text = argument
+    var option_modes: str[] = []
+    for index, argument in args[1..] {
+        if argument == "--" {
+            for operand in args[index + 1..] {
+                rest.push(operand)
+            }
+            break
+        }
+        if argument.len > 1 && argument[0] == '-' && text.index_byte("rwxXstugoa,+=01234567", argument[1]) >= 0 {
+            option_modes.push(argument)
         } else {
             rest.push(argument)
         }
     }
     let spec = Spec { shorts: "cfvR", longs: ["changes/c", "silent/f", "quiet/f", "verbose/v", "recursive/R", "reference=", "preserve-root", "no-preserve-root"] }
     let parsed = utility.options(rest, spec) ?? return utility.bad_usage(1)
-    var recursive = false
-    var quiet = false
-    var verbose = false
-    var reference = ""
+    let run = new(ChmodRun { utility, mask: current_umask(), strict: option_modes.len > 0 })
+    var reference: str? = none
     for opt in parsed.list {
         match opt.key {
             "R" => {
-                recursive = true
+                run.recursive = true
             }
             "f" => {
-                quiet = true
+                run.quiet = true
             }
             "v" => {
-                verbose = true
+                run.report = ChmodReport.Everything
             }
             "c" => {
-                verbose = true
+                run.report = ChmodReport.Changes
             }
             "reference" => {
-                reference = opt.value
+                reference = some(opt.value)
             }
             _ => {}
         }
     }
+    if reference != none && run.strict {
+        utility.warn("cannot combine mode and --reference options")
+        return utility.bad_usage(1)
+    }
     var files = parsed.operands
-    if reference.len > 0 {
-        let stat = stat_of(utility, reference) catch {
-            failure => {
-                utility.warn("failed to get attributes of {shell_quote_always(reference)}: {host.reason(failure)}")
-                return utility.finish()
-            }
-        }
-        mode_text = text.radix(stat.mode, 8)
-    } else if mode_text.len == 0 {
-        if files.len == 0 {
-            utility.warn("missing operand")
-            return utility.bad_usage(1)
-        }
+    var mode_text = text.join(option_modes, ",")
+    if reference == none && !run.strict && files.len > 0 {
         mode_text = files[0]
         files = files[1..]
+        if files.len == 0 {
+            utility.warn("missing operand after {shell_quote_always(mode_text)}")
+            return utility.bad_usage(1)
+        }
     }
     if files.len == 0 {
-        utility.warn("missing operand after {shell_quote_always(mode_text)}")
+        utility.warn("missing operand")
         return utility.bad_usage(1)
     }
-    if mode_value(mode_text, 0, false) == none {
-        utility.warn("invalid mode: {shell_quote_always(mode_text)}")
-        return utility.bad_usage(1)
+    match reference {
+        some(model) => {
+            let status = stat_of(utility, model) catch {
+                failure => {
+                    utility.warn("failed to get attributes of {shell_quote_always(model)}: {host.reason(failure)}")
+                    return utility.finish()
+                }
+            }
+            run.changes = [ModeChange { operator: '=', affected: permission_bits, value: status.mode & permission_bits, mentioned: permission_bits }]
+        }
+        none => {
+            run.changes = mode_changes(mode_text) ?? {
+                utility.warn("invalid mode: {shell_quote_always(mode_text)}")
+                return utility.bad_usage(1)
+            }
+        }
     }
     for path in files {
-        utility.chmod_path(mode_text, path, recursive, quiet, verbose, true)
+        run.chmod_visit(path, true)
     }
     utility.finish()
 }
 
-fn mode_like(input: str) -> bool {
-    for position in 0..input.len {
-        if !text.contains("rwxXstugoa+-=,01234567", input[position..position + 1]) {
-            return false
-        }
-    }
-    true
-}
-
-fn chmod_path(utility: *Tool, mode_text: str, path: str, recursive: bool, quiet: bool, verbose: bool, top: bool) {
-    let stat = stat_with(utility, path, top) catch {
+fn chmod_visit(run: *ChmodRun, path: str, top: bool) {
+    let utility = run.utility
+    let quoted = shell_quote_always(path)
+    let status = stat_with(utility, path, top) catch {
         failure => {
-            if !quiet {
-                utility.warn("cannot access {shell_quote_always(path)}: {host.reason(failure)}")
-            }
-            utility.status = 1
+            let dangling = failure == NotFound && exists(utility, path)
+            run.chmod_problem("cannot operate on dangling symlink {quoted}" when dangling else "cannot access {quoted}: {host.reason(failure)}")
+            run.chmod_tell("{quoted} could not be accessed")
             return
         }
     }
-    if stat.kind == sys.Kind.Symlink {
+    if status.kind == sys.Kind.Symlink {
+        run.chmod_tell("neither symbolic link {quoted} nor referent has been changed")
         return
     }
-    let dir = stat.kind == sys.Kind.Dir
-    let mode = mode_value(mode_text, stat.mode, dir) ?? stat.mode
-    sys.chmod(host.native(utility.context, path), mode) catch {
+    run.chmod_file(path, status)
+    if !run.recursive || status.kind != sys.Kind.Dir {
+        return
+    }
+    let names = child_names(utility, path) catch {
         failure => {
-            if !quiet {
-                utility.warn("changing permissions of {shell_quote_always(path)}: {host.reason(failure)}")
-            }
-            utility.status = 1
+            run.chmod_problem("cannot read directory {quoted}: {host.reason(failure)}")
+            run.chmod_tell("{quoted} could not be accessed")
+            return
         }
     }
-    if verbose && mode != stat.mode {
-        utility.output.line("mode of {shell_quote_always(path)} changed from {octal_mode(stat.mode)} ({ls_mode(stat)[1..]}) to {octal_mode(mode)} ({ls_mode(sys.Stat { kind: stat.kind, size: 0, mode, uid: 0, gid: 0, device: 0, inode: 0, accessed: 0, modified: 0 })[1..]})")
+    for name in names {
+        run.chmod_visit(join_path(path, name), false)
     }
-    if recursive && dir {
-        for name in child_names(utility, path) or [] {
-            utility.chmod_path(mode_text, join_path(path, name), recursive, quiet, verbose, false)
+}
+
+/// Changes the mode of `path`, a file with the attributes `status`.
+fn chmod_file(run: *ChmodRun, path: str, status: sys.Stat) {
+    let quoted = shell_quote_always(path)
+    let dir = status.kind == sys.Kind.Dir
+    let before = status.mode & permission_bits
+    let mode = adjusted_mode(run.changes, before, dir, run.mask)
+    sys.chmod(host.native(run.utility.context, path), mode) catch {
+        failure => {
+            let reason = "Operation not permitted" when failure == Denied && !host.windows else host.reason(failure)
+            run.chmod_problem("changing permissions of {quoted}: {reason}")
+            run.chmod_tell("failed to change mode of {quoted} from {mode_text(before)} to {mode_text(mode)}")
+            return
         }
     }
+    if run.chmod_result(path, mode) == before {
+        run.chmod_tell("mode of {quoted} retained as {mode_text(mode)}")
+    } else if run.report != ChmodReport.Nothing {
+        run.utility.output.line("mode of {quoted} changed from {mode_text(before)} to {mode_text(mode)}")
+    }
+    let wanted = adjusted_mode(run.changes, before, dir, 0)
+    if run.strict && mode & ~wanted != 0 {
+        run.utility.warn("{shell_quote(path)}: new permissions are {permission_letters(mode)}, not {permission_letters(wanted)}")
+    }
+}
+
+/// The mode `path` has after it was given `mode`. The system may leave out the set-id and sticky bits.
+fn chmod_result(run: *ChmodRun, path: str, mode: i64) -> i64 {
+    if mode & 0o7000 == 0 {
+        return mode
+    }
+    let status = stat_of(run.utility, path) or return mode
+    status.mode & permission_bits
+}
+
+fn chmod_problem(run: *ChmodRun, message: str) {
+    run.utility.status = 1
+    if !run.quiet {
+        run.utility.note(message)
+    }
+}
+
+/// Writes a line that only `-v` asks for.
+fn chmod_tell(run: *ChmodRun, message: str) {
+    if run.report == ChmodReport.Everything {
+        run.utility.output.line(message)
+    }
+}
+
+/// `mode` as `chmod -v` prints it, such as `0644 (rw-r--r--)`.
+fn mode_text(mode: i64) -> str {
+    let digits = text.radix(mode, 8)
+    text.repeat("0", 4 - digits.len) + "{digits} ({permission_letters(mode)})"
 }
 
 enum Canon {
@@ -668,9 +742,4 @@ fn mktemp_main(context: host.Io, args: str[]) -> i64 {
     }
     utility.warn("failed to create a unique name from {shell_quote_always(template + suffix)}")
     utility.give_up(1)
-}
-
-fn octal_mode(mode: i64) -> str {
-    let digits = text.radix(mode, 8)
-    text.repeat("0", 4 - digits.len) + digits when digits.len < 4 else digits
 }

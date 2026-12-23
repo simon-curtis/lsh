@@ -1,0 +1,19 @@
+status 0
+-v:
+mode of 'link' retained as 0644 (rw-r--r--)
+chmod: cannot operate on dangling symlink 'dangling'
+'dangling' could not be accessed
+rc=1
+-c:
+chmod: cannot operate on dangling symlink 'dangling'
+rc=1
+-f:
+rc=1
+-vf:
+mode of 'link' retained as 0644 (rw-r--r--)
+'dangling' could not be accessed
+rc=1
+mode of 'd/x' retained as 0644 (rw-r--r--)
+neither symbolic link 'd/dangling' nor referent has been changed
+neither symbolic link 'd/link' nor referent has been changed
+rc=0

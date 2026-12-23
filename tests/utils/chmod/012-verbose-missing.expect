@@ -1,0 +1,56 @@
+status 0
+-v:
+chmod: cannot access 'nofile': No such file or directory
+'nofile' could not be accessed
+mode of 'f' retained as 0644 (rw-r--r--)
+chmod: cannot access '': No such file or directory
+'' could not be accessed
+rc=1
+-c:
+chmod: cannot access 'nofile': No such file or directory
+chmod: cannot access '': No such file or directory
+rc=1
+-f:
+rc=1
+-vf:
+'nofile' could not be accessed
+mode of 'f' retained as 0644 (rw-r--r--)
+'' could not be accessed
+rc=1
+-Rv:
+chmod: cannot access 'nofile': No such file or directory
+'nofile' could not be accessed
+mode of 'f' retained as 0644 (rw-r--r--)
+chmod: cannot access '': No such file or directory
+'' could not be accessed
+rc=1
+-Rc:
+chmod: cannot access 'nofile': No such file or directory
+chmod: cannot access '': No such file or directory
+rc=1
+-Rfv:
+'nofile' could not be accessed
+mode of 'f' retained as 0644 (rw-r--r--)
+'' could not be accessed
+rc=1
+chmod: missing operand after '644'
+Try 'chmod --help' for more information.
+rc=1
+chmod: missing operand
+Try 'chmod --help' for more information.
+rc=1
+chmod: invalid mode: '888'
+Try 'chmod --help' for more information.
+rc=1
+chmod: invalid mode: 'u+rwg'
+Try 'chmod --help' for more information.
+chmod: invalid mode: 'u+7'
+Try 'chmod --help' for more information.
+chmod: invalid mode: 'u+w,'
+Try 'chmod --help' for more information.
+chmod: failed to get attributes of 'nofile': No such file or directory
+chmod: missing operand
+Try 'chmod --help' for more information.
+chmod: cannot combine mode and --reference options
+Try 'chmod --help' for more information.
+rc=1

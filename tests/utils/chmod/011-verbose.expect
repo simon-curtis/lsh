@@ -1,0 +1,244 @@
+status 0
+-v 644:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v u+r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v a+r,u+w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v u=rw,go=r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v u=u:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v go=u-w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+-v 444:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-v a-w:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-v u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+-c 644:
+rc=0
+-c u+r:
+rc=0
+-c a+r,u+w:
+rc=0
+-c u=rw,go=r:
+rc=0
+-c u=u:
+rc=0
+-c go=u-w:
+rc=0
+-c 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+-c 444:
+rc=0
+-c a-w:
+rc=0
+-c u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+-f 644:
+rc=0
+-f u+r:
+rc=0
+-f a+r,u+w:
+rc=0
+-f u=rw,go=r:
+rc=0
+-f u=u:
+rc=0
+-f go=u-w:
+rc=0
+-f 444:
+rc=0
+-f 444:
+rc=0
+-f a-w:
+rc=0
+-f u+w:
+rc=0
+-vf 644:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-vf u+r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-vf a+r,u+w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-vf u=rw,go=r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-vf u=u:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-vf go=u-w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-vf 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+-vf 444:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-vf a-w:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-vf u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+-cv 644:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-cv u+r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-cv a+r,u+w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-cv u=rw,go=r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-cv u=u:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-cv go=u-w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-cv 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+-cv 444:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-cv a-w:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-cv u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+-vc 644:
+rc=0
+-vc u+r:
+rc=0
+-vc a+r,u+w:
+rc=0
+-vc u=rw,go=r:
+rc=0
+-vc u=u:
+rc=0
+-vc go=u-w:
+rc=0
+-vc 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+-vc 444:
+rc=0
+-vc a-w:
+rc=0
+-vc u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+--verbose --changes 644:
+rc=0
+--verbose --changes u+r:
+rc=0
+--verbose --changes a+r,u+w:
+rc=0
+--verbose --changes u=rw,go=r:
+rc=0
+--verbose --changes u=u:
+rc=0
+--verbose --changes go=u-w:
+rc=0
+--verbose --changes 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+--verbose --changes 444:
+rc=0
+--verbose --changes a-w:
+rc=0
+--verbose --changes u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+--changes --verbose 644:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+--changes --verbose u+r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+--changes --verbose a+r,u+w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+--changes --verbose u=rw,go=r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+--changes --verbose u=u:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+--changes --verbose go=u-w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+--changes --verbose 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+--changes --verbose 444:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+--changes --verbose a-w:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+--changes --verbose u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+-v --silent 644:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v --silent u+r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v --silent a+r,u+w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v --silent u=rw,go=r:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v --silent u=u:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v --silent go=u-w:
+mode of 'f' retained as 0644 (rw-r--r--)
+rc=0
+-v --silent 444:
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+rc=0
+-v --silent 444:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-v --silent a-w:
+mode of 'f' retained as 0444 (r--r--r--)
+rc=0
+-v --silent u+w:
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+rc=0
+mode of 'f' retained as 0644 (rw-r--r--)
+mode of 'f' retained as 0644 (rw-r--r--)
+mode of 'sp ace' retained as 0644 (rw-r--r--)
+mode of "q'uote" retained as 0644 (rw-r--r--)
+mode of 'sp ace' retained as 0644 (rw-r--r--)
+mode of 'd/a' retained as 0644 (rw-r--r--)
+mode of 'd/b' retained as 0644 (rw-r--r--)

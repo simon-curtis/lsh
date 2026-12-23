@@ -20,7 +20,7 @@ fn mkdir_main(context: host.Io, args: str[]) -> i64 {
                 verbose = true
             }
             "m" => {
-                mode = mode_value(opt.value, 0o777, true) ?? {
+                mode = mode_value(opt.value, 0o777, true, current_umask()) ?? {
                     utility.warn("invalid mode '{opt.value}'")
                     return utility.finish()
                 }

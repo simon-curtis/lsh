@@ -411,8 +411,12 @@ fn ls_mode(stat: sys.Stat) -> str {
         CharDevice => "c"
         Other => "?"
     }
-    var out = kind
-    let mode = stat.mode
+    kind + permission_letters(stat.mode)
+}
+
+/// The bits of `mode` as `ls -l` shows them, such as `rwxr-xr-x`.
+fn permission_letters(mode: i64) -> str {
+    var out = ""
     let bits = [0o400, 0o200, 0o100, 0o40, 0o20, 0o10, 0o4, 0o2, 0o1]
     let letters = "rwxrwxrwx"
     for index, bit in bits {

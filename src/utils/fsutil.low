@@ -11,72 +11,146 @@ fn current_umask() -> i64 {
     mask
 }
 
-/// The permission bits `spec` gives a file whose bits are `base`: octal, or symbolic such as `u+x,go-w` or `a=rX`. `none` when the spec is malformed.
-fn mode_value(spec: str, base: i64, dir: bool) -> i64? {
-    if spec.len > 0 && spec[0] >= '0' && spec[0] <= '7' {
-        let permissions = text.parse_radix(spec, 8) or return none
-        if permissions > 0o7777 {
-            return none
-        }
-        return permissions
+const permission_bits = 0o7777
+
+/// One change of a mode, such as the `u+x` of `u+x,go-w`.
+struct ModeChange {
+    operator: u8
+    /// The bits of the users it names, 0 when it names none and the umask limits it.
+    affected: i64 = 0
+    value: i64 = 0
+    /// Of the set-id bits, a directory only loses or gains those mentioned here.
+    mentioned: i64 = 0
+    /// `value` selects the users whose bits everyone gets, as in `g=u`.
+    copies: bool = false
+    /// `X` is among the letters.
+    conditional: bool = false
+}
+
+/// The mode `spec` makes of `base`, where `mask` limits a change that names no users. `none` when the spec is malformed.
+fn mode_value(spec: str, base: i64, dir: bool, mask: i64) -> i64? {
+    let changes = mode_changes(spec) ?? return none
+    adjusted_mode(changes, base, dir, mask)
+}
+
+/// The changes `spec` asks for: octal, or symbolic such as `u+x,go-w`, `a=rX` or `+644`. `none` when it is malformed.
+fn mode_changes(spec: str) -> ModeChange[]? {
+    if spec.len > 0 && is_octal(spec[0]) {
+        let value = octal_permissions(spec) ?? return none
+        return [ModeChange { operator: '=', affected: permission_bits, value, mentioned: permission_bits when spec.len > 4 else value & 0o6000 | 0o1777 }]
     }
-    let mask = current_umask()
-    var mode = base
+    var changes: ModeChange[] = []
     for clause in text.split(spec, ',') {
-        var position = 0
-        var who = 0
-        for position < clause.len && text.contains("ugoa", clause[position..position + 1]) {
-            who |= match clause[position] {
-                'u' => 0o4700
-                'g' => 0o2070
-                'o' => 0o1007
-                _ => 0o7777
-            }
+        for change in clause_changes(clause) ?? return none {
+            changes.push(change)
+        }
+    }
+    changes
+}
+
+fn clause_changes(clause: str) -> ModeChange[]? {
+    var position = 0
+    var affected = 0
+    for position < clause.len && !is_mode_operator(clause[position]) {
+        affected |= match clause[position] {
+            'u' => 0o4700
+            'g' => 0o2070
+            'o' => 0o1007
+            'a' => permission_bits
+            _ => return none
+        }
+        position += 1
+    }
+    if position >= clause.len {
+        return none
+    }
+    var changes: ModeChange[] = []
+    for position < clause.len {
+        let operator = clause[position]
+        let start = position + 1
+        position = start
+        for position < clause.len && !is_mode_operator(clause[position]) {
             position += 1
         }
-        let implicit = who == 0
-        if position >= clause.len {
-            return none
-        }
-        for position < clause.len {
-            let operator = clause[position]
-            if operator != '+' && operator != '-' && operator != '=' {
+        let operand = clause[start..position]
+        if operand.len > 0 && is_octal(operand[0]) {
+            if affected != 0 || position < clause.len {
                 return none
             }
-            position += 1
-            var bits = 0
-            for position < clause.len && !text.contains("+-=", clause[position..position + 1]) {
-                bits |= match clause[position] {
+            let value = octal_permissions(operand) ?? return none
+            changes.push(ModeChange { operator, affected: permission_bits, value, mentioned: permission_bits })
+        } else {
+            changes.push(lettered_change(operator, affected, operand) ?? return none)
+        }
+    }
+    changes
+}
+
+fn lettered_change(operator: u8, affected: i64, operand: str) -> ModeChange? {
+    var change = ModeChange { operator, affected }
+    match operand {
+        "u" => {
+            change.copies = true
+            change.value = 0o700
+        }
+        "g" => {
+            change.copies = true
+            change.value = 0o070
+        }
+        "o" => {
+            change.copies = true
+            change.value = 0o007
+        }
+        _ => {
+            for letter in bytes(operand) {
+                change.conditional = change.conditional || letter == 'X'
+                change.value |= match letter {
                     'r' => 0o444
                     'w' => 0o222
                     'x' => 0o111
-                    'X' => 0o111 when dir || mode & 0o111 != 0 else 0
+                    'X' => 0
                     's' => 0o6000
                     't' => 0o1000
-                    'u' => (mode & 0o700) / 0o100 * 0o111
-                    'g' => (mode & 0o070) / 0o10 * 0o111
-                    'o' => (mode & 0o007) * 0o111
                     _ => return none
                 }
-                position += 1
             }
-            let scope = 0o7777 when implicit else who
-            var change = bits & scope
-            if implicit {
-                change &= ~mask
-            }
-            match operator {
-                '+' => {
-                    mode |= change
-                }
-                '-' => {
-                    mode &= ~change
-                }
-                _ => {
-                    let cleared = scope & ~(0o7000 when dir else 0)
-                    mode = mode & ~cleared | change
-                }
-            }
+        }
+    }
+    change.mentioned = change.value when affected == 0 else change.value & affected
+    some(change)
+}
+
+fn is_mode_operator(byte: u8) -> bool {
+    byte == '+' || byte == '-' || byte == '='
+}
+
+fn is_octal(byte: u8) -> bool {
+    byte >= '0' && byte <= '7'
+}
+
+fn octal_permissions(digits: str) -> i64? {
+    let value = text.parse_radix(digits, 8) or return none
+    value when value <= permission_bits
+}
+
+/// `base` after `changes`, as GNU's `mode_adjust` works it out.
+fn adjusted_mode(changes: ModeChange[], base: i64, dir: bool, mask: i64) -> i64 {
+    var mode = base & permission_bits
+    for change in changes {
+        let kept = 0o6000 & ~change.mentioned when dir else 0
+        var value = change.value
+        if change.copies {
+            let from = value & mode
+            value = (0o444 when from & 0o444 != 0 else 0) | (0o222 when from & 0o222 != 0 else 0) | (0o111 when from & 0o111 != 0 else 0)
+        }
+        if change.conditional && (dir || mode & 0o111 != 0) {
+            value |= 0o111
+        }
+        value &= (change.affected when change.affected != 0 else ~mask) & ~kept
+        mode = match change.operator {
+            '+' => mode | value
+            '-' => mode & ~value
+            _ => mode & ((~change.affected when change.affected != 0 else 0) | kept) | value
         }
     }
     mode
