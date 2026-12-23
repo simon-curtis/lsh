@@ -146,6 +146,13 @@ fn regex_quote(content: str) -> str {
 pub fn expand_words(shell: *Shell, words: syntax.Word[]) -> str[] ! Fault {
     var out: str[] = []
     for word in words {
+        match shell.quoted_scalar(word)? {
+            some(content) => {
+                out.push(content)
+                continue
+            }
+            none => {}
+        }
         for each in brace_expand(word) {
             shell.expand_into(each, mut out)?
         }
@@ -153,7 +160,27 @@ pub fn expand_words(shell: *Shell, words: syntax.Word[]) -> str[] ! Fault {
     out
 }
 
+/// Whether every part of `word` is quoted, so nothing in it globs.
+fn is_quoted(word: syntax.Word) -> bool {
+    for part in word.parts {
+        match part {
+            Quoted(_) => {}
+            Double(_) => {}
+            _ => return false
+        }
+    }
+    true
+}
+
 fn expand_into(shell: *Shell, word: syntax.Word, mut out: str[]) ! Fault {
+    if is_quoted(word) {
+        let assembly = shell.text_builder(true)
+        shell.parts_into(assembly, word.parts, false)?
+        for field in assembly.finish() {
+            out.push(field.text)
+        }
+        return
+    }
     let assembly = shell.builder(true)
     shell.parts_into(assembly, shell.tilde(word.parts, false), false)?
     for field in assembly.finish() {
@@ -852,6 +879,16 @@ fn lone_scalar(shell: *Shell, word: syntax.Word) -> str? ! Fault {
     }
     match word.parts[0] {
         Param(param) => shell.scalar_text(param)?
+        _ => shell.quoted_scalar(word)?
+    }
+}
+
+/// The text of a word that is one scalar parameter in double quotes.
+fn quoted_scalar(shell: *Shell, word: syntax.Word) -> str? ! Fault {
+    if word.parts.len != 1 {
+        return none
+    }
+    match word.parts[0] {
         Double(inner) => {
             if inner.len != 1 {
                 return none
