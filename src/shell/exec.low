@@ -2034,7 +2034,7 @@ fn fork_for(shell: *Shell, context: host.Io) -> *Shell {
     child
 }
 
-/// Runs `argv` in `child`, the copy made for it, with the environment of `context`.
+/// Runs `argv` in `child`, the copy made for it, with the environment of `context`. A tool runs programs, so no function takes the name's place.
 fn run_forked(child: *Shell, context: host.Io, argv: str[]) -> i64 {
     if argv.len == 0 {
         return 0
@@ -2055,6 +2055,7 @@ fn run_forked(child: *Shell, context: host.Io, argv: str[]) -> i64 {
             child.give(key, value)
         }
     }
+    child.functions.delete(argv[0])
     child.dispatch(argv, extra)
 }
 
