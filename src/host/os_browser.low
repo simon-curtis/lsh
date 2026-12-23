@@ -116,6 +116,11 @@ pub fn seekable(descriptor: i64) -> bool {
     false
 }
 
+/// Whether every write to `descriptor` goes to the end of its file, which this system does not tell.
+pub fn appends(descriptor: i64) -> bool {
+    false
+}
+
 /// Makes `path` a symbolic link to `target`. This system's links are of one kind, whatever they lead to.
 fn make_symlink(target: str, path: str, directory: bool) ! io.Error {
     sys.symlink(target, path)?

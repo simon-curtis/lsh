@@ -1,5 +1,6 @@
 import host
 import std/io
+import std/sys
 
 struct CatOptions {
     number: bool = false
@@ -65,6 +66,11 @@ fn cat_main(context: host.Io, args: str[]) -> i64 {
     let state = new(CatState { line: 0, blanks: 0, fresh: true })
     for path in files {
         let src = utility.open_source(path) ?? continue
+        if utility.reads_output(src.descriptor) {
+            utility.warn("{path}: input file is output file")
+            close_source(src)
+            continue
+        }
         if plain {
             utility.cat_copy(path, src.descriptor)
         } else {
@@ -76,6 +82,19 @@ fn cat_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     utility.finish()
+}
+
+/// Whether what `descriptor` reads is the file the output goes to at a later position, so that reading it would never end.
+fn reads_output(utility: *Tool, descriptor: i64) -> bool {
+    let output = utility.context.stdout
+    let target = sys.fstat(output) or return false
+    let source = sys.fstat(descriptor) or return false
+    if target.kind != sys.Kind.Regular || target.inode == 0 || target.inode != source.inode || target.device != source.device {
+        return false
+    }
+    let place = sys.seek(descriptor, 0, sys.Seek.FromCurrent) or return false
+    let end = target.size when host.appends(output) else sys.seek(output, 0, sys.Seek.FromCurrent) or 0
+    place < end
 }
 
 fn cat_copy(utility: *Tool, path: str, descriptor: i64) {

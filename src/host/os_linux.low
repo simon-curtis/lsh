@@ -195,6 +195,17 @@ pub fn seekable(descriptor: i64) -> bool {
     (sys.seek(descriptor, 0, sys.Seek.FromCurrent) or -1) >= 0
 }
 
+/// Whether every write to `descriptor` goes to the end of its file.
+pub fn appends(descriptor: i64) -> bool {
+    let details = file.read_text("/proc/self/fdinfo/{descriptor}") or return false
+    for line in text.split(details, '\n') {
+        if text.starts_with(line, "flags:") {
+            return (text.parse_radix(text.trim(line[6..]), 8) or 0) & 0o2000 != 0
+        }
+    }
+    false
+}
+
 /// Whether a read from `descriptor` returns without waiting, with input or at its end.
 pub fn input_ready(descriptor: i64) -> bool {
     sys.readable_now(descriptor)

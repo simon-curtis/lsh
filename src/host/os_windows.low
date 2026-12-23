@@ -74,6 +74,11 @@ pub fn seekable(descriptor: i64) -> bool {
     stat.kind == sys.Kind.Regular
 }
 
+/// Whether every write to `descriptor` goes to the end of its file. Windows does not tell, so one at the start of a file that has content counts, as `>>` leaves it.
+pub fn appends(descriptor: i64) -> bool {
+    (sys.seek(descriptor, 0, sys.Seek.FromCurrent) or -1) == 0
+}
+
 const directory_link: u32 = 1
 const unprivileged_create: u32 = 2
 
