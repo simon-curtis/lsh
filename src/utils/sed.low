@@ -534,7 +534,8 @@ fn si_fill(src_in: *SedInput) {
                 }
                 match line_reader.failure {
                     some(failure) => {
-                        src_in.utility.warn("read error on {src_in.files[src_in.next_file - 1]}: {host.reason(failure)}")
+                        let path = src_in.files[src_in.next_file - 1]
+                        src_in.utility.warn("read error on {"stdin" when path == "-" else path}: {host.reason(failure)}")
                         src_in.broken = true
                         src_in.next_file = src_in.files.len
                     }
@@ -566,6 +567,19 @@ fn si_next(src_in: *SedInput) -> Line? {
     let line = src_in.ahead
     src_in.ahead = none
     line
+}
+
+/// Leaves standard input just after the last line taken from it.
+fn si_give_back(src_in: *SedInput) {
+    let line_reader = src_in.reader ?? return
+    var returned = 0
+    match src_in.ahead {
+        some(line) => {
+            returned = line.text.len + (1 when line.ended else 0)
+        }
+        none => {}
+    }
+    line_reader.give_back(returned)
 }
 
 fn si_last(src_in: *SedInput) -> bool {
@@ -620,8 +634,13 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         match opt.key {
             "e" => pieces.push(opt.value)
             "f" => {
-                let data = utility.slurp(opt.value) ?? return utility.give_up(1)
-                pieces.push(text.trim_suffix(data, "\n"))
+                let data = host.read_input(context, opt.value) catch {
+                    failure => {
+                        utility.warn("couldn't open file {opt.value}: {host.reason(failure)}")
+                        return utility.give_up(1)
+                    }
+                }
+                pieces.push(text.trim_suffix(str(data), "\n"))
             }
             "i" => {
                 in_place = true
@@ -854,7 +873,7 @@ fn sed_replace(sed: *Sed, path: str, temp: str, info: sys.Stat, suffix: str) -> 
 
 /// Reports that the file `path` cannot be read, which leaves the other files to be edited.
 fn sed_unreadable(sed: *Sed, path: str, failure: io.Error) {
-    sed.utility.warn("can't read {path}: {host.reason(failure)}")
+    sed.utility.warn_unopened(path, host.reason(failure))
     sed.input.failed = true
 }
 
@@ -896,12 +915,17 @@ fn sed_emit(sed: *Sed, output: *host.Out, value: str, newline: bool) {
     }
 }
 
+/// Ends a last line that had no line end.
+fn sed_end_line(sed: *Sed) {
+    if sed.missing {
+        sed.out.put_bytes([sed.input.delim])
+        sed.missing = false
+    }
+}
+
 fn sed_flush_appends(sed: *Sed) {
     for pending in sed.appends {
-        if sed.missing {
-            sed.out.put_bytes([sed.input.delim])
-            sed.missing = false
-        }
+        sed.sed_end_line()
         sed.out.put(pending)
     }
     sed.appends = []
@@ -936,7 +960,11 @@ fn sed_run(sed: *Sed) {
         if action == 'Q' || action == 'q' {
             sed.quit = true
         }
+        if action == 'q' {
+            sed.sed_end_line()
+        }
     }
+    sed.input.si_give_back()
 }
 
 fn sed_regex(sed: *Sed, index: i64) -> *regexp.Regex? {
@@ -1130,7 +1158,7 @@ fn sed_cycle(sed: *Sed) -> u8 {
                 if sed.input.si_last() {
                     sed.sed_flush_appends()
                     sed.quit = true
-                    return 'q'
+                    return ' '
                 }
                 sed.sed_flush_appends()
                 let before = sed.pattern_space

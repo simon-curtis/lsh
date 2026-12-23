@@ -63,7 +63,7 @@ fn paste_main(context: host.Io, args: str[]) -> i64 {
         readers.push(reader(context, src.descriptor, end))
     }
     if serial {
-        for line_reader in readers {
+        for position, line_reader in readers {
             var index = 0
             for !utility.output.failed {
                 let line = line_reader.next_line() ?? break
@@ -74,6 +74,7 @@ fn paste_main(context: host.Io, args: str[]) -> i64 {
                 index += 1
             }
             utility.output.put_bytes([end])
+            utility.report_failure(files[position], line_reader)
         }
         return utility.finish()
     }
@@ -97,6 +98,9 @@ fn paste_main(context: host.Io, args: str[]) -> i64 {
         }
         utility.output.put(row)
         utility.output.put_bytes([end])
+    }
+    for index, line_reader in readers {
+        utility.report_failure(files[index], line_reader)
     }
     utility.finish()
 }

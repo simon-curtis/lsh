@@ -67,7 +67,7 @@ fn cat_main(context: host.Io, args: str[]) -> i64 {
     for path in files {
         let src = utility.open_source(path) ?? continue
         if utility.reads_output(src.descriptor) {
-            utility.warn("{path}: input file is output file")
+            utility.warn("{message_name(path)}: input file is output file")
             close_source(src)
             continue
         }

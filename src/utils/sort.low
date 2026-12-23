@@ -1,6 +1,7 @@
 import host
 import std/crypto
 import std/crypto/md5
+import std/io
 import std/math
 import std/slices
 import std/sys
@@ -348,7 +349,7 @@ fn sort_emit(utility: *Tool, config: SortConfig, entries: SortEntry[]) {
 fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output: str) {
     let handle = host.open(utility.context, output, sys.Open.Truncate, 0o666) catch {
         failure => {
-            utility.warn("open failed: {shell_quote(output)}: {host.reason(failure)}")
+            utility.warn("open failed: {message_name(output)}: {host.reason(failure)}")
             utility.status = 2
             return
         }
@@ -361,7 +362,7 @@ fn sort_to_file(utility: *Tool, config: SortConfig, entries: SortEntry[], output
     sys.close_on(handle)
     utility.output = saved
     if written.failed && !written.interrupted {
-        utility.warn("write failed: {shell_quote(output)}: {written.reason_of()}")
+        utility.warn("write failed: {message_name(output)}: {written.reason_of()}")
         utility.status = 2
     }
 }
@@ -371,8 +372,13 @@ fn sort_check(utility: *Tool, config: SortConfig, files: str[], quiet: bool) -> 
         utility.warn("extra operand '{files[1]}' not allowed with -c")
         return utility.bad_usage(2)
     }
-    let data = utility.slurp(files[0]) ?? return 2
-    let lines = records(data, config.delim)
+    let data = host.read_input(utility.context, files[0]) catch {
+        failure => {
+            utility.warn("{"read" when failure == io.Error.IsDir else "open"} failed: {message_name(files[0])}: {host.reason(failure)}")
+            return 2
+        }
+    }
+    let lines = records(str(data), config.delim)
     for index in 1..lines.len {
         let comparison = sort_compare(config, sort_entry(config, lines[index - 1]), sort_entry(config, lines[index]))
         if comparison > 0 || config.unique && comparison == 0 {

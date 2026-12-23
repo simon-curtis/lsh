@@ -184,12 +184,10 @@ fn head_all_but(utility: *Tool, span: Span, frame: Framing, path: str, descripto
         return
     }
     let starts = line_starts(data, frame.delim)
-    let keep = starts.len - span.count
-    if keep <= 0 {
-        return
-    }
+    let keep = math.max(starts.len - span.count, 0)
     let end = starts[keep] when keep < starts.len else data.len
     utility.output.put(data[..end])
+    let _ = sys.seek(descriptor, end - data.len, sys.Seek.FromCurrent) or 0
 }
 
 /// The offset where each record of `data` starts.
@@ -210,7 +208,7 @@ fn line_starts(data: str, delim: u8) -> i64[] {
 fn whole(utility: *Tool, path: str, descriptor: i64) -> str? {
     let data = host.read_stream(utility.context, descriptor) catch {
         failure => {
-            utility.warn("{path}: {host.reason(failure)}")
+            utility.warn_unread(path, failure)
             return none
         }
     }

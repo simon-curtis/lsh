@@ -39,7 +39,7 @@ fn tee_main(context: host.Io, args: str[]) -> i64 {
     for path in parsed.operands {
         let handle = host.open(context, path, how, 0o666) catch {
             failure => {
-                utility.warn("{path}: {host.reason(failure)}")
+                utility.warn_unopened(path, host.reason(failure))
                 continue
             }
         }

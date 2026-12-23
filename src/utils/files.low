@@ -1,5 +1,6 @@
 import host
 import std/filepath
+import std/io
 import std/sys
 import std/text
 import std/time
@@ -397,18 +398,8 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
         return utility.bad_usage(1)
     }
     for path in parsed.operands {
-        let missing = !exists(utility, path)
-        if missing && !create {
+        if !utility.touch_exists(path, follow, create) {
             continue
-        }
-        if missing && follow {
-            let handle = host.open(context, path, sys.Open.Update, 0o666) catch {
-                failure => {
-                    utility.warn("cannot touch {shell_quote_always(path)}: {host.reason(failure)}")
-                    continue
-                }
-            }
-            sys.close_on(handle)
         }
         let now = host.file_now()
         host.set_times(context, path, (accessed ?? now when access), (modified ?? now when modify), follow) catch {
@@ -416,6 +407,27 @@ fn touch_main(context: host.Io, args: str[]) -> i64 {
         }
     }
     utility.finish()
+}
+
+/// Whether there is a file at `path` whose times `touch` is to set, making an empty one where `create` allows it and links are followed.
+fn touch_exists(utility: *Tool, path: str, follow: bool, create: bool) -> bool {
+    let _ = stat_with(utility, path, follow) catch {
+        failure => return (!follow || utility.touch_create(path)) when create else failure != io.Error.NotFound
+    }
+    true
+}
+
+/// Makes the empty file `path`, and returns false after reporting that it cannot.
+fn touch_create(utility: *Tool, path: str) -> bool {
+    let handle = host.open(utility.context, path, sys.Open.Update, 0o666) catch {
+        IsDir => return true
+        failure => {
+            utility.warn("cannot touch {shell_quote_always(path)}: {host.reason(failure)}")
+            return false
+        }
+    }
+    sys.close_on(handle)
+    true
 }
 
 /// Seconds since the epoch for touch -t `[[CC]YY]MMDDhhmm[.ss]`, in UTC.

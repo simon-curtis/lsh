@@ -123,7 +123,7 @@ fn link_entry(run: *LinkRun, target: str, link: str) {
 fn may_link_over(run: *LinkRun, target: str, link: str) -> bool {
     let utility = run.utility
     if lstat_kind(utility, link) == some(sys.Kind.Dir) {
-        utility.warn("{shell_quote(link)}: cannot overwrite directory")
+        utility.warn("{message_name(link)}: cannot overwrite directory")
         return false
     }
     if !run.symbolic && run.replace.backup != Backup.Numbered && run.created[entry_key(utility, link)] == some(true) {
@@ -172,7 +172,7 @@ fn can_link(utility: *Tool, target: str, link: str, symbolic: bool) -> bool {
         }
     }
     if status.kind == sys.Kind.Dir {
-        utility.warn("{shell_quote(target)}: hard link not allowed for directory")
+        utility.warn("{message_name(target)}: hard link not allowed for directory")
         return false
     }
     true
@@ -473,7 +473,7 @@ fn chmod_file(run: *ChmodRun, path: str, status: sys.Stat) {
     }
     let wanted = adjusted_mode(run.changes, before, dir, 0)
     if run.strict && mode & ~wanted != 0 {
-        run.utility.warn("{shell_quote(path)}: new permissions are {permission_letters(mode)}, not {permission_letters(wanted)}")
+        run.utility.warn("{message_name(path)}: new permissions are {permission_letters(mode)}, not {permission_letters(wanted)}")
     }
 }
 
@@ -638,7 +638,7 @@ fn readlink_main(context: host.Io, args: str[]) -> i64 {
             failure => {
                 utility.status = 1
                 if verbose {
-                    host.complain(context, "readlink", "{shell_quote(path)}: {host.reason(failure)}")
+                    host.complain(context, "readlink", "{message_name(path)}: {host.reason(failure)}")
                 }
                 continue
             }
@@ -702,7 +702,7 @@ fn realpath_main(context: host.Io, args: str[]) -> i64 {
         let full = canonical(utility, path, need, resolve) catch {
             failure => {
                 if !quiet {
-                    utility.warn("{shell_quote(path)}: {host.reason(failure)}")
+                    utility.warn("{message_name(path)}: {host.reason(failure)}")
                 }
                 utility.status = 1
                 continue
@@ -719,7 +719,7 @@ fn realpath_dir(utility: *Tool, dir: str?, need: Canon, resolve: bool) -> str? {
     let named = dir ?? return some("")
     canonical(utility, named, need, resolve) catch {
         failure => {
-            utility.warn("{shell_quote(named)}: {host.reason(failure)}")
+            utility.warn("{message_name(named)}: {host.reason(failure)}")
             none
         }
     }

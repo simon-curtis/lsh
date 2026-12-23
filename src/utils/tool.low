@@ -274,6 +274,48 @@ struct Source {
     handle: sys.FdHandle?
 }
 
+/// Reports, in the words of the GNU tool, that the file `path` cannot be opened.
+fn warn_unopened(utility: *Tool, path: str, reason: str) {
+    utility.warn(match utility.name {
+        "head" => "cannot open {shell_quote_always(path)} for reading: {reason}"
+        "tail" => "cannot open {shell_quote_always(path)} for reading: {reason}"
+        "tac" => "failed to open {shell_quote_always(path)} for reading: {reason}"
+        "sort" => "cannot read: {message_name(path)}: {reason}"
+        "rev" => "cannot open {path}: {reason}"
+        "sed" => "can't read {path}: {reason}"
+        "grep" => "{path}: {reason}"
+        "cmp" => "{shell_quote(path)}: {reason}"
+        "diff" => "{shell_quote(path)}: {reason}"
+        "awk" => "fatal: cannot open source file `{path}' for reading: {reason}"
+        "xargs" => "Cannot open input file {utility.curly_quote(path)}: {reason}"
+        _ => "{message_name(path)}: {reason}"
+    })
+}
+
+/// Reports, in the words of the GNU tool, that reading the open file `path` failed.
+fn warn_unread(utility: *Tool, path: str, failure: io.Error) {
+    let reason = host.reason(failure)
+    utility.warn(match utility.name {
+        "head" => "error reading {shell_quote_always(display_name(path))}: {reason}"
+        "tail" => "error reading {shell_quote_always(display_name(path))}: {reason}"
+        "uniq" => "error reading {shell_quote_always(path)}: {reason}"
+        "tac" => "{message_name(display_name(path))}: read error: {reason}"
+        "wc" => "{message_name(display_name(path))}: {reason}"
+        "tr" => "read error: {reason}"
+        "tee" => "read error: {reason}"
+        "rev" => "fgetwc() failed: {reason}"
+        "sort" => "read failed: {message_name(path)}: {reason}"
+        "grep" => "{path}: {reason}"
+        "cmp" => "{shell_quote(path)}: {reason}"
+        "diff" => "{shell_quote(path)}: {reason}"
+        _ => "{message_name(path)}: {reason}"
+    })
+}
+
+fn curly_quote(utility: *Tool, name: str) -> str {
+    "‘{name}’" when utility.encoding() == Utf8 else "'{name}'"
+}
+
 fn open_source(utility: *Tool, path: str) -> Source? {
     if path == "-" {
         return Source { descriptor: utility.context.stdin, handle: none }
@@ -286,7 +328,7 @@ fn open_file(utility: *Tool, path: str) -> Source? {
     match host.shared_stream(utility.context, path) {
         some(descriptor) => {
             if descriptor < 0 {
-                utility.warn("{path}: No such file or directory")
+                utility.warn_unopened(path, "No such file or directory")
                 return none
             }
             return Source { descriptor, handle: none }
@@ -299,7 +341,7 @@ fn open_file(utility: *Tool, path: str) -> Source? {
     }
     let handle = host.open(utility.context, path, sys.Open.Read, 0) catch {
         failure => {
-            utility.warn("{path}: {host.reason(failure)}")
+            utility.warn_unopened(path, host.reason(failure))
             return none
         }
     }
@@ -313,11 +355,15 @@ fn close_source(source: Source) {
     }
 }
 
-/// Reads all of `path`, or standard input for `-`, reporting a failure as `name: path: reason`.
+/// Reads all of `path`, or standard input for `-`, reporting a failure.
 fn slurp(utility: *Tool, path: str) -> str? {
     let data = host.read_input(utility.context, path) catch {
         failure => {
-            utility.warn("{path}: {host.reason(failure)}")
+            if path == "-" || failure == io.Error.IsDir {
+                utility.warn_unread(path, failure)
+            } else {
+                utility.warn_unopened(path, host.reason(failure))
+            }
             return none
         }
     }
@@ -417,12 +463,20 @@ fn refill(line_reader: *Reader) {
     line_reader.end += count
 }
 
+/// Moves the descriptor back over what was read past the last record taken and over the `returned` bytes before that, so the next program to read the file goes on from there. Does nothing where the input cannot seek.
+fn give_back(line_reader: *Reader, returned: i64) {
+    let unread = line_reader.end - line_reader.start + returned
+    if unread > 0 {
+        let _ = sys.seek(line_reader.descriptor, -unread, sys.Seek.FromCurrent) or 0
+    }
+}
+
 /// Reads up to `buf.len` bytes, returning 0 at the end or on a failure it reports.
 fn read_chunk(utility: *Tool, path: str, descriptor: i64, buf: u8[]) -> i64 {
     host.read(utility.context, descriptor, buf) catch {
         Aborted => 0
         failure => {
-            utility.warn("{path}: {host.reason(failure)}")
+            utility.warn_unread(path, failure)
             0
         }
     }
@@ -430,7 +484,7 @@ fn read_chunk(utility: *Tool, path: str, descriptor: i64, buf: u8[]) -> i64 {
 
 fn report_failure(utility: *Tool, path: str, line_reader: *Reader) {
     match line_reader.failure {
-        some(failure) => utility.warn("{path}: {host.reason(failure)}")
+        some(failure) => utility.warn_unread(path, failure)
         none => {}
     }
 }
@@ -508,30 +562,66 @@ fn join_path(dir: str, name: str) -> str {
     "{dir}/{name}"
 }
 
-/// `name` quoted as GNU quotes file names in messages and headers: bare when safe, else in single quotes, or double quotes for a name whose only special character is `'`.
+/// `name` quoted as GNU quotes file names in messages and headers: bare when a shell reads it as it is, else in single quotes with `$'...'` for what cannot be shown, or in double quotes for a name whose only special character is `'`.
 fn shell_quote(name: str) -> str {
-    var plain = name.len > 0
-    var only_apostrophes = true
-    for index in 0..name.len {
-        let byte = name[index]
-        let safe = byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || text.contains("_./,:@%+=-", name[index..index + 1]) || index > 0 && (byte == '~' || byte == '#')
-        if !safe {
-            plain = false
-            if byte != '\'' && !(byte >= 32 && byte < 127 && !text.contains("\"$`\\!", name[index..index + 1])) {
-                only_apostrophes = false
-            }
-            if byte == '"' || byte == '$' || byte == '`' || byte == '\\' || byte == '!' {
-                only_apostrophes = false
-            }
-        }
-    }
-    if plain {
+    if name.len > 0 && is_plain_name(name) {
         return name
     }
-    if text.contains(name, "'") && only_apostrophes {
+    if text.contains(name, "'") && is_plain_name(text.replace(name, "'", "a")) {
         return "\"{name}\""
     }
-    "'" + text.replace(name, "'", "'\\''") + "'"
+    var out = "'"
+    var escaped = false
+    var position = 0
+    for position < name.len {
+        let letter = chars.Encoding.Utf8.letter_at(name, position)
+        let part = name[position..position + letter.width]
+        position += letter.width
+        let shown = chars.in_class(Print, letter.code)
+        if shown == escaped {
+            out += "''" when shown else "'$'"
+            escaped = !shown
+        }
+        out += (part when part != "'" else "'\\''") when shown else escape_bytes(part)
+    }
+    out + "'"
+}
+
+/// `name` quoted as GNU quotes it before a colon, where one in the name has to stand out too.
+fn message_name(name: str) -> str {
+    let quoted = shell_quote(name)
+    "'{name}'" when quoted == name && text.contains(name, ":") else quoted
+}
+
+/// Whether a shell reads `name` as it is.
+fn is_plain_name(name: str) -> bool {
+    var position = 0
+    for position < name.len {
+        let letter = chars.Encoding.Utf8.letter_at(name, position)
+        if !chars.in_class(Print, letter.code) || letter.code < 128 && text.index_byte(" !\"$&'()*;<=>?[\\^`|", name[position]) >= 0 {
+            return false
+        }
+        position += letter.width
+    }
+    name != "{{" && name != "}}" && name[0] != '~' && name[0] != '#'
+}
+
+/// `part` as it is written between `$'` and `'`.
+fn escape_bytes(part: str) -> str {
+    var out = ""
+    for byte in bytes(part) {
+        out += "\\" + match byte {
+            7 => "a"
+            8 => "b"
+            9 => "t"
+            10 => "n"
+            11 => "v"
+            12 => "f"
+            13 => "r"
+            _ => "{byte >> 6}{byte >> 3 & 7}{byte & 7}"
+        }
+    }
+    out
 }
 
 /// The text of group `number` of a match in `input`, which is empty when the group took no part or does not exist.

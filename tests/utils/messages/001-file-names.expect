@@ -1,0 +1,490 @@
+status 1
+cat: '': No such file or directory
+head: cannot open '' for reading: No such file or directory
+tail: cannot open '' for reading: No such file or directory
+wc: invalid zero-length file name
+sort: cannot read: '': No such file or directory
+sort: open failed: '': No such file or directory
+tac: failed to open '' for reading: No such file or directory
+nl: '': No such file or directory
+md5sum: '': No such file or directory
+cut: '': No such file or directory
+paste: '': No such file or directory
+uniq: '': No such file or directory
+rev: cannot open : No such file or directory
+comm: '': No such file or directory
+od: '': No such file or directory
+cmp: '': No such file or directory
+diff: '': No such file or directory
+sed: can't read : No such file or directory
+sed: couldn't open file : No such file or directory
+grep: : No such file or directory
+grep: : No such file or directory
+stat: cannot statx '': No such file or directory
+date: '': No such file or directory
+cat: missing: No such file or directory
+head: cannot open 'missing' for reading: No such file or directory
+tail: cannot open 'missing' for reading: No such file or directory
+wc: missing: No such file or directory
+sort: cannot read: missing: No such file or directory
+sort: open failed: missing: No such file or directory
+tac: failed to open 'missing' for reading: No such file or directory
+nl: missing: No such file or directory
+md5sum: missing: No such file or directory
+cut: missing: No such file or directory
+paste: missing: No such file or directory
+uniq: missing: No such file or directory
+rev: cannot open missing: No such file or directory
+comm: missing: No such file or directory
+od: missing: No such file or directory
+cmp: missing: No such file or directory
+diff: missing: No such file or directory
+sed: can't read missing: No such file or directory
+sed: couldn't open file missing: No such file or directory
+grep: missing: No such file or directory
+grep: missing: No such file or directory
+stat: cannot statx 'missing': No such file or directory
+date: missing: No such file or directory
+cat: 'a b': No such file or directory
+head: cannot open 'a b' for reading: No such file or directory
+tail: cannot open 'a b' for reading: No such file or directory
+wc: 'a b': No such file or directory
+sort: cannot read: 'a b': No such file or directory
+sort: open failed: 'a b': No such file or directory
+tac: failed to open 'a b' for reading: No such file or directory
+nl: 'a b': No such file or directory
+md5sum: 'a b': No such file or directory
+cut: 'a b': No such file or directory
+paste: 'a b': No such file or directory
+uniq: 'a b': No such file or directory
+rev: cannot open a b: No such file or directory
+comm: 'a b': No such file or directory
+od: 'a b': No such file or directory
+cmp: 'a b': No such file or directory
+diff: 'a b': No such file or directory
+sed: can't read a b: No such file or directory
+sed: couldn't open file a b: No such file or directory
+grep: a b: No such file or directory
+grep: a b: No such file or directory
+stat: cannot statx 'a b': No such file or directory
+date: 'a b': No such file or directory
+cat: 'a:b': No such file or directory
+head: cannot open 'a:b' for reading: No such file or directory
+tail: cannot open 'a:b' for reading: No such file or directory
+wc: 'a:b': No such file or directory
+sort: cannot read: 'a:b': No such file or directory
+sort: open failed: 'a:b': No such file or directory
+tac: failed to open 'a:b' for reading: No such file or directory
+nl: 'a:b': No such file or directory
+md5sum: 'a:b': No such file or directory
+cut: 'a:b': No such file or directory
+paste: 'a:b': No such file or directory
+uniq: 'a:b': No such file or directory
+rev: cannot open a:b: No such file or directory
+comm: 'a:b': No such file or directory
+od: 'a:b': No such file or directory
+cmp: a:b: No such file or directory
+diff: a:b: No such file or directory
+sed: can't read a:b: No such file or directory
+sed: couldn't open file a:b: No such file or directory
+grep: a:b: No such file or directory
+grep: a:b: No such file or directory
+stat: cannot statx 'a:b': No such file or directory
+date: 'a:b': No such file or directory
+cat: "a'b": No such file or directory
+head: cannot open "a'b" for reading: No such file or directory
+tail: cannot open "a'b" for reading: No such file or directory
+wc: "a'b": No such file or directory
+sort: cannot read: "a'b": No such file or directory
+sort: open failed: "a'b": No such file or directory
+tac: failed to open "a'b" for reading: No such file or directory
+nl: "a'b": No such file or directory
+md5sum: "a'b": No such file or directory
+cut: "a'b": No such file or directory
+paste: "a'b": No such file or directory
+uniq: "a'b": No such file or directory
+rev: cannot open a'b: No such file or directory
+comm: "a'b": No such file or directory
+od: "a'b": No such file or directory
+cmp: "a'b": No such file or directory
+diff: "a'b": No such file or directory
+sed: can't read a'b: No such file or directory
+sed: couldn't open file a'b: No such file or directory
+grep: a'b: No such file or directory
+grep: a'b: No such file or directory
+stat: cannot statx "a'b": No such file or directory
+date: "a'b": No such file or directory
+cat: 'a'$'\n''b': No such file or directory
+head: cannot open 'a'$'\n''b' for reading: No such file or directory
+tail: cannot open 'a'$'\n''b' for reading: No such file or directory
+wc: 'a'$'\n''b': No such file or directory
+sort: cannot read: 'a'$'\n''b': No such file or directory
+sort: open failed: 'a'$'\n''b': No such file or directory
+tac: failed to open 'a'$'\n''b' for reading: No such file or directory
+nl: 'a'$'\n''b': No such file or directory
+md5sum: 'a'$'\n''b': No such file or directory
+cut: 'a'$'\n''b': No such file or directory
+paste: 'a'$'\n''b': No such file or directory
+uniq: 'a'$'\n''b': No such file or directory
+rev: cannot open a
+b: No such file or directory
+comm: 'a'$'\n''b': No such file or directory
+od: 'a'$'\n''b': No such file or directory
+cmp: 'a'$'\n''b': No such file or directory
+diff: 'a'$'\n''b': No such file or directory
+sed: can't read a
+b: No such file or directory
+sed: couldn't open file a
+b: No such file or directory
+grep: a
+b: No such file or directory
+grep: a
+b: No such file or directory
+stat: cannot statx 'a'$'\n''b': No such file or directory
+date: 'a'$'\n''b': No such file or directory
+cat: ''$'\033''[b': No such file or directory
+head: cannot open ''$'\033''[b' for reading: No such file or directory
+tail: cannot open ''$'\033''[b' for reading: No such file or directory
+wc: ''$'\033''[b': No such file or directory
+sort: cannot read: ''$'\033''[b': No such file or directory
+sort: open failed: ''$'\033''[b': No such file or directory
+tac: failed to open ''$'\033''[b' for reading: No such file or directory
+nl: ''$'\033''[b': No such file or directory
+md5sum: ''$'\033''[b': No such file or directory
+cut: ''$'\033''[b': No such file or directory
+paste: ''$'\033''[b': No such file or directory
+uniq: ''$'\033''[b': No such file or directory
+rev: cannot open [b: No such file or directory
+comm: ''$'\033''[b': No such file or directory
+od: ''$'\033''[b': No such file or directory
+cmp: ''$'\033''[b': No such file or directory
+diff: ''$'\033''[b': No such file or directory
+sed: can't read [b: No such file or directory
+sed: couldn't open file [b: No such file or directory
+grep: [b: No such file or directory
+grep: [b: No such file or directory
+stat: cannot statx ''$'\033''[b': No such file or directory
+date: ''$'\033''[b': No such file or directory
+cat: é: No such file or directory
+head: cannot open 'é' for reading: No such file or directory
+tail: cannot open 'é' for reading: No such file or directory
+wc: é: No such file or directory
+sort: cannot read: é: No such file or directory
+sort: open failed: é: No such file or directory
+tac: failed to open 'é' for reading: No such file or directory
+nl: é: No such file or directory
+md5sum: é: No such file or directory
+cut: é: No such file or directory
+paste: é: No such file or directory
+uniq: é: No such file or directory
+rev: cannot open é: No such file or directory
+comm: é: No such file or directory
+od: é: No such file or directory
+cmp: é: No such file or directory
+diff: é: No such file or directory
+sed: can't read é: No such file or directory
+sed: couldn't open file é: No such file or directory
+grep: é: No such file or directory
+grep: é: No such file or directory
+stat: cannot statx 'é': No such file or directory
+date: é: No such file or directory
+cat: '~x': No such file or directory
+head: cannot open '~x' for reading: No such file or directory
+tail: cannot open '~x' for reading: No such file or directory
+wc: '~x': No such file or directory
+sort: cannot read: '~x': No such file or directory
+sort: open failed: '~x': No such file or directory
+tac: failed to open '~x' for reading: No such file or directory
+nl: '~x': No such file or directory
+md5sum: '~x': No such file or directory
+cut: '~x': No such file or directory
+paste: '~x': No such file or directory
+uniq: '~x': No such file or directory
+rev: cannot open ~x: No such file or directory
+comm: '~x': No such file or directory
+od: '~x': No such file or directory
+cmp: '~x': No such file or directory
+diff: '~x': No such file or directory
+sed: can't read ~x: No such file or directory
+sed: couldn't open file ~x: No such file or directory
+grep: ~x: No such file or directory
+grep: ~x: No such file or directory
+stat: cannot statx '~x': No such file or directory
+date: '~x': No such file or directory
+cat: '#x': No such file or directory
+head: cannot open '#x' for reading: No such file or directory
+tail: cannot open '#x' for reading: No such file or directory
+wc: '#x': No such file or directory
+sort: cannot read: '#x': No such file or directory
+sort: open failed: '#x': No such file or directory
+tac: failed to open '#x' for reading: No such file or directory
+nl: '#x': No such file or directory
+md5sum: '#x': No such file or directory
+cut: '#x': No such file or directory
+paste: '#x': No such file or directory
+uniq: '#x': No such file or directory
+rev: cannot open #x: No such file or directory
+comm: '#x': No such file or directory
+od: '#x': No such file or directory
+cmp: '#x': No such file or directory
+diff: '#x': No such file or directory
+sed: can't read #x: No such file or directory
+sed: couldn't open file #x: No such file or directory
+grep: #x: No such file or directory
+grep: #x: No such file or directory
+stat: cannot statx '#x': No such file or directory
+date: '#x': No such file or directory
+cat: x~#: No such file or directory
+head: cannot open 'x~#' for reading: No such file or directory
+tail: cannot open 'x~#' for reading: No such file or directory
+wc: x~#: No such file or directory
+sort: cannot read: x~#: No such file or directory
+sort: open failed: x~#: No such file or directory
+tac: failed to open 'x~#' for reading: No such file or directory
+nl: x~#: No such file or directory
+md5sum: x~#: No such file or directory
+cut: x~#: No such file or directory
+paste: x~#: No such file or directory
+uniq: x~#: No such file or directory
+rev: cannot open x~#: No such file or directory
+comm: x~#: No such file or directory
+od: x~#: No such file or directory
+cmp: x~#: No such file or directory
+diff: x~#: No such file or directory
+sed: can't read x~#: No such file or directory
+sed: couldn't open file x~#: No such file or directory
+grep: x~#: No such file or directory
+grep: x~#: No such file or directory
+stat: cannot statx 'x~#': No such file or directory
+date: x~#: No such file or directory
+cat: 'a=b': No such file or directory
+head: cannot open 'a=b' for reading: No such file or directory
+tail: cannot open 'a=b' for reading: No such file or directory
+wc: 'a=b': No such file or directory
+sort: cannot read: 'a=b': No such file or directory
+sort: open failed: 'a=b': No such file or directory
+tac: failed to open 'a=b' for reading: No such file or directory
+nl: 'a=b': No such file or directory
+md5sum: 'a=b': No such file or directory
+cut: 'a=b': No such file or directory
+paste: 'a=b': No such file or directory
+uniq: 'a=b': No such file or directory
+rev: cannot open a=b: No such file or directory
+comm: 'a=b': No such file or directory
+od: 'a=b': No such file or directory
+cmp: 'a=b': No such file or directory
+diff: 'a=b': No such file or directory
+sed: can't read a=b: No such file or directory
+sed: couldn't open file a=b: No such file or directory
+grep: a=b: No such file or directory
+grep: a=b: No such file or directory
+stat: cannot statx 'a=b': No such file or directory
+date: 'a=b': No such file or directory
+cat: '*': No such file or directory
+head: cannot open '*' for reading: No such file or directory
+tail: cannot open '*' for reading: No such file or directory
+wc: '*': No such file or directory
+sort: cannot read: '*': No such file or directory
+sort: open failed: '*': No such file or directory
+tac: failed to open '*' for reading: No such file or directory
+nl: '*': No such file or directory
+md5sum: '*': No such file or directory
+cut: '*': No such file or directory
+paste: '*': No such file or directory
+uniq: '*': No such file or directory
+rev: cannot open *: No such file or directory
+comm: '*': No such file or directory
+od: '*': No such file or directory
+cmp: '*': No such file or directory
+diff: '*': No such file or directory
+sed: can't read *: No such file or directory
+sed: couldn't open file *: No such file or directory
+grep: *: No such file or directory
+grep: *: No such file or directory
+stat: cannot statx '*': No such file or directory
+date: '*': No such file or directory
+cat: 'a\b': No such file or directory
+head: cannot open 'a\b' for reading: No such file or directory
+tail: cannot open 'a\b' for reading: No such file or directory
+wc: 'a\b': No such file or directory
+sort: cannot read: 'a\b': No such file or directory
+sort: open failed: 'a\b': No such file or directory
+tac: failed to open 'a\b' for reading: No such file or directory
+nl: 'a\b': No such file or directory
+md5sum: 'a\b': No such file or directory
+cut: 'a\b': No such file or directory
+paste: 'a\b': No such file or directory
+uniq: 'a\b': No such file or directory
+rev: cannot open a\b: No such file or directory
+comm: 'a\b': No such file or directory
+od: 'a\b': No such file or directory
+cmp: 'a\b': No such file or directory
+diff: 'a\b': No such file or directory
+sed: can't read a\b: No such file or directory
+sed: couldn't open file a\b: No such file or directory
+grep: a\b: No such file or directory
+grep: a\b: No such file or directory
+stat: cannot statx 'a\b': No such file or directory
+date: 'a\b': No such file or directory
+cat: '"q"': No such file or directory
+head: cannot open '"q"' for reading: No such file or directory
+tail: cannot open '"q"' for reading: No such file or directory
+wc: '"q"': No such file or directory
+sort: cannot read: '"q"': No such file or directory
+sort: open failed: '"q"': No such file or directory
+tac: failed to open '"q"' for reading: No such file or directory
+nl: '"q"': No such file or directory
+md5sum: '"q"': No such file or directory
+cut: '"q"': No such file or directory
+paste: '"q"': No such file or directory
+uniq: '"q"': No such file or directory
+rev: cannot open "q": No such file or directory
+comm: '"q"': No such file or directory
+od: '"q"': No such file or directory
+cmp: '"q"': No such file or directory
+diff: '"q"': No such file or directory
+sed: can't read "q": No such file or directory
+sed: couldn't open file "q": No such file or directory
+grep: "q": No such file or directory
+grep: "q": No such file or directory
+stat: cannot statx '"q"': No such file or directory
+date: '"q"': No such file or directory
+cat: ''\''"': No such file or directory
+head: cannot open ''\''"' for reading: No such file or directory
+tail: cannot open ''\''"' for reading: No such file or directory
+wc: ''\''"': No such file or directory
+sort: cannot read: ''\''"': No such file or directory
+sort: open failed: ''\''"': No such file or directory
+tac: failed to open ''\''"' for reading: No such file or directory
+nl: ''\''"': No such file or directory
+md5sum: ''\''"': No such file or directory
+cut: ''\''"': No such file or directory
+paste: ''\''"': No such file or directory
+uniq: ''\''"': No such file or directory
+rev: cannot open '": No such file or directory
+comm: ''\''"': No such file or directory
+od: ''\''"': No such file or directory
+cmp: ''\''"': No such file or directory
+diff: ''\''"': No such file or directory
+sed: can't read '": No such file or directory
+sed: couldn't open file '": No such file or directory
+grep: '": No such file or directory
+grep: '": No such file or directory
+stat: cannot statx ''\''"': No such file or directory
+date: ''\''"': No such file or directory
+cat: 'a!b': No such file or directory
+head: cannot open 'a!b' for reading: No such file or directory
+tail: cannot open 'a!b' for reading: No such file or directory
+wc: 'a!b': No such file or directory
+sort: cannot read: 'a!b': No such file or directory
+sort: open failed: 'a!b': No such file or directory
+tac: failed to open 'a!b' for reading: No such file or directory
+nl: 'a!b': No such file or directory
+md5sum: 'a!b': No such file or directory
+cut: 'a!b': No such file or directory
+paste: 'a!b': No such file or directory
+uniq: 'a!b': No such file or directory
+rev: cannot open a!b: No such file or directory
+comm: 'a!b': No such file or directory
+od: 'a!b': No such file or directory
+cmp: 'a!b': No such file or directory
+diff: 'a!b': No such file or directory
+sed: can't read a!b: No such file or directory
+sed: couldn't open file a!b: No such file or directory
+grep: a!b: No such file or directory
+grep: a!b: No such file or directory
+stat: cannot statx 'a!b': No such file or directory
+date: 'a!b': No such file or directory
+cat: {x}: No such file or directory
+head: cannot open '{x}' for reading: No such file or directory
+tail: cannot open '{x}' for reading: No such file or directory
+wc: {x}: No such file or directory
+sort: cannot read: {x}: No such file or directory
+sort: open failed: {x}: No such file or directory
+tac: failed to open '{x}' for reading: No such file or directory
+nl: {x}: No such file or directory
+md5sum: {x}: No such file or directory
+cut: {x}: No such file or directory
+paste: {x}: No such file or directory
+uniq: {x}: No such file or directory
+rev: cannot open {x}: No such file or directory
+comm: {x}: No such file or directory
+od: {x}: No such file or directory
+cmp: {x}: No such file or directory
+diff: {x}: No such file or directory
+sed: can't read {x}: No such file or directory
+sed: couldn't open file {x}: No such file or directory
+grep: {x}: No such file or directory
+grep: {x}: No such file or directory
+stat: cannot statx '{x}': No such file or directory
+date: {x}: No such file or directory
+cat: '{': No such file or directory
+head: cannot open '{' for reading: No such file or directory
+tail: cannot open '{' for reading: No such file or directory
+wc: '{': No such file or directory
+sort: cannot read: '{': No such file or directory
+sort: open failed: '{': No such file or directory
+tac: failed to open '{' for reading: No such file or directory
+nl: '{': No such file or directory
+md5sum: '{': No such file or directory
+cut: '{': No such file or directory
+paste: '{': No such file or directory
+uniq: '{': No such file or directory
+rev: cannot open {: No such file or directory
+comm: '{': No such file or directory
+od: '{': No such file or directory
+cmp: '{': No such file or directory
+diff: '{': No such file or directory
+sed: can't read {: No such file or directory
+sed: couldn't open file {: No such file or directory
+grep: {: No such file or directory
+grep: {: No such file or directory
+stat: cannot statx '{': No such file or directory
+date: '{': No such file or directory
+cat: '[x': No such file or directory
+head: cannot open '[x' for reading: No such file or directory
+tail: cannot open '[x' for reading: No such file or directory
+wc: '[x': No such file or directory
+sort: cannot read: '[x': No such file or directory
+sort: open failed: '[x': No such file or directory
+tac: failed to open '[x' for reading: No such file or directory
+nl: '[x': No such file or directory
+md5sum: '[x': No such file or directory
+cut: '[x': No such file or directory
+paste: '[x': No such file or directory
+uniq: '[x': No such file or directory
+rev: cannot open [x: No such file or directory
+comm: '[x': No such file or directory
+od: '[x': No such file or directory
+cmp: '[x': No such file or directory
+diff: '[x': No such file or directory
+sed: can't read [x: No such file or directory
+sed: couldn't open file [x: No such file or directory
+grep: [x: No such file or directory
+grep: [x: No such file or directory
+stat: cannot statx '[x': No such file or directory
+date: '[x': No such file or directory
+cat: ]: No such file or directory
+head: cannot open ']' for reading: No such file or directory
+tail: cannot open ']' for reading: No such file or directory
+wc: ]: No such file or directory
+sort: cannot read: ]: No such file or directory
+sort: open failed: ]: No such file or directory
+tac: failed to open ']' for reading: No such file or directory
+nl: ]: No such file or directory
+md5sum: ]: No such file or directory
+cut: ]: No such file or directory
+paste: ]: No such file or directory
+uniq: ]: No such file or directory
+rev: cannot open ]: No such file or directory
+comm: ]: No such file or directory
+od: ]: No such file or directory
+cmp: ]: No such file or directory
+diff: ]: No such file or directory
+sed: can't read ]: No such file or directory
+sed: couldn't open file ]: No such file or directory
+grep: ]: No such file or directory
+grep: ]: No such file or directory
+stat: cannot statx ']': No such file or directory
+date: ]: No such file or directory
+xargs: Cannot open input file ‘a b’: No such file or directory

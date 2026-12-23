@@ -368,7 +368,7 @@ fn file_digest(utility: *Tool, algorithm: hash.Algorithm, path: str) -> str? {
     for {
         let count = host.read(utility.context, src.descriptor, buf) catch {
             failure => {
-                utility.warn("{path}: {host.reason(failure)}")
+                utility.warn_unread(path, failure)
                 succeeded = false
                 0
             }

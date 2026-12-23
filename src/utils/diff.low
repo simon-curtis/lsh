@@ -190,10 +190,10 @@ fn diff_paths(utility: *Tool, settings: DiffOptions, first: str, second: str) ->
             return utility.diff_files(settings, first, second, false)
         }
         if first_kind == none {
-            utility.warn("{first}: No such file or directory")
+            utility.warn_unopened(first, "No such file or directory")
         }
         if second_kind == none {
-            utility.warn("{second}: No such file or directory")
+            utility.warn_unopened(second, "No such file or directory")
         }
         return 2
     }
@@ -201,6 +201,10 @@ fn diff_paths(utility: *Tool, settings: DiffOptions, first: str, second: str) ->
     let b_dir = second_kind == sys.Kind.Dir
     if a_dir && b_dir {
         return utility.diff_dirs(settings, first, second)
+    }
+    if a_dir && second == "-" || b_dir && first == "-" {
+        utility.warn("cannot compare '-' to a directory")
+        return 2
     }
     if a_dir {
         return utility.diff_files(settings, join_path(first, base_name(second)), second, false)
@@ -217,7 +221,7 @@ fn diff_children(utility: *Tool, settings: DiffOptions, path: str) -> str[]? {
     }
     child_names(utility, path) catch {
         failure => {
-            utility.warn("{path}: {host.reason(failure)}")
+            utility.warn_unopened(path, host.reason(failure))
             return none
         }
     }

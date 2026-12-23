@@ -65,6 +65,10 @@ fn wc_main(context: host.Io, args: str[]) -> i64 {
     let utf8 = utility.encoding() == Utf8
     var total = Counts {}
     for path in files {
+        if path.len == 0 {
+            utility.warn("invalid zero-length file name")
+            continue
+        }
         let src = utility.open_source(path) ?? continue
         let counts = utility.wc_count(path, src.descriptor, utf8)
         close_source(src)

@@ -44,6 +44,8 @@ struct CopyOptions {
     symbolic: bool = false
     remove_first: bool = false
     no_copy: bool = false
+    /// Directories on another file system than their parent are made but stay empty.
+    one_device: bool = false
 }
 
 /// A file that one run copied, by the names of its source and its copy.
@@ -71,6 +73,8 @@ struct Copier {
     made: [str: bool] = [:]
     /// The identities of the directories being copied, from the operand down.
     trail: str[] = []
+    /// The device of the innermost of those.
+    device: i64? = none
 }
 
 /// How a source and a destination that lead to one file go together.
@@ -137,11 +141,11 @@ fn copy_pairs(utility: *Tool, settings: CopyOptions, operands: str[]) -> str[][]
 fn cp_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "cp")
     let spec = Spec {
-        shorts: "abdfHilLnPpRrsS:t:Tuv"
+        shorts: "abdfHilLnPpRrsS:t:Tuvx"
         longs: [
             "archive/a", "backup?", "force/f", "interactive/i", "link/l", "dereference/L", "no-clobber/n", "no-dereference/P",
             "preserve?", "recursive/R", "symbolic-link/s", "suffix=/S", "target-directory=/t", "no-target-directory/T", "update?/u",
-            "verbose/v", "parents", "remove-destination", "sparse=", "reflink?", "attributes-only", "one-file-system", "strip-trailing-slashes"
+            "verbose/v", "parents", "remove-destination", "sparse=", "reflink?", "attributes-only", "one-file-system/x", "strip-trailing-slashes"
         ]
     }
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
@@ -207,6 +211,9 @@ fn cp_main(context: host.Io, args: str[]) -> i64 {
             }
             "strip-trailing-slashes" => {
                 settings.bare_operands = true
+            }
+            "x" => {
+                settings.one_device = true
             }
             "parents" => return utility.unsupported(opt.key, 1)
             "attributes-only" => return utility.unsupported(opt.key, 1)
@@ -916,9 +923,15 @@ fn copy_directory(copier: *Copier, src: str, dst: str, status: sys.Stat, existin
             copier.report(src, dst, none)
         }
     }
-    copier.trail.push(own)
-    let copied = copier.copy_children(src, dst)
-    copier.trail.truncate(copier.trail.len - 1)
+    var copied = true
+    let parent_device = copier.device
+    if !copier.settings.one_device || (parent_device ?? status.device) == status.device {
+        copier.trail.push(own)
+        copier.device = status.device
+        copied = copier.copy_children(src, dst)
+        copier.device = parent_device
+        copier.trail.truncate(copier.trail.len - 1)
+    }
     copier.keep_attributes_of(status, dst)
     if !copier.settings.preserve.mode && made & owner_access != owner_access {
         sys.chmod(host.native(utility.context, dst), made) or {}

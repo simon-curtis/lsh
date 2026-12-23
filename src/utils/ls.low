@@ -222,7 +222,7 @@ fn ls_dir(utility: *Tool, settings: LsOptions, path: str, header: bool, ignores:
         return
     }
     if header {
-        utility.output.put((shell_quote(path) when settings.quote else path) + ":\n")
+        utility.output.put((message_name(path) when settings.quote else path) + ":\n")
     }
     let names = child_names(utility, path) catch {
         failure => {

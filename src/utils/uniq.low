@@ -71,6 +71,10 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
         utility.warn("--group is mutually exclusive with -c/-d/-D/-u")
         return utility.bad_usage(1)
     }
+    if config.count && config.all_repeated {
+        utility.warn("printing all duplicated lines and repeat counts is meaningless")
+        return utility.bad_usage(1)
+    }
     let ops = parsed.operands
     if ops.len > 2 {
         utility.warn("extra operand '{ops[2]}'")
@@ -81,7 +85,7 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
     if ops.len == 2 {
         let handle = host.open(context, ops[1], sys.Open.Truncate, 0o666) catch {
             failure => {
-                utility.warn("{ops[1]}: {host.reason(failure)}")
+                utility.warn_unopened(ops[1], host.reason(failure))
                 close_source(src)
                 return utility.finish()
             }
@@ -143,62 +147,72 @@ fn uniq_key(config: UniqConfig, line: str) -> str {
     text.upper(key) when config.fold else key
 }
 
+/// A run of equal lines that is still being read.
+struct UniqGroup {
+    first: str
+    key: str
+    count: i64 = 1
+}
+
 fn uniq_run(utility: *Tool, config: UniqConfig, path: str, descriptor: i64) {
     let line_reader = reader(utility.context, descriptor, config.delim)
-    var group: str[] = []
-    var key = ""
+    var current: UniqGroup? = none
     var shown = 0
     for !utility.output.failed {
         let line = line_reader.next_line() ?? break
-        let candidate = uniq_key(config, line.text)
-        if group.len > 0 && candidate == key {
-            group.push(line.text)
-            continue
+        let key = uniq_key(config, line.text)
+        match current {
+            some(group) => {
+                if key == group.key {
+                    current = some(UniqGroup { first: group.first, key, count: group.count + 1 })
+                    if config.all_repeated && group.count == 1 {
+                        utility.uniq_open(config, shown, config.all_method == "separate", config.all_method == "prepend")
+                        if !config.unique {
+                            utility.put_record(group.first, config.delim)
+                        }
+                        shown += 1
+                    }
+                    if config.all_repeated || config.grouping.len > 0 {
+                        utility.put_record(line.text, config.delim)
+                    }
+                    continue
+                }
+                utility.uniq_close(config, group)
+            }
+            none => {}
         }
-        shown += utility.uniq_group(config, group, shown)
-        group = [line.text]
-        key = candidate
+        current = some(UniqGroup { first: line.text, key })
+        if config.grouping.len > 0 {
+            utility.uniq_open(config, shown, true, config.grouping == "prepend" || config.grouping == "both")
+            utility.put_record(line.text, config.delim)
+            shown += 1
+        }
     }
-    shown += utility.uniq_group(config, group, shown)
+    match current {
+        some(group) => utility.uniq_close(config, group)
+        none => {}
+    }
     if shown > 0 && (config.grouping == "append" || config.grouping == "both") {
         utility.output.put(str([config.delim]))
     }
     utility.report_failure(path, line_reader)
 }
 
-/// Prints one group of equal lines as the options ask and returns how many groups it printed, 0 or 1. `shown` counts the groups printed before it.
-fn uniq_group(utility: *Tool, config: UniqConfig, group: str[], shown: i64) -> i64 {
-    if group.len == 0 {
-        return 0
+/// Writes the empty line that sets a group printed whole off from the `shown` groups before it, or from the start with `leading`.
+fn uniq_open(utility: *Tool, config: UniqConfig, shown: i64, between: bool, leading: bool) {
+    if leading || between && shown > 0 {
+        utility.output.put(str([config.delim]))
     }
-    let dup = group.len > 1
-    if config.grouping.len > 0 {
-        if shown > 0 || config.grouping == "prepend" || config.grouping == "both" {
-            utility.output.put(str([config.delim]))
-        }
-        for line in group {
-            utility.put_record(line, config.delim)
-        }
-        return 1
-    }
-    if config.all_repeated {
-        if !dup {
-            return 0
-        }
-        if shown > 0 && config.all_method == "separate" || config.all_method == "prepend" {
-            utility.output.put(str([config.delim]))
-        }
-        for line in group {
-            utility.put_record(line, config.delim)
-        }
-        return 1
-    }
-    if config.repeated && !dup || config.unique && dup {
-        return 0
+}
+
+/// Prints the first line of `group`, which has ended, where the options ask for one line of each.
+fn uniq_close(utility: *Tool, config: UniqConfig, group: UniqGroup) {
+    let repeated = group.count > 1
+    if config.grouping.len > 0 || config.all_repeated || config.repeated && !repeated || config.unique && repeated {
+        return
     }
     if config.count {
-        utility.output.put("{group.len,7} ")
+        utility.output.put("{group.count,7} ")
     }
-    utility.put_record(group[0], config.delim)
-    1
+    utility.put_record(group.first, config.delim)
 }

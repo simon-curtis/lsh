@@ -277,7 +277,7 @@ fn date_main(context: host.Io, args: str[]) -> i64 {
         some(model) => {
             let stat = stat_of(utility, model) catch {
                 failure => {
-                    utility.warn("{shell_quote(model)}: {host.reason(failure)}")
+                    utility.warn("{message_name(model)}: {host.reason(failure)}")
                     return utility.finish()
                 }
             }

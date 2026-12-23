@@ -1,0 +1,216 @@
+status 0
+== -D f
+a
+a
+c
+c
+c
+== -u f
+b
+d
+== -d f
+a
+c
+== -c f
+      2 a
+      1 b
+      3 c
+      1 d
+== -cd f
+      2 a
+      3 c
+== -cu f
+      1 b
+      1 d
+== -du f
+== -Du f
+a
+c
+c
+== -dD f
+a
+a
+c
+c
+c
+== --all-repeated=separate f
+a
+a
+
+c
+c
+c
+== --all-repeated=prepend f
+
+a
+a
+
+c
+c
+c
+== --group f
+a
+a
+
+b
+
+c
+c
+c
+
+d
+== --group=prepend f
+
+a
+a
+
+b
+
+c
+c
+c
+
+d
+== --group=append f
+a
+a
+
+b
+
+c
+c
+c
+
+d
+
+== --group=both f
+
+a
+a
+
+b
+
+c
+c
+c
+
+d
+
+== -cD f
+== -w0 f
+a
+== -D g
+== -u g
+a
+b
+== -d g
+== -c g
+      1 a
+      1 b
+== -cd g
+== -cu g
+      1 a
+      1 b
+== -du g
+== -Du g
+== -dD g
+== --all-repeated=separate g
+== --all-repeated=prepend g
+== --group g
+a
+
+b
+== --group=prepend g
+
+a
+
+b
+== --group=append g
+a
+
+b
+
+== --group=both g
+
+a
+
+b
+
+== -cD g
+== -w0 g
+a
+== -D h
+x
+x
+== -u h
+== -d h
+x
+== -c h
+      2 x
+== -cd h
+      2 x
+== -cu h
+== -du h
+== -Du h
+x
+== -dD h
+x
+x
+== --all-repeated=separate h
+x
+x
+== --all-repeated=prepend h
+
+x
+x
+== --group h
+x
+x
+== --group=prepend h
+
+x
+x
+== --group=append h
+x
+x
+
+== --group=both h
+
+x
+x
+
+== -cD h
+== -w0 h
+x
+== -D e
+== -u e
+== -d e
+== -c e
+== -cd e
+== -cu e
+== -du e
+== -Du e
+== -dD e
+== --all-repeated=separate e
+== --all-repeated=prepend e
+== --group e
+== --group=prepend e
+== --group=append e
+== --group=both e
+== -cD e
+== -w0 e
+a
+b
+
+
+a
+b
+a
+b
+
+a
+b
+a
+a
+
+a

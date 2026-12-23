@@ -1,0 +1,55 @@
+status 1
+cat: dir: Is a directory
+cat: 'a b': Is a directory
+head: error reading 'dir': Is a directory
+head: error reading 'a b': Is a directory
+head: error reading 'dir': Is a directory
+head: error reading 'a b': Is a directory
+head: error reading 'dir': Is a directory
+head: error reading 'a b': Is a directory
+tail: error reading 'dir': Is a directory
+tail: error reading 'a b': Is a directory
+sort: read failed: dir: Is a directory
+sort: read failed: 'a b': Is a directory
+sort: read failed: dir: Is a directory
+sort: read failed: 'a b': Is a directory
+tac: dir: read error: Is a directory
+tac: 'a b': read error: Is a directory
+nl: dir: Is a directory
+nl: 'a b': Is a directory
+md5sum: dir: Is a directory
+md5sum: 'a b': Is a directory
+cut: dir: Is a directory
+cut: 'a b': Is a directory
+paste: dir: Is a directory
+paste: 'a b': Is a directory
+uniq: error reading 'dir': Is a directory
+uniq: error reading 'a b': Is a directory
+comm: dir: Is a directory
+comm: 'a b': Is a directory
+od: dir: Is a directory
+od: 'a b': Is a directory
+cmp: dir: Is a directory
+cmp: 'a b': Is a directory
+diff: cannot compare '-' to a directory
+diff: cannot compare '-' to a directory
+sed: read error on dir: Is a directory
+sed: read error on a b: Is a directory
+grep: dir: Is a directory
+grep: a b: Is a directory
+cat: -: Is a directory
+head: error reading 'standard input': Is a directory
+tail: error reading 'standard input': Is a directory
+sort: read failed: -: Is a directory
+tac: 'standard input': read error: Is a directory
+nl: -: Is a directory
+md5sum: -: Is a directory
+cut: -: Is a directory
+paste: -: Is a directory
+uniq: error reading '-': Is a directory
+od: 'standard input': Is a directory
+sed: read error on stdin: Is a directory
+grep: (standard input): Is a directory
+tr: read error: Is a directory
+tee: read error: Is a directory
+rev: fgetwc() failed: Is a directory
