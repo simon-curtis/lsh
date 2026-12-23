@@ -1,0 +1,133 @@
+import host
+import std/io
+import std/sys
+import std/text
+import syntax
+
+/// How much of a script file is read at once.
+const block_size = 65536
+
+/// The script the shell reads from its standard input while it runs it, so that a command finds the lines after it there.
+struct Feed {
+    parser: *syntax.Parser
+    descriptor: i64
+    /// Whether the input is a file, which is read in blocks and stands behind the running command while that runs. Of a pipe no more than a line is read.
+    seeks: bool
+    /// Where in the file the text ends that the parser has.
+    end: i64
+    ended: bool = false
+}
+
+/// Runs the commands on standard input, as bash does without a script to run.
+pub fn run_input(shell: *Shell) {
+    let feed = new(Feed { parser: syntax.parser(""), descriptor: -1, seeks: false, end: 0 })
+    shell.follow_input(feed)
+    feed.parser.more = some(fn() -> str? { shell.pull(feed) })
+    if !shell.run_commands(feed.parser, some(feed)) {
+        shell.flow = Flow.Exit
+    }
+}
+
+/// Points `feed` at what the shell's standard input is now.
+fn follow_input(shell: *Shell, feed: *Feed) {
+    feed.descriptor = shell.fd(0)
+    feed.ended = feed.descriptor < 0
+    feed.seeks = is_seekable(feed.descriptor)
+    feed.end = sys.seek(feed.descriptor, 0, sys.Seek.FromCurrent) or 0 when feed.seeks else 0
+}
+
+fn is_seekable(descriptor: i64) -> bool {
+    let info = sys.fstat(descriptor) or return false
+    info.kind == sys.Kind.Regular
+}
+
+/// Reads on in the script, and gives none at its end.
+fn pull(shell: *Shell, feed: *Feed) -> str? {
+    if feed.ended {
+        return none
+    }
+    let stepped = shell.step_aside()
+    let added = feed.next_part() catch {
+        failure => {
+            shell.step_back(stepped)
+            host.complain(shell.io_quick(), shell.invocation.arg0, "line {feed.parser.line()}: script file read error: {host.reason(failure)}")
+            shell.status = 128
+            feed.ended = true
+            return none
+        }
+    }
+    shell.step_back(stepped)
+    feed.ended = added.len == 0
+    str(added) when added.len > 0
+}
+
+fn next_part(feed: *Feed) -> u8[] ! io.Error {
+    if feed.seeks {
+        return feed.next_block()
+    }
+    feed.next_line()
+}
+
+/// The next lines of the file, about `block_size` bytes that end where a line does.
+fn next_block(feed: *Feed) -> u8[] ! io.Error {
+    let _ = sys.seek(feed.descriptor, feed.end, sys.Seek.FromStart)?
+    var block: u8[] = []
+    for {
+        let part = io.buffer(block_size)
+        let count = sys.read(feed.descriptor, part)?
+        if count == 0 {
+            break
+        }
+        let line_end = text.last_index_byte(str(part[..count]), '\n')
+        io.append(mut block, part[..count when line_end < 0 else line_end + 1])
+        if line_end >= 0 {
+            break
+        }
+    }
+    feed.end += block.len
+    block
+}
+
+/// The next line of input that cannot be read again, byte by byte.
+fn next_line(feed: *Feed) -> u8[] ! io.Error {
+    var line: u8[] = []
+    let byte = io.buffer(1)
+    for {
+        let count = sys.read(feed.descriptor, byte)?
+        if count == 0 {
+            return line
+        }
+        line.push(byte[0])
+        if byte[0] == '\n' {
+            return line
+        }
+    }
+}
+
+/// Puts the file where the command that runs next finds the line after it, and returns that position.
+fn hand_over(feed: *Feed) -> i64 {
+    if !feed.seeks || !feed.parser.is_at_source() {
+        return -1
+    }
+    let position = feed.end - feed.parser.rest()
+    let _ = sys.seek(feed.descriptor, position, sys.Seek.FromStart) or 0
+    position
+}
+
+/// Goes on with the script after a command that ran with the file at `position`: from there, or from where the command left it, or from the file that is now standard input.
+fn catch_up(shell: *Shell, feed: *Feed, position: i64) {
+    if shell.fd(0) != feed.descriptor {
+        feed.parser.drop_rest()
+        shell.follow_input(feed)
+        return
+    }
+    if position < 0 {
+        return
+    }
+    let reached = sys.seek(feed.descriptor, 0, sys.Seek.FromCurrent) or position
+    if reached != position {
+        feed.parser.drop_rest()
+        feed.end = reached
+        feed.ended = false
+    }
+}

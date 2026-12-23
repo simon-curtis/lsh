@@ -96,7 +96,7 @@ fn run() {
     if line.runs_command {
         session.run_command(line)
     } else if from_input {
-        session.run_input(line)
+        session.run_from_input(line)
     } else {
         session.run_script(line)
     }
@@ -109,10 +109,10 @@ fn run_command(session: *shell.Shell, line: CommandLine) {
         session.top_positional = line.operands[2..]
     }
     session.startup(line.start)
-    session.finish(line.operands[0])
+    session.run_whole(line.operands[0])
 }
 
-fn run_input(session: *shell.Shell, line: CommandLine) {
+fn run_from_input(session: *shell.Shell, line: CommandLine) {
     session.invocation.reading = 's'
     session.top_positional = line.operands
     session.startup(line.start)
@@ -122,10 +122,10 @@ fn run_input(session: *shell.Shell, line: CommandLine) {
         os.exit(session.status)
         return
     }
-    let stepped = session.step_aside()
-    let source = str(host.read_all(0) or [])
-    session.step_back(stepped)
-    session.finish(source)
+    if session.flow != shell.Flow.Exit {
+        session.run_input()
+    }
+    session.finish()
 }
 
 fn run_script(session: *shell.Shell, line: CommandLine) {
@@ -135,7 +135,7 @@ fn run_script(session: *shell.Shell, line: CommandLine) {
     session.top_positional = line.operands[1..]
     session.startup(line.start)
     if session.flow == shell.Flow.Exit {
-        return session.finish("")
+        return session.finish()
     }
     let source = session.read_script(script) catch {
         failure => {
@@ -153,7 +153,7 @@ fn run_script(session: *shell.Shell, line: CommandLine) {
         }
     }
     session.files.push(script)
-    session.finish(source)
+    session.run_whole(source)
 }
 
 enum ScriptFault {
@@ -203,11 +203,16 @@ fn is_binary(data: u8[]) -> bool {
     text.starts_with(sample, "\x7fELF") || (zero >= 0 && (newline < 0 || zero < newline || text.starts_with(sample, "#!")))
 }
 
-/// Runs `source`, unless a startup file has ended the shell, then the EXIT trap, and exits.
-fn finish(session: *shell.Shell, source: str) {
+/// Runs `source`, unless a startup file has ended the shell, and exits.
+fn run_whole(session: *shell.Shell, source: str) {
     if session.flow != shell.Flow.Exit {
         let _ = session.run_source(source)
     }
+    session.finish()
+}
+
+/// Runs the EXIT trap and exits.
+fn finish(session: *shell.Shell) {
     session.flow = shell.Flow.Normal
     session.claim_end()
     session.run_exit_trap()

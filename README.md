@@ -65,6 +65,7 @@ lsh keeps its own files on Windows, `/proc` and the files behind process substit
 lsh aims to run what bash 5.3 runs, with the same output and error messages. Its tests are recorded from bash.
 
 - **Language:** the whole bash grammar, including `[[ ]]`, `(( ))`, `case`, `select`, `coproc`, arrays and associative arrays, every parameter expansion, brace expansion, `extglob`, `globstar`, here-documents, process substitution, `${ command; }` and `${| command; }`, `$'...'` and named descriptors `{fd}>`.
+- **Scripts on standard input:** read as it runs: a line at a time from a pipe, and from a file with the position moved to the line after the running command. Commands can read the lines after them, and a script can be piped to `lsh` while it is still being written.
 - **Builtins:** every bash builtin.
 - **Functions:** `declare -f` and `type` print a function's text as bash does. `export -f` passes it to child shells, lsh or bash, as `BASH_FUNC_name%%`.
 - **Errors:** syntax errors and arithmetic errors use bash's words, with file and line. An arithmetic error in an expansion abandons the command line, as in bash.

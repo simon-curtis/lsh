@@ -375,6 +375,7 @@ pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
     for {
         let parsed = parser.next() catch {
             failure => {
+                shell.echo_source(parser, true)
                 shell.warn(parser)
                 shell.syntax_error(failure, origin)
                 shell.status = 1 when failure.is_discarding() else 2
@@ -384,6 +385,7 @@ pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
                 return shell.status
             }
         }
+        shell.echo_source(parser, false)
         shell.warn(parser)
         match parsed {
             some(list) => {
@@ -2479,11 +2481,16 @@ pub fn run_source(shell: *Shell, src: str) -> i64 {
 
 /// Runs `src` as `run_source` does, returning false at a syntax error, which leaves the status 2.
 pub fn run_text(shell: *Shell, src: str) -> bool {
-    let parser = syntax.parser(src)
+    shell.run_commands(syntax.parser(src), none)
+}
+
+/// Runs the commands `parser` reads, of the script on standard input when there is a `feed`. Returns false at a syntax error, which leaves the status 2.
+fn run_commands(shell: *Shell, parser: *syntax.Parser, feed: *Feed?) -> bool {
     for {
         shell.guide(parser)
         let parsed = parser.next() catch {
             failure => {
+                shell.echo_source(parser, true)
                 shell.warn(parser)
                 shell.syntax_error(failure, "")
                 shell.status = 1 when failure.is_discarding() else 2
@@ -2494,11 +2501,17 @@ pub fn run_text(shell: *Shell, src: str) -> bool {
                 return false
             }
         }
+        shell.echo_source(parser, false)
         shell.warn(parser)
+        if feed != none && shell.takes_signals() {
+            shell.poll_signals()
+            if shell.flow != Flow.Normal {
+                return true
+            }
+        }
         let list = parsed ?? return true
         if !shell.opts.noexec {
-            let _ = shell.run_list(list)
-            shell.run_child_trap()
+            shell.run_between(list, feed)
         }
         shell.end_abandon()
         if shell.flow == Flow.Discard && shell.sources == 0 {
@@ -2508,6 +2521,28 @@ pub fn run_text(shell: *Shell, src: str) -> bool {
         if shell.flow != Flow.Normal {
             return true
         }
+        if shell.opts.onecmd && shell.sources == 0 && shell.invocation.reading != 'c' {
+            shell.flow = Flow.Exit
+            return true
+        }
+    }
+}
+
+/// Runs one command line of a script, with the rest of the script on standard input when it comes from there.
+fn run_between(shell: *Shell, list: *syntax.List, feed: *Feed?) {
+    let position = -1 when feed == none else (feed ?? return).hand_over()
+    let _ = shell.run_list(list)
+    shell.run_child_trap()
+    match feed {
+        some(source) => shell.catch_up(source, position)
+        none => {}
+    }
+}
+
+/// Under `set -v`, writes the lines `parser` has read last to standard error, up to the end of the line it stopped on when it `failed`.
+fn echo_source(shell: *Shell, parser: *syntax.Parser, failed: bool) {
+    if shell.opts.verbose {
+        shell.tell(shell.fd(2), parser.lines_read(failed))
     }
 }
 

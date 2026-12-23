@@ -75,11 +75,15 @@ pub struct Parser {
     counted_pos: i64 = 0
     counted_lines: i64 = 0
     opened: Opening[] = []
+    /// Where the command that was parsed last starts.
+    start: i64 = 0
     splices: Splice[] = []
     /// `shopt -s extglob`, without which `(` ends a word such as `@`.
     pub extglob: bool = true
     /// Warnings about what was parsed last.
     pub warnings: Message[] = []
+    /// Reads more of the source, or gives none at its end.
+    pub more: (fn() -> str?)? = none
 }
 
 enum Mode {
@@ -138,6 +142,53 @@ pub fn line(parser: *Parser) -> i64 {
     parser.base_line + parser.counted_lines
 }
 
+/// Drops the source before the parser's position, once that is most of it.
+fn trim(parser: *Parser) {
+    parser.start = parser.pos
+    if !parser.is_at_source() {
+        return
+    }
+    parser.splices = []
+    if parser.more == none || parser.pos * 2 < parser.src.len {
+        return
+    }
+    parser.base_line = parser.line()
+    parser.src = parser.src[parser.pos..]
+    parser.pos = 0
+    parser.start = 0
+    parser.counted_pos = 0
+    parser.counted_lines = 0
+    parser.guards = [:]
+    parser.blank_alias_end = -1
+}
+
+/// Whether what follows the parser's position is source, and not the rest of the value of an alias.
+pub fn is_at_source(parser: *Parser) -> bool {
+    for splice in parser.splices {
+        if splice.start + splice.length > parser.pos {
+            return false
+        }
+    }
+    true
+}
+
+/// How many bytes of source the parser has that it is yet to parse.
+pub fn rest(parser: *Parser) -> i64 {
+    parser.src.len - parser.pos
+}
+
+/// Forgets the source after the parser's position, which `more` then gives anew.
+pub fn drop_rest(parser: *Parser) {
+    parser.src = parser.src[..parser.pos]
+}
+
+/// The lines the parser went through for the last command, with aliases by name, up to the end of the line it is on when it `failed` there.
+pub fn lines_read(parser: *Parser, failed: bool) -> str {
+    let end = parser.pos when !failed else parser.line_end() + 1
+    let shown = parser.original(parser.start, end when end < parser.src.len else parser.src.len)
+    shown when shown.len == 0 || shown[shown.len - 1] == '\n' else shown + "\n"
+}
+
 /// Goes past the line the parser is on, after a problem that loses no more than that.
 pub fn skip_line(parser: *Parser) {
     parser.opened = []
@@ -150,7 +201,7 @@ pub fn skip_line(parser: *Parser) {
 
 /// Parses the next complete command line, or returns `none` at the end of the input.
 pub fn next(parser: *Parser) -> *List? ! Problem {
-    parser.splices = []
+    parser.trim()
     parser.skip_lines()?
     if parser.at_end() {
         return none
@@ -189,7 +240,15 @@ pub fn next(parser: *Parser) -> *List? ! Problem {
 }
 
 fn at_end(parser: *Parser) -> bool {
-    parser.pos >= parser.src.len
+    parser.pos >= parser.src.len && !parser.pull()
+}
+
+/// Takes more of the source, and returns whether there was any.
+fn pull(parser: *Parser) -> bool {
+    let read = parser.more ?? return false
+    let added = read() ?? return false
+    parser.src += added
+    true
 }
 
 fn peek(parser: *Parser) -> u8 {
