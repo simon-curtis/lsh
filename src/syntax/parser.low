@@ -1843,7 +1843,7 @@ pub fn escape(input: str, position: i64, mut out: u8[], ansi: bool) -> i64 {
                     index += 1
                     count += 1
                 }
-                out.push(u8(value))
+                out.push(u8(value & 255))
                 return index
             }
             out.push('\\')
