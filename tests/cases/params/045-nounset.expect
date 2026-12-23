@@ -1,0 +1,52 @@
+status 0
+echo ${x%a} => x: unbound variable
+echo ${x##a} => x: unbound variable
+echo ${x//a} => x: unbound variable
+echo ${x/%a/b} => x: unbound variable
+echo ${x^} => x: unbound variable
+echo ${x,,} => x: unbound variable
+echo ${x~} => x: unbound variable
+echo ${x@Q} => x: unbound variable
+echo ${x@a} => x: unbound variable
+echo ${x@Z} => x: unbound variable
+echo ${x:1} => x: unbound variable
+echo ${#x} => x: unbound variable
+echo ${3} => 3: unbound variable
+echo ${3%a} => 3: unbound variable
+echo ${#3} => 3: unbound variable
+echo ${!3} => !3: unbound variable
+echo ${!x} => x: invalid indirect expansion
+echo ${#gone[@]} => gone: unbound variable
+echo ${#declared[@]} => declared: unbound variable
+echo ${#declared[*]} => declared: unbound variable
+echo ${#empty[@]} => 0
+goes on
+echo ${declared[@]} => 
+goes on
+echo ${gone[@]@Q} => 
+goes on
+echo ${gone[@]%a} => 
+goes on
+echo ${gone[*]:1} => 
+goes on
+echo ${gone[0]} => gone[0]: unbound variable
+echo ${list[5]%a} => list[5]: unbound variable
+echo ${#list[5]} => 0
+goes on
+echo ${#gone[5]} => gone[5]: unbound variable
+echo ${second} => second: unbound variable
+echo ${second@Q} => second: unbound variable
+echo $1 => echo $1
+goes on
+echo "$3" => $3: unbound variable
+echo $! => $!: unbound variable
+echo $*$@ ${#@} ${@%a} ${@:5} => echo $*$@ ${#@} ${@%a} ${@:5}echo $*$@ ${#@} ${@%a} ${@:5} 1 echo $*$@ ${#@} ${@%a} ${@:5}
+goes on
+echo ${x-1} ${x:-2} ${x+3} ${x:+4} ${x:=5} ${!y*} ${!gone[@]} => 1 2 5
+goes on
+echo $((gone[1])) => gone: unbound variable
+echo $((list[5])) $((second)) => 0 0
+goes on
+((gone[1]++)) => gone: unbound variable
+declare -A map; echo $((map[key])) => map: unbound variable
+status 1

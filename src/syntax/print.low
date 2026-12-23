@@ -513,7 +513,7 @@ fn put_while(printer: *Printer, cond: *List, body: *List, which: str) {
 }
 
 fn put_for(printer: *Printer, keyword: str, name: str, words: Word[]?, body: *List) {
-    let list = words_text(words ?? [Word { parts: [Part.Double([Part.Param(new(Param { name: "@", index: none, indirect: false, operator: Op.Plain }))])] }], " ")
+    let list = words_text(words ?? [Word { parts: [Part.Double([Part.Param(new(Param { name: "@", index: none, indirect: false, operator: Op.Plain, bare: true }))])] }], " ")
     printer.put(keyword + " " + name + " in " + list + ";")
     printer.put_do_done(body)
 }
@@ -890,7 +890,7 @@ fn param_text(prm: *Param, quoted: bool) -> str {
         Bad(content) => return content
         _ => {}
     }
-    if prm.bare || short_param(prm) {
+    if prm.bare {
         return "$" + prm.name
     }
     var rendered = "${{"
@@ -917,17 +917,6 @@ fn param_text(prm: *Param, quoted: bool) -> str {
         none => {}
     }
     rendered + op_text(prm.operator, quoted) + "}}"
-}
-
-/// A special or one-digit parameter with no operator, which the parser cannot tell from its braced form.
-fn short_param(prm: *Param) -> bool {
-    if prm.index != none || prm.indirect || prm.name.len != 1 {
-        return false
-    }
-    match prm.operator {
-        Plain => !is_name_start(prm.name[0])
-        _ => false
-    }
 }
 
 fn op_text(operator: Op, quoted: bool) -> str {

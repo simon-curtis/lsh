@@ -1668,7 +1668,7 @@ fn dollar_or_backquote(parser: *Parser, quoted: bool) -> Part ! Problem {
     }
     if (next_byte >= '0' && next_byte <= '9') || next_byte == '@' || next_byte == '*' || next_byte == '#' || next_byte == '?' || next_byte == '-' || next_byte == '$' || next_byte == '!' {
         parser.pos += 2
-        return Part.Param(new(Param { name: parser.src[parser.pos - 1..parser.pos], index: none, indirect: false, operator: Op.Plain }))
+        return Part.Param(new(Param { name: parser.src[parser.pos - 1..parser.pos], index: none, indirect: false, operator: Op.Plain, bare: true }))
     }
     parser.pos += 1
     Part.Quoted("$") when quoted else Part.Lit("$")

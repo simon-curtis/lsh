@@ -303,6 +303,14 @@ fn prompt(shell: *Shell, first: bool, number: i64) -> str {
     shell.expand_one(word) or decoded
 }
 
+/// `template` as a prompt shows it, without the marks around text of no width, as `${x@P}` gives it.
+fn prompt_text(shell: *Shell, template: str) -> str {
+    let decoded = shell.decode_prompt(template, 1)
+    let word = syntax.expandable(decoded) or return decoded
+    let shown = shell.expand_one(word) or decoded
+    text.replace(text.replace(shown, "\x01", ""), "\x02", "")
+}
+
 fn decode_prompt(shell: *Shell, template: str, number: i64) -> str {
     var out = ""
     var index = 0

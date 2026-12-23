@@ -306,6 +306,9 @@ fn place_text(arith: *Arith, place: Place) -> str ! Fault {
     match place.index {
         some(subscript) => {
             let variable = arith.shell.lookup(place.name) ?? absent()
+            if variable.unset && arith.shell.opts.nounset {
+                fail Fault.Error("{place.name}: unbound variable", 1, true)
+            }
             match variable.value {
                 Assoc(items) => return items[subscript] ?? ""
                 _ => {}
@@ -324,7 +327,7 @@ fn place_text(arith: *Arith, place: Place) -> str ! Fault {
             match arith.shell.get(place.name) {
                 some(value) => value
                 none => {
-                    if arith.shell.opts.nounset {
+                    if arith.shell.opts.nounset && (arith.shell.lookup(place.name) ?? absent()).unset {
                         fail Fault.Error("{place.name}: unbound variable", 1, true)
                     }
                     ""

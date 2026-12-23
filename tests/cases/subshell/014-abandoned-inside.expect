@@ -1,0 +1,12 @@
+status 0
+eval 1
+capture 1 []
+stage 0
+job 1
+function 1
+outer goes on 0
+alive
+indirect 1
+slice 1
+outside a subshell 1
+next line 1

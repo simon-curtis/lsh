@@ -242,14 +242,14 @@ pub fn run_exit_trap(shell: *Shell) {
     shell.flow = flow
 }
 
-/// Ends an abandoned command line at its top-level command, `eval` or sourced file, with status 1.
+/// Ends an abandoned command line at its top-level command, `eval` or sourced file, with status 1. A subshell ends with it.
 fn end_abandon(shell: *Shell) {
     let rejected = shell.flow == Flow.Reject
     if !rejected && shell.flow != Flow.Abandon {
         return
     }
     shell.status = 1
-    shell.flow = Flow.Exit when rejected && shell.opts.errexit && shell.quiet_errexit == 0 else Flow.Normal
+    shell.flow = Flow.Exit when shell.subshell > 0 || (rejected && shell.opts.errexit && shell.quiet_errexit == 0) else Flow.Normal
 }
 
 /// Parses and runs `src` in the current shell, as `eval` and traps do.

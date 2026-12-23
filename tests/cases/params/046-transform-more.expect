@@ -1,0 +1,14 @@
+status 0
+before
+${value@Z}: bad substitution
+before
+${value@ }: bad substitution
+before
+${list[@]@Z}: bad substitution
+before
+${@@Z}: bad substitution
+before
+
+after 0
+a|a||a a|declare -a list=([0]="1" [1]="2")
+$ 2 markw\

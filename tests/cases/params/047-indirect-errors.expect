@@ -1,0 +1,7 @@
+status 0
+unset_one: invalid indirect expansion
+braced () 
+{ 
+    echo ${1} $1 ${10} ${#} $# ${@} "$*"
+}
+xa xb xa xb

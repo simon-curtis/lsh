@@ -56,7 +56,7 @@ pub struct Param {
     pub index: Word?
     pub indirect: bool
     pub operator: Op
-    /// Written `$name` without braces, so brace expansion can join the name to the letters after it.
+    /// Written without braces, as `$name` or `$1`, so brace expansion can join a name to the letters after it.
     pub bare: bool = false
 }
 

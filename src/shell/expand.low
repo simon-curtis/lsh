@@ -547,10 +547,13 @@ fn lookup_param(shell: *Shell, param: *syntax.Param) -> Got ! Fault {
     }
     if param.indirect {
         let target = shell.lookup_param(new(syntax.Param { name: param.name, index: param.index, indirect: false, operator: syntax.Op.Plain }))?
-        let ref = target.vals[0] when target.vals.len > 0 else ""
-        if ref.len == 0 {
-            fail Fault.Error("{param.name}: invalid indirect expansion", 1, false)
+        if target.vals.len == 0 {
+            if !syntax.is_name(param.name) {
+                return single(none)
+            }
+            fail shell.abandoning(fault("{param.label()[1..]}: invalid indirect expansion"))
         }
+        let ref = text.join(target.vals, " ")
         let open = text.index_byte(ref, '[')
         if open > 0 && ref[ref.len - 1] == ']' {
             name = ref[..open]
@@ -560,7 +563,7 @@ fn lookup_param(shell: *Shell, param: *syntax.Param) -> Got ! Fault {
             index = none
         }
         if !syntax.is_name(name) && !is_special(name) {
-            fail Fault.Error("{ref}: invalid variable name", 1, false)
+            fail shell.abandoning(fault("{ref}: invalid variable name"))
         }
     }
     match index {
@@ -697,8 +700,11 @@ struct Flag {
     letter: str
 }
 
-/// The parameter as errors name it, such as `a[1]` or `!name`.
+/// The parameter as errors name it, such as `a[1]`, `!name` or `$1`.
 fn label(param: *syntax.Param) -> str {
+    if param.bare && !syntax.is_name(param.name) {
+        return "$" + param.name
+    }
     let name = "!{param.name}" when param.indirect else param.name
     match param.index {
         some(subscript) => "{name}[{syntax.word_text(subscript)}]"
@@ -719,20 +725,15 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         _ => {}
     }
     let got = shell.lookup_param(param)?
+    if !got.isset && shell.opts.nounset {
+        shell.check_bound(param, got)?
+    }
     match param.operator {
-        Plain => {
-            if !got.isset && shell.opts.nounset && !got.multi {
-                fail Fault.Error("{param.label()}: unbound variable", 1, true)
-            }
-            builder.emit_list(got, quoted)
-        }
+        Plain => builder.emit_list(got, quoted)
         Length => {
             if got.multi {
                 builder.emit("{got.vals.len}", quoted)
             } else {
-                if !got.isset && shell.opts.nounset {
-                    fail Fault.Error("{param.label()}: unbound variable", 1, true)
-                }
                 let value = got.vals[0] when got.vals.len > 0 else ""
                 builder.emit("{shell.encoding_of_text(value).count(value)}", quoted)
             }
@@ -761,7 +762,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                             fail shell.abandoning(fault("${param.name}: cannot assign in this way"))
                         }
                         if !shell.set(param.name, value) {
-                            fail Fault.Error("{param.name}: readonly variable", 1, false)
+                            fail shell.abandoning(fault("{param.name}: readonly variable"))
                         }
                     }
                 }
@@ -783,9 +784,6 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         Replace(_, _, _, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
         Case(_, _, _) => builder.emit_list(got.map_vals(shell.edit(param.operator)?), quoted)
         Slice(offset_word, length_word) => {
-            if !got.isset && !got.multi && shell.opts.nounset {
-                fail Fault.Error("{param.label()}: unbound variable", 1, true)
-            }
             if !got.isset || (got.multi && got.vals.len == 0) {
                 if got.multi {
                     builder.emit_list(got, quoted)
@@ -794,33 +792,20 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                 }
                 return
             }
-            let offset = shell.expansion_arith(shell.expand_one(offset_word)?)?
-            var length: i64? = none
-            match length_word {
-                some(word) => {
-                    length = some(shell.expansion_arith(shell.expand_one(word)?)?)
-                }
-                none => {}
-            }
-            if got.multi {
-                var list = got.vals
-                if param.name == "@" || param.name == "*" {
-                    var with_zero: str[] = [shell.invocation.arg0]
-                    for element in got.vals {
-                        with_zero.push(element)
-                    }
-                    list = with_zero
-                }
-                let picked = shell.slice_elements(param.name, offset, length)? ?? slice_list(list, offset, length)?
-                builder.emit_list(Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
-            } else {
-                let value = got.vals[0] when got.vals.len > 0 else ""
-                builder.emit(shell.encoding_of_text(value).slice_str(value, offset, length)?, quoted)
+            shell.slice_into(builder, param, got, offset_word, length_word, quoted) catch {
+                failure => fail shell.abandoning(failure)
             }
         }
         Transform(operator) => {
-            if operator == 'a' && !got.multi {
+            if operator == 'a' && !got.isset {
                 builder.emit(shell.attributes(param.name), quoted)
+                return
+            }
+            if got.isset && text.index_byte("AEKLPQUaku", operator) < 0 {
+                fail Fault.Error("{syntax.word_text(syntax.Word { parts: [syntax.Part.Param(param)] })}: bad substitution", 1, true)
+            }
+            if operator == 'A' && got.multi && got.isset && syntax.is_name(param.name) {
+                builder.emit(shell.whole_declaration(param.name), quoted)
                 return
             }
             if (operator == 'K' || operator == 'k') && got.multi {
@@ -847,6 +832,50 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             }
             builder.emit_list(Got { vals: key_list, multi: true, star: !at_sign, isset: true }, quoted)
         }
+    }
+}
+
+/// Expands `${name:offset:length}` for a parameter that is set.
+fn slice_into(shell: *Shell, builder: *Builder, param: *syntax.Param, got: Got, offset_word: syntax.Word, length_word: syntax.Word?, quoted: bool) ! Fault {
+    let offset = shell.expansion_arith(shell.expand_one(offset_word)?)?
+    var length: i64? = none
+    match length_word {
+        some(word) => {
+            length = some(shell.expansion_arith(shell.expand_one(word)?)?)
+        }
+        none => {}
+    }
+    if got.multi {
+        var list = got.vals
+        if param.name == "@" || param.name == "*" {
+            var with_zero: str[] = [shell.invocation.arg0]
+            for element in got.vals {
+                with_zero.push(element)
+            }
+            list = with_zero
+        }
+        let picked = shell.slice_elements(param.name, offset, length)? ?? slice_list(list, offset, length)?
+        builder.emit_list(Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
+    } else {
+        let value = got.vals[0] when got.vals.len > 0 else ""
+        builder.emit(shell.encoding_of_text(value).slice_str(value, offset, length)?, quoted)
+    }
+}
+
+/// Fails under `set -u` for a parameter that is not set, unless its operator allows for that. A list may be empty, but `${#a[@]}` needs the variable `a`, as `${#a[1]}` does.
+fn check_bound(shell: *Shell, param: *syntax.Param, got: Got) ! Fault {
+    let bound = match param.operator {
+        Default(_, _) => true
+        Assign(_, _) => true
+        Alternative(_, _) => true
+        Error(_, _) => true
+        Names(_) => true
+        Keys(_) => true
+        Length => (got.multi && !syntax.is_name(param.name)) || (param.index != none && !(shell.lookup(param.name) ?? absent()).unset)
+        _ => got.multi
+    }
+    if !bound {
+        fail Fault.Error("{param.name when got.multi else param.label()}: unbound variable", 1, true)
     }
 }
 
@@ -1351,8 +1380,17 @@ fn transform(shell: *Shell, name: str, value: str, operator: u8) -> str {
             assignment when attrs.len == 0 else "declare -{attrs} {assignment}"
         }
         'a' => shell.attributes(name)
+        'P' => shell.prompt_text(value)
         _ => value
     }
+}
+
+/// `${a[@]@A}`: the assignment, or `declare` command, that makes the variable `name` again.
+fn whole_declaration(shell: *Shell, name: str) -> str {
+    let variable = shell.lookup(name) ?? return ""
+    let assignment = "{name}={array_text(variable)}"
+    let letters = variable.attribute_letters()
+    "declare -{letters} {assignment}" when letters.len > 0 else assignment
 }
 
 fn attributes(shell: *Shell, name: str) -> str {
@@ -1435,7 +1473,7 @@ fn extend_bare(mut out: syntax.Part[], byte: u8) -> bool {
     }
     match out[out.len - 1] {
         Param(param) => {
-            if !param.bare {
+            if !param.bare || !syntax.is_name_start(param.name[0]) {
                 return false
             }
             out[out.len - 1] = syntax.Part.Param(new(syntax.Param { name: param.name + str([byte]), index: none, indirect: false, operator: syntax.Op.Plain, bare: true }))
