@@ -427,9 +427,13 @@ pub fn stat(context: Io, path: str, follow: bool) -> sys.Stat ! io.Error {
     if windows && is_endless_device(absolute(context, path)) {
         return sys.stat("NUL", follow)?
     }
-    let info = sys.stat(native(context, path), follow || windows && ends_in_slash(path))?
+    let full = native(context, path)
+    var info = sys.stat(full, follow || windows && ends_in_slash(path))?
     if windows && ends_in_slash(path) && info.kind != Dir {
         fail NotDir
+    }
+    if windows && info.kind == Symlink {
+        info.size = shell_target(context, link_text(full) or "").len
     }
     info
 }

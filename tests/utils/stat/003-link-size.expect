@@ -1,0 +1,19 @@
+status 0
+8 link -> real.txt
+7 folder -> dir/sub
+25 dangling -> a/name/that/leads/nowhere
+4 away -> /tmp
+11
+8 real.txt
+7 dir/sub
+25 a/name/that/leads/nowhere
+4 /tmp
+25 a/name/that/leads/nowhere
+4 /tmp
+7 dir/sub
+8 real.txt
+./away
+./folder
+./link
+filled
+nothing
