@@ -86,13 +86,14 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
   - `path`, `label`, `unlabel`, `handoff` and `unhandoff` are builtins only while the shell is interactive; a script or `-c` command sees ordinary command names.
   - Completion on Tab. One match goes on the line, and several first extend the word as far as they agree. Pressed again, Tab lists them below the line, ten at a time, with the first chosen and a count of `paths`, `commands` or `completions`. Down and Up choose one, Tab puts it on the line, Enter puts it on the line and runs it, and any other key closes the list.
   - Programmable completion: `complete`, `compgen` and `compopt`, enough for Git's completion script.
-  - Job control. On Linux each pipeline at the prompt runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. On Windows each program of a job runs in a job object of its own: Ctrl+Z at the console suspends the job at the prompt, and a background job ignores Ctrl+C. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports ended jobs before the prompt and warns once on `exit` while jobs are stopped. On Linux, commands that lsh runs in process start their real programs at the prompt, so they can be stopped too. On Windows they stay in process for speed, so Ctrl+Z does not stop them.
+  - Job control. On Linux each pipeline at the prompt runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. On Windows each program of a job runs in a job object of its own: Ctrl+Z at the console suspends the job at the prompt, and a background job ignores Ctrl+C. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports jobs that ended or stopped before the prompt and warns once on `exit` while jobs are stopped. On Linux, commands that lsh runs in process start their real programs at the prompt, so they can be stopped too. On Windows they stay in process for speed, so Ctrl+Z does not stop them.
 
 ## Differences from bash
 
 - lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger` and `--noediting`, which do nothing.
 - lsh keeps and reports the `set` options `emacs`, `interactive-comments`, `keyword`, `nolog`, `notify`, `privileged` and `vi`, but does not act on them.
 - `set -o posix` makes `.` search only `PATH` for a name without a slash and end a script when the file is missing, keeps `set -e` on in command substitutions, expands aliases in scripts and makes `shift` report a count out of range. The other changes of bash's POSIX mode are not made.
+- A program started after `trap '' SIGNAL` does not ignore that signal.
 - `rm -r` refuses the root directory under any name, with `--no-preserve-root` too.
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. `umask` keeps and prints a mask, which starts as `0022`, and new files and the programs lsh starts do not follow it.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.
@@ -105,7 +106,7 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 - `cp` and `mv` to another file system do not copy a pipe, socket or device. They report it and leave the source. They do not keep extended attributes or access control lists.
 - `rm -r link/`, where `link` is a symbolic link to a directory, reports `Not a directory` and removes nothing, where GNU `rm` empties the directory first.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
-- On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.
+- On Windows, `UID` and `EUID` are `-1`, text sorts by byte in every locale, and `[=e=]` in a pattern matches only `e`.
 - `pgrep` and `pkill` never choose the shell they run in, so a pattern that matches the shell's own command line neither lists it nor signals it. Both carry out `-c`, `-f`, `-i`, `-n`, `-o`, `-x`, `-P`, `-p`, `-u` and `-U`. `pgrep` also carries out `-a`, `-d`, `-l` and `-v`, and `pkill` also `-signal`, `--signal` and `-e`.
 - On Windows, `pgrep` and `pkill` match a program's name without `.exe`, ignoring case, and every process has the user id `-1`. `-P` and `ps` go by the parent id Windows records, and give a process the parent `-1` when that id now belongs to a process that started later. `pkill` suspends a process for `STOP` and `TSTP`, resumes it for `CONT`, and ends it for any other signal it has no trap for.
 - On Windows, `kill` and `pkill` send `HUP`, `INT`, `QUIT`, `USR1`, `USR2`, `ALRM` and `TERM` to another lsh that has a trap for the signal, or for `EXIT` except with `QUIT`, and its traps run. A signal ends any other program at once. So does `kill` at the prompt for a job started there.
@@ -148,6 +149,7 @@ A test that relies on something a machine may lack declares it in the comments a
 | `symlink-parents` | resolve `..` after a symbolic link to the parent of the link's target |
 | `case-names` | keep names that differ only by case apart |
 | `special-names` | allow `*` and `\` in a file name |
+| `signal-tools` | run `setsid` of util-linux and `env --ignore-signal`, which start a program with signals of its own |
 | `terminal` | run `script` of util-linux, which gives a command a terminal of its own |
 
 Declare a need only for what the test cannot check without it, and keep the rest in a test of its own that runs everywhere. Windows keeps a read-only flag, so modes `444` and `644` work there without `file-modes`.

@@ -1,3 +1,4 @@
+# needs: signal-tools
 env --ignore-signal=INT --ignore-signal=USR1 "$BASH" -c '
     trap -p INT USR1 USR2
     trap "echo x" INT

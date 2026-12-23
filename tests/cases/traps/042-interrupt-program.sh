@@ -1,3 +1,4 @@
+# needs: signal-tools
 # Ctrl+C reaches the shell and its program at once, and counts for that program alone
 interrupt() {
     env --default-signal=INT setsid "$BASH" -c "$1" > "$2" 2> /dev/null &
