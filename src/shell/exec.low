@@ -1853,6 +1853,13 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -
     shell.loops = 0
     let _ = shell.run_command(*definition.body)
     shell.run_child_trap()
+    if shell.flow == Flow.Return {
+        shell.flow = Flow.Normal
+    }
+    let returning = shell.trapping.traps["RETURN"] ?? ""
+    if returning.len > 0 && !shell.trapping.in_trap && shell.flow == Flow.Normal {
+        shell.run_trap(returning, "return trap")
+    }
     shell.loops = loops
     match shell.frames[shell.frames.len - 1].options {
         some(options) => {
@@ -1864,13 +1871,6 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -
         shell.scan = scan
     }
     shell.frames.truncate(shell.frames.len - 1)
-    if shell.flow == Flow.Return {
-        shell.flow = Flow.Normal
-    }
-    let returning = shell.trapping.traps["RETURN"] ?? ""
-    if returning.len > 0 && !shell.trapping.in_trap {
-        shell.run_trap(returning, "return trap")
-    }
     shell.status
 }
 
