@@ -5,6 +5,7 @@ import std/os
 import std/sys
 import std/text
 import std/time
+import std/unicode
 import syntax
 import utils
 
@@ -355,6 +356,8 @@ struct Spec {
     alt: bool
     width: i64
     precision: i64
+    /// The width and precision count characters.
+    wide: bool = false
 }
 
 fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
@@ -417,18 +420,26 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         let close = index + 1 + text.index_byte(format[index + 1..], ')')
         if close > index && close + 1 < format.len && format[close + 1] == 'T' {
             let shown = formatter.time_arg(format[index + 1..close])
-            formatter.put(formatter.pad(shown[..directive.precision] when directive.precision >= 0 && directive.precision < shown.len else shown, directive, false))
+            formatter.put_text(shown, directive)
             return close + 2
         }
     }
+    var long = false
     for index < format.len && text.index_byte("hlLjzt", format[index]) >= 0 {
+        long = long || format[index] == 'l'
         index += 1
     }
     if index >= format.len {
         formatter.put("%" + format[start..])
         return index
     }
-    let conv = format[index]
+    let conv: u8 = match format[index] {
+        'S' => 's'
+        'C' => 'c'
+        _ => format[index]
+    }
+    let wide = conv != format[index] || (long && (conv == 's' || conv == 'c'))
+    directive.wide = wide && formatter.sh.encoding() == chars.Encoding.Utf8
     formatter.convert(conv, directive)
     index + 1
 }
@@ -575,12 +586,38 @@ fn to_float(formatter: *Formatter, argument: str) -> f64 {
     }
 }
 
-fn pad(formatter: *Formatter, content: str, directive: Spec, numeric: bool) -> str {
-    let count = formatter.sh.encoding_of_text(content).count(content)
-    if count >= directive.width {
+/// Writes `content` cut to the precision and padded to the width. Bytes that are not characters take up room in a wide field but are not written.
+fn put_text(formatter: *Formatter, content: str, directive: Spec) {
+    if !directive.wide {
+        formatter.put(directive.pad(directive.clipped(content), false))
+        return
+    }
+    let encoding = chars.Encoding.Utf8 when unicode.utf8_valid(content) else chars.Encoding.Bytes
+    let shown = content[..encoding.offset_of(content, directive.precision)] when directive.precision >= 0 else content
+    let written = shown when encoding == chars.Encoding.Utf8 || text.is_ascii(shown) else ""
+    var field = directive
+    field.width += written.len - encoding.count(shown)
+    formatter.put(field.pad(written, false))
+}
+
+/// `content` up to the number of bytes the precision allows.
+fn clipped(directive: Spec, content: str) -> str {
+    content[..directive.precision] when directive.precision >= 0 && directive.precision < content.len else content
+}
+
+/// The character `%c` writes, which is a NUL for an empty argument.
+fn first_letter(directive: Spec, argument: str) -> str {
+    if argument.len == 0 {
+        return "\x00"
+    }
+    argument[..chars.Encoding.Utf8.width_at(argument, 0) when directive.wide else 1]
+}
+
+fn pad(directive: Spec, content: str, numeric: bool) -> str {
+    if content.len >= directive.width {
         return content
     }
-    let fill = directive.width - count
+    let fill = directive.width - content.len
     if directive.left {
         return content + text.repeat(" ", fill)
     }
@@ -602,41 +639,40 @@ fn pad(formatter: *Formatter, content: str, directive: Spec, numeric: bool) -> s
 
 fn convert(formatter: *Formatter, conv: u8, directive: Spec) {
     match conv {
-        's' => {
-            let argument = formatter.take_arg() ?? ""
-            let shown = argument[..directive.precision] when directive.precision >= 0 && directive.precision < argument.len else argument
-            formatter.put(formatter.pad(shown, directive, false))
-        }
+        's' => formatter.put_text(formatter.take_arg() ?? "", directive)
         'b' => {
             let argument = formatter.take_arg() ?? ""
             var buf: u8[] = []
             if echo_escapes(argument, mut buf) {
                 formatter.stop = true
             }
-            let decoded = str(buf)
-            let cut = decoded[..directive.precision] when directive.precision >= 0 && directive.precision < decoded.len else decoded
-            formatter.put(formatter.pad(cut, directive, false))
+            formatter.put_text(str(buf), directive)
         }
-        'q' => {
+        'q' => formatter.put_text(backslash_quote(formatter.take_arg() ?? ""), directive)
+        'Q' => {
             let argument = formatter.take_arg() ?? ""
-            formatter.put(formatter.pad(backslash_quote(argument), directive, false))
+            formatter.put(directive.pad(backslash_quote(directive.clipped(argument)), false))
         }
         'c' => {
-            let argument = formatter.take_arg() ?? ""
-            formatter.put(formatter.pad(argument[..1] when argument.len > 0 else "\x00", directive, false))
+            let letter = directive.first_letter(formatter.take_arg() ?? "")
+            if directive.wide {
+                formatter.put_text(letter, directive)
+            } else {
+                formatter.put(directive.pad(letter, false))
+            }
         }
-        'd' => formatter.put(formatter.pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
-        'i' => formatter.put(formatter.pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
-        'u' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 10, false, directive), directive, directive.precision < 0))
-        'o' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 8, false, directive), directive, directive.precision < 0))
-        'x' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 16, false, directive), directive, directive.precision < 0))
-        'X' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 16, true, directive), directive, directive.precision < 0))
-        'f' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'F' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'e' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'E' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'g' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'G' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
+        'd' => formatter.put(directive.pad(signed_text(formatter.int_arg(), directive), directive.precision < 0))
+        'i' => formatter.put(directive.pad(signed_text(formatter.int_arg(), directive), directive.precision < 0))
+        'u' => formatter.put(directive.pad(unsigned_text(formatter.unsigned_arg(), 10, false, directive), directive.precision < 0))
+        'o' => formatter.put(directive.pad(unsigned_text(formatter.unsigned_arg(), 8, false, directive), directive.precision < 0))
+        'x' => formatter.put(directive.pad(unsigned_text(formatter.unsigned_arg(), 16, false, directive), directive.precision < 0))
+        'X' => formatter.put(directive.pad(unsigned_text(formatter.unsigned_arg(), 16, true, directive), directive.precision < 0))
+        'f' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
+        'F' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
+        'e' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
+        'E' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
+        'g' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
+        'G' => formatter.put(directive.pad(float_text(formatter.float_arg(), conv, directive), true))
         _ => {
             formatter.sh.error("printf: `{text.from_char(u32(conv))}': invalid format character")
             formatter.status = 1
