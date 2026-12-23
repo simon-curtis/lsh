@@ -299,7 +299,7 @@ fn by_count(tester: *Tester, count: i64) -> bool ! Fault {
 fn parse_all(tester: *Tester) -> bool ! Fault {
     let value = tester.or_expr()?
     if tester.pos < tester.args.len {
-        fail fault("{tester.args[tester.pos]}: unexpected argument")
+        fail fault("too many arguments")
     }
     value
 }
@@ -363,7 +363,7 @@ fn primary(tester: *Tester) -> bool ! Fault {
 fn integer(input: str) -> i64 ! Fault {
     let trimmed = text.trim(input)
     text.parse_int(trimmed) catch {
-        _ => fail fault("{input}: integer expression expected")
+        _ => fail fault("{input}: integer expected")
     }
 }
 

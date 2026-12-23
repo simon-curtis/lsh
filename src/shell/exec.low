@@ -370,9 +370,11 @@ fn end_abandon(shell: *Shell) {
 
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
 pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
-    let parser = shell.reader(src)
+    let parser = syntax.parser(src)
     parser.base_line = shell.lineno when shell.lineno > 0 && syntax.one_of(origin, ["eval", "error trap", "debug trap", "return trap"]) else 1
+    var empty = true
     for {
+        shell.guide(parser)
         let parsed = parser.next() catch {
             failure => {
                 shell.echo_source(parser, true)
@@ -389,6 +391,7 @@ pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
         shell.warn(parser)
         match parsed {
             some(list) => {
+                empty = false
                 let _ = shell.run_list(list)
                 shell.end_abandon()
                 if shell.flow != Flow.Normal {
@@ -398,7 +401,7 @@ pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
             none => break
         }
     }
-    shell.status
+    0 when empty else shell.status
 }
 
 /// Reports a syntax error as bash does: by file and line with the offending line quoted, or by message alone at the prompt. `origin` names the builtin that parsed the text, as `eval`.

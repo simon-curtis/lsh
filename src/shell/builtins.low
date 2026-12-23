@@ -2354,6 +2354,10 @@ fn mapfile(shell: *Shell, argv: str[]) -> i64 {
         argument_index += 1
     }
     let name = argv[argument_index] when argument_index < argv.len else "MAPFILE"
+    if !syntax.is_name(name) {
+        shell.error("{argv[0]}: `{name}': not a valid identifier")
+        return 1
+    }
     let descriptor = shell.fd(fd_number)
     let data = shell.read_lines(descriptor, skip + count, delim) when count > 0 else shell.read_rest(descriptor)
     var items: [i64: str] = [:]
@@ -2402,9 +2406,18 @@ pub fn store_words(shell: *Shell, name: str, words: str[]) {
 
 fn getopts(shell: *Shell, argv: str[]) -> i64 {
     if argv.len < 3 {
-        shell.error("getopts: usage: getopts optstring name [arg ...]")
-        return 2
+        return shell.usage_error("getopts")
     }
+    let status = shell.next_option(argv)
+    if !syntax.is_name(argv[2]) {
+        shell.error("getopts: `{argv[2]}': not a valid identifier")
+        return 1
+    }
+    status
+}
+
+/// Stores the next option among the arguments of `getopts` in the variable it names.
+fn next_option(shell: *Shell, argv: str[]) -> i64 {
     var spec = argv[1]
     let name = argv[2]
     let args = argv[3..] when argv.len > 3 else shell.positional()
@@ -2720,29 +2733,36 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
 fn kill(shell: *Shell, argv: str[]) -> i64 {
     var sig = "TERM"
     var index = 1
-    if index < argv.len && (argv[index] == "-l" || argv[index] == "-L") {
-        let rest = argv[index + 1..]
+    if argv.len == 1 {
+        return shell.usage_error("kill")
+    }
+    let option = argv[1]
+    if option == "-l" || option == "-L" {
+        let rest = argv[2..]
         return shell.list_signals(rest[1..] when rest.len > 0 && rest[0] == "--" else rest)
     }
-    if index < argv.len && (argv[index] == "-s" || argv[index] == "-n") {
-        sig = signal_name(argv[index + 1] when index + 1 < argv.len else "") ?? "TERM"
-        index += 2
-    } else if index < argv.len && argv[index].len > 1 && argv[index][0] == '-' && argv[index] != "--" {
-        sig = signal_name(argv[index][1..]) ?? {
-            if argv[index] == "-0" {
-                "0"
-            } else {
-                shell.error("kill: {argv[index]}: invalid signal specification")
-                return 1
-            }
+    if option.len > 1 && option[0] == '-' && option != "--" {
+        let named = option == "-s" || option == "-n"
+        let joined = option.len > 2 && (option[1] == 's' || option[1] == 'n')
+        if named && argv.len == 2 {
+            shell.error("kill: {option}: option requires an argument")
+            return 1
         }
-        index += 1
+        let wanted = argv[2] when named else option[2 when joined else 1..]
+        sig = "0" when wanted == "0" else signal_name(wanted) ?? {
+            shell.error("kill: {wanted}: invalid signal specification")
+            return 1
+        }
+        index = 3 when named else 2
     }
     if index < argv.len && argv[index] == "--" {
         index += 1
     }
     if sig == "EXIT" {
         sig = "0"
+    }
+    if index >= argv.len {
+        return shell.usage_error("kill")
     }
     var status = 0
     for argument in argv[index..] {
@@ -3168,6 +3188,11 @@ fn alias(shell: *Shell, argv: str[]) -> i64 {
     var status = 0
     for argument in args {
         let equals = text.index_byte(argument, '=')
+        if equals > 0 && !is_alias_name(argument[..equals]) {
+            shell.error("alias: `{argument[..equals]}': invalid alias name")
+            status = 1
+            continue
+        }
         if equals > 0 {
             shell.aliases[argument[..equals]] = argument[equals + 1..]
             continue
@@ -3185,7 +3210,20 @@ fn alias(shell: *Shell, argv: str[]) -> i64 {
     status
 }
 
+/// Whether `name` holds no character that ends or quotes a word.
+fn is_alias_name(name: str) -> bool {
+    for byte in bytes(name) {
+        if text.index_byte(" \t\n;&|<>()\\'\"`$/", byte) >= 0 {
+            return false
+        }
+    }
+    true
+}
+
 fn unalias(shell: *Shell, argv: str[]) -> i64 {
+    if argv.len == 1 {
+        return shell.usage_error("unalias")
+    }
     if argv.len > 1 && argv[1] == "-a" {
         shell.aliases = [:]
         return 0
