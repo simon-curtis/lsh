@@ -1,0 +1,22 @@
+status 0
+grep: (standard input): exceeded PCRE's backtracking limit
+status 2
+grep: (standard input): exceeded PCRE's backtracking limit
+status 2
+grep: (standard input): exceeded PCRE's backtracking limit
+status 2
+ok a
+grep: (standard input): exceeded PCRE's backtracking limit
+status 2
+1
+status 0
+1
+status 0
+1
+status 0
+1
+status 0
+1
+status 0
+1
+status 0

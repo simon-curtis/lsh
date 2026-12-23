@@ -1,0 +1,339 @@
+import chars
+import std/slices
+
+/// The most forks that get a table of their own.
+const most_told = 200
+
+/// Works out which bytes each set takes, once every set is known.
+fn tabulate(program: *Program) {
+    for set in program.sets {
+        for byte in 0..256 {
+            program.table.push((byte < 128 || program.encoding == Bytes) && set.accepts(program.encoding, byte))
+        }
+        program.reaches.push(set.reach())
+    }
+}
+
+fn reach(set: CharSet) -> Reach {
+    var total = Reach.Nothing
+    for member in set.members {
+        let part = member.member_reach(set.ignore_case)
+        if part != Nothing && total != Everything {
+            total = part
+        }
+    }
+    match total {
+        Something => total
+        Nothing => Reach.Everything when set.negated else total
+        Everything => Reach.Nothing when set.negated else total
+    }
+}
+
+fn member_reach(member: Member, ignore_case: bool) -> Reach {
+    match member {
+        Range(_, high) => Reach.Nothing when high < 128 && !ignore_case else Reach.Something
+        OfKind(kind, negated) => match kind {
+            Ascii(_) => Reach.Everything when negated else Reach.Nothing
+            Every => Reach.Nothing when negated else Reach.Everything
+            _ => Reach.Something
+        }
+        Both(operator, left, right) => {
+            let first = reach(*left)
+            let second = reach(*right)
+            if operator != Union {
+                return Something
+            }
+            if first == Everything || second == Everything {
+                return Everything
+            }
+            Reach.Nothing when first == Nothing && second == Nothing else Reach.Something
+        }
+    }
+}
+
+/// The step at `index`, with a run told what must follow it so that it keeps no choices that cannot lead anywhere.
+fn hasten(program: *Program, index: i64) -> Step {
+    let step = program.steps[index]
+    match step {
+        Run(set, least, most, haste, _, memory) => {
+            let next = program.steps[program.follower(index + 1)]
+            if program.sets[set].within_line && next.is_line_break() {
+                return Run(set, least, most, Possessive, -1, -1)
+            }
+            if haste != Greedy {
+                return step
+            }
+            match next {
+                Text(bytes) => {
+                    let first = bytes[0]
+                    let ruled_out = program.excludes(set, first)
+                    Step.Run(set, least, most, Possessive when ruled_out else haste, i64(first), memory)
+                }
+                Take(other) => Step.Run(set, least, most, Possessive when program.are_apart(set, other) else haste, -1, memory)
+                Run(other, needed, _, _, _, _) => Step.Run(set, least, most, Possessive when needed > 0 && program.are_apart(set, other) else haste, -1, memory)
+                At(edge) => Step.Run(set, least, most, Possessive when edge == TextEnd && most < 0 else haste, -1, memory)
+                Border(words, inside) => Step.Run(set, least, most, Possessive when !inside && most < 0 && program.sets[set].is_same_kind(program.sets[words]) else haste, -1, memory)
+                _ => step
+            }
+        }
+        _ => step
+    }
+}
+
+/// Whether the step is `\R`, before which PCRE2 takes a run of `.` as possessive.
+fn is_line_break(step: Step) -> bool {
+    match step {
+        LineBreak => true
+        _ => false
+    }
+}
+
+/// The first step from `index` on that looks at the text.
+fn follower(program: *Program, index: i64) -> i64 {
+    var step = index
+    for {
+        match program.steps[step] {
+            Jump(target) => {
+                step = target
+            }
+            Store(_) => {
+                step += 1
+            }
+            Close(_) => {
+                step += 1
+            }
+            _ => return step
+        }
+    }
+}
+
+/// Whether no character of the set starts with `first`.
+fn excludes(program: *Program, set: i64, first: u8) -> bool {
+    if first < 128 || program.encoding == Bytes {
+        return !program.table[set * 256 + i64(first)]
+    }
+    program.reaches[set] == Nothing
+}
+
+fn are_apart(program: *Program, left: i64, right: i64) -> bool {
+    if program.reaches[left] != Nothing && program.reaches[right] != Nothing {
+        return false
+    }
+    for byte in 0..256 {
+        if program.table[left * 256 + byte] && program.table[right * 256 + byte] {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether both sets are one and the same class.
+fn is_same_kind(left: CharSet, right: CharSet) -> bool {
+    left.only_kind() != none && left.only_kind() == right.only_kind()
+}
+
+fn only_kind(set: CharSet) -> Kind? {
+    if set.negated || set.members.len != 1 {
+        return none
+    }
+    match set.members[0] {
+        OfKind(kind, negated) => kind when !negated
+        _ => none
+    }
+}
+
+/// Where a match of `node` may begin after a failure where the search began. A leading `.*` has then tried every place up to the next newline.
+fn restarts_of(compiler: *Compiler, node: Node) -> Restarts {
+    match node {
+        At(edge) => match edge {
+            SubjectStart => Never
+            TextStart => Never
+            SearchStart => Never
+            LineStart => AtLines
+            _ => Anywhere
+        }
+        Sequence(parts) => {
+            for part in parts {
+                if !part.is_empty() && !part.is_left_out() {
+                    return compiler.restarts_of(part)
+                }
+            }
+            Anywhere
+        }
+        Choice(branches) => {
+            var found = compiler.restarts_of(branches[0])
+            for branch in branches[1..] {
+                let other = compiler.restarts_of(branch)
+                if found == Anywhere || other == Anywhere {
+                    return Anywhere
+                }
+                found = AtLines when found == AtLines || other == AtLines else Never
+            }
+            found
+        }
+        Group(body, number) => Restarts.Anywhere when compiler.pairs[number] != none else compiler.restarts_of(*body)
+        Repeat(body, least, most, _) => match *body {
+            Chars(set) => compiler.restarts_of_run(compiler.parser.sets[set]) when least == 0 && most < 0 else Restarts.Anywhere
+            _ => compiler.restarts_of(*body) when least > 0 else Restarts.Anywhere
+        }
+        _ => Anywhere
+    }
+}
+
+fn restarts_of_run(compiler: *Compiler, set: CharSet) -> Restarts {
+    if compiler.parser.has_restart {
+        return Anywhere
+    }
+    if set.within_line {
+        return AtLines
+    }
+    Restarts.Never when set.only_kind() == Kind.Every else Restarts.Anywhere
+}
+
+/// Notes what the first step says about where a match can begin.
+fn note_first_step(program: *Program, independent: bool) {
+    match program.steps[0] {
+        Run(set, _, most, _, _, _) => {
+            if independent && most < 0 {
+                program.leading = set
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Gives each fork the bytes that its two ways may start with.
+fn tell_forks_apart(program: *Program) {
+    var told = 0
+    for index in 0..program.steps.len {
+        match program.steps[index] {
+            Fork(other, _, _) => {
+                program.steps[index] = Fork(other, program.start_row(index + 1), program.start_row(other))
+                told += 1
+            }
+            _ => {}
+        }
+        if told == most_told {
+            return
+        }
+    }
+}
+
+fn start_row(program: *Program, step: i64) -> i64 {
+    let starts = program.find_starts(step) ?? return -1
+    for taken in starts {
+        program.table.push(taken)
+    }
+    program.table.len - 256
+}
+
+/// The bytes that a match going on from step `from` may start with, or nothing when it may start with any or take nothing.
+fn find_starts(program: *Program, from: i64) -> bool[]? {
+    let starts = slices.repeat([false], 256)
+    let visited = slices.repeat([false], program.steps.len)
+    var pending = [from]
+    var has_verb = false
+    for {
+        let index = pending.pop() ?? break
+        if visited[index] {
+            continue
+        }
+        visited[index] = true
+        match program.steps[index] {
+            Text(bytes) => {
+                starts[bytes[0]] = true
+            }
+            Take(set) => program.add_starts(starts, set)
+            Run(set, least, _, _, _, _) => {
+                program.add_starts(starts, set)
+                if least == 0 {
+                    pending.push(index + 1)
+                }
+            }
+            Fork(other, _, _) => {
+                pending.push(other)
+                pending.push(index + 1)
+            }
+            Defer(other) => {
+                pending.push(other)
+                pending.push(index + 1)
+            }
+            Loop(top, _, _) => {
+                pending.push(top)
+                pending.push(index + 1)
+            }
+            Jump(target) => pending.push(target)
+            Back(_, _, after) => {
+                if from > 0 {
+                    return none
+                }
+                pending.push(after)
+            }
+            UnlessSet(_, other) => {
+                pending.push(other)
+                pending.push(index + 1)
+            }
+            UnlessCalled(_, other) => {
+                pending.push(other)
+                pending.push(index + 1)
+            }
+            Control(_, _) => {
+                has_verb = true
+                pending.push(index + 1)
+            }
+            Refute(_) => {
+                if from > 0 {
+                    return none
+                }
+            }
+            Arrive(_) => return none
+            Fail => {}
+            LineBreak => return none
+            Byte => return none
+            Cluster => return none
+            Same(_, _) => return none
+            Call(_) => return none
+            Finish => return none
+            _ => {
+                if from > 0 && program.steps[index].leaves_group() {
+                    return none
+                }
+                pending.push(index + 1)
+            }
+        }
+    }
+    starts when !has_verb || is_one_letter(starts)
+}
+
+/// Whether the bytes are the cases of one letter. PCRE2 looks for no other start before a verb.
+fn is_one_letter(starts: bool[]) -> bool {
+    var letter = -1
+    for byte, taken in starts {
+        if !taken {
+            continue
+        }
+        if letter >= 0 && letter != chars.lower_code(byte) {
+            return false
+        }
+        letter = chars.lower_code(byte)
+    }
+    letter >= 0
+}
+
+/// Whether the step ends a part of the pattern whose outcome does not depend on what follows it.
+fn leaves_group(step: Step) -> bool {
+    match step {
+        Cut(_) => true
+        Seek(_) => true
+        Return(_) => true
+        _ => false
+    }
+}
+
+fn add_starts(program: *Program, starts: bool[], set: i64) {
+    for byte in 0..256 {
+        if program.table[set * 256 + byte] || byte >= 0xc2 && program.encoding == Utf8 && program.reaches[set] != Nothing {
+            starts[byte] = true
+        }
+    }
+}

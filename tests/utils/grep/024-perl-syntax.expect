@@ -1,0 +1,310 @@
+status 0
+(?i)FOO:
+1:Foo
+2:foo
+status 0
+(?i:foo) bar:
+1:Foo bar
+status 0
+f(?i)OO:
+2:foo
+status 0
+(?i)foo(?-i) bar:
+1:Foo bar
+status 0
+(?x) f o o # comment:
+2:foo
+status 0
+(?#note)foo:
+2:foo
+status 0
+\QA#B\E:
+6:A#B
+status 0
+\Qa.b*c:
+3:a.b*c
+status 0
+a\.b\*c:
+3:a.b*c
+status 0
+\x41:
+2:A
+6:A
+status 0
+\x{41}#\x42:
+6:A#B
+status 0
+\t:
+4:	
+status 0
+\h:
+1: 
+2: 
+4:	
+status 0
+\H+:
+1:Foo
+1:bar
+2:foo
+2:BAR
+3:a.b*c
+4:tab
+4:here
+5:x1_y2-z3
+6:A#B
+7:back\slash
+8:end
+status 0
+\d\D:
+5:1_
+5:2-
+status 0
+\w+:
+1:Foo
+1:bar
+2:foo
+2:BAR
+3:a
+3:b
+3:c
+4:tab
+4:here
+5:x1_y2
+5:z3
+6:A
+6:B
+7:back
+7:slash
+8:end
+status 0
+\W:
+1: 
+2: 
+3:.
+3:*
+4:	
+5:-
+6:#
+7:\
+status 0
+\s\S:
+1: b
+2: B
+4:	h
+status 0
+[[:upper:]]{2,}:
+2:BAR
+status 0
+[[:^alnum:]_]:
+1: 
+2: 
+3:.
+3:*
+4:	
+5:_
+5:-
+6:#
+7:\
+status 0
+[\d_]+:
+5:1_
+5:2
+5:3
+status 0
+[^\w\s]:
+3:.
+3:*
+5:-
+6:#
+7:\
+status 0
+[]a]:
+1:a
+3:a
+4:a
+7:a
+7:a
+status 0
+[a\]]:
+1:a
+3:a
+4:a
+7:a
+7:a
+status 0
+[\w-]+:
+1:Foo
+1:bar
+2:foo
+2:BAR
+3:a
+3:b
+3:c
+4:tab
+4:here
+5:x1_y2-z3
+6:A
+6:B
+7:back
+7:slash
+8:end
+status 0
+\bbar\b:
+1:bar
+status 0
+(?i)\bBAR$:
+1:bar
+2:BAR
+status 0
+\Aend\z:
+8:end
+status 0
+end\Z:
+8:end
+status 0
+\N+r:
+1:Foo bar
+4:tab	her
+status 0
+\R:
+status 1
+o{2}:
+1:oo
+2:oo
+status 0
+o{,2}\b:
+1:oo
+2:oo
+status 0
+\\:
+7:\
+status 0
+\101:
+2:A
+6:A
+status 0
+\cI:
+4:	
+status 0
+\o{101}:
+2:A
+6:A
+status 0
+(?s).+:
+1:Foo bar
+2:foo BAR
+3:a.b*c
+4:tab	here
+5:x1_y2-z3
+6:A#B
+7:back\slash
+8:end
+status 0
+(?^i:FOO):
+1:Foo
+2:foo
+status 0
+(*UTF)foo:
+2:foo
+status 0
+\X.:
+1:Fo
+1:o 
+1:ba
+2:fo
+2:o 
+2:BA
+3:a.
+3:b*
+4:ta
+4:b	
+4:he
+4:re
+5:x1
+5:_y
+5:2-
+5:z3
+6:A#
+7:ba
+7:ck
+7:\s
+7:la
+7:sh
+8:en
+status 0
+foo(*SKIP)(*FAIL)|\w+:
+1:Foo
+1:bar
+2:BAR
+3:a
+3:b
+3:c
+4:tab
+4:here
+5:x1_y2
+5:z3
+6:A
+6:B
+7:back
+7:slash
+8:end
+status 0
+(?U)\w+:
+1:F
+1:o
+1:o
+1:b
+1:a
+1:r
+2:f
+2:o
+2:o
+2:B
+2:A
+2:R
+3:a
+3:b
+3:c
+4:t
+4:a
+4:b
+4:h
+4:e
+4:r
+4:e
+5:x
+5:1
+5:_
+5:y
+5:2
+5:z
+5:3
+6:A
+6:B
+7:b
+7:a
+7:c
+7:k
+7:s
+7:l
+7:a
+7:s
+7:h
+8:e
+8:n
+8:d
+status 0
+o{2:
+status 1
+[a-c[:digit:]]+:
+1:ba
+3:a
+3:b
+3:c
+4:ab
+5:1
+5:2
+5:3
+7:bac
+7:a
+status 0

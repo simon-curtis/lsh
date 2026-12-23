@@ -1,0 +1,361 @@
+import chars
+import std/math
+import std/slices
+import std/text
+import std/unicode
+
+/// What a member of a set asks of a character.
+enum Kind {
+    /// An ASCII member of a class.
+    Ascii(class: chars.Class)
+    /// A member of a class as Unicode properties define it.
+    Wide(class: chars.Class)
+    /// White space within a line.
+    Horizontal
+    /// A character that ends a line.
+    Vertical
+    /// An upper, lower or title case letter.
+    Cased
+    /// A general category by its two-letter code, or by the first letter alone.
+    Category(code: str)
+    Script(script: unicode.Script)
+    IdentifierStart
+    IdentifierContinue
+    WhiteSpace
+    Every
+}
+
+enum Operator {
+    Union
+    Intersection
+    Difference
+    Exclusion
+}
+
+enum Member {
+    Range(low: i64, high: i64)
+    OfKind(kind: Kind, negated: bool)
+    Both(operator: Operator, left: *CharSet, right: *CharSet)
+}
+
+/// The characters one position of a pattern accepts.
+struct CharSet {
+    negated: bool = false
+    ignore_case: bool = false
+    /// Whether the set is `.` or `\N`, for any character within a line.
+    within_line: bool = false
+    members: Member[] = []
+}
+
+fn accepts(set: CharSet, encoding: chars.Encoding, code: i64) -> bool {
+    for member in set.members {
+        if member.takes(encoding, code, set.ignore_case) {
+            return !set.negated
+        }
+    }
+    set.negated
+}
+
+fn takes(member: Member, encoding: chars.Encoding, code: i64, ignore_case: bool) -> bool {
+    match member {
+        Range(low, high) => code >= low && code <= high || ignore_case && encoding.folds_into(low, high, code)
+        OfKind(kind, negated) => kind.holds(code) != negated
+        Both(operator, left, right) => {
+            let first = accepts(*left, encoding, code)
+            let second = accepts(*right, encoding, code)
+            match operator {
+                Union => first || second
+                Intersection => first && second
+                Difference => first && !second
+                Exclusion => first != second
+            }
+        }
+    }
+}
+
+fn folds_into(encoding: chars.Encoding, low: i64, high: i64, code: i64) -> bool {
+    for other in encoding.other_cases(code) {
+        if other >= low && other <= high {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether `code` is a letter that has another case.
+fn has_cases(encoding: chars.Encoding, code: i64) -> bool {
+    if code >= 128 && encoding == Bytes {
+        return false
+    }
+    code != 0x130 && code != 0x131
+}
+
+/// The characters that differ from `code` in case alone.
+fn other_cases(encoding: chars.Encoding, code: i64) -> i64[] {
+    var cases: i64[] = []
+    if !encoding.has_cases(code) {
+        return cases
+    }
+    let folded = encoding.fold(code)
+    for candidate in [folded, chars.upper_code(code), chars.upper_code(folded)] {
+        cases.add_case(candidate, code)
+    }
+    if encoding == Utf8 {
+        for rune in more_cases(folded) {
+            cases.add_case(i64(rune), code)
+        }
+    }
+    cases
+}
+
+fn add_case(mut cases: i64[], candidate: i64, code: i64) {
+    if candidate != code && !cases.contains(candidate) {
+        cases.push(candidate)
+    }
+}
+
+/// The one character that stands for every case of `code`.
+fn fold(encoding: chars.Encoding, code: i64) -> i64 {
+    if !encoding.has_cases(code) {
+        return code
+    }
+    match code {
+        0x1fd3 => 0x390
+        0x1fe3 => 0x3b0
+        0xfb05 => 0xfb06
+        _ => chars.lower_code(chars.upper_code(code))
+    }
+}
+
+/// The cases of `folded` beyond its lower and upper case.
+fn more_cases(folded: i64) -> str {
+    match folded {
+        0x6b => "\u{212a}"
+        0x73 => "\u{17f}"
+        0xe5 => "\u{212b}"
+        0xdf => "\u{1e9e}"
+        0x1c6 => "\u{1c5}"
+        0x1c9 => "\u{1c8}"
+        0x1cc => "\u{1cb}"
+        0x1f3 => "\u{1f2}"
+        0x390 => "\u{1fd3}"
+        0x3b0 => "\u{1fe3}"
+        0x3b2 => "\u{3d0}"
+        0x3b5 => "\u{3f5}"
+        0x3b8 => "\u{3d1}\u{3f4}"
+        0x3b9 => "\u{345}\u{1fbe}"
+        0x3ba => "\u{3f0}"
+        0x3bc => "\u{b5}"
+        0x3c0 => "\u{3d6}"
+        0x3c1 => "\u{3f1}"
+        0x3c3 => "\u{3c2}"
+        0x3c6 => "\u{3d5}"
+        0x3c9 => "\u{2126}"
+        0x432 => "\u{1c80}"
+        0x434 => "\u{1c81}"
+        0x43e => "\u{1c82}"
+        0x441 => "\u{1c83}"
+        0x442 => "\u{1c84}\u{1c85}"
+        0x44a => "\u{1c86}"
+        0x463 => "\u{1c87}"
+        0x1e61 => "\u{1e9b}"
+        0xa64b => "\u{1c88}"
+        0xfb06 => "\u{fb05}"
+        _ => ""
+    }
+}
+
+fn holds(kind: Kind, code: i64) -> bool {
+    let rune = u32(code)
+    match kind {
+        Ascii(class) => code < 128 && chars.in_class(class, code)
+        Wide(class) => in_wide_class(class, code)
+        Horizontal => is_horizontal(code)
+        Vertical => is_vertical(code)
+        Cased => unicode.is_upper(rune) || unicode.is_lower(rune) || unicode.is_title(rune)
+        Category(wanted) => text.starts_with(unicode.category_code(unicode.category(rune)), wanted)
+        Script(script) => unicode.script(rune) == script
+        IdentifierStart => unicode.is_identifier_start(rune)
+        IdentifierContinue => unicode.is_identifier_continue(rune)
+        WhiteSpace => unicode.is_space(rune)
+        Every => true
+    }
+}
+
+fn is_horizontal(code: i64) -> bool {
+    code == '\t' || code == ' ' || code == 0xa0 || code == 0x1680 || code == 0x180e || code >= 0x2000 && code <= 0x200a || code == 0x202f || code == 0x205f || code == 0x3000
+}
+
+fn is_vertical(code: i64) -> bool {
+    code >= 10 && code <= 13 || code == 0x85 || code == 0x2028 || code == 0x2029
+}
+
+fn in_wide_class(class: chars.Class, code: i64) -> bool {
+    if code < 128 {
+        return chars.in_class(class, code)
+    }
+    let rune = u32(code)
+    match class {
+        Alpha => unicode.is_letter(rune)
+        Digit => unicode.is_digit(rune)
+        Alnum => unicode.is_alphanumeric(rune)
+        Upper => unicode.is_upper(rune)
+        Lower => unicode.is_lower(rune)
+        Space => unicode.is_space(rune) || code == 0x180e
+        Blank => is_horizontal(code)
+        Punct => unicode.is_punct(rune)
+        Print => is_visible(code) || unicode.category(rune) == SpaceSeparator
+        Graph => is_visible(code)
+        Cntrl => unicode.is_control(rune)
+        Xdigit => code >= 0xff10 && code <= 0xff19 || code >= 0xff21 && code <= 0xff26 || code >= 0xff41 && code <= 0xff46
+        Word => {
+            let category = unicode.category(rune)
+            unicode.is_alphanumeric(rune) || category == NonspacingMark || category == ConnectorPunctuation
+        }
+    }
+}
+
+fn is_visible(code: i64) -> bool {
+    match unicode.category(u32(code)) {
+        Unassigned => false
+        Control => false
+        Surrogate => false
+        PrivateUse => false
+        SpaceSeparator => false
+        LineSeparator => false
+        ParagraphSeparator => false
+        Format => code != 0x61c && code != 0x180e && !(code >= 0x2066 && code <= 0x2069)
+        _ => true
+    }
+}
+
+/// The property that `\p{name}` names, ignoring case, spaces, hyphens and underscores.
+fn property_named(name: str) -> Kind? {
+    let wanted = text.lower(name).replace(" ", "").replace("-", "").replace("_", "").replace("=", ":")
+    let colon = text.index_byte(wanted, ':')
+    if colon >= 0 {
+        return match wanted[..colon] {
+            "script" => script_kind(wanted[colon + 1..])
+            "sc" => script_kind(wanted[colon + 1..])
+            "scriptextensions" => script_kind(wanted[colon + 1..])
+            "scx" => script_kind(wanted[colon + 1..])
+            _ => none
+        }
+    }
+    match wanted {
+        "any" => Kind.Every
+        "l&" => Kind.Cased
+        "lc" => Kind.Cased
+        "xan" => Kind.Wide(Alnum)
+        "xps" => Kind.Wide(Space)
+        "xsp" => Kind.Wide(Space)
+        "xwd" => Kind.Wide(Word)
+        "whitespace" => Kind.WhiteSpace
+        "wspace" => Kind.WhiteSpace
+        "asciihexdigit" => Kind.Ascii(Xdigit)
+        "ahex" => Kind.Ascii(Xdigit)
+        "hexdigit" => Kind.Wide(Xdigit)
+        "hex" => Kind.Wide(Xdigit)
+        "xidstart" => Kind.IdentifierStart
+        "xids" => Kind.IdentifierStart
+        "xidcontinue" => Kind.IdentifierContinue
+        "xidc" => Kind.IdentifierContinue
+        _ => category_kind(wanted) ?? script_kind(wanted)
+    }
+}
+
+fn category_kind(name: str) -> Kind? {
+    let kinds = match name[..math.min(1, name.len)] {
+        "c" => "cfnos"
+        "l" => "lmotu"
+        "m" => "cen"
+        "n" => "dlo"
+        "p" => "cdefios"
+        "s" => "ckmo"
+        "z" => "lps"
+        _ => return none
+    }
+    if name.len > 2 || name.len == 2 && text.index_byte(kinds, name[1]) < 0 {
+        return none
+    }
+    Kind.Category(text.upper(name[..1]) + name[1..])
+}
+
+fn script_kind(name: str) -> Kind? {
+    let script: unicode.Script = match name {
+        "common" => Common
+        "zyyy" => Common
+        "inherited" => Inherited
+        "zinh" => Inherited
+        "qaai" => Inherited
+        "latin" => Latin
+        "latn" => Latin
+        "greek" => Greek
+        "grek" => Greek
+        "cyrillic" => Cyrillic
+        "cyrl" => Cyrillic
+        "armenian" => Armenian
+        "armn" => Armenian
+        "hebrew" => Hebrew
+        "hebr" => Hebrew
+        "arabic" => Arabic
+        "arab" => Arabic
+        "syriac" => Syriac
+        "syrc" => Syriac
+        "thaana" => Thaana
+        "thaa" => Thaana
+        "devanagari" => Devanagari
+        "deva" => Devanagari
+        "bengali" => Bengali
+        "beng" => Bengali
+        "gurmukhi" => Gurmukhi
+        "guru" => Gurmukhi
+        "gujarati" => Gujarati
+        "gujr" => Gujarati
+        "tamil" => Tamil
+        "taml" => Tamil
+        "telugu" => Telugu
+        "telu" => Telugu
+        "kannada" => Kannada
+        "knda" => Kannada
+        "malayalam" => Malayalam
+        "mlym" => Malayalam
+        "sinhala" => Sinhala
+        "sinh" => Sinhala
+        "thai" => Thai
+        "lao" => Lao
+        "laoo" => Lao
+        "tibetan" => Tibetan
+        "tibt" => Tibetan
+        "myanmar" => Myanmar
+        "mymr" => Myanmar
+        "georgian" => Georgian
+        "geor" => Georgian
+        "hangul" => Hangul
+        "hang" => Hangul
+        "ethiopic" => Ethiopic
+        "ethi" => Ethiopic
+        "khmer" => Khmer
+        "khmr" => Khmer
+        "mongolian" => Mongolian
+        "mong" => Mongolian
+        "hiragana" => Hiragana
+        "hira" => Hiragana
+        "katakana" => Katakana
+        "kana" => Katakana
+        "bopomofo" => Bopomofo
+        "bopo" => Bopomofo
+        "han" => Han
+        "hani" => Han
+        _ => return none
+    }
+    Kind.Script(script)
+}
+
+/// The character at `position`. In a locale of bytes each byte is its own code.
+fn read(encoding: chars.Encoding, input: str, position: i64) -> chars.Letter {
+    if encoding == Bytes {
+        return chars.Letter { code: i64(input[position]), width: 1 }
+    }
+    encoding.letter_at(input, position)
+}

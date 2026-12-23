@@ -1,0 +1,868 @@
+status 1
+[] cat:
+cat
+concat
+cat cat
+cat_x cat
+status 0
+[] (?<!\w)cat:
+cat
+cat cat
+cat_x cat
+status 0
+[] c.t(?= |$):
+cat
+concat
+cat cat
+cat_x cat
+status 0
+[] ^:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[] $:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[] x*:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[] ^$:
+
+status 0
+[-o] cat:
+cat
+cat
+cat
+cat
+cat
+cat
+status 0
+[-o] (?<!\w)cat:
+cat
+cat
+cat
+cat
+cat
+status 0
+[-o] c.t(?= |$):
+cat
+cat
+cat
+cat
+cat
+status 0
+[-o] ^:
+status 0
+[-o] $:
+status 0
+[-o] x*:
+x
+status 0
+[-o] ^$:
+status 0
+[-c] cat:
+4
+status 0
+[-c] (?<!\w)cat:
+3
+status 0
+[-c] c.t(?= |$):
+4
+status 0
+[-c] ^:
+7
+status 0
+[-c] $:
+7
+status 0
+[-c] x*:
+7
+status 0
+[-c] ^$:
+1
+status 0
+[-v] cat:
+dog
+
+Cat
+status 0
+[-v] (?<!\w)cat:
+concat
+dog
+
+Cat
+status 0
+[-v] c.t(?= |$):
+dog
+
+Cat
+status 0
+[-v] ^:
+status 1
+[-v] $:
+status 1
+[-v] x*:
+status 1
+[-v] ^$:
+cat
+concat
+cat cat
+dog
+Cat
+cat_x cat
+status 0
+[-vc] cat:
+3
+status 0
+[-vc] (?<!\w)cat:
+4
+status 0
+[-vc] c.t(?= |$):
+3
+status 0
+[-vc] ^:
+0
+status 1
+[-vc] $:
+0
+status 1
+[-vc] x*:
+0
+status 1
+[-vc] ^$:
+6
+status 0
+[-i] cat:
+cat
+concat
+cat cat
+Cat
+cat_x cat
+status 0
+[-i] (?<!\w)cat:
+cat
+cat cat
+Cat
+cat_x cat
+status 0
+[-i] c.t(?= |$):
+cat
+concat
+cat cat
+Cat
+cat_x cat
+status 0
+[-i] ^:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-i] $:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-i] x*:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-i] ^$:
+
+status 0
+[-io] cat:
+cat
+cat
+cat
+cat
+Cat
+cat
+cat
+status 0
+[-io] (?<!\w)cat:
+cat
+cat
+cat
+Cat
+cat
+cat
+status 0
+[-io] c.t(?= |$):
+cat
+cat
+cat
+cat
+Cat
+cat
+status 0
+[-io] ^:
+status 0
+[-io] $:
+status 0
+[-io] x*:
+x
+status 0
+[-io] ^$:
+status 0
+[-w] cat:
+cat
+cat cat
+cat_x cat
+status 0
+[-w] (?<!\w)cat:
+cat
+cat cat
+cat_x cat
+status 0
+[-w] c.t(?= |$):
+cat
+cat cat
+cat_x cat
+status 0
+[-w] ^:
+
+status 0
+[-w] $:
+
+status 0
+[-w] x*:
+
+status 0
+[-w] ^$:
+
+status 0
+[-wo] cat:
+cat
+cat
+cat
+cat
+status 0
+[-wo] (?<!\w)cat:
+cat
+cat
+cat
+cat
+status 0
+[-wo] c.t(?= |$):
+cat
+cat
+cat
+cat
+status 0
+[-wo] ^:
+status 0
+[-wo] $:
+status 0
+[-wo] x*:
+status 0
+[-wo] ^$:
+status 0
+[-x] cat:
+cat
+status 0
+[-x] (?<!\w)cat:
+cat
+status 0
+[-x] c.t(?= |$):
+cat
+status 0
+[-x] ^:
+
+status 0
+[-x] $:
+
+status 0
+[-x] x*:
+
+status 0
+[-x] ^$:
+
+status 0
+[-xi] cat:
+cat
+Cat
+status 0
+[-xi] (?<!\w)cat:
+cat
+Cat
+status 0
+[-xi] c.t(?= |$):
+cat
+Cat
+status 0
+[-xi] ^:
+
+status 0
+[-xi] $:
+
+status 0
+[-xi] x*:
+
+status 0
+[-xi] ^$:
+
+status 0
+[-n] cat:
+1:cat
+2:concat
+3:cat cat
+7:cat_x cat
+status 0
+[-n] (?<!\w)cat:
+1:cat
+3:cat cat
+7:cat_x cat
+status 0
+[-n] c.t(?= |$):
+1:cat
+2:concat
+3:cat cat
+7:cat_x cat
+status 0
+[-n] ^:
+1:cat
+2:concat
+3:cat cat
+4:dog
+5:
+6:Cat
+7:cat_x cat
+status 0
+[-n] $:
+1:cat
+2:concat
+3:cat cat
+4:dog
+5:
+6:Cat
+7:cat_x cat
+status 0
+[-n] x*:
+1:cat
+2:concat
+3:cat cat
+4:dog
+5:
+6:Cat
+7:cat_x cat
+status 0
+[-n] ^$:
+5:
+status 0
+[-no] cat:
+1:cat
+2:cat
+3:cat
+3:cat
+7:cat
+7:cat
+status 0
+[-no] (?<!\w)cat:
+1:cat
+3:cat
+3:cat
+7:cat
+7:cat
+status 0
+[-no] c.t(?= |$):
+1:cat
+2:cat
+3:cat
+3:cat
+7:cat
+status 0
+[-no] ^:
+status 0
+[-no] $:
+status 0
+[-no] x*:
+7:x
+status 0
+[-no] ^$:
+status 0
+[-b] cat:
+0:cat
+4:concat
+11:cat cat
+28:cat_x cat
+status 0
+[-b] (?<!\w)cat:
+0:cat
+11:cat cat
+28:cat_x cat
+status 0
+[-b] c.t(?= |$):
+0:cat
+4:concat
+11:cat cat
+28:cat_x cat
+status 0
+[-b] ^:
+0:cat
+4:concat
+11:cat cat
+19:dog
+23:
+24:Cat
+28:cat_x cat
+status 0
+[-b] $:
+0:cat
+4:concat
+11:cat cat
+19:dog
+23:
+24:Cat
+28:cat_x cat
+status 0
+[-b] x*:
+0:cat
+4:concat
+11:cat cat
+19:dog
+23:
+24:Cat
+28:cat_x cat
+status 0
+[-b] ^$:
+23:
+status 0
+[-bo] cat:
+0:cat
+7:cat
+11:cat
+15:cat
+28:cat
+34:cat
+status 0
+[-bo] (?<!\w)cat:
+0:cat
+11:cat
+15:cat
+28:cat
+34:cat
+status 0
+[-bo] c.t(?= |$):
+0:cat
+7:cat
+11:cat
+15:cat
+34:cat
+status 0
+[-bo] ^:
+status 0
+[-bo] $:
+status 0
+[-bo] x*:
+32:x
+status 0
+[-bo] ^$:
+status 0
+[-m1] cat:
+cat
+status 0
+[-m1] (?<!\w)cat:
+cat
+status 0
+[-m1] c.t(?= |$):
+cat
+status 0
+[-m1] ^:
+cat
+status 0
+[-m1] $:
+cat
+status 0
+[-m1] x*:
+cat
+status 0
+[-m1] ^$:
+
+status 0
+[-l] cat:
+(standard input)
+status 0
+[-l] (?<!\w)cat:
+(standard input)
+status 0
+[-l] c.t(?= |$):
+(standard input)
+status 0
+[-l] ^:
+(standard input)
+status 0
+[-l] $:
+(standard input)
+status 0
+[-l] x*:
+(standard input)
+status 0
+[-l] ^$:
+(standard input)
+status 0
+[-L] cat:
+status 0
+[-L] (?<!\w)cat:
+status 0
+[-L] c.t(?= |$):
+status 0
+[-L] ^:
+status 0
+[-L] $:
+status 0
+[-L] x*:
+status 0
+[-L] ^$:
+status 0
+[-q] cat:
+status 0
+[-q] (?<!\w)cat:
+status 0
+[-q] c.t(?= |$):
+status 0
+[-q] ^:
+status 0
+[-q] $:
+status 0
+[-q] x*:
+status 0
+[-q] ^$:
+status 0
+[-h] cat:
+cat
+concat
+cat cat
+cat_x cat
+status 0
+[-h] (?<!\w)cat:
+cat
+cat cat
+cat_x cat
+status 0
+[-h] c.t(?= |$):
+cat
+concat
+cat cat
+cat_x cat
+status 0
+[-h] ^:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-h] $:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-h] x*:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-h] ^$:
+
+status 0
+[-H] cat:
+(standard input):cat
+(standard input):concat
+(standard input):cat cat
+(standard input):cat_x cat
+status 0
+[-H] (?<!\w)cat:
+(standard input):cat
+(standard input):cat cat
+(standard input):cat_x cat
+status 0
+[-H] c.t(?= |$):
+(standard input):cat
+(standard input):concat
+(standard input):cat cat
+(standard input):cat_x cat
+status 0
+[-H] ^:
+(standard input):cat
+(standard input):concat
+(standard input):cat cat
+(standard input):dog
+(standard input):
+(standard input):Cat
+(standard input):cat_x cat
+status 0
+[-H] $:
+(standard input):cat
+(standard input):concat
+(standard input):cat cat
+(standard input):dog
+(standard input):
+(standard input):Cat
+(standard input):cat_x cat
+status 0
+[-H] x*:
+(standard input):cat
+(standard input):concat
+(standard input):cat cat
+(standard input):dog
+(standard input):
+(standard input):Cat
+(standard input):cat_x cat
+status 0
+[-H] ^$:
+(standard input):
+status 0
+[-vo] cat:
+status 0
+[-vo] (?<!\w)cat:
+status 0
+[-vo] c.t(?= |$):
+status 0
+[-vo] ^:
+status 1
+[-vo] $:
+status 1
+[-vo] x*:
+status 1
+[-vo] ^$:
+status 0
+[-s] cat:
+cat
+concat
+cat cat
+cat_x cat
+status 0
+[-s] (?<!\w)cat:
+cat
+cat cat
+cat_x cat
+status 0
+[-s] c.t(?= |$):
+cat
+concat
+cat cat
+cat_x cat
+status 0
+[-s] ^:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-s] $:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-s] x*:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-s] ^$:
+
+status 0
+[-on] cat:
+1:cat
+2:cat
+3:cat
+3:cat
+7:cat
+7:cat
+status 0
+[-on] (?<!\w)cat:
+1:cat
+3:cat
+3:cat
+7:cat
+7:cat
+status 0
+[-on] c.t(?= |$):
+1:cat
+2:cat
+3:cat
+3:cat
+7:cat
+status 0
+[-on] ^:
+status 0
+[-on] $:
+status 0
+[-on] x*:
+7:x
+status 0
+[-on] ^$:
+status 0
+[-ow] cat:
+cat
+cat
+cat
+cat
+status 0
+[-ow] (?<!\w)cat:
+cat
+cat
+cat
+cat
+status 0
+[-ow] c.t(?= |$):
+cat
+cat
+cat
+cat
+status 0
+[-ow] ^:
+status 0
+[-ow] $:
+status 0
+[-ow] x*:
+status 0
+[-ow] ^$:
+status 0
+[-A1] cat:
+cat
+concat
+cat cat
+dog
+--
+cat_x cat
+status 0
+[-A1] (?<!\w)cat:
+cat
+concat
+cat cat
+dog
+--
+cat_x cat
+status 0
+[-A1] c.t(?= |$):
+cat
+concat
+cat cat
+dog
+--
+cat_x cat
+status 0
+[-A1] ^:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-A1] $:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-A1] x*:
+cat
+concat
+cat cat
+dog
+
+Cat
+cat_x cat
+status 0
+[-A1] ^$:
+
+Cat
+status 0
+[-zo] cat:
+cat~cat~cat~cat~cat~cat~status 0
+[-zo] (?<!\w)cat:
+cat~cat~cat~cat~cat~status 0
+[-zo] c.t(?= |$):
+cat~status 0
+[-zo] ^:
+status 0
+[-zo] $:
+status 0
+[-zo] x*:
+x~status 0
+[-zo] ^$:
+status 1
+[-zc] cat:
+1
+status 0
+[-zc] (?<!\w)cat:
+1
+status 0
+[-zc] c.t(?= |$):
+1
+status 0
+[-zc] ^:
+1
+status 0
+[-zc] $:
+1
+status 0
+[-zc] x*:
+1
+status 0
+[-zc] ^$:
+0
+status 1
+foobar foo
+foobar
+foo
+foobar
+a
+b~a~b~c~d~one
+0

@@ -1,0 +1,54 @@
+import chars
+
+/// Fails with PCRE2's words for the first byte of `source` that is not part of a UTF-8 character.
+fn check_utf8(source: str) ! Error {
+    var position = 0
+    for position < source.len {
+        let letter = chars.letter_at(Utf8, source, position)
+        if letter.code >= chars.raw_base {
+            fail Invalid("UTF-8 error: " + utf8_problem(source[position..]))
+        }
+        position += letter.width
+    }
+}
+
+/// What is wrong with the character that `source` starts with.
+fn utf8_problem(source: str) -> str {
+    let lead = source[0]
+    if lead < 0xc0 {
+        return "isolated byte with 0x80 bit set"
+    }
+    if lead >= 0xfe {
+        return "illegal byte (0xfe or 0xff)"
+    }
+    let follow = match lead {
+        >= 0xfc => 5
+        >= 0xf8 => 4
+        >= 0xf0 => 3
+        >= 0xe0 => 2
+        _ => 1
+    }
+    let missing = follow - (source.len - 1)
+    if missing > 0 {
+        return "{missing} byte{"s" when missing > 1 else ""} missing at end"
+    }
+    for index in 1..follow + 1 {
+        if source[index] < 0x80 || source[index] >= 0xc0 {
+            return "byte {index + 1} top bits not 0x80"
+        }
+        if index == 1 && is_overlong(lead, source[1]) {
+            return "overlong {follow + 1}-byte sequence"
+        }
+        if index == 1 && lead == 0xed && source[1] >= 0xa0 {
+            return "code points 0xd800-0xdfff are not defined"
+        }
+        if index == 1 && (lead == 0xf4 && source[1] >= 0x90 || lead > 0xf4 && lead < 0xf8) {
+            return "code points greater than 0x10ffff are not defined"
+        }
+    }
+    "{follow + 1}-byte character is not allowed (RFC 3629)"
+}
+
+fn is_overlong(lead: u8, second: u8) -> bool {
+    lead < 0xc2 || lead == 0xe0 && second < 0xa0 || lead == 0xf0 && second < 0x90 || lead == 0xf8 && second < 0x88 || lead == 0xfc && second < 0x84
+}

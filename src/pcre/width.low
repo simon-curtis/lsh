@@ -1,0 +1,121 @@
+import chars
+import std/math
+import std/text
+
+/// The least and the most characters that a part of a pattern takes, with no limit when `most` is negative.
+struct Width {
+    least: i64
+    most: i64
+}
+
+const none_wide = 1 << 40
+
+fn times(count: i64, factor: i64) -> i64 {
+    if count == 0 || factor == 0 {
+        return 0
+    }
+    -1 when count < 0 || factor < 0 else math.min(math.min(count, none_wide) * math.min(factor, most_repeats + 1), none_wide)
+}
+
+fn plus(first: i64, second: i64) -> i64 {
+    -1 when first < 0 || second < 0 else math.min(first + second, none_wide)
+}
+
+fn either(first: Width, second: Width) -> Width {
+    Width { least: math.min(first.least, second.least), most: -1 when first.most < 0 || second.most < 0 else math.max(first.most, second.most) }
+}
+
+fn width_of(compiler: *Compiler, node: Node) -> Width {
+    let single = Width { least: 1, most: 1 }
+    match node {
+        Letter(_) => single
+        Chars(_) => single
+        Byte => single
+        Cluster => Width { least: 1, most: -1 }
+        LineBreak => Width { least: 1, most: 2 }
+        Sequence(parts) => {
+            var total = Width { least: 0, most: 0 }
+            for part in parts {
+                let width = compiler.width_of(part)
+                total = Width { least: plus(total.least, width.least), most: plus(total.most, width.most) }
+            }
+            total
+        }
+        Choice(branches) => {
+            var total = compiler.width_of(branches[0])
+            for branch in branches[1..] {
+                total = either(total, compiler.width_of(branch))
+            }
+            total
+        }
+        Repeat(body, least, most, _) => {
+            let width = compiler.width_of(*body)
+            Width { least: times(width.least, least), most: times(width.most, most) }
+        }
+        Group(body, _) => compiler.width_of(*body)
+        Atomic(body) => compiler.width_of(*body)
+        Reference(target, _) => compiler.group_width(target)
+        Call(target) => compiler.group_width(target)
+        Condition(_, chosen, otherwise) => either(compiler.width_of(*chosen), compiler.width_of(*otherwise))
+        _ => Width { least: 0, most: 0 }
+    }
+}
+
+/// The width of a group that a call or a back-reference names, without limit when the group is inside itself.
+fn group_width(compiler: *Compiler, target: Target) -> Width {
+    let numbers = compiler.parser.numbers(target)
+    let unlimited = Width { least: 0, most: -1 }
+    if numbers.len == 0 || numbers[0] == 0 {
+        return unlimited
+    }
+    var total: Width? = none
+    for number in numbers {
+        let width = compiler.widths[number] ?? {
+            compiler.widths[number] = unlimited
+            let found = compiler.width_of(*(compiler.parser.bodies[number] ?? return unlimited))
+            compiler.widths[number] = found
+            found
+        }
+        total = either(total ?? width, width)
+    }
+    total ?? unlimited
+}
+
+/// Whether some match of `node` may take nothing.
+fn can_be_empty(compiler: *Compiler, node: Node) -> bool {
+    compiler.parser.has_accept || compiler.width_of(node).least == 0
+}
+
+/// The longest text that every match of `node` holds.
+fn required_text(encoding: chars.Encoding, node: Node) -> str {
+    match node {
+        Letter(code) => encoding.spell(code)
+        Sequence(parts) => {
+            var longest = ""
+            var joined = ""
+            for part in parts {
+                joined = joined + encoding.spell(part.letter_code()) when part.letter_code() >= 0 else encoding.required_text(part)
+                longest = joined when joined.len > longest.len else longest
+                if part.letter_code() < 0 {
+                    joined = ""
+                }
+            }
+            longest
+        }
+        Group(body, _) => encoding.required_text(*body)
+        Atomic(body) => encoding.required_text(*body)
+        Repeat(body, least, _, _) => encoding.required_text(*body) when least > 0 else ""
+        _ => ""
+    }
+}
+
+fn letter_code(node: Node) -> i64 {
+    match node {
+        Letter(code) => code
+        _ => -1
+    }
+}
+
+fn spell(encoding: chars.Encoding, code: i64) -> str {
+    str([u8(code)]) when encoding == Bytes else text.from_char(u32(code))
+}

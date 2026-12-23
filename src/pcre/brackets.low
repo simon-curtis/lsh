@@ -1,0 +1,265 @@
+import chars
+import std/text
+
+/// Reads the class in brackets that opens here.
+fn parse_brackets(parser: *Parser) -> Node ! Error {
+    if parser.skips("[[:<:]]") {
+        return parser.word_edge(Look { body: parser.word_node() })
+    }
+    if parser.skips("[[:>:]]") {
+        return parser.word_edge(Look { body: parser.word_node(), behind: true })
+    }
+    if parser.is_posix_class() {
+        fail Invalid("POSIX named classes are supported only within a class" when parser.peek(1) == ':' else "POSIX collating elements are not supported")
+    }
+    parser.chars(parser.parse_class()?)
+}
+
+fn word_node(parser: *Parser) -> *Node {
+    new(Node.Chars(parser.word_set()))
+}
+
+fn word_edge(parser: *Parser, look: Look) -> Node {
+    Node.Sequence([Node.Border(parser.word_set(), false), Node.Around(look)])
+}
+
+/// Whether `[:name:]`, or its like with `.` or `=`, starts here.
+fn is_posix_class(parser: *Parser) -> bool {
+    let mark = parser.peek(1)
+    if parser.peek(0) != '[' || mark != ':' && mark != '.' && mark != '=' {
+        return false
+    }
+    var index = parser.position + 2
+    for index + 1 < parser.source.len {
+        let byte = parser.source[index]
+        let next = parser.source[index + 1]
+        if byte == '\\' && (next == ']' || next == '\\') {
+            index += 2
+            continue
+        }
+        if byte == mark && next == ']' {
+            return true
+        }
+        if byte == ']' || byte == '[' && next == mark {
+            return false
+        }
+        index += 1
+    }
+    false
+}
+
+fn parse_class(parser: *Parser) -> CharSet ! Error {
+    parser.position += 1
+    let negated = parser.skips("^")
+    var members: Member[] = []
+    for {
+        parser.skip_class_trivia()
+        if parser.at_end() {
+            fail Invalid(unclosed_class)
+        }
+        if !parser.quoting && members.len > 0 && parser.skips("]") {
+            return CharSet { negated, ignore_case: parser.flags.ignore_case, members }
+        }
+        members.push(parser.parse_member()?)
+    }
+}
+
+/// Goes past quoting marks, and past spaces where the options say they do not count.
+fn skip_class_trivia(parser: *Parser) {
+    for {
+        if parser.skips("\\E") {
+            parser.quoting = false
+        } else if !parser.quoting && parser.skips("\\Q") {
+            parser.quoting = true
+        } else if !parser.quoting && parser.flags.tight && (parser.peek(0) == ' ' || parser.peek(0) == '\t') {
+            parser.position += 1
+        } else {
+            return
+        }
+    }
+}
+
+fn parse_member(parser: *Parser) -> Member ! Error {
+    if !parser.quoting && parser.is_posix_class() {
+        let member = parser.parse_posix_class()?
+        parser.refuse_range()?
+        return member
+    }
+    let low = match parser.parse_class_piece()? {
+        Letter(code) => code
+        OfKind(kind, negated) => {
+            parser.refuse_range()?
+            return Member.OfKind(kind, negated)
+        }
+        Whole(_) => fail Invalid(bad_class_escape)
+    }
+    if !parser.sees_range() {
+        return Member.Range(low, low)
+    }
+    parser.position += 1
+    parser.skip_class_trivia()
+    if parser.at_end() {
+        fail Invalid(unclosed_class)
+    }
+    if !parser.quoting && parser.is_posix_class() {
+        fail Invalid(bad_range)
+    }
+    match parser.parse_class_piece()? {
+        Letter(high) => {
+            if high < low {
+                fail Invalid("range out of order in character class")
+            }
+            Member.Range(low, high)
+        }
+        _ => fail Invalid(bad_range)
+    }
+}
+
+fn parse_class_piece(parser: *Parser) -> Piece ! Error {
+    if !parser.quoting && parser.peek(0) == '\\' {
+        return parser.parse_escape(true)?
+    }
+    let letter = parser.encoding.read(parser.source, parser.position)
+    parser.position += letter.width
+    Piece.Letter(letter.code)
+}
+
+/// Whether a hyphen that makes a range comes next.
+fn sees_range(parser: *Parser) -> bool {
+    parser.skip_class_trivia()
+    if parser.quoting || parser.peek(0) != '-' {
+        return false
+    }
+    let hyphen = parser.position
+    parser.position += 1
+    parser.skip_class_trivia()
+    let ranges = parser.quoting || !parser.sees("]")
+    parser.position = hyphen
+    parser.quoting = false
+    ranges
+}
+
+fn refuse_range(parser: *Parser) ! Error {
+    if parser.sees_range() {
+        fail Invalid(bad_range)
+    }
+}
+
+fn parse_posix_class(parser: *Parser) -> Member ! Error {
+    if parser.peek(1) != ':' {
+        fail Invalid("POSIX collating elements are not supported")
+    }
+    parser.position += 2
+    let negated = parser.skips("^")
+    let length = text.index(parser.rest(), ":]")
+    let name = parser.rest()[..length]
+    parser.position += length + 2
+    let flags = parser.flags
+    if name == "ascii" {
+        return Member.Both(Union, new(CharSet { negated, members: [Member.Range(0, 127)] }), new(CharSet {}))
+    }
+    var class = chars.Class.Word when name == "word" else chars.class_named(name) ?? fail Invalid("unknown POSIX class name")
+    if flags.ignore_case && (flags.ascii_posix || !parser.wide) && (class == Upper || class == Lower) {
+        class = Alpha
+    }
+    let is_digit_class = class == Digit || class == Xdigit
+    Member.OfKind(parser.class_kind(class, flags.ascii_posix_digit when is_digit_class else flags.ascii_posix), negated)
+}
+
+/// Reads `(?[...])`, which combines classes with operators.
+fn parse_set_expression(parser: *Parser) -> Node ! Error {
+    let outer = parser.flags
+    parser.flags.extended = true
+    parser.flags.tight = true
+    let set = parser.parse_set_union(']')?
+    parser.flags = outer
+    if !parser.skips("]") {
+        fail Invalid(unclosed_class when parser.at_end() else "unexpected character in (?[...]) extended character class")
+    }
+    if !parser.skips(")") {
+        fail Invalid("terminating ] with no following closing parenthesis in (?[...]")
+    }
+    parser.chars(set)
+}
+
+fn parse_set_union(parser: *Parser, closing: u8) -> CharSet ! Error {
+    var set = parser.parse_set_intersection(closing)?
+    for {
+        parser.skip_trivia()?
+        let operator = match parser.peek(0) {
+            '+' => Operator.Union
+            '|' => Operator.Union
+            '-' => Operator.Difference
+            '^' => Operator.Exclusion
+            _ => return set
+        }
+        parser.position += 1
+        parser.expect_operand(closing)?
+        let right = parser.parse_set_intersection(closing)?
+        set = CharSet { members: [Member.Both(operator, new(set), new(right))] }
+    }
+}
+
+fn parse_set_intersection(parser: *Parser, closing: u8) -> CharSet ! Error {
+    var set = parser.parse_set_operand(closing)?
+    for {
+        parser.skip_trivia()?
+        if !parser.skips("&") {
+            break
+        }
+        parser.expect_operand(closing)?
+        let right = parser.parse_set_operand(closing)?
+        set = CharSet { members: [Member.Both(Intersection, new(set), new(right))] }
+    }
+    if !parser.at_end() && text.contains("[(\\!", str([parser.peek(0)])) {
+        fail Invalid("unexpected expression in extended character class (no preceding operator)")
+    }
+    set
+}
+
+fn expect_operand(parser: *Parser, closing: u8) ! Error {
+    parser.skip_trivia()?
+    if parser.at_end() || parser.peek(0) == closing {
+        fail Invalid("expected operand after operator in extended character class")
+    }
+}
+
+fn parse_set_operand(parser: *Parser, closing: u8) -> CharSet ! Error {
+    parser.skip_trivia()?
+    let first = parser.peek(0)
+    if first == '[' {
+        if !parser.is_posix_class() {
+            return parser.parse_class()?
+        }
+        return CharSet { members: [parser.parse_posix_class()?] }
+    }
+    if first == closing {
+        fail Invalid("empty expression in extended character class")
+    }
+    match first {
+        '\\' => match parser.parse_escape(true)? {
+            Letter(code) => CharSet { ignore_case: parser.flags.ignore_case, members: [Member.Range(code, code)] }
+            OfKind(kind, negated) => CharSet { members: [Member.OfKind(kind, negated)] }
+            Whole(_) => fail Invalid(bad_class_escape)
+        }
+        '!' => {
+            parser.position += 1
+            let operand = parser.parse_set_operand(closing)?
+            CharSet { negated: true, members: [Member.Both(Union, new(operand), new(CharSet {}))] }
+        }
+        '(' => {
+            parser.position += 1
+            parser.depth += 1
+            if parser.depth > deepest {
+                fail Invalid("extended character class nesting is too deep")
+            }
+            let inside = parser.parse_set_union(')')?
+            parser.depth -= 1
+            if !parser.skips(")") {
+                fail Invalid(unclosed)
+            }
+            inside
+        }
+        _ => fail Invalid("unexpected operator in extended character class (no preceding operand)" when text.contains("+|-^&", str([first])) && first != 0 else "unexpected character in (?[...]) extended character class")
+    }
+}

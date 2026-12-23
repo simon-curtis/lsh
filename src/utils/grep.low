@@ -1,7 +1,8 @@
 import chars
 import host
+import pcre
 import regexp
-import std/regex
+import std/math
 import std/slices
 import std/sys
 import std/text
@@ -46,13 +47,9 @@ struct GrepConfig {
 /// The patterns of one `grep` run, ready to match.
 enum Matcher {
     Posix(*regexp.Regex)
-    Perl(*PerlMatcher)
-}
-
-/// The patterns of `grep -P`. A whole-word search keeps a second form that needs no line start before the match.
-struct PerlMatcher {
-    re: regex.Regex
-    inner: regex.Regex?
+    Perl(*pcre.Regex)
+    /// No pattern at all, which matches nothing.
+    Nothing
 }
 
 struct GrepRun {
@@ -62,6 +59,8 @@ struct GrepRun {
     m: Matcher
     matched: bool
     errors: bool
+    /// A search passed the limit on backtracking, which ends the run.
+    gave_up: bool = false
     files: i64
     last_file: i64
     last_number: i64
@@ -95,20 +94,21 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     }
     var config = GrepConfig {}
     var given = false
+    var chosen: Syntax[] = []
     var names = 0
     for opt in parsed.list {
         match opt.key {
             "E" => {
-                config.syntax = Extended
+                chosen.push(Extended)
             }
             "F" => {
-                config.syntax = Fixed
+                chosen.push(Fixed)
             }
             "G" => {
-                config.syntax = Basic
+                chosen.push(Basic)
             }
             "P" => {
-                config.syntax = Perl
+                chosen.push(Perl)
             }
             "e" => {
                 given = true
@@ -234,6 +234,11 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
             }
         }
     }
+    config.syntax = slices.last(chosen) ?? Basic
+    if chosen.contains(Perl) && slices.unique(chosen).len > 1 {
+        utility.warn("conflicting matchers specified")
+        return utility.give_up(2)
+    }
     var operands = parsed.operands
     if !given {
         if operands.len == 0 {
@@ -261,7 +266,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
         } else {
             run.grep_file(path, path)
         }
-        if run.matched && config.quiet || utility.o.failed {
+        if run.matched && config.quiet || run.gave_up || utility.o.failed {
             break
         }
     }
@@ -269,7 +274,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     if utility.o.failed {
         return utility.write_failure(1)
     }
-    if run.errors && !(config.quiet && run.matched) {
+    if run.gave_up || run.errors && !(config.quiet && run.matched) {
         return 2
     }
     0 when run.matched else 1
@@ -277,13 +282,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
 
 fn grep_matcher(utility: *Tool, config: GrepConfig) -> Matcher? {
     if config.syntax == Perl {
-        let compiled = perl_matcher(config) catch {
-            Invalid(_, message) => {
-                utility.warn(message)
-                return none
-            }
-        }
-        return Matcher.Perl(new(compiled))
+        return utility.perl_matcher(config)
     }
     let grammar = match config.syntax {
         Fixed => regexp.Grammar.Fixed
@@ -300,21 +299,24 @@ fn grep_matcher(utility: *Tool, config: GrepConfig) -> Matcher? {
     Matcher.Posix(compiled)
 }
 
-fn perl_matcher(config: GrepConfig) -> PerlMatcher ! regex.Error {
-    var joined = text.join(slices.map(config.patterns, fn(pattern: str) -> str { "(?:{pattern})" }), "|")
-    if config.lines {
-        joined = "^(?:{joined})\\z"
+fn perl_matcher(utility: *Tool, config: GrepConfig) -> Matcher? {
+    let patterns = slices.unique(config.patterns)
+    if patterns.len == 0 {
+        return Nothing
     }
-    let flags = regex.Flags { ignore_case: config.ignore_case }
-    if !config.words {
-        return PerlMatcher { re: regex.compile_with(joined, flags)?, inner: none }
+    if patterns.len > 1 {
+        utility.warn("the -P option only supports a single pattern")
+        return none
     }
-    let not_word = "[^A-Za-z0-9_]"
-    let framed = "({joined})(?:{not_word}|\\z)"
-    PerlMatcher {
-        re: regex.compile_with("(?:^|{not_word}){framed}", flags)?
-        inner: regex.compile_with("{not_word}{framed}", flags)?
+    let source = "(?<!\\w)(?:{patterns[0]})(?!\\w)" when config.words else patterns[0]
+    let options = pcre.Options { encoding: utility.encoding(), ignore_case: config.ignore_case, whole: config.lines }
+    let compiled = pcre.compile(source, options) catch {
+        Invalid(message) => {
+            utility.warn(message)
+            return none
+        }
     }
+    Matcher.Perl(compiled)
 }
 
 struct Hit {
@@ -322,41 +324,51 @@ struct Hit {
     end: i64
 }
 
-/// The matches of `matcher` in `line` from left to right, as grep -o reports them.
-fn grep_hits(matcher: Matcher, line: str) -> Hit[] {
-    match matcher {
+/// The matches in `line` from left to right, as grep -o reports them.
+fn grep_hits(run: *GrepRun, file_state: *GrepFile, line: str) -> Hit[] {
+    match run.m {
         Posix(compiled) => slices.map(regexp.find_all(compiled, line), fn(found: regexp.Match) -> Hit { Hit { start: found.start, end: found.end } })
-        Perl(perl) => perl.perl_hits(line)
+        Perl(compiled) => run.perl_hits(file_state, compiled, line)
+        Nothing => []
     }
 }
 
-fn perl_hits(matcher: *PerlMatcher, line: str) -> Hit[] {
+fn perl_hits(run: *GrepRun, file_state: *GrepFile, compiled: *pcre.Regex, line: str) -> Hit[] {
     var hits: Hit[] = []
-    let inner = matcher.inner ?? {
-        for found in regex.find_all(matcher.re, line) {
-            hits.push(Hit { start: regex.start(found), end: regex.end(found) })
-        }
-        return hits
-    }
     var from = 0
-    for from <= line.len {
-        let expression = matcher.re when from == 0 else inner
-        let base = 0 when from == 0 else from - 1
-        let found = regex.find(expression, line[base..]) ?? break
-        let span = regex.span(found, 1) ?? break
-        let hit = Hit { start: base + span.start, end: base + span.end }
+    for from < line.len {
+        let hit = run.perl_hit(file_state, compiled, line, from) ?? break
         hits.push(hit)
-        from = hit.end when hit.end > hit.start else hit.end + 1
+        from = math.max(hit.end, hit.start + 1)
     }
     hits
 }
 
-fn grep_selects(run: *GrepRun, line: str) -> bool {
+/// The first match at or after `from`. As in GNU grep, bytes there that cannot start a character are left out of the text that the pattern sees.
+fn perl_hit(run: *GrepRun, file_state: *GrepFile, compiled: *pcre.Regex, line: str, from: i64) -> Hit? {
+    var start = from
+    for run.encoding == Utf8 && start < line.len && (line[start] >= 0x80 && line[start] < 0xc2 || line[start] >= 0xfe) {
+        start += 1
+    }
+    let base = 0 when start == from else start
+    let found = pcre.find(compiled, line[base..], start - base, start == 0) catch {
+        Exhausted => {
+            run.t.note("{file_state.name}: exceeded PCRE's backtracking limit")
+            run.gave_up = true
+            return none
+        }
+    }
+    let span = found ?? return none
+    Hit { start: base + span.start, end: base + span.end }
+}
+
+fn grep_selects(run: *GrepRun, file_state: *GrepFile, line: str) -> bool {
     let matched = match run.m {
         Posix(compiled) => regexp.is_match(compiled, line)
-        Perl(perl) => regex.is_match(perl.re, line)
+        Perl(compiled) => run.perl_hit(file_state, compiled, line, 0) != none
+        Nothing => false
     }
-    matched != run.c.invert
+    !run.gave_up && matched != run.c.invert
 }
 
 fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
@@ -398,7 +410,7 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     children.sort_names()
     for name in children {
         run.grep_tree(join_path(path, name), implicit, false)
-        if run.matched && run.c.quiet {
+        if run.matched && run.c.quiet || run.gave_up {
             return
         }
     }
@@ -486,7 +498,10 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
             binary = true
         }
         let limited = config.max >= 0 && file_state.count >= config.max
-        let selected = !limited && grep_selects(run, line.text)
+        let selected = !limited && run.grep_selects(file_state, line.text)
+        if run.gave_up {
+            break
+        }
         if selected {
             file_state.count += 1
             run.matched = true
@@ -527,6 +542,9 @@ fn grep_file(run: *GrepRun, path: str, shown: str) {
     }
     utility.report_failure(path, line_reader)
     close_source(src)
+    if run.gave_up {
+        return
+    }
     grep_finish_file(run, file_state, binary)
 }
 
@@ -592,7 +610,7 @@ fn grep_line(run: *GrepRun, file_state: *GrepFile, line: str, number: i64, offse
         utility.o.put_bytes([config.end])
         return
     }
-    for hit in grep_hits(run.m, line) {
+    for hit in run.grep_hits(file_state, line) {
         if hit.end == hit.start {
             continue
         }

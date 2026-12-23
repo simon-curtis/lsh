@@ -1,0 +1,52 @@
+import chars
+import std/slices
+import std/text
+
+/// How a pattern is read and what it must match.
+pub struct Options {
+    pub encoding: chars.Encoding
+    pub ignore_case: bool = false
+    /// Whether a match must take the whole text.
+    pub whole: bool = false
+}
+
+/// A Perl regular expression ready to match as PCRE2 does: the match that starts first wins, and of those the one that the choices of the pattern lead to first.
+///
+/// In a UTF-8 text nothing matches a byte that is not part of a character. A `Regex` keeps room for its search from one match to the next, so one thread uses it at a time.
+pub struct Regex {
+    program: *Program
+    machine: *Machine
+}
+
+pub struct Span {
+    pub start: i64
+    pub end: i64
+}
+
+/// Why a search ended without an answer.
+pub enum Failure {
+    /// It backtracked more than PCRE2's limit allows.
+    Exhausted
+}
+
+pub fn compile(source: str, options: Options) -> *Regex ! Error {
+    if options.encoding == Utf8 {
+        check_utf8(source)?
+    }
+    let parser = new(Parser { source, encoding: options.encoding, wide: options.encoding == Utf8, flags: Flags { ignore_case: options.ignore_case } })
+    var root = parser.parse()?
+    if options.whole {
+        root = Node.Sequence([Node.At(TextStart), root, Node.At(TextEnd)])
+    }
+    let program = assemble(parser, root)?
+    new(Regex { program, machine: new(Machine { program, slots: slices.repeat([-1], program.slots), dead_ends: slices.repeat([Span { start: 0, end: -1 }], program.memories) }) })
+}
+
+/// The first match in `input` that starts at or after `from`. `line_start` tells whether `^` matches at the start of `input`.
+pub fn find(regex: *Regex, input: str, from: i64, line_start: bool) -> Span? ! Failure {
+    let program = regex.program
+    if program.required.len > 0 && text.index(input[from..], program.required) < 0 {
+        return none
+    }
+    regex.machine.search(input, from, line_start)?
+}

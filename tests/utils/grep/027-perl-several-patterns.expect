@@ -1,0 +1,31 @@
+status 0
+grep: the -P option only supports a single pattern
+status 2
+abc
+status 0
+two:
+grep: the -P option only supports a single pattern
+status 2
+grep: the -P option only supports a single pattern
+status 2
+one:
+abc
+status 0
+xyz
+status 0
+same:
+abc
+status 0
+xyz
+status 0
+none:
+status 1
+abc
+xyz
+status 0
+grep: the -P option only supports a single pattern
+status 2
+abc
+xyz
+status 0
+status 0

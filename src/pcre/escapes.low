@@ -1,0 +1,332 @@
+import chars
+import std/math
+import std/text
+
+/// Reads the escape that starts here. `in_class` reads it as part of a class.
+fn parse_escape(parser: *Parser, in_class: bool) -> Piece ! Error {
+    parser.position += 1
+    if parser.at_end() {
+        fail Invalid("\\ at end of pattern")
+    }
+    let letter = parser.encoding.read(parser.source, parser.position)
+    parser.position += letter.width
+    let flags = parser.flags
+    match letter.code {
+        'a' => Piece.Letter(7)
+        'e' => Piece.Letter(27)
+        'f' => Piece.Letter(12)
+        'n' => Piece.Letter('\n')
+        'r' => Piece.Letter('\r')
+        't' => Piece.Letter('\t')
+        'c' => Piece.Letter(parser.parse_control()?)
+        'x' => Piece.Letter(parser.parse_hexadecimal()?)
+        'o' => Piece.Letter(parser.parse_octal_braces()?)
+        'd' => parser.shorthand(Digit, flags.ascii_digit, false)
+        'D' => parser.shorthand(Digit, flags.ascii_digit, true)
+        's' => parser.shorthand(Space, flags.ascii_space, false)
+        'S' => parser.shorthand(Space, flags.ascii_space, true)
+        'w' => parser.shorthand(Word, flags.ascii_word, false)
+        'W' => parser.shorthand(Word, flags.ascii_word, true)
+        'h' => Piece.OfKind(Horizontal, false)
+        'H' => Piece.OfKind(Horizontal, true)
+        'v' => Piece.OfKind(Vertical, false)
+        'V' => Piece.OfKind(Vertical, true)
+        'p' => parser.parse_property(false)?
+        'P' => parser.parse_property(true)?
+        'N' => parser.parse_named_character(in_class)?
+        'b' => Piece.Letter(8) when in_class else parser.border(false)
+        'F' => fail Invalid(no_case_escapes)
+        'L' => fail Invalid(no_case_escapes)
+        'l' => fail Invalid(no_case_escapes)
+        'U' => fail Invalid(no_case_escapes)
+        'u' => fail Invalid(no_case_escapes)
+        _ => {
+            if letter.code >= '0' && letter.code <= '9' {
+                parser.position -= 1
+                return parser.parse_digits(in_class)?
+            }
+            if letter.code >= 128 || !chars.in_class(Alpha, letter.code) {
+                return Piece.Letter(letter.code)
+            }
+            parser.parse_wide_escape(u8(letter.code), in_class)?
+        }
+    }
+}
+
+/// The escapes that stand for more than one character of a set.
+fn parse_wide_escape(parser: *Parser, letter: u8, in_class: bool) -> Piece ! Error {
+    let node = match letter {
+        'B' => {
+            if in_class {
+                fail Invalid(bad_class_escape)
+            }
+            return parser.border(true)
+        }
+        'A' => Node.At(SubjectStart)
+        'Z' => Node.At(FinalEnd)
+        'z' => Node.At(TextEnd)
+        'G' => Node.At(SearchStart)
+        'R' => Node.LineBreak
+        'X' => Node.Cluster
+        'C' => Node.Byte
+        'K' => {
+            if parser.looks > 0 {
+                fail Invalid("\\K is not allowed in lookarounds (but see PCRE2_EXTRA_ALLOW_LOOKAROUND_BSK)")
+            }
+            Node.Keep
+        }
+        'g' => Node.Empty
+        'k' => Node.Empty
+        'E' => Node.Empty
+        _ => fail Invalid(bad_escape)
+    }
+    if in_class {
+        fail Invalid(bad_class_escape)
+    }
+    match letter {
+        'g' => Piece.Whole(parser.parse_group_escape()?)
+        'k' => Piece.Whole(parser.parse_name_escape()?)
+        _ => Piece.Whole(node)
+    }
+}
+
+/// The class `class`, limited to ASCII when `ascii` or the locale says so.
+fn class_kind(parser: *Parser, class: chars.Class, ascii: bool) -> Kind {
+    Kind.Ascii(class) when ascii || !parser.wide else Kind.Wide(class)
+}
+
+fn shorthand(parser: *Parser, class: chars.Class, ascii: bool, negated: bool) -> Piece {
+    Piece.OfKind(parser.class_kind(class, ascii), negated)
+}
+
+fn word_set(parser: *Parser) -> i64 {
+    parser.sets.push(CharSet { members: [Member.OfKind(parser.class_kind(Word, parser.flags.ascii_word), false)] })
+    parser.sets.len - 1
+}
+
+fn border(parser: *Parser, inside: bool) -> Piece {
+    Piece.Whole(Node.Border(parser.word_set(), inside))
+}
+
+fn parse_control(parser: *Parser) -> i64 ! Error {
+    if parser.at_end() {
+        fail Invalid("\\c at end of pattern")
+    }
+    let letter = parser.peek(0)
+    if letter < 32 || letter > 126 {
+        fail Invalid("\\c must be followed by a printable ASCII character")
+    }
+    parser.position += 1
+    i64(text.upper_byte(letter)) ^ 64
+}
+
+/// The end of the braces that open here, with the spaces inside them left out.
+fn read_braced(parser: *Parser) -> str? {
+    let close = text.index_byte(parser.rest(), '}')
+    if close < 0 {
+        return none
+    }
+    let inside = text.trim(parser.rest()[1..close])
+    parser.position += close + 1
+    inside
+}
+
+fn parse_hexadecimal(parser: *Parser) -> i64 ! Error {
+    if parser.peek(0) == '{' {
+        return parser.braced_code(16, "non-hex character in \\x{{}} (closing brace missing?)")?
+    }
+    let start = parser.position
+    for parser.position < start + 2 && text.hex_digit(parser.peek(0)) >= 0 {
+        parser.position += 1
+    }
+    if start == parser.position {
+        fail Invalid(no_digits)
+    }
+    digits_value(parser.source[start..parser.position], 16)
+}
+
+fn parse_octal_braces(parser: *Parser) -> i64 ! Error {
+    if parser.peek(0) != '{' {
+        fail Invalid("missing opening brace after \\o")
+    }
+    parser.braced_code(8, "non-octal character in \\o{{}} (closing brace missing?)")?
+}
+
+fn braced_code(parser: *Parser, base: i64, bad_digit: str) -> i64 ! Error {
+    if parser.rest().len == 1 {
+        fail Invalid(no_digits)
+    }
+    let digits = parser.read_braced() ?? fail Invalid(bad_digit)
+    parser.checked_code(digits, base, bad_digit)?
+}
+
+fn checked_code(parser: *Parser, digits: str, base: i64, bad_digit: str) -> i64 ! Error {
+    if digits.len == 0 {
+        fail Invalid(no_digits)
+    }
+    for index in 0..digits.len {
+        let value = text.hex_digit(digits[index])
+        if value < 0 || value >= base {
+            fail Invalid(bad_digit)
+        }
+    }
+    let code = digits_value(digits, base)
+    if code > (0x10ffff when parser.encoding == Utf8 else 255) {
+        fail Invalid(too_large_code)
+    }
+    if code >= 0xd800 && code <= 0xdfff {
+        fail Invalid("disallowed Unicode code point (>= 0xd800 && <= 0xdfff)")
+    }
+    code
+}
+
+/// The value of `digits`, no higher than just past every character.
+fn digits_value(digits: str, base: i64) -> i64 {
+    var value = 0
+    for index in 0..digits.len {
+        value = math.min(value * base + text.hex_digit(digits[index]), chars.raw_base)
+    }
+    value
+}
+
+/// Reads `\1`, which names a group, or an octal code where no such group can be meant.
+fn parse_digits(parser: *Parser, in_class: bool) -> Piece ! Error {
+    let start = parser.position
+    let first = parser.peek(0)
+    if first != '0' && !in_class {
+        let number = parser.parse_number()?
+        if number < 10 || first >= '8' || number <= parser.groups {
+            return Piece.Whole(parser.reference(Number(number)))
+        }
+        parser.position = start
+    }
+    if first >= '8' {
+        parser.position += 1
+        return Piece.Letter(i64(first))
+    }
+    for parser.position < start + 3 && parser.peek(0) >= '0' && parser.peek(0) <= '7' {
+        parser.position += 1
+    }
+    let code = digits_value(parser.source[start..parser.position], 8)
+    if code > 255 && parser.encoding == Bytes {
+        fail Invalid("octal value is greater than \\377 in 8-bit non-UTF-8 mode")
+    }
+    Piece.Letter(code)
+}
+
+/// Reads what follows `\N`: a code point in braces, or nothing for any character within a line.
+fn parse_named_character(parser: *Parser, in_class: bool) -> Piece ! Error {
+    let is_repeat = parser.peek(0) == '{' && read_braces(parser.source, parser.position + 1)? != none
+    if parser.peek(0) != '{' || is_repeat {
+        if in_class {
+            fail Invalid("\\N is not supported in a class")
+        }
+        return Piece.Whole(parser.not_newline())
+    }
+    if !parser.sees("{{U+") {
+        fail Invalid(no_case_escapes)
+    }
+    if parser.encoding != Utf8 {
+        fail Invalid("\\N{{U+dddd}} is supported only in Unicode (UTF) mode")
+    }
+    let bad_digit = "non-hex character in \\x{{}} (closing brace missing?)"
+    let digits = parser.read_braced() ?? fail Invalid(bad_digit)
+    Piece.Letter(parser.checked_code(digits[2..], 16, bad_digit)?)
+}
+
+fn parse_property(parser: *Parser, negated: bool) -> Piece ! Error {
+    if parser.at_end() {
+        fail Invalid(bad_property)
+    }
+    var name = str([parser.peek(0)])
+    if name == "{{" {
+        name = parser.read_braced() ?? fail Invalid(bad_property)
+    } else {
+        parser.position += 1
+    }
+    let inverted = text.starts_with(name, "^")
+    let kind = property_named(name[1..] when inverted else name) ?? fail Invalid("unknown property after \\P or \\p")
+    Piece.OfKind(kind.uncased() when parser.flags.ignore_case else kind, negated != inverted)
+}
+
+/// The property that holds for a letter in any case when `kind` holds for one case.
+fn uncased(kind: Kind) -> Kind {
+    match kind {
+        Category(code) => Kind.Cased when code == "Lu" || code == "Ll" || code == "Lt" else kind
+        _ => kind
+    }
+}
+
+/// Reads what follows `\g`: a group to match again, or in angle brackets or quotes one to call.
+fn parse_group_escape(parser: *Parser) -> Node ! Error {
+    let opening = parser.peek(0)
+    if opening == '<' || opening == '\'' {
+        parser.position += 1
+        let terminator: u8 = '>' when opening == '<' else '\''
+        if !parser.number_next() {
+            return parser.call(Named(parser.parse_name(terminator)?))
+        }
+        let number = parser.parse_number()?
+        if !parser.skips(str([terminator])) {
+            fail Invalid(open_number)
+        }
+        return parser.call(Number(number))
+    }
+    if parser.skips("{{") {
+        parser.skip_spaces()
+        let target = Target.Number(parser.group_number()?) when parser.number_next() else Target.Named(parser.parse_word()?)
+        parser.skip_spaces()
+        if !parser.skips("}}") {
+            fail Invalid(open_name when target.is_name() else open_number)
+        }
+        return parser.reference(target)
+    }
+    if !parser.number_next() {
+        fail Invalid("\\g is not followed by a braced, angle-bracketed, or quoted name/number or by a plain number")
+    }
+    parser.reference(Number(parser.group_number()?))
+}
+
+fn is_name(target: Target) -> bool {
+    match target {
+        Named(_) => true
+        _ => false
+    }
+}
+
+/// The number of a group, which group 0 is not.
+fn group_number(parser: *Parser) -> i64 ! Error {
+    let number = parser.parse_number()?
+    number when number > 0 else -1
+}
+
+fn number_next(parser: *Parser) -> bool {
+    let first = parser.peek(0)
+    is_digit(first) || (first == '-' || first == '+') && is_digit(parser.peek(1))
+}
+
+fn skip_spaces(parser: *Parser) {
+    for parser.peek(0) == ' ' || parser.peek(0) == '\t' {
+        parser.position += 1
+    }
+}
+
+fn parse_name_escape(parser: *Parser) -> Node ! Error {
+    let terminator: u8 = match parser.peek(0) {
+        '{' => '}'
+        '<' => '>'
+        '\'' => '\''
+        _ => fail Invalid("\\k is not followed by a braced, angle-bracketed, or quoted name")
+    }
+    parser.position += 1
+    if terminator != '}' {
+        return parser.reference(Named(parser.parse_name(terminator)?))
+    }
+    parser.skip_spaces()
+    let name = parser.parse_word()?
+    parser.skip_spaces()
+    if !parser.skips("}}") {
+        fail Invalid(open_name)
+    }
+    parser.reference(Named(name))
+}

@@ -1,0 +1,96 @@
+status 0
+(a:
+grep: missing closing parenthesis
+status 2
+a):
+grep: unmatched closing parenthesis
+status 2
+[a:
+grep: missing terminating ] for character class
+status 2
+*a:
+grep: quantifier does not follow a repeatable item
+status 2
+a**:
+grep: quantifier does not follow a repeatable item
+status 2
+\:
+grep: \ at end of pattern
+status 2
+(?<n>a:
+grep: missing closing parenthesis
+status 2
+(?<n>a)(?<n>b):
+grep: two named subpatterns have the same name (PCRE2_DUPNAMES not set)
+status 2
+\k<none>:
+grep: reference to non-existent subpattern
+status 2
+\1:
+grep: reference to non-existent subpattern
+status 2
+(?<=a+)b:
+grep: length of lookbehind assertion is not limited
+status 2
+(?<=a*):
+grep: length of lookbehind assertion is not limited
+status 2
+a{2,1}:
+grep: numbers out of order in {} quantifier
+status 2
+[z-a]:
+grep: range out of order in character class
+status 2
+[[:nope:]]:
+grep: unknown POSIX class name
+status 2
+\p{Nope}:
+grep: unknown property after \P or \p
+status 2
+\x{110000}:
+grep: character code point value in \x{} or \o{} is too large
+status 2
+(?z):
+grep: unrecognized character after (? or (?-
+status 2
+(?:
+grep: missing closing parenthesis
+status 2
+(?<1a>b):
+grep: subpattern name must start with a non-digit
+status 2
+(?&gone):
+grep: reference to non-existent subpattern
+status 2
+(?2):
+grep: reference to non-existent subpattern
+status 2
+(?(1)a|b|c):
+grep: reference to non-existent subpattern
+status 2
+\c:
+grep: \c at end of pattern
+status 2
+\g:
+grep: \g is not followed by a braced, angle-bracketed, or quoted name/number or by a plain number
+status 2
+(*NOPE):
+grep: (*VERB) not recognized or malformed
+status 2
+[[.a.]]:
+grep: POSIX collating elements are not supported
+status 2
+\Ea{1}{:
+status 1
+a{70000}:
+grep: number too big in {} quantifier
+status 2
+\N{name}:
+grep: PCRE2 does not support \F, \L, \l, \N{name}, \U, or \u
+status 2
+\L:
+grep: PCRE2 does not support \F, \L, \l, \N{name}, \U, or \u
+status 2
+status 2
+grep: missing closing parenthesis
+status 2

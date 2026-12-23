@@ -1,0 +1,958 @@
+import chars
+import std/math
+import std/slices
+import std/text
+
+/// Why a pattern is not valid, in the words of PCRE2.
+pub enum Error {
+    Invalid(message: str)
+}
+
+/// What ends a line for `.`, `^`, `$` and `\N`.
+enum Newline {
+    LineFeed
+    Return
+    Pair
+    AnyOfThree
+    AnyKind
+    Zero
+}
+
+/// The options that `(?i)` and its like set for the rest of a group.
+struct Flags {
+    ignore_case: bool = false
+    multiline: bool = false
+    dot_all: bool = false
+    extended: bool = false
+    /// Whether spaces inside brackets do not count either.
+    tight: bool = false
+    plain_groups: bool = false
+    repeated_names: bool = false
+    ungreedy: bool = false
+    ascii_digit: bool = true
+    ascii_space: bool = false
+    ascii_word: bool = false
+    ascii_posix_digit: bool = false
+    ascii_posix: bool = false
+}
+
+struct Parser {
+    source: str
+    encoding: chars.Encoding
+    flags: Flags
+    /// Whether classes hold characters beyond ASCII.
+    wide: bool
+    newline: Newline = Newline.LineFeed
+    /// Whether `\R` takes only the line ends CR, LF and CR LF.
+    plain_breaks: bool = false
+    position: i64 = 0
+    sets: CharSet[] = []
+    groups: i64 = 0
+    names: [str: i64[]] = [:]
+    labels: [i64: str] = [:]
+    /// The body of each group, for the calls and back-references that need its width.
+    bodies: [i64: *Node] = [:]
+    /// The groups whose text the pattern uses.
+    referenced: Target[] = []
+    called: Target[] = []
+    /// What is wrong with the first condition that has too many branches, which is told after any other error.
+    crowded: str = ""
+    has_verbs: bool = false
+    has_then: bool = false
+    /// Whether the pattern has a verb that decides where the next attempt begins.
+    has_restart: bool = false
+    has_accept: bool = false
+    has_reentrant_look: bool = false
+    depth: i64 = 0
+    looks: i64 = 0
+    quoting: bool = false
+}
+
+struct Bounds {
+    least: i64
+    most: i64
+    next: i64
+}
+
+/// What a backslash and the characters after it mean.
+enum Piece {
+    Letter(code: i64)
+    OfKind(kind: Kind, negated: bool)
+    Whole(node: Node)
+}
+
+const deepest = 250
+const most_repeats = 65535
+const most_groups = 65535
+const longest_name = 128
+const unclosed = "missing closing parenthesis"
+const unclosed_class = "missing terminating ] for character class"
+const bad_repeat = "quantifier does not follow a repeatable item"
+const bad_range = "invalid range in character class"
+const bad_class_escape = "escape sequence is invalid in character class"
+const bad_escape = "unrecognized character follows \\"
+const bad_option = "unrecognized character after (? or (?-"
+const bad_verb = "(*VERB) not recognized or malformed"
+const bad_reference = "reference to non-existent subpattern"
+const bad_property = "malformed \\P or \\p sequence"
+const no_name = "subpattern name expected"
+const open_name = "syntax error in subpattern name (missing terminator?)"
+const open_number = "syntax error in subpattern number (missing terminator?)"
+const no_digits = "digits missing after \\x or in \\x{{}} or \\o{{}} or \\N{{U+}}"
+const too_large_code = "character code point value in \\x{{}} or \\o{{}} is too large"
+const no_case_escapes = "PCRE2 does not support \\F, \\L, \\l, \\N{{name}}, \\U, or \\u"
+const zero_relative = "a relative value of zero is not allowed"
+
+fn parse(parser: *Parser) -> Node ! Error {
+    parser.parse_settings()?
+    let root = parser.parse_choice(false)?
+    if !parser.at_end() {
+        fail Invalid("unmatched closing parenthesis")
+    }
+    for target in slices.concat(parser.referenced, parser.called) {
+        if parser.numbers(target).len == 0 {
+            fail Invalid(bad_reference)
+        }
+    }
+    if parser.crowded != "" {
+        fail Invalid(parser.crowded)
+    }
+    root
+}
+
+/// The groups that `target` names: several when a name is given to more than one.
+fn numbers(parser: *Parser, target: Target) -> i64[] {
+    match target {
+        Number(number) => [number] when number >= 0 && number <= parser.groups else []
+        Named(name) => parser.names[name] ?? []
+    }
+}
+
+fn at_end(parser: *Parser) -> bool {
+    parser.position >= parser.source.len
+}
+
+fn rest(parser: *Parser) -> str {
+    parser.source[parser.position..]
+}
+
+fn sees(parser: *Parser, wanted: str) -> bool {
+    text.starts_with(parser.rest(), wanted)
+}
+
+/// Goes past `wanted` when it comes next.
+fn skips(parser: *Parser, wanted: str) -> bool {
+    if !parser.sees(wanted) {
+        return false
+    }
+    parser.position += wanted.len
+    true
+}
+
+/// The byte `ahead` bytes from here, or 0 past the end.
+fn peek(parser: *Parser, ahead: i64) -> u8 {
+    let index = parser.position + ahead
+    parser.source[index] when index < parser.source.len else 0
+}
+
+/// Reads the settings such as `(*UTF)` that may stand before a pattern.
+fn parse_settings(parser: *Parser) ! Error {
+    for parser.sees("(*") {
+        let close = text.index_byte(parser.rest(), ')')
+        if close < 0 {
+            return
+        }
+        match parser.rest()[2..close] {
+            "UTF" => {
+                parser.encoding = Utf8
+            }
+            "UCP" => {
+                parser.wide = true
+            }
+            "CR" => {
+                parser.newline = Return
+            }
+            "LF" => {
+                parser.newline = LineFeed
+            }
+            "CRLF" => {
+                parser.newline = Pair
+            }
+            "ANYCRLF" => {
+                parser.newline = AnyOfThree
+            }
+            "ANY" => {
+                parser.newline = AnyKind
+            }
+            "NUL" => {
+                parser.newline = Zero
+            }
+            "BSR_ANYCRLF" => {
+                parser.plain_breaks = true
+            }
+            "BSR_UNICODE" => {
+                parser.plain_breaks = false
+            }
+            "NO_JIT" => {}
+            "NO_START_OPT" => {}
+            "NO_AUTO_POSSESS" => {}
+            "NO_DOTSTAR_ANCHOR" => {}
+            _ => return
+        }
+        parser.position += close + 1
+    }
+}
+
+fn parse_choice(parser: *Parser, resets: bool) -> Node ! Error {
+    let outer = parser.flags
+    let first_group = parser.groups
+    var last_group = first_group
+    var branches: Node[] = []
+    for {
+        if resets {
+            parser.groups = first_group
+        }
+        branches.push(parser.parse_sequence()?)
+        last_group = math.max(last_group, parser.groups)
+        if !parser.skips("|") {
+            break
+        }
+    }
+    parser.groups = last_group
+    parser.flags = outer
+    branches[0] when branches.len == 1 else Node.Choice(branches)
+}
+
+fn parse_sequence(parser: *Parser) -> Node ! Error {
+    var parts: Node[] = []
+    for {
+        parser.skip_trivia()?
+        if parser.at_end() || !parser.quoting && (parser.sees("|") || parser.sees(")")) {
+            break
+        }
+        let quoted = parser.quoting
+        if !quoted && parser.parse_bounds()? != none {
+            fail Invalid(bad_repeat)
+        }
+        var item = parser.parse_letter() when quoted else parser.parse_item()?
+        parser.skip_trivia()?
+        if !parser.quoting {
+            match parser.parse_bounds()? {
+                some(bounds) => {
+                    item = parser.repeat(item, bounds)?
+                }
+                none => {}
+            }
+        }
+        parts.push(item)
+    }
+    parts[0] when parts.len == 1 && !parts[0].is_empty() else Node.Sequence(parts)
+}
+
+/// Goes past quoting marks, comments, and spaces where the options say they do not count.
+fn skip_trivia(parser: *Parser) ! Error {
+    for {
+        if parser.skips("\\E") {
+            parser.quoting = false
+            continue
+        }
+        if parser.quoting || parser.at_end() {
+            return
+        }
+        if parser.skips("\\Q") {
+            parser.quoting = true
+            continue
+        }
+        if parser.sees("(?#") {
+            let close = text.index_byte(parser.rest(), ')')
+            if close < 0 {
+                fail Invalid("missing ) after (?# comment")
+            }
+            parser.position += close + 1
+            continue
+        }
+        if !parser.flags.extended {
+            return
+        }
+        if parser.sees("#") {
+            let line_end = text.index_byte(parser.rest(), '\n')
+            parser.position = parser.position + line_end + 1 when line_end >= 0 else parser.source.len
+            continue
+        }
+        let letter = parser.encoding.read(parser.source, parser.position)
+        if !is_pattern_space(letter.code) {
+            return
+        }
+        parser.position += letter.width
+    }
+}
+
+fn is_pattern_space(code: i64) -> bool {
+    code == ' ' || code >= 9 && code <= 13 || code == 0x85 || code == 0x200e || code == 0x200f || code == 0x2028 || code == 0x2029
+}
+
+/// The bounds of the repeat operator that comes next.
+fn parse_bounds(parser: *Parser) -> Bounds? ! Error {
+    let after = parser.position + 1
+    match parser.peek(0) {
+        '*' => Bounds { least: 0, most: -1, next: after }
+        '+' => Bounds { least: 1, most: -1, next: after }
+        '?' => Bounds { least: 0, most: 1, next: after }
+        '{' => read_braces(parser.source, after)?
+        _ => none
+    }
+}
+
+/// The bounds that end with a brace, unless the braces hold something else and stand for themselves.
+fn read_braces(source: str, start: i64) -> Bounds? ! Error {
+    let close = text.index_byte(source[start..], '}')
+    if close < 0 {
+        return none
+    }
+    let sides = text.split(source[start..start + close], ',')
+    let least = text.trim(sides[0])
+    let most = text.trim(sides[sides.len - 1])
+    if sides.len > 2 || least.len + most.len == 0 {
+        return none
+    }
+    for side in [least, most] {
+        if side.len > 0 && !text.is_digits(side) {
+            return none
+        }
+    }
+    let low = 0 when least.len == 0 else repeat_count(least)?
+    let high = -1 when most.len == 0 else repeat_count(most)?
+    if high >= 0 && high < low {
+        fail Invalid("numbers out of order in {{}} quantifier")
+    }
+    Bounds { least: low, most: high, next: start + close + 1 }
+}
+
+fn repeat_count(digits: str) -> i64 ! Error {
+    let count = text.parse_int(digits) or (most_repeats + 1)
+    if count > most_repeats {
+        fail Invalid("number too big in {{}} quantifier")
+    }
+    count
+}
+
+fn repeat(parser: *Parser, item: Node, bounds: Bounds) -> Node ! Error {
+    parser.position = bounds.next
+    var haste = Haste.Lazy when parser.flags.ungreedy else Haste.Greedy
+    if parser.skips("+") {
+        haste = Possessive
+    } else if parser.skips("?") {
+        haste = Haste.Greedy when parser.flags.ungreedy else Haste.Lazy
+    }
+    var least = bounds.least
+    var most = bounds.most
+    if !item.can_repeat() {
+        fail Invalid(bad_repeat)
+    }
+    match item {
+        Around(_) => {
+            least = math.min(least, 1)
+            most = 1 when most != 0 else 0
+        }
+        _ => {}
+    }
+    Node.Repeat(new(item), least, most, haste)
+}
+
+/// A group without a number, which can repeat whatever its body is and keeps its branches from those around it.
+fn grouped(body: Node) -> Node {
+    match body {
+        Choice(_) => Node.Sequence([body])
+        _ => body when body.can_repeat() else Node.Sequence([body])
+    }
+}
+
+fn parse_letter(parser: *Parser) -> Node {
+    let letter = parser.encoding.read(parser.source, parser.position)
+    parser.position += letter.width
+    parser.literal(letter.code)
+}
+
+fn literal(parser: *Parser, code: i64) -> Node {
+    if parser.flags.ignore_case && parser.encoding.other_cases(code).len > 0 {
+        return parser.chars(CharSet { ignore_case: true, members: [Member.Range(code, code)] })
+    }
+    Node.Letter(code)
+}
+
+fn chars(parser: *Parser, set: CharSet) -> Node {
+    parser.sets.push(set)
+    Node.Chars(parser.sets.len - 1)
+}
+
+fn of_kind(parser: *Parser, kind: Kind, negated: bool) -> Node {
+    parser.chars(CharSet { members: [Member.OfKind(kind, negated)] })
+}
+
+fn parse_item(parser: *Parser) -> Node ! Error {
+    match parser.peek(0) {
+        '(' => return parser.parse_parenthesis()?
+        '[' => return parser.parse_brackets()?
+        '\\' => return match parser.parse_escape(false)? {
+            Letter(code) => parser.literal(code)
+            OfKind(kind, negated) => parser.of_kind(kind, negated)
+            Whole(node) => node
+        }
+        '.' => {
+            parser.position += 1
+            return parser.of_kind(Every, false) when parser.flags.dot_all else parser.not_newline()
+        }
+        '^' => {
+            parser.position += 1
+            return Node.At(LineStart when parser.flags.multiline else TextStart)
+        }
+        '$' => {
+            parser.position += 1
+            return Node.At(LineEnd when parser.flags.multiline else TextEnd)
+        }
+        _ => {}
+    }
+    parser.parse_letter()
+}
+
+/// Any character that does not end a line.
+fn not_newline(parser: *Parser) -> Node {
+    let line_feed = Member.Range('\n', '\n')
+    let carriage_return = Member.Range('\r', '\r')
+    let members: Member[] = match parser.newline {
+        LineFeed => [line_feed]
+        Return => [carriage_return]
+        AnyOfThree => [line_feed, carriage_return]
+        AnyKind => [Member.OfKind(Vertical, false)]
+        Zero => [Member.Range(0, 0)]
+        Pair => {
+            let pair = Node.Sequence([Node.Letter('\r'), Node.Letter('\n')])
+            return Node.Sequence([Node.Around(Look { body: new(pair), negated: true }), parser.of_kind(Every, false)])
+        }
+    }
+    parser.chars(CharSet { negated: true, within_line: true, members })
+}
+
+/// A group whose body starts here, and the parenthesis that ends it.
+fn parse_body(parser: *Parser, resets: bool) -> Node ! Error {
+    parser.depth += 1
+    if parser.depth > deepest {
+        fail Invalid("parentheses are too deeply nested")
+    }
+    let body = parser.parse_choice(resets)?
+    parser.depth -= 1
+    if !parser.skips(")") {
+        fail Invalid(unclosed)
+    }
+    body
+}
+
+fn parse_group(parser: *Parser, name: str) -> Node ! Error {
+    parser.groups += 1
+    let number = parser.groups
+    if number > most_groups {
+        fail Invalid("too many capturing groups (maximum 65535)")
+    }
+    if name.len > 0 {
+        parser.name_group(number, name)?
+    }
+    let body = new(parser.parse_body(false)?)
+    if parser.bodies[number] == none {
+        parser.bodies[number] = body
+    }
+    Node.Group(body, number)
+}
+
+fn name_group(parser: *Parser, number: i64, name: str) ! Error {
+    let label = parser.labels[number] ?? name
+    if label != name {
+        fail Invalid("different names for subpatterns of the same number are not allowed")
+    }
+    parser.labels[number] = name
+    let known = parser.names[name] ?? []
+    if known.contains(number) {
+        return
+    }
+    if known.len > 0 && !parser.flags.repeated_names {
+        fail Invalid("two named subpatterns have the same name (PCRE2_DUPNAMES not set)")
+    }
+    parser.names[name] = slices.concat(known, [number])
+}
+
+fn parse_parenthesis(parser: *Parser) -> Node ! Error {
+    parser.position += 1
+    if parser.peek(0) == '*' && (parser.peek(1) == ':' || chars.in_class(Alpha, i64(parser.peek(1)))) {
+        parser.position += 1
+        return parser.parse_worded()?
+    }
+    if !parser.skips("?") {
+        return grouped(parser.parse_body(false)?) when parser.flags.plain_groups else parser.parse_group("")?
+    }
+    if parser.at_end() {
+        fail Invalid(unclosed)
+    }
+    let digit_next = is_digit(parser.peek(1))
+    match parser.peek(0) {
+        ':' => {
+            parser.position += 1
+            grouped(parser.parse_body(false)?)
+        }
+        '|' => {
+            parser.position += 1
+            grouped(parser.parse_body(true)?)
+        }
+        '>' => {
+            parser.position += 1
+            Node.Atomic(new(parser.parse_body(false)?))
+        }
+        '=' => parser.parse_look(1, Look { body: new(Node.Empty) })?
+        '!' => parser.parse_look(1, Look { body: new(Node.Empty), negated: true })?
+        '*' => parser.parse_look(1, Look { body: new(Node.Empty), reentrant: true })?
+        '<' => match parser.peek(1) {
+            '=' => parser.parse_look(2, Look { body: new(Node.Empty), behind: true })?
+            '!' => parser.parse_look(2, Look { body: new(Node.Empty), behind: true, negated: true })?
+            '*' => parser.parse_look(2, Look { body: new(Node.Empty), behind: true, reentrant: true })?
+            _ => {
+                parser.position += 1
+                parser.parse_group(parser.parse_name('>')?)?
+            }
+        }
+        '\'' => {
+            parser.position += 1
+            parser.parse_group(parser.parse_name('\'')?)?
+        }
+        'P' => {
+            parser.position += 1
+            parser.parse_python_group()?
+        }
+        '&' => {
+            parser.position += 1
+            parser.parse_named_call()?
+        }
+        'R' => {
+            parser.position += 1
+            if !parser.skips(")") {
+                fail Invalid("(?R (recursive pattern call) must be followed by a closing parenthesis")
+            }
+            parser.call(Number(0))
+        }
+        '(' => {
+            parser.position += 1
+            parser.parse_condition()?
+        }
+        'C' => {
+            parser.position += 1
+            parser.parse_callout()?
+            Node.Empty
+        }
+        '[' => {
+            parser.position += 1
+            parser.parse_set_expression()?
+        }
+        '+' => {
+            if !digit_next {
+                fail Invalid("digit expected after (?+")
+            }
+            parser.parse_numbered_call()?
+        }
+        _ => {
+            if is_digit(parser.peek(0)) || parser.peek(0) == '-' && digit_next {
+                return parser.parse_numbered_call()?
+            }
+            parser.parse_options()?
+        }
+    }
+}
+
+fn is_digit(byte: u8) -> bool {
+    byte >= '0' && byte <= '9'
+}
+
+fn call(parser: *Parser, target: Target) -> Node {
+    parser.called.push(target)
+    Node.Call(target)
+}
+
+fn parse_look(parser: *Parser, width: i64, look: Look) -> Node ! Error {
+    parser.position += width
+    parser.looks += 1
+    parser.has_reentrant_look = parser.has_reentrant_look || look.reentrant
+    let body = parser.parse_body(false)?
+    parser.looks -= 1
+    Node.Around(Look { body: new(body), behind: look.behind, negated: look.negated, reentrant: look.reentrant })
+}
+
+fn parse_python_group(parser: *Parser) -> Node ! Error {
+    if parser.at_end() {
+        fail Invalid(unclosed)
+    }
+    if parser.skips("<") {
+        return parser.parse_group(parser.parse_name('>')?)?
+    }
+    if parser.skips(">") {
+        return parser.parse_named_call()?
+    }
+    if parser.skips("=") {
+        return parser.reference(Named(parser.parse_name(')')?))
+    }
+    fail Invalid("unrecognized character after (?P")
+}
+
+fn parse_named_call(parser: *Parser) -> Node ! Error {
+    let start = parser.position
+    let name = parser.parse_word()?
+    if !parser.skips(")") {
+        parser.position = start
+        fail Invalid(unclosed)
+    }
+    parser.call(Named(name))
+}
+
+fn parse_numbered_call(parser: *Parser) -> Node ! Error {
+    let number = parser.parse_number()?
+    if !parser.skips(")") {
+        fail Invalid(unclosed)
+    }
+    parser.call(Number(number))
+}
+
+fn reference(parser: *Parser, target: Target) -> Node {
+    parser.referenced.push(target)
+    Node.Reference(target, parser.flags.ignore_case)
+}
+
+/// A group number, which `+` or `-` counts from here. A number before the first group is -1.
+fn parse_number(parser: *Parser) -> i64 ! Error {
+    let sign = parser.peek(0)
+    if sign == '+' || sign == '-' {
+        parser.position += 1
+    }
+    let start = parser.position
+    for is_digit(parser.peek(0)) {
+        parser.position += 1
+    }
+    let number = text.parse_int(parser.source[start..parser.position]) or (most_groups + 1)
+    if number > most_groups {
+        fail Invalid("subpattern number is too big")
+    }
+    if number == 0 && (sign == '+' || sign == '-') {
+        fail Invalid(zero_relative)
+    }
+    match sign {
+        '+' => parser.groups + number
+        '-' => math.max(parser.groups - number + 1, -1) when number <= parser.groups else -1
+        _ => number
+    }
+}
+
+fn parse_word(parser: *Parser) -> str ! Error {
+    let start = parser.position
+    if is_digit(parser.peek(0)) {
+        fail Invalid("subpattern name must start with a non-digit")
+    }
+    for !parser.at_end() {
+        let letter = parser.encoding.read(parser.source, parser.position)
+        let class = Kind.Wide(Word) when parser.encoding == Utf8 else Kind.Ascii(Word)
+        if letter.code >= chars.raw_base || !class.holds(letter.code) {
+            break
+        }
+        parser.position += letter.width
+    }
+    let name = parser.source[start..parser.position]
+    if name.len == 0 {
+        fail Invalid(no_name)
+    }
+    if name.len > longest_name {
+        fail Invalid("subpattern name is too long (maximum 128 code units)")
+    }
+    name
+}
+
+fn parse_name(parser: *Parser, terminator: u8) -> str ! Error {
+    let name = parser.parse_word()?
+    if !parser.skips(str([terminator])) {
+        fail Invalid(open_name)
+    }
+    name
+}
+
+fn parse_callout(parser: *Parser) ! Error {
+    let start = parser.position
+    for is_digit(parser.peek(0)) {
+        parser.position += 1
+    }
+    if start < parser.position && (text.parse_int(parser.source[start..parser.position]) or 256) > 255 {
+        fail Invalid("number after (?C is greater than 255")
+    }
+    if parser.skips(")") {
+        return
+    }
+    if start < parser.position || parser.at_end() {
+        fail Invalid("closing parenthesis for (?C expected")
+    }
+    let opening = str([parser.peek(0)])
+    if !text.contains("`'\"^%#${{", opening) {
+        fail Invalid("unrecognized string delimiter follows (?C")
+    }
+    let length = text.index(parser.rest()[1..], ("}}" when opening == "{{" else opening) + ")")
+    if length < 0 {
+        fail Invalid("missing terminating delimiter for callout with string argument")
+    }
+    parser.position += length + 3
+}
+
+/// Reads the options after `(?`, for the rest of the group or for the group they open.
+fn parse_options(parser: *Parser) -> Node ! Error {
+    var flags = parser.flags
+    var turned_on = true
+    if parser.skips("^") {
+        flags = Flags { ungreedy: flags.ungreedy, repeated_names: flags.repeated_names }
+        if parser.peek(0) == '-' {
+            fail Invalid("invalid hyphen in option setting")
+        }
+    }
+    for {
+        if parser.at_end() {
+            fail Invalid(unclosed)
+        }
+        let option = parser.peek(0)
+        parser.position += 1
+        match option {
+            ')' => {
+                parser.flags = flags
+                return Node.Empty
+            }
+            ':' => {
+                let outer = parser.flags
+                parser.flags = flags
+                let body = parser.parse_body(false)?
+                parser.flags = outer
+                return grouped(body)
+            }
+            '-' => {
+                if !turned_on {
+                    fail Invalid("invalid hyphen in option setting")
+                }
+                turned_on = false
+            }
+            'i' => {
+                flags.ignore_case = turned_on
+            }
+            'm' => {
+                flags.multiline = turned_on
+            }
+            's' => {
+                flags.dot_all = turned_on
+            }
+            'n' => {
+                flags.plain_groups = turned_on
+            }
+            'J' => {
+                flags.repeated_names = turned_on
+            }
+            'U' => {
+                flags.ungreedy = turned_on
+            }
+            'x' => {
+                flags.extended = turned_on
+                flags.tight = parser.skips("x") && turned_on
+            }
+            'a' => {
+                parser.set_ascii(mut flags, turned_on)
+            }
+            _ => fail Invalid(bad_option)
+        }
+    }
+}
+
+fn set_ascii(parser: *Parser, mut flags: Flags, limited: bool) {
+    let which = parser.peek(0)
+    let every = which != 'D' && which != 'S' && which != 'W' && which != 'P' && which != 'T'
+    if !every {
+        parser.position += 1
+    }
+    if every || which == 'D' {
+        flags.ascii_digit = limited
+    }
+    if every || which == 'S' {
+        flags.ascii_space = limited
+    }
+    if every || which == 'W' {
+        flags.ascii_word = limited
+    }
+    if every || which == 'P' {
+        flags.ascii_posix = limited
+    }
+    if every || which == 'P' || which == 'T' {
+        flags.ascii_posix_digit = limited
+    }
+}
+
+/// Reads what follows `(*` inside a pattern: a verb such as `SKIP`, or a group named by a word.
+fn parse_worded(parser: *Parser) -> Node ! Error {
+    if parser.peek(0) >= 'a' && parser.peek(0) <= 'z' {
+        return parser.parse_worded_group()?
+    }
+    let close = text.index_byte(parser.rest(), ')')
+    if close < 0 {
+        fail Invalid(bad_verb)
+    }
+    let word = parser.rest()[..close]
+    parser.position += close + 1
+    let colon = text.index_byte(word, ':')
+    let verb = word when colon < 0 else word[..colon]
+    let name = "" when colon < 0 else word[colon + 1..]
+    parser.has_verbs = true
+    parser.has_restart = parser.has_restart || verb == "PRUNE" || verb == "SKIP"
+    parser.has_then = parser.has_then || verb == "THEN"
+    let plain = match verb {
+        "" => Node.Empty
+        "MARK" => Node.Empty
+        "F" => return Node.Fail
+        "FAIL" => return Node.Fail
+        "ACCEPT" => {
+            parser.has_accept = true
+            return Node.Control(Accept)
+        }
+        "COMMIT" => Node.Control(Commit)
+        "PRUNE" => Node.Control(Prune)
+        "THEN" => Node.Control(Then)
+        "SKIP" => return Node.Control(Skip) when name.len == 0 else Node.Control(SkipTo(name))
+        _ => fail Invalid(bad_verb)
+    }
+    if plain.is_empty() && name.len == 0 {
+        fail Invalid("(*MARK) must have an argument")
+    }
+    if name.len == 0 {
+        return plain
+    }
+    let mark = Node.Control(Name(name))
+    mark when plain.is_empty() else Node.Sequence([mark, plain])
+}
+
+fn parse_worded_group(parser: *Parser) -> Node ! Error {
+    let length = text.index_byte(parser.rest(), ':')
+    let word = "" when length < 0 else parser.rest()[..length]
+    let blank = Look { body: new(Node.Empty) }
+    match word {
+        "pla" => parser.parse_look(length + 1, blank)?
+        "positive_lookahead" => parser.parse_look(length + 1, blank)?
+        "nla" => parser.parse_look(length + 1, Look { body: blank.body, negated: true })?
+        "negative_lookahead" => parser.parse_look(length + 1, Look { body: blank.body, negated: true })?
+        "plb" => parser.parse_look(length + 1, Look { body: blank.body, behind: true })?
+        "positive_lookbehind" => parser.parse_look(length + 1, Look { body: blank.body, behind: true })?
+        "nlb" => parser.parse_look(length + 1, Look { body: blank.body, behind: true, negated: true })?
+        "negative_lookbehind" => parser.parse_look(length + 1, Look { body: blank.body, behind: true, negated: true })?
+        "napla" => parser.parse_look(length + 1, Look { body: blank.body, reentrant: true })?
+        "non_atomic_positive_lookahead" => parser.parse_look(length + 1, Look { body: blank.body, reentrant: true })?
+        "naplb" => parser.parse_look(length + 1, Look { body: blank.body, behind: true, reentrant: true })?
+        "non_atomic_positive_lookbehind" => parser.parse_look(length + 1, Look { body: blank.body, behind: true, reentrant: true })?
+        "atomic" => {
+            parser.position += length + 1
+            Node.Atomic(new(parser.parse_body(false)?))
+        }
+        _ => fail Invalid("(*alpha_assertion) not recognized")
+    }
+}
+
+fn parse_condition(parser: *Parser) -> Node ! Error {
+    let test = parser.parse_test()?
+    let body = parser.parse_body(false)?
+    let branches: Node[] = match body {
+        Choice(parts) => parts
+        _ => [body]
+    }
+    if parser.crowded == "" && test == Never && branches.len > 1 {
+        parser.crowded = "DEFINE subpattern contains more than one branch"
+    } else if parser.crowded == "" && branches.len > 2 {
+        parser.crowded = "conditional subpattern contains more than two branches"
+    }
+    Node.Condition(test, new(branches[0]), new(branches[1] when branches.len > 1 else Node.Sequence([])))
+}
+
+/// Reads the test of a condition, up to the parenthesis that ends it.
+fn parse_test(parser: *Parser) -> Test ! Error {
+    if parser.at_end() {
+        fail Invalid(unclosed)
+    }
+    if parser.peek(0) == '?' || parser.peek(0) == '*' {
+        parser.position -= 1
+        let look = parser.parse_parenthesis()?
+        match look {
+            Around(_) => return Looks(new(look))
+            _ => fail Invalid("atomic assertion expected after (?( or (?(?C)")
+        }
+    }
+    let test = parser.parse_plain_test()?
+    if !parser.skips(")") {
+        fail Invalid("missing closing parenthesis for condition")
+    }
+    test
+}
+
+fn parse_plain_test(parser: *Parser) -> Test ! Error {
+    if parser.skips("<") {
+        return Test.IsSet(parser.tested(Named(parser.parse_name('>')?)))
+    }
+    if parser.skips("'") {
+        return Test.IsSet(parser.tested(Named(parser.parse_name('\'')?)))
+    }
+    if parser.skips("VERSION") {
+        return parser.parse_version()?
+    }
+    let first = parser.peek(0)
+    if is_digit(first) || first == '-' || first == '+' {
+        let number = parser.parse_number()?
+        return Test.IsSet(parser.tested(Number(number when number > 0 else -1)))
+    }
+    if parser.skips("R&") {
+        return Test.IsCalled(parser.watched(Named(parser.parse_word()?)))
+    }
+    let name = parser.parse_word()?
+    if parser.names[name] != none {
+        return Test.IsSet(parser.tested(Named(name)))
+    }
+    if name == "DEFINE" {
+        return Never
+    }
+    if name == "R" {
+        return Test.IsCalled(none)
+    }
+    if name[0] == 'R' && text.is_digits(name[1..]) {
+        return Test.IsCalled(parser.watched(Number(text.parse_int(name[1..]) or (most_groups + 1))))
+    }
+    Test.IsSet(parser.tested(Named(name)))
+}
+
+fn tested(parser: *Parser, target: Target) -> Target {
+    parser.referenced.push(target)
+    target
+}
+
+fn watched(parser: *Parser, target: Target) -> Target {
+    parser.called.push(target)
+    target
+}
+
+/// Compares the version in `(?(VERSION>=10.4)...)` with the PCRE2 that this matcher follows.
+fn parse_version(parser: *Parser) -> Test ! Error {
+    let or_later = parser.skips(">")
+    if !parser.skips("=") {
+        fail Invalid("syntax error or number too big in (?(VERSION condition")
+    }
+    let start = parser.position
+    for is_digit(parser.peek(0)) || parser.peek(0) == '.' {
+        parser.position += 1
+    }
+    let parts = text.split(parser.source[start..parser.position], '.')
+    let major = text.parse_int(parts[0]) or 1000
+    let minor = 0 when parts.len < 2 else text.parse_int((parts[1] + "0")[..2]) or 1000
+    if parts.len > 2 || major >= 1000 || minor >= 1000 {
+        fail Invalid("syntax error or number too big in (?(VERSION condition")
+    }
+    let asked = major * 100 + minor
+    let holds = asked <= followed_version when or_later else asked == followed_version
+    Test.Always when holds else Test.IsSet(Number(-1))
+}
+
+const followed_version = 1049

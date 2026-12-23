@@ -1,0 +1,109 @@
+/// A place in the text that a pattern asks for without taking characters.
+enum Edge {
+    /// The start of the text, whether or not a line starts there.
+    SubjectStart
+    /// The start of the text where a line starts too.
+    TextStart
+    TextEnd
+    /// The end of the text or the newline that ends it.
+    FinalEnd
+    LineStart
+    LineEnd
+    /// Where the search began.
+    SearchStart
+}
+
+enum Haste {
+    Greedy
+    Lazy
+    Possessive
+}
+
+/// The group that a part of a pattern refers to.
+enum Target {
+    Number(number: i64)
+    Named(name: str)
+}
+
+/// What decides between the branches of `(?(test)yes|no)`.
+enum Test {
+    IsSet(target: Target)
+    /// Whether the pattern is inside a call of the group, or of any group.
+    IsCalled(target: Target?)
+    Looks(look: *Node)
+    Never
+    Always
+}
+
+enum Verb {
+    Accept
+    Commit
+    Prune
+    Skip
+    SkipTo(name: str)
+    Then
+    Name(name: str)
+}
+
+struct Look {
+    body: *Node
+    behind: bool = false
+    negated: bool = false
+    /// Whether the pattern may come back into the body for another match of it.
+    reentrant: bool = false
+}
+
+enum Node {
+    /// An option setting, which matches nothing and cannot repeat.
+    Empty
+    Fail
+    Letter(code: i64)
+    Chars(set: i64)
+    Byte
+    Cluster
+    LineBreak
+    Sequence(parts: Node[])
+    Choice(branches: Node[])
+    /// Repeats without end when `most` is negative.
+    Repeat(body: *Node, least: i64, most: i64, haste: Haste)
+    Group(body: *Node, number: i64)
+    Atomic(body: *Node)
+    Around(look: Look)
+    At(edge: Edge)
+    /// Between a character of the set and one outside it, or anywhere else when `inside`.
+    Border(set: i64, inside: bool)
+    Reference(target: Target, ignore_case: bool)
+    Call(target: Target)
+    Condition(test: Test, chosen: *Node, otherwise: *Node)
+    /// Moves the start of the match here.
+    Keep
+    Control(verb: Verb)
+}
+
+fn is_empty(node: Node) -> bool {
+    match node {
+        Empty => true
+        _ => false
+    }
+}
+
+/// Whether a repeat operator may follow `node`.
+fn can_repeat(node: Node) -> bool {
+    match node {
+        Empty => false
+        Fail => false
+        Keep => false
+        At(_) => false
+        Border(_, _) => false
+        Control(verb) => verb == Accept
+        _ => true
+    }
+}
+
+/// Whether `node` is a repeat of no times.
+fn is_left_out(node: Node) -> bool {
+    match node {
+        Repeat(_, _, most, _) => most == 0
+        _ => false
+    }
+}

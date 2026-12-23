@@ -1,0 +1,840 @@
+import chars
+import std/slices
+import std/text
+import std/unicode
+
+/// What to do when the match cannot go on: take a later choice, or undo what the choice before it led to.
+enum Trail {
+    Resume(step: i64, position: i64)
+    /// A greedy run that ended at `position` and may give characters back down to `floor`.
+    Shorten(step: i64, position: i64, floor: i64)
+    /// A lazy run that ended at `position` and may take `left` more characters.
+    Extend(step: i64, position: i64, left: i64)
+    /// A lookbehind that began at `position` and may begin up to `left` characters later.
+    Advance(step: i64, position: i64, left: i64)
+    Restore(slot: i64, value: i64)
+    /// Undoes the call that is running.
+    Leave
+    /// Goes back into a call that had returned.
+    Enter(frame: i64)
+    Verb(step: i64, position: i64)
+}
+
+/// A call of a group that is running, with the slots it returns to at `saved`.
+struct Frame {
+    group: i64
+    after: i64
+    parent: i64
+    saved: i64
+    /// The height of the trail when the call began.
+    height: i64
+}
+
+enum Outcome {
+    Matched
+    Missed
+    /// Looks for a match again from a position.
+    Skipped(position: i64)
+    Abandoned
+    Overrun
+}
+
+struct Machine {
+    program: *Program
+    input: str = ""
+    line_start: bool = true
+    from: i64 = 0
+    slots: i64[]
+    trail: Trail[] = []
+    /// The ends of each run with a memory after which the match has failed.
+    dead_ends: Span[]
+    frames: Frame[] = []
+    saved: i64[] = []
+    /// The frame of the call that is running, or -1.
+    frame: i64 = -1
+    /// The step to go on with after backtracking.
+    step: i64 = 0
+    /// The end of the match.
+    end: i64 = 0
+    work: i64 = 0
+    /// What a verb made of the attempt, once backtracking has reached one.
+    verdict: Outcome = Outcome.Missed
+}
+
+/// The most choices a search may come back to, and the most it may keep open.
+const most_work = 40000000
+const most_open = 1 << 23
+/// How many characters of a run cost as much as one choice.
+const run_share = 64
+const call_cost = 10
+const failed = -1
+
+fn search(machine: *Machine, input: str, from: i64, line_start: bool) -> Span? ! Failure {
+    machine.input = input
+    machine.from = from
+    machine.line_start = line_start
+    machine.work = 0
+    for memory in 0..machine.dead_ends.len {
+        machine.dead_ends[memory] = Span { start: 0, end: -1 }
+    }
+    var start = from
+    for {
+        start = machine.next_start(start)
+        if start < 0 {
+            return none
+        }
+        machine.reset()
+        machine.slots[0] = start
+        match machine.attempt(start) {
+            Matched => return Span { start: machine.slots[0], end: machine.end }
+            Missed => {
+                start = machine.start_after(start)
+            }
+            Skipped(position) => {
+                start = position when position > start else machine.start_after(start)
+            }
+            Abandoned => return none
+            Overrun => fail Exhausted
+        }
+    }
+}
+
+fn reset(machine: *Machine) {
+    machine.trail.truncate(0)
+    machine.frames.truncate(0)
+    machine.saved.truncate(0)
+    machine.frame = -1
+    for index in 0..machine.slots.len {
+        machine.slots[index] = -1
+    }
+}
+
+/// The first position from `start` on where the pattern can begin to match, or -1.
+fn next_start(machine: *Machine, start: i64) -> i64 {
+    let input = machine.input
+    let program = machine.program
+    if start > input.len - program.shortest || program.restarts == Never && start > machine.from {
+        return failed
+    }
+    if program.starts.len == 0 {
+        return start
+    }
+    match program.steps[0] {
+        Text(bytes) => {
+            let found = text.index(input[start..], bytes)
+            return start + found when found >= 0 else failed
+        }
+        _ => {}
+    }
+    var position = start
+    for position < input.len {
+        if program.starts[input[position]] {
+            return position
+        }
+        if program.restarts == Never {
+            return failed
+        }
+        position = position + 1 when program.restarts == Anywhere else machine.start_after(position)
+    }
+    failed
+}
+
+/// The next position to try once no match starts at `start`.
+fn start_after(machine: *Machine, start: i64) -> i64 {
+    let input = machine.input
+    let program = machine.program
+    var position = start
+    if program.leading >= 0 && program.restarts == Anywhere {
+        position = machine.sweep(program.leading, start, -1)
+    }
+    if position >= input.len {
+        return input.len + 1
+    }
+    let leads = program.encoding == Utf8 && input[position] >= 0xc0
+    position += 1
+    for position < input.len && (leads && is_continuation(input[position]) || program.restarts == AtLines && !machine.after_newline(position)) {
+        position += 1
+    }
+    position
+}
+
+fn is_continuation(byte: u8) -> bool {
+    byte >= 0x80 && byte < 0xc0
+}
+
+/// The position after the character of `set` at `position`, or -1 when there is none.
+fn take(machine: *Machine, set: i64, position: i64) -> i64 {
+    let input = machine.input
+    if position >= input.len {
+        return failed
+    }
+    let program = machine.program
+    let byte = input[position]
+    if byte < 128 || program.encoding == Bytes {
+        return position + 1 when program.table[set * 256 + i64(byte)] else failed
+    }
+    if program.reaches[set] == Nothing {
+        return failed
+    }
+    let letter = chars.letter_at(Utf8, input, position)
+    if letter.code >= chars.raw_base {
+        return failed
+    }
+    let taken = program.reaches[set] == Everything || program.sets[set].accepts(Utf8, letter.code)
+    position + letter.width when taken else failed
+}
+
+/// The end of the longest run of `set` from `position` on, of `most` characters when `most` is not negative.
+fn sweep(machine: *Machine, set: i64, position: i64, most: i64) -> i64 {
+    machine.sweep_until(set, position, most, -1)
+}
+
+/// As `sweep`, but no further than `stop`.
+fn sweep_until(machine: *Machine, set: i64, position: i64, most: i64, stop: i64) -> i64 {
+    let input = machine.input
+    let table = machine.program.table
+    let bytes = machine.program.encoding == Bytes
+    let row = set * 256
+    var end = position
+    var left = most
+    for end < input.len && left != 0 && end != stop {
+        let byte = input[end]
+        if byte < 128 || bytes {
+            if !table[row + i64(byte)] {
+                break
+            }
+            end += 1
+        } else {
+            let next = machine.take(set, end)
+            if next < 0 {
+                break
+            }
+            end = next
+        }
+        left -= 1
+    }
+    machine.work += (end - position) / run_share
+    end
+}
+
+/// The position after exactly `count` characters of `set`, or -1.
+fn take_exactly(machine: *Machine, set: i64, position: i64, count: i64) -> i64 {
+    var end = position
+    for _ in 0..count {
+        end = machine.take(set, end)
+        if end < 0 {
+            return failed
+        }
+    }
+    end
+}
+
+/// The start of the character that ends at `position`, no lower than `floor`.
+fn step_back(machine: *Machine, position: i64, floor: i64) -> i64 {
+    var start = position - 1
+    if machine.program.encoding == Bytes {
+        return start
+    }
+    for start > floor && is_continuation(machine.input[start]) {
+        start -= 1
+    }
+    start
+}
+
+/// Ends a greedy run at `position`, or at the first place before it down to `floor` where `hint` follows, and keeps the rest as later choices.
+fn settle(machine: *Machine, step: i64, position: i64, floor: i64, hint: i64) -> i64 {
+    let input = machine.input
+    var end = position
+    if hint >= 0 {
+        for end >= input.len || i64(input[end]) != hint {
+            if end <= floor {
+                return failed
+            }
+            end -= 1
+        }
+    }
+    if end > floor {
+        machine.trail.push(Shorten(step, end, floor))
+    }
+    end
+}
+
+/// Whether the bytes of `row` in the table hold the one at `position`.
+fn may_start(machine: *Machine, row: i64, position: i64) -> bool {
+    row < 0 || position < machine.input.len && machine.program.table[row + i64(machine.input[position])]
+}
+
+/// Runs without end, leaving out the places after which the match has already failed.
+fn run_from_memory(machine: *Machine, step: i64, position: i64, set: i64, least: i64, haste: Haste, hint: i64, memory: i64) -> i64 {
+    let floor = machine.take_exactly(set, position, least)
+    if floor < 0 || haste == Possessive {
+        return floor when floor < 0 else machine.sweep(set, floor, -1)
+    }
+    let dead = machine.dead_ends[memory]
+    let is_dead = dead.start <= floor && floor <= dead.end
+    if haste == Lazy {
+        if is_dead {
+            return machine.extend(step, dead.end, -1)
+        }
+        machine.dead_ends[memory] = Span { start: floor, end: floor - 1 }
+        machine.trail.push(Extend(step, floor, -1))
+        return floor
+    }
+    if is_dead {
+        return failed
+    }
+    var end = machine.sweep_until(set, floor, -1, dead.start when dead.start <= dead.end else -1)
+    if dead.start <= dead.end && end == dead.start {
+        end = machine.step_back(end, floor)
+    } else {
+        machine.dead_ends[memory] = Span { start: end + 1, end }
+    }
+    let settled = machine.settle(step, end, floor, hint)
+    if settled < 0 {
+        machine.dead_ends[memory].start = floor
+    }
+    settled
+}
+
+/// Notes that the match failed with the run at `step` ending at `position`.
+fn remember(machine: *Machine, step: i64, position: i64, lazy: bool) {
+    match machine.program.steps[step] {
+        Run(_, _, _, _, _, memory) => {
+            if memory < 0 {
+                return
+            }
+            if lazy {
+                machine.dead_ends[memory].end = position
+            } else {
+                machine.dead_ends[memory].start = position
+            }
+        }
+        _ => {}
+    }
+}
+
+fn run(machine: *Machine, step: i64, position: i64, set: i64, least: i64, most: i64, haste: Haste, hint: i64) -> i64 {
+    let floor = machine.take_exactly(set, position, least)
+    if floor < 0 {
+        return failed
+    }
+    let left = -1 when most < 0 else most - least
+    match haste {
+        Greedy => machine.settle(step, machine.sweep(set, floor, left), floor, hint)
+        Possessive => machine.sweep(set, floor, left)
+        Lazy => {
+            if left != 0 {
+                machine.trail.push(Extend(step, floor, left))
+            }
+            floor
+        }
+    }
+}
+
+fn keep(machine: *Machine, slot: i64, value: i64) {
+    machine.trail.push(Restore(slot, machine.slots[slot]))
+    machine.slots[slot] = value
+}
+
+/// Looks for a match that starts at `start`.
+fn attempt(machine: *Machine, start: i64) -> Outcome {
+    let steps = machine.program.steps
+    var step = 0
+    var position = start
+    for {
+        match steps[step] {
+            Text(bytes) => {
+                position = position + bytes.len when text.starts_with(machine.input[position..], bytes) else failed
+                step += 1
+            }
+            Take(set) => {
+                position = machine.take(set, position)
+                step += 1
+            }
+            Run(set, least, most, haste, hint, memory) => {
+                position = machine.run_from_memory(step, position, set, least, haste, hint, memory) when memory >= 0 else machine.run(step, position, set, least, most, haste, hint)
+                step += 1
+            }
+            Fork(other, first_row, second_row) => {
+                if machine.may_start(second_row, position) {
+                    if machine.may_start(first_row, position) {
+                        machine.trail.push(Resume(other, position))
+                        step += 1
+                    } else {
+                        step = other
+                    }
+                } else {
+                    step += 1
+                }
+            }
+            Defer(other) => {
+                machine.trail.push(Resume(step + 1, position))
+                step = other
+            }
+            Jump(target) => {
+                step = target
+            }
+            Loop(top, slot, lazy) => {
+                if slot >= 0 && machine.slots[slot] == position {
+                    step += 1
+                } else if lazy {
+                    machine.trail.push(Resume(top, position))
+                    step += 1
+                } else {
+                    machine.trail.push(Resume(step + 1, position))
+                    step = top
+                }
+            }
+            Finish => {
+                if machine.frame < 0 {
+                    machine.end = position
+                    return Matched
+                }
+                step = machine.leave_call()
+            }
+            Call(group) => {
+                position = machine.enter_call(group, step + 1, position)
+                step = machine.program.entries[group] ?? 0
+            }
+            Return(group) => {
+                step = machine.leave_call() when machine.frame >= 0 && machine.frames[machine.frame].group == group else step + 1
+            }
+            UnlessSet(pairs, other) => {
+                step = step + 1 when machine.set_pair(pairs) >= 0 else other
+            }
+            UnlessCalled(groups, other) => {
+                step = step + 1 when machine.is_called(groups) else other
+            }
+            _ => {
+                position = machine.check(steps[step], step, position)
+                step += 1
+            }
+        }
+        if position >= 0 {
+            continue
+        }
+        position = machine.retreat()
+        step = machine.step
+        if position < 0 {
+            return machine.verdict
+        }
+    }
+}
+
+/// Carries out a step that goes on to the next one, and returns the position after it, or -1 when it fails.
+fn check(machine: *Machine, step: Step, index: i64, position: i64) -> i64 {
+    match step {
+        Byte => position + 1 when position < machine.input.len else failed
+        Cluster => machine.take_cluster(position)
+        LineBreak => machine.take_break(position)
+        At(edge) => position when machine.edge_holds(edge, position) else failed
+        Border(set, inside) => position when (machine.word_before(set, position) != (machine.take(set, position) >= 0)) != inside && !machine.is_between_invalid(position) else failed
+        Store(slot) => {
+            machine.keep(slot, position)
+            position
+        }
+        Seek(slot) => machine.slots[slot]
+        Arrive(slot) => position when machine.slots[slot] == position else failed
+        Close(pair) => {
+            machine.keep(pair, machine.slots[pair + 2])
+            machine.keep(pair + 1, position)
+            position
+        }
+        Mark(slot) => {
+            machine.keep(slot, machine.trail.len + 1)
+            position
+        }
+        Cut(slot) => {
+            machine.cut(machine.slots[slot])
+            position
+        }
+        Refute(slot) => {
+            machine.unwind(machine.slots[slot])
+            failed
+        }
+        Back(least, most, _) => machine.go_back(index, position, least, most)
+        Same(pairs, ignore_case) => machine.take_same(pairs, ignore_case, position)
+        Control(_, _) => {
+            machine.trail.push(Verb(index, position))
+            position
+        }
+        _ => failed
+    }
+}
+
+/// Goes back to the latest choice that is open, and returns its position, or -1 when none is left.
+fn retreat(machine: *Machine) -> i64 {
+    machine.work += 1
+    if machine.work > most_work || machine.trail.len > most_open {
+        machine.verdict = Overrun
+        return failed
+    }
+    for {
+        let last = machine.trail.pop() ?? {
+            machine.verdict = Missed
+            return failed
+        }
+        match last {
+            Resume(step, position) => {
+                machine.step = step
+                return position
+            }
+            Shorten(step, position, floor) => {
+                machine.remember(step, position, false)
+                let end = machine.settle(step, machine.step_back(position, floor), floor, machine.hint_of(step))
+                if end >= 0 {
+                    machine.step = step + 1
+                    return end
+                }
+            }
+            Extend(step, position, left) => {
+                machine.remember(step, position, true)
+                let end = machine.extend(step, position, left)
+                if end >= 0 {
+                    machine.step = step + 1
+                    return end
+                }
+            }
+            Advance(step, position, left) => {
+                let next = position + machine.program.encoding.width_at(machine.input, position)
+                if left > 1 {
+                    machine.trail.push(Advance(step, next, left - 1))
+                }
+                machine.step = step + 1
+                return next
+            }
+            Verb(step, position) => {
+                if machine.stops_at(step, position) {
+                    return failed
+                }
+            }
+            _ => machine.undo(last)
+        }
+    }
+}
+
+fn hint_of(machine: *Machine, step: i64) -> i64 {
+    match machine.program.steps[step] {
+        Run(_, _, _, _, hint, _) => hint
+        _ => -1
+    }
+}
+
+/// Takes one more character for the lazy run at `step`.
+fn extend(machine: *Machine, step: i64, position: i64, left: i64) -> i64 {
+    let set = match machine.program.steps[step] {
+        Run(set, _, _, _, _, _) => set
+        _ => return failed
+    }
+    let end = machine.take(set, position)
+    if end >= 0 && left != 1 {
+        machine.trail.push(Extend(step, end, left - 1 when left > 0 else left))
+    }
+    end
+}
+
+fn undo(machine: *Machine, entry: Trail) {
+    match entry {
+        Restore(slot, value) => {
+            machine.slots[slot] = value
+        }
+        Leave => {
+            let frame = machine.frames[machine.frame]
+            machine.frame = frame.parent
+            machine.saved.truncate(frame.saved)
+            let _ = machine.frames.pop()
+        }
+        Enter(frame) => {
+            machine.frame = frame
+        }
+        _ => {}
+    }
+}
+
+/// Drops everything past the first `height` entries, undoing what they stand for.
+fn unwind(machine: *Machine, height: i64) {
+    for machine.trail.len > height {
+        machine.undo(machine.trail.pop() ?? return)
+    }
+}
+
+/// Drops the choices past the first `height` entries, but keeps what undoes the steps before them.
+fn cut(machine: *Machine, height: i64) {
+    let trail = machine.trail
+    var kept = height
+    for index in height..trail.len {
+        match trail[index] {
+            Resume(_, _) => continue
+            Shorten(_, _, _) => continue
+            Extend(_, _, _) => continue
+            Advance(_, _, _) => continue
+            Verb(_, _) => continue
+            _ => {}
+        }
+        trail[kept] = trail[index]
+        kept += 1
+    }
+    machine.trail.truncate(kept)
+}
+
+fn stops_at(machine: *Machine, step: i64, position: i64) -> bool {
+    match machine.program.steps[step] {
+        Control(verb, scope) => machine.obey(verb, scope, position)
+        _ => false
+    }
+}
+
+/// Acts on a verb that backtracking has come to. Returns whether it ends the attempt.
+fn obey(machine: *Machine, verb: Verb, scope: Scope, position: i64) -> bool {
+    var target = position
+    match verb {
+        Name(_) => return false
+        SkipTo(name) => {
+            target = machine.named_position(name)
+            if target < 0 {
+                return false
+            }
+        }
+        _ => {}
+    }
+    let height = machine.slots[scope.slot] when scope.slot >= 0 else -1
+    if height >= 0 && (machine.frame < 0 || height > machine.frames[machine.frame].height) {
+        machine.unwind(height + (1 when scope.alternative else 0))
+        return false
+    }
+    if machine.frame >= 0 {
+        machine.abandon_call()
+        return false
+    }
+    machine.verdict = match verb {
+        Commit => Outcome.Abandoned
+        Skip => Outcome.Skipped(target)
+        SkipTo(_) => Outcome.Skipped(target)
+        _ => Outcome.Missed
+    }
+    true
+}
+
+/// Undoes everything since the running call began, and the call itself.
+fn abandon_call(machine: *Machine) {
+    let parent = machine.frames[machine.frame].parent
+    let depth = machine.frame
+    for machine.frame != parent || machine.frames.len > depth {
+        machine.undo(machine.trail.pop() ?? return)
+    }
+}
+
+/// Where the latest `(*MARK:name)` was passed, or -1.
+fn named_position(machine: *Machine, wanted: str) -> i64 {
+    var index = machine.trail.len - 1
+    for index >= 0 {
+        match machine.trail[index] {
+            Verb(step, position) => {
+                if machine.program.steps[step].marks(wanted) {
+                    return position
+                }
+            }
+            _ => {}
+        }
+        index -= 1
+    }
+    failed
+}
+
+fn marks(step: Step, wanted: str) -> bool {
+    match step {
+        Control(verb, _) => match verb {
+            Name(name) => name == wanted
+            _ => false
+        }
+        _ => false
+    }
+}
+
+/// Begins a call of `group` that goes on to `after`. Fails once the calls have cost too much.
+fn enter_call(machine: *Machine, group: i64, after: i64, position: i64) -> i64 {
+    machine.work += call_cost
+    if machine.work > most_work {
+        return failed
+    }
+    let frame = Frame { group, after, parent: machine.frame, saved: machine.saved.len, height: machine.trail.len }
+    for value in machine.slots {
+        machine.saved.push(value)
+    }
+    machine.frames.push(frame)
+    machine.frame = machine.frames.len - 1
+    machine.trail.push(Leave)
+    position
+}
+
+/// Ends the running call, with the slots as they were before it but for the start of the match, and returns the step after it.
+fn leave_call(machine: *Machine) -> i64 {
+    let frame = machine.frames[machine.frame]
+    for slot in 1..machine.slots.len {
+        let value = machine.saved[frame.saved + slot]
+        if machine.slots[slot] != value {
+            machine.keep(slot, value)
+        }
+    }
+    machine.trail.push(Enter(machine.frame))
+    machine.frame = frame.parent
+    frame.after
+}
+
+fn is_called(machine: *Machine, groups: i64[]) -> bool {
+    machine.frame >= 0 && (groups.len == 0 || groups.contains(machine.frames[machine.frame].group))
+}
+
+/// The first of `pairs` whose group is set, or -1.
+fn set_pair(machine: *Machine, pairs: i64[]) -> i64 {
+    for pair in pairs {
+        if machine.slots[pair] >= 0 {
+            return pair
+        }
+    }
+    failed
+}
+
+/// Starts a lookbehind up to `most` characters back, with the places down to `least` back as later choices.
+fn go_back(machine: *Machine, step: i64, position: i64, least: i64, most: i64) -> i64 {
+    var start = position
+    var count = 0
+    for count < most && start > 0 {
+        let letter = machine.letter_before(start)
+        if letter.code >= chars.raw_base {
+            break
+        }
+        start -= letter.width
+        count += 1
+    }
+    if count < least {
+        return failed
+    }
+    if count > least {
+        machine.trail.push(Advance(step, start, count - least))
+    }
+    start
+}
+
+fn letter_before(machine: *Machine, position: i64) -> chars.Letter {
+    if machine.program.encoding == Bytes {
+        return chars.Letter { code: i64(machine.input[position - 1]), width: 1 }
+    }
+    chars.letter_before(Utf8, machine.input, position)
+}
+
+/// Whether the bytes on both sides of a position are invalid UTF-8. PCRE2 finds neither `\b` nor `\B` there.
+fn is_between_invalid(machine: *Machine, position: i64) -> bool {
+    let input = machine.input
+    if position == 0 || position >= input.len || machine.program.encoding == Bytes || input[position] < 128 || input[position - 1] < 128 {
+        return false
+    }
+    chars.letter_at(Utf8, input, position).code >= chars.raw_base && machine.letter_before(position).code >= chars.raw_base
+}
+
+fn word_before(machine: *Machine, set: i64, position: i64) -> bool {
+    if position == 0 {
+        return false
+    }
+    machine.take(set, position - machine.letter_before(position).width) >= 0
+}
+
+fn take_cluster(machine: *Machine, position: i64) -> i64 {
+    let input = machine.input
+    if position >= input.len {
+        return failed
+    }
+    if machine.program.encoding == Bytes {
+        return position + (2 when text.starts_with(input[position..], "\r\n") else 1)
+    }
+    if chars.letter_at(Utf8, input, position).code >= chars.raw_base {
+        return failed
+    }
+    unicode.grapheme_end(input, position)
+}
+
+fn take_break(machine: *Machine, position: i64) -> i64 {
+    let input = machine.input
+    if position >= input.len {
+        return failed
+    }
+    if text.starts_with(input[position..], "\r\n") {
+        return position + 2
+    }
+    let letter = machine.program.encoding.read(input, position)
+    let ends = letter.code == '\r' || letter.code == '\n' || !machine.program.plain_breaks && is_vertical(letter.code)
+    position + letter.width when ends else failed
+}
+
+/// The position after another copy of the text of the first group set, or -1.
+fn take_same(machine: *Machine, pairs: i64[], ignore_case: bool, position: i64) -> i64 {
+    let pair = machine.set_pair(pairs)
+    if pair < 0 {
+        return failed
+    }
+    let input = machine.input
+    let wanted = input[machine.slots[pair]..machine.slots[pair + 1]]
+    machine.work += wanted.len / run_share
+    if !ignore_case {
+        return position + wanted.len when text.starts_with(input[position..], wanted) else failed
+    }
+    let encoding = machine.program.encoding
+    var index = 0
+    var end = position
+    for index < wanted.len {
+        if end >= input.len {
+            return failed
+        }
+        let first = encoding.read(wanted, index)
+        let second = encoding.read(input, end)
+        if encoding.fold(first.code) != encoding.fold(second.code) {
+            return failed
+        }
+        index += first.width
+        end += second.width
+    }
+    end
+}
+
+fn edge_holds(machine: *Machine, edge: Edge, position: i64) -> bool {
+    let end = machine.input.len
+    match edge {
+        SubjectStart => position == 0
+        TextStart => position == 0 && machine.line_start
+        TextEnd => position == end
+        FinalEnd => position == end || position + machine.newline_at(position) == end
+        LineStart => position == 0 && machine.line_start || position > 0 && position < end && machine.after_newline(position)
+        LineEnd => position == end || machine.newline_at(position) > 0
+        SearchStart => position == machine.from
+    }
+}
+
+/// The length of the newline at `position`, or 0 when there is none.
+fn newline_at(machine: *Machine, position: i64) -> i64 {
+    let rest = machine.input[position..]
+    if rest.len == 0 {
+        return 0
+    }
+    let is_pair = text.starts_with(rest, "\r\n")
+    let letter = machine.program.encoding.read(rest, 0)
+    match machine.program.newline {
+        LineFeed => 1 when rest[0] == '\n' else 0
+        Return => 1 when rest[0] == '\r' else 0
+        Zero => 1 when rest[0] == 0 else 0
+        Pair => 2 when is_pair else 0
+        AnyOfThree => 2 when is_pair else (1 when rest[0] == '\n' || rest[0] == '\r' else 0)
+        AnyKind => 2 when is_pair else (letter.width when is_vertical(letter.code) else 0)
+    }
+}
+
+fn after_newline(machine: *Machine, position: i64) -> bool {
+    let letter = machine.letter_before(position)
+    match machine.program.newline {
+        LineFeed => letter.code == '\n'
+        Return => letter.code == '\r'
+        Zero => letter.code == 0
+        Pair => text.ends_with(machine.input[..position], "\r\n")
+        AnyOfThree => letter.code == '\n' || letter.code == '\r'
+        AnyKind => is_vertical(letter.code)
+    }
+}
