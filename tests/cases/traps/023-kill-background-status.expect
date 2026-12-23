@@ -1,0 +1,10 @@
+status 0
+default signal: 143
+KILL: 137
+HUP: 129
+from a subshell: 143
+by job: 143
+exec: 143
+failure without a signal: 1
+signal 0: 1
+ended at once: 0

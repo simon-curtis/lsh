@@ -1,3 +1,4 @@
+import host
 import std/atomic
 import std/process
 import signals = std/os/signal
@@ -14,6 +15,8 @@ pub struct Inside {
     program: *process.ChildHandle? = none
     /// The signal that ended the job, or 0.
     signal: atomic.Int
+    /// The last signal sent to the program that ends one on Windows, or 0.
+    sent: i64 = 0
     /// Closed when a signal ends the job.
     ended: chan[bool]
     /// Receives the program's process id, or 0 when the job's only command runs inside the shell.
@@ -118,13 +121,29 @@ fn announce(inside: *Inside, pid: i64) {
 fn become_program(inside: *Inside, child: *process.ChildHandle) {
     sync.lock(inside.lock)
     inside.program = some(child)
-    let early = atomic.load_int(inside.signal)
+    inside.pass_on(child, atomic.load_int(inside.signal))
     sync.unlock(inside.lock)
-    match signals.from_number(early) {
-        some(signal) => process.kill_on(child, signal) or {}
-        none => {}
-    }
     inside.announce(child.pid)
+}
+
+/// Sends `signal` to the program `child`. The caller holds the lock, so the exit is read only after the signal is noted.
+fn pass_on(inside: *Inside, child: *process.ChildHandle, signal: i64) {
+    let which = signals.from_number(signal) ?? return
+    process.kill_on(child, which) or return
+    if signal < 18 || signal > 22 {
+        inside.sent = signal
+    }
+}
+
+/// How the program the job became ended. Windows ends a program for a signal with status 1, so the signal sent to it stands for that status.
+fn ended_as(inside: *Inside, exit: process.Exit) -> process.Exit {
+    if !host.windows || exit != process.Exit.Exited(1) {
+        return exit
+    }
+    sync.lock(inside.lock)
+    let sent = inside.sent
+    sync.unlock(inside.lock)
+    process.Exit.Signaled(signals.from_number(sent) ?? return exit)
 }
 
 /// Notes that the program the job became ended as `exit` says.
@@ -160,16 +179,13 @@ fn receive(inside: *Inside, signal: i64) {
     let program = inside.program
     let ends = program == none && !inside.traps(signal) && !(signal >= 17 && signal <= 22)
     let first = ends && atomic.compare_and_swap_int(inside.signal, 0, signal)
-    sync.unlock(inside.lock)
     match program {
-        some(child) => {
-            match signals.from_number(signal) {
-                some(which) => process.kill_on(child, which) or {}
-                none => {}
-            }
-            return
-        }
+        some(child) => inside.pass_on(child, signal)
         none => {}
+    }
+    sync.unlock(inside.lock)
+    if program != none {
+        return
     }
     if first {
         close(inside.ended)
@@ -256,7 +272,7 @@ fn see_through(shell: *Shell, child: *process.ChildHandle) -> process.Exit? {
         return inside.await_child(child)
     }
     inside.become_program(child)
-    let exit = process.wait_on(child) or process.Exit.Exited(1)
+    let exit = inside.ended_as(process.wait_on(child) or process.Exit.Exited(1))
     inside.note_exit(exit)
     some(exit)
 }
