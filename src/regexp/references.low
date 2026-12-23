@@ -68,7 +68,7 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
                     return
                 }
                 let letter = attempt.regex.encoding.letter_at(attempt.input, position)
-                if !program.sets[set].accepts(letter.code, program.ignore_case) {
+                if !program.sets[set].accepts(program.encoding, letter.code, program.ignore_case) {
                     return
                 }
                 position += letter.width

@@ -100,6 +100,7 @@ struct Bounds {
 const most_repeats = 32767
 const bad_repeat = "Invalid preceding regular expression"
 const bad_range = "Invalid range end"
+const bad_collation = "Invalid collation character"
 const open_bracket = "Unmatched [, [^, [:, [., or [="
 
 fn is_extended(grammar: Grammar) -> bool {
@@ -523,16 +524,30 @@ fn parse_bracket(parser: *Parser) -> Node ! Error {
             none => {}
         }
         if !parser.sees_range() {
-            set.ranges.push(Range { low: low.code, high: low.code })
+            if !parser.encoding.is_stray(low.code) {
+                set.ranges.push(Range { low: low.code, high: low.code })
+            }
             continue
         }
         parser.position += 1
         let high = parser.parse_element()?
-        if high.class != none || high.code < low.code {
+        let range = Range { low: parser.range_end(low.code)?, high: parser.range_end(high.code)? }
+        if high.class != none || range.high < range.low {
             fail Error.Invalid(bad_range)
         }
-        set.ranges.push(Range { low: low.code, high: high.code })
+        set.ranges.push(range)
     }
+}
+
+/// The code that `code` stands for as an end of a range, where C takes a stray byte for the character with its number.
+fn range_end(parser: *Parser, code: i64) -> i64 ! Error {
+    if !parser.encoding.is_stray(code) {
+        return code
+    }
+    if parser.grammar == Grammar.Awk {
+        fail Error.Invalid(bad_collation)
+    }
+    code - chars.raw_base
 }
 
 /// Whether a hyphen comes next that does not end the brackets.
@@ -589,7 +604,7 @@ fn parse_named_element(parser: *Parser, kind: u8) -> Element ! Error {
         return Element { code: 0, class: chars.class_named(name) ?? fail Error.Invalid("Invalid character class name") }
     }
     if name.len != 1 {
-        fail Error.Invalid("Invalid collation character")
+        fail Error.Invalid(bad_collation)
     }
     Element { code: i64(name[0]) }
 }

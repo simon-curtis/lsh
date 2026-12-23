@@ -11,6 +11,8 @@ struct CharSet {
     ranges: Range[] = []
     classes: chars.Class[] = []
     excluded: chars.Class[] = []
+    /// Whether it accepts every byte that is not part of a character. Otherwise it accepts only those that `ranges` lists.
+    stray_bytes: bool = false
 }
 
 fn lists(set: CharSet, code: i64) -> bool {
@@ -32,7 +34,10 @@ fn lists(set: CharSet, code: i64) -> bool {
     false
 }
 
-fn accepts(set: CharSet, code: i64, ignore_case: bool) -> bool {
+fn accepts(set: CharSet, encoding: chars.Encoding, code: i64, ignore_case: bool) -> bool {
+    if encoding.is_stray(code) {
+        return set.stray_bytes || set.ranges.len > 0 && set.ranges[0].low == code
+    }
     let listed = set.lists(code) || ignore_case && (set.lists(chars.lower_code(code)) || set.lists(chars.upper_code(code)))
     listed != set.negated
 }

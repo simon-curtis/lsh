@@ -1,11 +1,14 @@
 import chars
 import std/slices
+import std/unicode
 
 /// What lies on one side of a position, as far as edges can tell.
 enum Side {
     Outside
     Newline
     Word
+    /// After or before a stray byte that would be a letter in Latin-1, which C takes for one at the edges of a word.
+    StrayLetter
     Other
 }
 
@@ -73,19 +76,22 @@ fn clear(machine: *Automaton) {
     let _ = machine.state_id(State { reached: [], before: Side.Other, searching: false })
 }
 
-fn side_of(code: i64) -> Side {
+fn side_of(encoding: chars.Encoding, code: i64) -> Side {
     if code == '\n' {
         return Side.Newline
+    }
+    if encoding.is_stray(code) {
+        return Side.StrayLetter when unicode.is_letter(u32(code - chars.raw_base)) else Side.Other
     }
     Side.Word when chars.is_word(code) else Side.Other
 }
 
 fn side_before(encoding: chars.Encoding, input: str, position: i64) -> Side {
-    Side.Outside when position == 0 else side_of(encoding.letter_before(input, position).code)
+    Side.Outside when position == 0 else encoding.side_of(encoding.letter_before(input, position).code)
 }
 
 fn side_after(encoding: chars.Encoding, input: str, position: i64) -> Side {
-    Side.Outside when position == input.len else side_of(encoding.letter_at(input, position).code)
+    Side.Outside when position == input.len else encoding.side_of(encoding.letter_at(input, position).code)
 }
 
 /// The letter group of `letter`, which `ascii` does not list yet.
@@ -96,11 +102,11 @@ fn sort_letter(machine: *Automaton, letter: chars.Letter) -> i64 {
             none => {}
         }
     }
-    let side = side_of(letter.code) when machine.program.checks else Side.Other
+    let side = machine.program.encoding.side_of(letter.code) when machine.program.checks else Side.Other
     var accepted: bool[] = []
     var key: u8[] = [side_number(side)]
     for set in machine.program.sets {
-        let taken = set.accepts(letter.code, machine.program.ignore_case)
+        let taken = set.accepts(machine.program.encoding, letter.code, machine.program.ignore_case)
         accepted.push(taken)
         key.push('1' when taken else '0')
     }
@@ -119,7 +125,7 @@ fn sort_letter(machine: *Automaton, letter: chars.Letter) -> i64 {
 }
 
 fn state_id(machine: *Automaton, state: State) -> i64 {
-    var key: u8[] = [side_number(state.before) + (4 when state.searching else 0)]
+    var key: u8[] = [side_number(state.before) + (8 when state.searching else 0)]
     for step in state.reached {
         let mark = step + 1
         key.push(u8(mark & 255))
@@ -144,10 +150,11 @@ fn state_id(machine: *Automaton, state: State) -> i64 {
 
 fn side_number(side: Side) -> u8 {
     match side {
-        Outside => 0
-        Newline => 1
-        Word => 2
-        Other => 3
+        Other => 0
+        Word => 1
+        Newline => 2
+        Outside => 3
+        StrayLetter => 4
     }
 }
 
@@ -170,16 +177,20 @@ fn make_room(machine: *Automaton, current: i64, letters: i64) -> i64 {
     machine.state_id(state)
 }
 
+fn in_word(side: Side) -> bool {
+    side == Side.Word || side == Side.StrayLetter
+}
+
 fn holds(edge: Edge, before: Side, after: Side) -> bool {
     match edge {
         TextStart => before == Side.Outside
         TextEnd => after == Side.Outside
         LineStart => before == Side.Outside || before == Side.Newline
         LineEnd => after == Side.Outside || after == Side.Newline
-        WordStart => before != Side.Word && after == Side.Word
-        WordEnd => before == Side.Word && after != Side.Word
-        WordEdge => (before == Side.Word) != (after == Side.Word)
-        WordInside => (before == Side.Word) == (after == Side.Word)
+        WordStart => !before.in_word() && after.in_word()
+        WordEnd => before.in_word() && !after.in_word()
+        WordEdge => before.in_word() != after.in_word()
+        WordInside => before.in_word() == after.in_word()
         AfterNonWord => before != Side.Word
         BeforeNonWord => after != Side.Word
     }

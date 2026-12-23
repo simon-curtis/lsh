@@ -1636,7 +1636,7 @@ fn ap_regex(parser: *AwkParser, source: str, position: i64) -> i64 {
     }
     parser.prog.regexes.push(compiled)
     parser.prog.sources.push(source)
-    let literal = awk_plain_text(source)
+    let literal = parser.encoding.awk_plain_text(source)
     parser.prog.plain.push(literal != none)
     parser.prog.literals.push(literal ?? "")
     parser.prog.regexes.len - 1
@@ -1725,9 +1725,9 @@ fn awk_regex_text(src: str) -> str {
     str(out)
 }
 
-/// The string an awk regex matches when it has no operators, so a substring search can stand in for it. An empty regex is not plain, since it matches between characters.
-fn awk_plain_text(src: str) -> str? {
-    if src.len == 0 {
+/// The string an awk regex matches when it has no operators, so a substring search can stand in for it. A regex with a stray byte is not plain, since it must not match inside a character. An empty regex is not plain, since it matches between characters.
+fn awk_plain_text(encoding: chars.Encoding, src: str) -> str? {
+    if src.len == 0 || encoding == chars.Encoding.Utf8 && chars.holds_stray(src) {
         return none
     }
     var out: u8[] = []

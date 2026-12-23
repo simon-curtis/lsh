@@ -19,7 +19,7 @@ pub struct Options {
 
 /// A POSIX regular expression ready to match: the match that starts first wins, and of those the longest.
 ///
-/// A byte that is not part of a character counts as one. A `Regex` learns as it matches, so one thread uses it at a time.
+/// A byte that is not part of a character matches only the same byte written outside brackets. A pattern that is plain text, except in awk, also finds such a byte inside a character. A `Regex` learns as it matches, so one thread uses it at a time.
 pub struct Regex {
     groups: i64
     /// The text a pattern without operators matches.
@@ -76,7 +76,7 @@ pub fn compile_any(sources: str[], options: Options) -> *Regex ! Error {
     if options.whole {
         root = sequence([root, edge_node(Edge.TextEnd)])
     }
-    parser.sets.push(CharSet { negated: true })
+    parser.sets.push(CharSet { negated: true, stray_bytes: true })
     if math.max(root.traced, root.plain) > most_steps {
         fail Error.Invalid("Regular expression too big")
     }
@@ -255,7 +255,7 @@ fn literal_text(parser: *Parser, node: Node) -> str? {
                 return none
             }
             let range = only.ranges[0]
-            if range.low != range.high || range.low >= chars.raw_base && parser.encoding == Utf8 {
+            if range.low != range.high || parser.grammar == Grammar.Awk && parser.encoding.is_stray(range.low) {
                 return none
             }
             chars.spell(range.low)

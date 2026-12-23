@@ -37,6 +37,38 @@ pub fn named_encoding(locale: str) -> Encoding {
 /// Bytes that are not part of a character have codes from here up, so each stands for itself alone.
 pub const raw_base = 0x110000
 
+/// Whether `code` stands for a byte that is not part of a character, which every byte is in `Bytes`.
+pub fn is_stray(encoding: Encoding, code: i64) -> bool {
+    code >= raw_base && encoding == Encoding.Utf8
+}
+
+/// How a shell pattern reads itself and `subject`: by byte when either holds a stray byte, as bash and C's `fnmatch` do.
+pub fn for_glob(encoding: Encoding, pattern: str, subject: str) -> Encoding {
+    encoding when encoding == Encoding.Bytes || !holds_stray(pattern) && !holds_stray(subject) else Encoding.Bytes
+}
+
+/// Whether `input`, read as UTF-8, holds a byte that is not part of a character.
+pub fn holds_stray(input: str) -> bool {
+    var position = 0
+    for position < input.len {
+        let lead = input[position]
+        if lead < 128 {
+            position += 1
+            continue
+        }
+        if lead >= 0xC3 && lead < 0xE0 && position + 1 < input.len && input[position + 1] & 0xC0 == 0x80 {
+            position += 2
+            continue
+        }
+        let rune = unicode.decode_rune(input, position)
+        if unicode.is_invalid(rune) {
+            return true
+        }
+        position += rune.size
+    }
+    false
+}
+
 /// A character of a text and the bytes it takes.
 pub struct Letter {
     pub code: i64

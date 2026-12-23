@@ -1359,7 +1359,7 @@ fn ak_pattern_of(awk: *Awk, expression: AwkExpr) -> AwkPattern? {
     }
     let source = awk.ak_text(awk.ak_eval(expression))
     if !awk.ignore_case {
-        match awk_plain_text(source) {
+        match awk.encoding.awk_plain_text(source) {
             some(literal) => return AwkPattern { literal, regex: none }
             none => {}
         }
