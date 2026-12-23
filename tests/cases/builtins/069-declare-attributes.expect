@@ -1,0 +1,14 @@
+status 0
+declare -ixu both="5"
+ixu
+declare -rxl fixed="ab"
+declare -n ref="target"
+declare -n ref="target"
+declare -- target="1"
+declare -n ref="target"
+declare -n empty
+declare -A plain=([0]="5" )
+declare: list: cannot convert indexed to associative array
+declare -a list=([0]="1")
+typeset: missing: not found
+declare: fixed: readonly variable

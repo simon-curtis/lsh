@@ -405,6 +405,14 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         if emptied {
             variable.unset = true
         }
+        match variable.conversion_error(enabled) {
+            some(reason) => {
+                shell.error("{command}: {name}: {reason}")
+                status = 1
+                continue
+            }
+            none => {}
+        }
         variable.apply_attributes(enabled, disabled)
         if emptied {
             variable.unset = false
@@ -422,11 +430,15 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
             status = 1
             continue
         }
+        match variable.conversion_error(enabled) {
+            some(reason) => return shell.fault_status(shell.abandoning(fault("{assignment.name}: {reason}")))
+            none => {}
+        }
         let readonly = variable.readonly
         variable.readonly = false
         variable.apply_attributes(text.replace(enabled, "r", ""), disabled)
         if readonly {
-            shell.error("{assignment.name}: readonly variable")
+            shell.error("{assignment.name}: readonly variable" when command == "export" || command == "readonly" else "{command}: {assignment.name}: readonly variable")
             variable.readonly = true
             status = 1
             continue
@@ -455,6 +467,24 @@ fn is_given(shell: *Shell, name: str) -> bool {
         Assoc(_) => false
         _ => true
     }
+}
+
+/// Why `variable` cannot take the kind of array that `-a` or `-A` in `enabled` asks for, or none.
+fn conversion_error(variable: *Var, enabled: str) -> str? {
+    match variable.value {
+        Indexed(_) => {
+            if text.index_byte(enabled, 'A') >= 0 {
+                return some("cannot convert indexed to associative array")
+            }
+        }
+        Assoc(_) => {
+            if text.index_byte(enabled, 'a') >= 0 {
+                return some("cannot convert associative to indexed array")
+            }
+        }
+        _ => {}
+    }
+    none
 }
 
 /// The variable that a declaration of `name` is about, made when there is none, or none when a local would hide a read-only global.
@@ -489,7 +519,11 @@ fn apply_attributes(variable: *Var, enabled: str, disabled: str) {
                 match variable.value {
                     Assoc(_) => {}
                     _ => {
-                        variable.value = Value.Assoc([:])
+                        let items: [str: str] = [:]
+                        if !variable.unset {
+                            items["0"] = variable.first() ?? ""
+                        }
+                        variable.value = Value.Assoc(items)
                     }
                 }
             }
@@ -607,7 +641,8 @@ fn import_functions(shell: *Shell, inherited: [str: str]) {
     }
 }
 
-fn flag_text(variable: *Var) -> str {
+/// The letters of the attributes of `variable`, in bash's order.
+fn attribute_letters(variable: *Var) -> str {
     var flags = ""
     match variable.value {
         Indexed(_) => {
@@ -621,19 +656,27 @@ fn flag_text(variable: *Var) -> str {
     if variable.integer {
         flags += "i"
     }
-    if variable.case == 1 {
-        flags += "l"
+    if variable.nameref {
+        flags += "n"
     }
     if variable.readonly {
         flags += "r"
     }
-    if variable.case == 2 {
-        flags += "u"
-    }
     if variable.exported {
         flags += "x"
     }
-    "-" + flags when flags.len > 0 else "--"
+    if variable.case == 1 {
+        flags += "l"
+    }
+    if variable.case == 2 {
+        flags += "u"
+    }
+    flags
+}
+
+fn flag_text(variable: *Var) -> str {
+    let letters = variable.attribute_letters()
+    "-" + letters when letters.len > 0 else "--"
 }
 
 /// `content` in double quotes, with the characters special inside them escaped.
@@ -693,17 +736,21 @@ fn declaration(name: str, variable: *Var) -> str {
     "declare {flag_text(variable)} {name}={array_text(variable)}"
 }
 
+/// Prints the declarations of `names`, or of every variable that has the attributes in `enabled`. `local` knows only the locals of the running function, and lists them whatever their attributes are.
 fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -> i64 {
+    let in_function = command == "local"
+    let seen = shell.own_locals() when in_function else shell.visible_vars()
     if names.len > 0 {
         var status = 0
         var output = ""
         for name in names {
-            match shell.lookup(name) {
+            let found: *Var? = seen[name] when in_function else shell.find_var(name)
+            match found {
                 some(variable) => {
                     output += declaration(name, variable) + "\n"
                 }
                 none => {
-                    shell.error("declare: {name}: not found")
+                    shell.error("{command}: {name}: not found")
                     status = 1
                 }
             }
@@ -711,18 +758,21 @@ fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -
         let _ = shell.out(output)
         return status
     }
-    let seen = shell.visible_vars()
     var all: str[] = []
     for name in seen {
         all.push(name)
     }
     all.sort_strs()
     var output = ""
-    let exported_only = command == "export" || text.index_byte(enabled, 'x') >= 0
-    let readonly_only = command == "readonly" || text.index_byte(enabled, 'r') >= 0
+    let nameref_only = !in_function && text.index_byte(enabled, 'n') >= 0
+    let exported_only = !in_function && (command == "export" || text.index_byte(enabled, 'x') >= 0)
+    let readonly_only = !in_function && (command == "readonly" || text.index_byte(enabled, 'r') >= 0)
     for name in all {
         let variable = seen[name] ?? continue
         if exported_only && !variable.exported {
+            continue
+        }
+        if nameref_only && !variable.nameref {
             continue
         }
         if readonly_only && !variable.readonly {

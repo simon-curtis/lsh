@@ -1348,32 +1348,7 @@ fn transform(shell: *Shell, name: str, value: str, operator: u8) -> str {
 
 fn attributes(shell: *Shell, name: str) -> str {
     let variable = shell.lookup(name) ?? return ""
-    var out = ""
-    match variable.value {
-        Indexed(_) => {
-            out += "a"
-        }
-        Assoc(_) => {
-            out += "A"
-        }
-        _ => {}
-    }
-    if variable.integer {
-        out += "i"
-    }
-    if variable.case == 1 {
-        out += "l"
-    }
-    if variable.case == 2 {
-        out += "u"
-    }
-    if variable.readonly {
-        out += "r"
-    }
-    if variable.exported {
-        out += "x"
-    }
-    out
+    variable.attribute_letters()
 }
 
 /// Brace expansion of one word into the words it stands for.

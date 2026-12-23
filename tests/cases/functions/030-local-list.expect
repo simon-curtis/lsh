@@ -1,0 +1,16 @@
+status 0
+none
+declare -- alpha
+declare -a list=([0]="1" [1]="2")
+declare -i number="3"
+declare -- zeta="1"
+declare -- alpha
+declare -a list=([0]="1" [1]="2")
+declare -i number="3"
+declare -- zeta="1"
+declare -- zeta="1"
+local: outside: not found
+not here
+declare -- mine
+declare -- zeta="1"
+declare -x given="2"

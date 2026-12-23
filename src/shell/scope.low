@@ -103,6 +103,20 @@ pub fn visible_vars(shell: *Shell) -> [str: *Var] {
     seen
 }
 
+/// The variables that the running function declared.
+fn own_locals(shell: *Shell) -> [str: *Var] {
+    let found: [str: *Var] = [:]
+    if shell.frames.len == 0 {
+        return found
+    }
+    for name, variable in shell.frames[shell.frames.len - 1].vars {
+        if variable.local {
+            found[name] = variable
+        }
+    }
+    found
+}
+
 /// Removes every variable `name`, those of enclosing functions included.
 fn forget(shell: *Shell, name: str) {
     for vars in shell.layers() {
