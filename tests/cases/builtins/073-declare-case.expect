@@ -1,0 +1,15 @@
+status 0
+Hello world
+Hello world abc
+declare -c word="Hello world abc"
+Quux
+Zed
+Abc
+declare -c word='Abc' c
+Foo Bar Zed
+aB
+declare -c word="aB"
+declare -- word="aB"
+declare -l word="aB"
+declare -t traced="1"
+t

@@ -1,0 +1,10 @@
+status 0
+declare -a list=([0]="1" [1]="2" [2]="a b" [3]="hi")
+declare -a list=([0]="1" [1]="2" [2]="3")
+declare -A map=([a]="1" )
+declare -- plain="(1 2)"
+declare -ar fixed=([0]="4" [1]="5")
+declare -a open=([0]="(1")
+declare -a list=([0]="(7 8)" [1]="2" [2]="3")
+declare -a list=([0]="7" [1]="8")
+declare -a inner=([0]="1" [1]="2")

@@ -1,0 +1,5 @@
+status 0
+declare -ax v=([0]="3")
+declare -ax v=([0]="3")
+declare -Ax v=([k]="3" )
+tmp

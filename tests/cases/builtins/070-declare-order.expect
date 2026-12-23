@@ -1,0 +1,13 @@
+status 0
+1
+2
+declare -a d=([0]="unset")
+declare -a e=([2]="x")
+12
+3
+old old
+2
+2
+3 0
+1
+1 2|$x

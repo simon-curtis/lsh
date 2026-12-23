@@ -307,13 +307,101 @@ fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word,
     target.unset = false
 }
 
+/// What the options of a declaration command ask for.
+struct Declaring {
+    command: str
+    /// The letters after `-`, with the one that `export` or `readonly` stands for.
+    enabled: str
+    /// The letters after `+`.
+    disabled: str
+    /// It declares locals of the running function.
+    in_function: bool = false
+    /// A local starts as a copy of the variable it hides.
+    inherits: bool = false
+}
+
+fn enables(declaring: Declaring, letter: u8) -> bool {
+    text.index_byte(declaring.enabled, letter) >= 0
+}
+
+fn disables(declaring: Declaring, letter: u8) -> bool {
+    text.index_byte(declaring.disabled, letter) >= 0
+}
+
+/// Whether it asks for an attribute change that bash refuses for a read-only variable.
+fn alters(declaring: Declaring) -> bool {
+    holds_any(declaring.enabled, "aAilucn") || holds_any(declaring.disabled, "aAilucr")
+}
+
+/// Whether `letters` holds one of `wanted`.
+fn holds_any(letters: str, wanted: str) -> bool {
+    for letter in bytes(letters) {
+        if text.index_byte(wanted, letter) >= 0 {
+            return true
+        }
+    }
+    false
+}
+
+/// The letters of `letters` without those in `dropped`.
+fn letters_without(letters: str, dropped: str) -> str {
+    if !holds_any(letters, dropped) {
+        return letters
+    }
+    var kept: u8[] = []
+    for letter in bytes(letters) {
+        if text.index_byte(dropped, letter) < 0 {
+            kept.push(letter)
+        }
+    }
+    str(kept)
+}
+
+/// Whether `letters` asks for two or more of the attributes that change case, which leaves none of them.
+fn mixes_cases(letters: str) -> bool {
+    if letters.len < 2 {
+        return false
+    }
+    var count = 0
+    for letter in ["l", "u", "c"] {
+        count = count + 1 when text.index(letters, letter) >= 0 else count
+    }
+    count > 1
+}
+
+/// The options of `command`, with those that cancel each other settled.
+fn declaring_of(command: str, enabled: str, disabled: str) -> Declaring {
+    var on = enabled
+    var off = disabled
+    if command == "export" {
+        if text.index_byte(on, 'n') >= 0 && text.index_byte(on, 'f') < 0 {
+            on = letters_without(on, "n")
+            off += "x"
+        } else {
+            on += "x"
+        }
+    }
+    if command == "readonly" {
+        on += "r"
+    }
+    if mixes_cases(on) {
+        on = letters_without(on, "luc")
+        off += "luc"
+    }
+    Declaring { command, enabled: on, disabled: off }
+}
+
 /// `declare`, `typeset`, `local`, `export` and `readonly`.
 pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
+    let command = argv[0]
+    if command == "local" && shell.frames.len == 0 && !(argv.len > 1 && argv[1] == "--help") {
+        shell.error("local: can only be used in a function")
+        return 1
+    }
     match shell.check_options(argv) {
         some(status) => return status
         none => {}
     }
-    let command = argv[0]
     var enabled = ""
     var disabled = ""
     var index = 1
@@ -330,133 +418,315 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         index += 1
     }
     var names = argv[index..]
-    if command == "export" {
-        enabled += "x"
-    }
-    if command == "readonly" {
-        enabled += "r"
-    }
-    let flags = enabled
-    let has = fn(flag: u8) -> bool { text.index_byte(flags, flag) >= 0 }
-    if command == "local" && shell.frames.len == 0 {
-        shell.error("local: can only be used in a function")
-        return 1
-    }
-    if command == "local" {
-        var rest: str[] = []
-        for name in names {
-            if name == "-" {
-                shell.frames[shell.frames.len - 1].options = some(*shell.opts)
-            } else {
-                rest.push(name)
-            }
-        }
-        if rest.len == 0 && names.len > 0 {
+    if command == "local" && names.contains("-") {
+        shell.frames[shell.frames.len - 1].options = some(*shell.opts)
+        names = slices.filter(names, fn(name: str) -> bool { name != "-" })
+        if names.len == 0 && decls.len == 0 {
             return 0
         }
-        names = rest
     }
-    if has('f') || has('F') {
-        return shell.declare_functions(command, names, has('F'), enabled, disabled)
+    var declaring = declaring_of(command, enabled, disabled)
+    if declaring.enables('f') || declaring.enables('F') {
+        return shell.declare_functions(declaring, names, decls)
     }
-    if has('p') || (names.len == 0 && decls.len == 0) {
-        return shell.print_declarations(names, enabled, command)
+    let exports = command == "export" || command == "readonly"
+    if names.len == 0 && decls.len == 0 {
+        return shell.list_declarations(declaring)
     }
-    let in_function = shell.frames.len > 0 && !has('g') && (command == "declare" || command == "typeset" || command == "local")
-    if command == "export" && text.index_byte(disabled, 'n') < 0 && has('n') {
-        for name in names {
-            match shell.lookup(name) {
-                some(variable) => {
-                    variable.exported = false
-                }
-                none => {}
-            }
-        }
-        return 0
+    if declaring.enables('p') && !exports {
+        return shell.print_declarations(names, decls, command)
     }
-    let inherits = has('I') || shell.opts.localvar_inherit
-    let keeps = !in_function && !has('g') && (has('x') || has('r'))
+    declaring.in_function = shell.frames.len > 0 && !declaring.enables('g') && !exports
+    declaring.inherits = declaring.enables('I') || shell.opts.localvar_inherit
+    shell.declare_all(declaring, names, decls) catch {
+        failure => shell.fault_status(failure)
+    }
+}
+
+/// Declares `names`, some with `=value`, and `decls`. Every value expands before a scalar is declared, and an array is assigned as soon as it is reached.
+fn declare_all(shell: *Shell, declaring: Declaring, names: str[], decls: syntax.Assign[]) -> i64 ! Fault {
     var status = 0
     var assigns: syntax.Assign[] = []
     for assignment in decls {
-        assigns.push(assignment)
+        if assignment.array != none {
+            status = shell.declare_value(declaring, assignment, status)?
+            continue
+        }
+        assigns.push(shell.expanded(assignment)?)
     }
     for name in names {
-        let equals = text.index_byte(name, '=')
-        if equals > 0 {
-            let append = name[equals - 1] == '+'
-            let bare = name[..equals - 1] when append else name[..equals]
-            if syntax.is_name(bare) {
-                assigns.push(syntax.Assign { name: bare, index: none, append, value: syntax.Word { parts: [syntax.Part.Quoted(name[equals + 1..])] }, array: none })
-                continue
-            }
-        }
-        if !syntax.is_name(name) {
-            shell.error("{command}: `{name}': not a valid identifier")
-            status = 1
-            continue
-        }
-        if keeps {
-            shell.settle_given(name)
-        }
-        let emptied = in_function && (has('a') || has('A')) && shell.is_given(name)
-        let variable = shell.declared_var(name, in_function, has('g'), has('n'), inherits) ?? {
-            shell.error("{command}: {name}: readonly variable")
-            status = 1
-            continue
-        }
-        if emptied {
-            variable.unset = true
-        }
-        match variable.conversion_error(enabled) {
-            some(reason) => {
-                shell.error("{command}: {name}: {reason}")
-                status = 1
+        match assignment_word(name) {
+            some(assignment) => {
+                assigns.push(assignment)
                 continue
             }
             none => {}
         }
-        variable.apply_attributes(enabled, disabled)
-        if emptied {
-            variable.unset = false
-        }
-        if !has('n') && syntax.one_of(command, ["declare", "typeset", "local"]) {
-            shell.note_change(shell.resolve(name))
+        if !shell.declare_name(declaring, name) {
+            status = 1
         }
     }
     for assignment in assigns {
-        if keeps {
-            shell.settle_given(assignment.name)
-        }
-        let variable = shell.declared_var(assignment.name, in_function, has('g'), has('n'), inherits) ?? {
-            shell.error("{command}: {assignment.name}: readonly variable")
-            status = 1
-            continue
-        }
-        match variable.conversion_error(enabled) {
-            some(reason) => return shell.fault_status(shell.abandoning(fault("{assignment.name}: {reason}")))
-            none => {}
-        }
-        let readonly = variable.readonly
-        variable.readonly = false
-        variable.apply_attributes(text.replace(enabled, "r", ""), disabled)
-        if readonly {
-            shell.error("{assignment.name}: readonly variable" when command == "export" || command == "readonly" else "{command}: {assignment.name}: readonly variable")
-            variable.readonly = true
-            status = 1
-            continue
-        }
-        shell.assign_into(variable, assignment) catch {
-            failure => return shell.fault_status(shell.abandoning(failure))
-        }
-        if !has('n') {
-            shell.note_change(shell.resolve(assignment.name))
-        }
-        if has('r') {
-            variable.readonly = true
-        }
+        status = shell.declare_value(declaring, assignment, status)?
     }
     status
+}
+
+/// `assignment` with its value and subscript expanded.
+fn expanded(shell: *Shell, assignment: syntax.Assign) -> syntax.Assign ! Fault {
+    let literal = syntax.plain(assignment.value)
+    if assignment.index == none && literal.len > 0 && text.index_byte(literal, '~') < 0 {
+        return assignment
+    }
+    var done = assignment
+    match assignment.index {
+        some(subscript) => {
+            if syntax.plain(subscript).len == 0 && subscript.parts.len > 0 {
+                done.index = some(quoted_word(shell.expand_one(subscript)?))
+            }
+        }
+        none => {}
+    }
+    done.value = quoted_word(shell.expand_value(assignment.value)?)
+    done
+}
+
+fn quoted_word(content: str) -> syntax.Word {
+    syntax.Word { parts: [syntax.Part.Quoted(content)] }
+}
+
+/// The assignment that `word`, an expanded argument such as `x=1`, `x+=1` or `a[0]=1`, stands for.
+fn assignment_word(word: str) -> syntax.Assign? {
+    let bracket = text.index_byte(word, '[')
+    var equals = text.index_byte(word, '=')
+    if bracket > 0 && bracket < equals {
+        let end = text.index(word[bracket..], "]=")
+        let added = text.index(word[bracket..], "]+=")
+        if added >= 0 && (end < 0 || added < end) {
+            equals = bracket + added + 2
+        } else if end >= 0 {
+            equals = bracket + end + 1
+        }
+    }
+    if equals <= 0 {
+        return none
+    }
+    let append = word[equals - 1] == '+'
+    let target = word[..equals - 1] when append else word[..equals]
+    if !is_target(target) {
+        return none
+    }
+    let value = quoted_word(word[equals + 1..])
+    match element_named(target) {
+        some(element) => some(syntax.Assign { name: element.name, index: some(element.subscript), append, value, array: none })
+        none => some(syntax.Assign { name: target, index: none, append, value, array: none })
+    }
+}
+
+/// An element as text names it, such as `a[1]`.
+struct ElementName {
+    name: str
+    subscript: syntax.Word
+}
+
+/// The element `target` names, or none for a plain name.
+fn element_named(target: str) -> ElementName? {
+    if target.len < 4 || target[target.len - 1] != ']' {
+        return none
+    }
+    let open = text.index_byte(target, '[')
+    if open <= 0 {
+        return none
+    }
+    let subscript = target[open + 1..target.len - 1]
+    some(ElementName { name: target[..open], subscript: syntax.whole_word(subscript) or syntax.lit(subscript) })
+}
+
+/// Declares `name` with no value, and returns whether it could.
+fn declare_name(shell: *Shell, declaring: Declaring, name: str) -> bool {
+    if declaring.command == "export" || declaring.command == "readonly" || syntax.is_name(name) {
+        if !syntax.is_name(name) {
+            shell.error("{declaring.command}: `{name}': not a valid identifier")
+            return false
+        }
+        return shell.declare_plain(declaring, name)
+    }
+    if !is_target(name) {
+        shell.error("{declaring.command}: `{name}': not a valid identifier")
+        return false
+    }
+    var array = declaring
+    if !declaring.enables('A') {
+        array.enabled += "a"
+    }
+    shell.declare_plain(array, name[..text.index_byte(name, '[')])
+}
+
+fn declare_plain(shell: *Shell, declaring: Declaring, name: str) -> bool {
+    let command = declaring.command
+    if command == "export" && !declaring.enables('x') && shell.lookup(name) == none {
+        return true
+    }
+    if declaring.keeps_given() {
+        shell.settle_given(name)
+    }
+    let emptied = declaring.in_function && (declaring.enables('a') || declaring.enables('A')) && shell.is_given(name)
+    let variable = shell.declared_var(declaring, name) ?? {
+        shell.error("{command}: {name}: readonly variable")
+        return false
+    }
+    if declaring.enables('n') {
+        match shell.reference_problem(declaring, name, variable, scalar_of(variable), !variable.unset) {
+            some(problem) => {
+                shell.error("{command}: {problem}")
+                return false
+            }
+            none => {}
+        }
+    }
+    if variable.readonly && declaring.alters() {
+        shell.error("{command}: {name}: readonly variable")
+        return false
+    }
+    if declaring.destroys(variable) {
+        shell.error("{command}: {name}: cannot destroy array variables in this way")
+        return false
+    }
+    if emptied {
+        variable.unset = true
+    }
+    match variable.conversion_error(declaring) {
+        some(reason) => {
+            shell.error("{command}: {name}: {reason}")
+            return false
+        }
+        none => {}
+    }
+    variable.apply_attributes(declaring.enabled, declaring.disabled)
+    if emptied {
+        variable.unset = false
+    }
+    if !declaring.enables('n') && syntax.one_of(command, ["declare", "typeset", "local"]) {
+        shell.note_change(name when declaring.in_function else shell.resolve(name))
+    }
+    true
+}
+
+/// Declares the variable of `assignment` and assigns its value, which is expanded already. Returns `status`, or 1 when it cannot.
+fn declare_value(shell: *Shell, declaring: Declaring, assignment: syntax.Assign, status: i64) -> i64 ! Fault {
+    let command = declaring.command
+    let name = assignment.name
+    if assignment.index != none && (command == "export" || command == "readonly") {
+        shell.error("{command}: `{name}[{syntax.plain_text(assignment.index ?? syntax.lit(""))}]': not a valid identifier")
+        return 1
+    }
+    if declaring.keeps_given() {
+        shell.settle_given(name)
+    }
+    let given = declaring.in_function && shell.is_given(name)
+    let variable = shell.declared_var(declaring, name) ?? {
+        shell.error("{command}: {name}: readonly variable")
+        return 1
+    }
+    let ready = assignment.with_elements(declaring.enables('a') || declaring.enables('A') || variable.is_array())
+    if given && (declaring.enables('a') || declaring.enables('A') || ready.array != none) {
+        variable.unset = true
+    }
+    match variable.conversion_error(declaring) {
+        some(reason) => fail shell.abandoning(fault("{name}: {reason}"))
+        none => {}
+    }
+    if declaring.enables('n') {
+        match shell.reference_problem(declaring, name, variable, syntax.plain_text(assignment.value), true) {
+            some(problem) => {
+                shell.error("{command}: {problem}")
+                return 1
+            }
+            none => {}
+        }
+    }
+    if declaring.destroys(variable) {
+        shell.error("{command}: {name}: cannot destroy array variables in this way")
+        return 1
+    }
+    if variable.readonly {
+        shell.error("{name}: readonly variable" when command == "export" || command == "readonly" else "{command}: {name}: readonly variable")
+        return 1
+    }
+    variable.apply_attributes(letters_without(declaring.enabled, "r"), declaring.disabled)
+    shell.assign_into(variable, ready) catch {
+        Arithmetic(message) => fail shell.abandoning(Fault.Arithmetic("{command}: {message}"))
+        failure => fail shell.abandoning(failure)
+    }
+    if !declaring.enables('n') {
+        shell.note_change(name when declaring.in_function else shell.resolve(name))
+    }
+    if declaring.enables('r') {
+        variable.readonly = true
+    }
+    status
+}
+
+/// Whether the command assigns the value it was given for a name, as in `X=2 export X`, to the variable outside.
+fn keeps_given(declaring: Declaring) -> bool {
+    !declaring.in_function && !declaring.enables('g') && (declaring.enables('x') || declaring.enables('r'))
+}
+
+/// `assignment` with the elements that a value such as `(1 2)` spells out, when it goes to an `array`.
+fn with_elements(assignment: syntax.Assign, array: bool) -> syntax.Assign {
+    if !array || assignment.array != none || assignment.index != none {
+        return assignment
+    }
+    let value = syntax.plain_text(assignment.value)
+    if value.len < 2 || value[0] != '(' || value[value.len - 1] != ')' {
+        return assignment
+    }
+    let tree = syntax.parse("x={value}") or return assignment
+    if tree.items.len != 1 || tree.items[0].body.first.commands.len != 1 {
+        return assignment
+    }
+    match tree.items[0].body.first.commands[0] {
+        Simple(simple) => {
+            if simple.assigns.len != 1 || simple.words.len > 0 {
+                return assignment
+            }
+            var ready = assignment
+            ready.array = simple.assigns[0].array
+            ready
+        }
+        _ => assignment
+    }
+}
+
+fn is_array(variable: *Var) -> bool {
+    match variable.value {
+        Indexed(_) => true
+        Assoc(_) => true
+        _ => false
+    }
+}
+
+/// Why `variable`, called `name`, cannot become a reference to `target`, or none. Without a target only its kind counts.
+fn reference_problem(shell: *Shell, declaring: Declaring, name: str, variable: *Var, target: str, targeted: bool) -> str? {
+    if variable.is_array() && !variable.unset {
+        return some("{name}: reference variable cannot be an array")
+    }
+    if !targeted {
+        return none
+    }
+    if target.len == 0 {
+        return some("`': not a valid identifier")
+    }
+    if !is_target(target) {
+        return some("`{target}': invalid variable name for name reference")
+    }
+    if target == name {
+        if !declaring.in_function {
+            return some("{name}: nameref variable self references not allowed")
+        }
+        shell.error("{declaring.command}: warning: {name}: circular name reference")
+    }
+    none
 }
 
 /// Whether `name` has a scalar value that a command around was given.
@@ -472,16 +742,16 @@ fn is_given(shell: *Shell, name: str) -> bool {
     }
 }
 
-/// Why `variable` cannot take the kind of array that `-a` or `-A` in `enabled` asks for, or none.
-fn conversion_error(variable: *Var, enabled: str) -> str? {
+/// Why `variable` cannot become the kind of array that `-a` or `-A` asks for, or none.
+fn conversion_error(variable: *Var, declaring: Declaring) -> str? {
     match variable.value {
         Indexed(_) => {
-            if text.index_byte(enabled, 'A') >= 0 {
+            if declaring.enables('A') {
                 return some("cannot convert indexed to associative array")
             }
         }
         Assoc(_) => {
-            if text.index_byte(enabled, 'a') >= 0 {
+            if declaring.enables('a') {
                 return some("cannot convert associative to indexed array")
             }
         }
@@ -490,16 +760,25 @@ fn conversion_error(variable: *Var, enabled: str) -> str? {
     none
 }
 
-/// The variable that a declaration of `name` is about, made when there is none, or none when a local would hide a read-only global.
-fn declared_var(shell: *Shell, name: str, in_function: bool, global: bool, reference: bool, inherits: bool) -> *Var? {
-    if in_function {
-        return shell.local(name, inherits)
+/// Whether `+a` or `+A` would take the elements of `variable` away, which bash refuses.
+fn destroys(declaring: Declaring, variable: *Var) -> bool {
+    match variable.value {
+        Indexed(_) => declaring.disables('a')
+        Assoc(_) => declaring.disables('A')
+        _ => false
     }
-    if global {
+}
+
+/// The variable that a declaration of `name` is about, made when there is none, or none when a local would hide a read-only global.
+fn declared_var(shell: *Shell, declaring: Declaring, name: str) -> *Var? {
+    if declaring.in_function {
+        return shell.local(name, declaring.inherits)
+    }
+    if declaring.enables('g') {
         let target = shell.resolve(name)
         return shell.find_global(target) ?? shell.dynamic(target) ?? shell.global_var(target)
     }
-    if reference {
+    if declaring.enables('n') || declaring.disables('n') {
         return shell.find_var(name) ?? shell.global_var(name)
     }
     shell.var_for(name)
@@ -539,6 +818,12 @@ fn apply_attributes(variable: *Var, enabled: str, disabled: str) {
             'u' => {
                 variable.case = 2
             }
+            'c' => {
+                variable.case = 3
+            }
+            't' => {
+                variable.traced = true
+            }
             'x' => {
                 variable.exported = true
             }
@@ -556,11 +841,11 @@ fn apply_attributes(variable: *Var, enabled: str, disabled: str) {
             'i' => {
                 variable.integer = false
             }
-            'l' => {
-                variable.case = 0
-            }
-            'u' => {
-                variable.case = 0
+            'l' => variable.drop_case(1)
+            'u' => variable.drop_case(2)
+            'c' => variable.drop_case(3)
+            't' => {
+                variable.traced = false
             }
             'x' => {
                 variable.exported = false
@@ -573,53 +858,129 @@ fn apply_attributes(variable: *Var, enabled: str, disabled: str) {
     }
 }
 
-/// `declare -f` and `-F`, and `export -f`: marks the named functions exported with `x` in `enabled` and not with it in `disabled`, or prints them, or every function, as bash does.
-fn declare_functions(shell: *Shell, command: str, names: str[], only_names: bool, enabled: str, disabled: str) -> i64 {
-    let export = command == "export" || text.index_byte(enabled, 'x') >= 0
-    let unexport = text.index_byte(disabled, 'x') >= 0 || (command == "export" && text.index_byte(enabled, 'n') >= 0)
+fn drop_case(variable: *Var, case: i64) {
+    if variable.case == case {
+        variable.case = 0
+    }
+}
+
+/// `declare -f` and `-F`, `export -f` and `readonly -f`: changes the attributes of the named functions, or prints them, or every function that has the attributes asked for.
+fn declare_functions(shell: *Shell, declaring: Declaring, names: str[], decls: syntax.Assign[]) -> i64 {
+    let command = declaring.command
+    if decls.len > 0 {
+        shell.error("{command}: cannot use `-f' to make functions")
+        return 1
+    }
+    for letter in bytes(letters_without(declaring.enabled, "fFgnprtxI")) {
+        shell.error("{command}: -{str([letter])}: invalid option")
+        return 1
+    }
+    let only_names = declaring.enables('F')
+    let printed = declaring.enables('p') && command != "export" && command != "readonly"
     if names.len == 0 {
-        var all: str[] = []
-        for name in shell.functions {
-            if !export || shell.exported_functions[name] != none {
-                all.push(name)
-            }
-        }
-        all.sort_strs()
-        var output = ""
-        for name in all {
-            let flags = "fx" when shell.exported_functions[name] != none else "f"
-            if !only_names {
-                output += syntax.function_text(shell.functions[name] ?? continue) + "\n"
-                if flags == "f" {
-                    continue
-                }
-            }
-            output += "declare -{flags} {name}\n"
-        }
-        return shell.out(output)
+        return shell.list_functions(declaring)
     }
     var status = 0
     var output = ""
     for name in names {
         let function = shell.functions[name] ?? {
-            if export || unexport {
+            if printed {
+                shell.error("{command}: {name}: not found")
+            } else if declaring.marks_functions() {
                 shell.error("{command}: {name}: not a function")
             }
             status = 1
             continue
         }
-        if unexport {
-            shell.exported_functions.delete(name)
-        } else if export {
-            shell.exported_functions[name] = true
+        if declaring.marks_functions() && !printed {
+            if declaring.disables('r') && text.index_byte(shell.function_letters(name), 'r') >= 0 {
+                shell.error("{command}: {name}: readonly function")
+                status = 1
+                continue
+            }
+            shell.mark_function(name, declaring)
+            continue
+        }
+        let letters = "f" + shell.function_letters(name)
+        if !only_names {
+            output += syntax.function_text(function) + "\n"
+        }
+        if printed && (only_names || letters.len > 1) {
+            output += "declare -{letters} {name}\n"
         } else if only_names {
             output += "{name}\n"
-        } else {
-            output += syntax.function_text(function) + "\n"
         }
     }
     let _ = shell.out(output)
     status
+}
+
+/// Whether it changes the attributes of functions.
+fn marks_functions(declaring: Declaring) -> bool {
+    declaring.command == "export" || letters_without(declaring.enabled, "fFgnpI").len > 0 || declaring.disabled.len > 0
+}
+
+/// The letters of the attributes of the function `name`, in bash's order.
+fn function_letters(shell: *Shell, name: str) -> str {
+    let marks = shell.function_marks[name] ?? ""
+    let exported = shell.exported_functions[name] != none
+    marks + "x" when exported else marks
+}
+
+fn mark_function(shell: *Shell, name: str, declaring: Declaring) {
+    if declaring.disables('x') || declaring.enables('n') {
+        shell.exported_functions.delete(name)
+    } else if declaring.enables('x') {
+        shell.exported_functions[name] = true
+    }
+    let before = shell.function_marks[name] ?? ""
+    var letters = ""
+    for letter in ["r", "t"] {
+        if declaring.enables(letter[0]) || (text.index(before, letter) >= 0 && !declaring.disables(letter[0])) {
+            letters += letter
+        }
+    }
+    if letters == before {
+        return
+    }
+    let marks = copy_pairs(shell.function_marks)
+    marks[name] = letters
+    shell.function_marks = marks
+}
+
+/// Whether the function `name` may not be replaced or unset.
+fn is_fixed_function(shell: *Shell, name: str) -> bool {
+    shell.function_marks.len > 0 && text.index_byte(shell.function_marks[name] ?? "", 'r') >= 0
+}
+
+/// The names of every function, sorted.
+fn function_names(shell: *Shell) -> str[] {
+    var names: str[] = []
+    for name in shell.functions {
+        names.push(name)
+    }
+    names.sort_strs()
+    names
+}
+
+/// Prints every function, or those with one of the attributes that `declaring` asks for.
+fn list_functions(shell: *Shell, declaring: Declaring) -> i64 {
+    let wanted = letters_without(declaring.enabled, "fFgnpI")
+    var output = ""
+    for name in shell.function_names() {
+        let letters = shell.function_letters(name)
+        if !shares(letters, wanted) {
+            continue
+        }
+        if !declaring.enables('F') {
+            output += syntax.function_text(shell.functions[name] ?? continue) + "\n"
+            if letters.len == 0 {
+                continue
+            }
+        }
+        output += "declare -f{letters} {name}\n"
+    }
+    shell.out(output)
 }
 
 /// Defines the functions a parent shell exported as `BASH_FUNC_name%%=() {...}`, and keeps the other entries of `inherited` to pass on.
@@ -665,8 +1026,14 @@ fn attribute_letters(variable: *Var) -> str {
     if variable.readonly {
         flags += "r"
     }
+    if variable.traced {
+        flags += "t"
+    }
     if variable.exported {
         flags += "x"
+    }
+    if variable.case == 3 {
+        flags += "c"
     }
     if variable.case == 1 {
         flags += "l"
@@ -682,7 +1049,6 @@ fn flag_text(variable: *Var) -> str {
     "-" + letters when letters.len > 0 else "--"
 }
 
-/// `content` in double quotes, with the characters special inside them escaped.
 /// `content` quoted as `declare -p` shows it: in `$'...'` with escapes when it holds a control character, and in double quotes otherwise.
 fn declare_quote(content: str) -> str {
     for byte in bytes(content) {
@@ -724,12 +1090,7 @@ pub fn array_text(variable: *Var) -> str {
 }
 
 fn assoc_key(key: str) -> str {
-    for byte in bytes(key) {
-        if !(syntax.is_name_char(byte) || byte == '.' || byte == '-') {
-            return declare_quote(key)
-        }
-    }
-    key
+    declare_quote(key) when has_meta(key) || has_control(key) || key == "@" || key.len == 0 else key
 }
 
 fn declaration(name: str, variable: *Var) -> str {
@@ -739,51 +1100,64 @@ fn declaration(name: str, variable: *Var) -> str {
     "declare {flag_text(variable)} {name}={array_text(variable)}"
 }
 
-/// Prints the declarations of `names`, or of every variable that has the attributes in `enabled`. `local` knows only the locals of the running function, and lists them whatever their attributes are.
-fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -> i64 {
-    let in_function = command == "local"
-    let seen = shell.own_locals() when in_function else shell.visible_vars()
-    if names.len > 0 {
-        var status = 0
-        var output = ""
-        for name in names {
-            let found: *Var? = seen[name] when in_function else shell.find_var(name)
-            match found {
-                some(variable) => {
-                    output += declaration(name, variable) + "\n"
-                }
-                none => {
-                    shell.error("{command}: {name}: not found")
-                    status = 1
-                }
+/// `declare -p` and `local -p` with names. `local` knows only the locals of the running function.
+fn print_declarations(shell: *Shell, names: str[], decls: syntax.Assign[], command: str) -> i64 {
+    let own = shell.own_locals() when command == "local" else [:]
+    var status = 0
+    var output = ""
+    for name in names {
+        let found: *Var? = own[name] when command == "local" else shell.find_var(name)
+        match found {
+            some(variable) => {
+                output += declaration(name, variable) + "\n"
+            }
+            none => {
+                shell.error("{command}: {name}: not found")
+                status = 1
             }
         }
-        let _ = shell.out(output)
-        return status
     }
-    var all: str[] = []
-    for name in seen {
-        all.push(name)
+    let _ = shell.out(output)
+    for assignment in decls {
+        shell.error("{command}: {assignment.name}={shell.expand_value(assignment.value) or ""}: not found")
+        status = 1
     }
-    all.sort_strs()
-    var output = ""
-    let nameref_only = !in_function && text.index_byte(enabled, 'n') >= 0
-    let exported_only = !in_function && (command == "export" || text.index_byte(enabled, 'x') >= 0)
-    let readonly_only = !in_function && (command == "readonly" || text.index_byte(enabled, 'r') >= 0)
-    for name in all {
+    status
+}
+
+/// A declaration command without names: lists the variables that have the attributes asked for, the locals of the running function for `local`, or everything as `set` does for a bare `declare`.
+fn list_declarations(shell: *Shell, declaring: Declaring) -> i64 {
+    let command = declaring.command
+    let wanted = letters_without(declaring.enabled, "gpI")
+    if command != "local" && wanted.len == 0 && !declaring.enables('p') {
+        return shell.print_variables()
+    }
+    let seen = shell.own_locals() when command == "local" else shell.visible_vars()
+    let kinds = letters_without(wanted, letters_without(wanted, "aA"))
+    let others = letters_without(wanted, "aA")
+    var output = "local -\n" when command == "local" && shell.frames[shell.frames.len - 1].options != none else ""
+    for name in sorted_names(seen) {
         let variable = seen[name] ?? continue
-        if exported_only && !variable.exported {
-            continue
+        let letters = variable.attribute_letters()
+        if command == "local" || (shares(letters, kinds) && shares(letters, others)) {
+            output += declaration(name, variable) + "\n"
         }
-        if nameref_only && !variable.nameref {
-            continue
-        }
-        if readonly_only && !variable.readonly {
-            continue
-        }
-        output += declaration(name, variable) + "\n"
     }
     shell.out(output)
+}
+
+fn sorted_names(vars: [str: *Var]) -> str[] {
+    var names: str[] = []
+    for name in vars {
+        names.push(name)
+    }
+    names.sort_strs()
+    names
+}
+
+/// Whether `letters` holds one of `wanted`, or nothing is wanted.
+fn shares(letters: str, wanted: str) -> bool {
+    wanted.len == 0 || holds_any(letters, wanted)
 }
 
 fn number(value: str) -> *Var {

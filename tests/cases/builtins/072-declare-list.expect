@@ -1,0 +1,48 @@
+status 0
+v1=$'a\nb'
+v10='*'
+v11='{'
+v12=a:b@c%d+e/f
+v13='!'
+v14='^'
+v15='a]'
+v16='"'
+v17='\'
+v2='it'\''s'
+v3=
+v4=a=b
+v5='~'
+v6='a b'
+v7='#a'
+v9=a,b
+vfixed=4
+vlist=([0]="1" [1]="x y" [2]=$'q\nr' [3]="it's" [4]="\$z")
+vnum=3
+vup=X
+vshown () 
+{ 
+    return 1
+}
+vshown () 
+{ 
+    return 1
+}
+declare -i vnum="3"
+declare -rx vfixed="4"
+declare -i vnum="3"
+declare -u vup="X"
+declare -rx vfixed="4"
+declare -a vlist=([0]="1" [1]="x y" [2]=$'q\nr' [3]="it's" [4]="\$z")
+declare -A keys=(["a b"]="1" )
+declare -A keys=([a/b]="1" )
+declare -A keys=(["*"]="1" )
+declare -A keys=(["]"]="1" )
+local -
+declare -x one="1"
+declare -x two
+local -
+declare -i num="1"
+declare -x one="1"
+declare -x two
+declare -x one="1"
+declare -i num="1"

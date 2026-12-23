@@ -19,8 +19,10 @@ pub struct Var {
     pub exported: bool = false
     pub readonly: bool = false
     pub integer: bool = false
-    /// 0 keeps case, 1 lowers and 2 raises every value assigned.
+    /// 0 keeps case, 1 lowers and 2 raises every value assigned, and 3 raises its first letter and lowers the rest.
     pub case: i64 = 0
+    /// Declared with `-t`, which has no effect on a variable.
+    pub traced: bool = false
     /// Declared with no value, as `local x` or `declare -a x` leave it.
     pub unset: bool = false
     /// Declared with `-n`: the value names the variable it stands for.
@@ -319,6 +321,8 @@ pub struct Shell {
     patterns: [str: *regexp.Regex] = [:]
     /// The functions `export -f` marks, passed to programs as `BASH_FUNC_name%%`.
     pub exported_functions: [str: bool] = [:]
+    /// The other attributes of functions, `r` for read-only and `t` for traced, in a map that subshells share and that is replaced rather than changed.
+    function_marks: [str: str] = [:]
     pub aliases: [str: str]
     pub opts: *Options
     pub cwd: str
@@ -776,6 +780,7 @@ pub fn shape(shell: *Shell, variable: *Var, value: str) -> str {
     match variable.case {
         1 => shell.encoding_of_text(value).lower(value)
         2 => shell.encoding_of_text(value).upper(value)
+        3 => shell.encoding_of_text(value).capitalize(shell.encoding_of_text(value).lower(value))
         _ => value
     }
 }

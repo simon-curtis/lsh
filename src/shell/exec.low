@@ -595,8 +595,16 @@ fn run_command_body(shell: *Shell, command: syntax.Command) -> i64 {
         Simple(simple) => shell.run_simple(simple)
         Compound(body, redirs) => shell.run_compound(body, redirs)
         Define(definition) => {
+            if shell.is_fixed_function(definition.name) {
+                shell.error("{definition.name}: readonly function")
+                shell.status = 1
+                return 1
+            }
             definition.file = shell.files[shell.files.len - 1] when shell.files.len > 0 else ""
             shell.functions[definition.name] = definition
+            if shell.opts.allexport {
+                shell.exported_functions[definition.name] = true
+            }
             shell.status = 0
             0
         }
@@ -1608,13 +1616,7 @@ fn trace_prefix(shell: *Shell) -> str {
 }
 
 fn trace_word(word: str) -> str {
-    for index in 0..word.len {
-        let byte = word[index]
-        if !(syntax.is_name_char(byte) || text.index_byte("-./_:=+,@%^/", byte) >= 0) {
-            return shell_quote(word)
-        }
-    }
-    word when word.len > 0 else "''"
+    value_quote(word) when word.len > 0 else "''"
 }
 
 /// Runs a command from its words: a function, a builtin, an in-process utility or a program.

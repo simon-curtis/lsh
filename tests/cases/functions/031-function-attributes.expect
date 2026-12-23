@@ -1,0 +1,40 @@
+status 0
+declare -fr shown
+shown () 
+{ 
+    :
+}
+declare -fr shown
+unset: shown: cannot unset: readonly function
+1
+unset: shown: cannot unset: readonly function
+1
+shown: readonly function
+1
+declare: shown: readonly function
+1
+readonly: nope: not a function
+1
+shown () 
+{ 
+    :
+}
+declare -fr shown
+declare -ft traced
+declare -fr shown
+declare -f traced
+traced () 
+{ 
+    :
+}
+declare -fx traced
+declare -fx traced
+declare -f traced
+declare: -i: invalid option
+1
+declare: cannot use `-f' to make functions
+1
+declare: nope: not found
+1
+exported
+declare -fx exported

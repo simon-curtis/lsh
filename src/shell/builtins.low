@@ -1306,15 +1306,11 @@ pub fn print_options(shell: *Shell, enabled: bool) -> i64 {
     shell.out(listing)
 }
 
+/// Lists every variable that has a value, and then every function.
 fn print_variables(shell: *Shell) -> i64 {
     let seen = shell.visible_vars()
-    var names: str[] = []
-    for name in seen {
-        names.push(name)
-    }
-    names.sort_strs()
     var listing = ""
-    for name in names {
+    for name in sorted_names(seen) {
         let variable = seen[name] ?? continue
         if variable.unset {
             continue
@@ -1331,17 +1327,29 @@ fn print_variables(shell: *Shell) -> i64 {
             }
         }
     }
+    for name in shell.function_names() {
+        listing += syntax.function_text(shell.functions[name] ?? continue) + "\n"
+    }
     shell.out(listing)
 }
 
 fn value_quote(input: str) -> str {
+    shell_quote(input) when has_meta(input) || has_control(input) else input
+}
+
+/// Whether `input` holds a character the shell would act on where it stands.
+fn has_meta(input: str) -> bool {
     for index in 0..input.len {
         let byte = input[index]
-        if !(syntax.is_name_char(byte) || text.index_byte("-./_:=+,@%^/", byte) >= 0) {
-            return shell_quote(input)
+        if text.index_byte(" \t\n'\"\\|&;()<>!{{}}*[]?^$`", byte) >= 0 {
+            return true
+        }
+        let before = input[index - 1] when index > 0 else 0
+        if (byte == '~' && (before == 0 || before == '=' || before == ':')) || (byte == '#' && before == 0) {
+            return true
         }
     }
-    input
+    false
 }
 
 /// Every `shopt` name bash has, in the order `shopt` lists them.
@@ -1579,13 +1587,19 @@ fn unset_builtin(shell: *Shell, argv: str[]) -> i64 {
             index += 1
             break
         }
-        mode = argv[index][argv[index].len - 1]
+        for letter in bytes(argv[index][1..]) {
+            if letter + mode == 'f' + 'v' {
+                shell.error("unset: cannot simultaneously unset a function and a variable")
+                return 1
+            }
+            mode = letter
+        }
         index += 1
     }
     var status = 0
     for name in argv[index..] {
         if mode == 'f' {
-            shell.functions.delete(name)
+            status = 1 when !shell.unset_function(name) else status
             continue
         }
         let open = text.index_byte(name, '[')
@@ -1599,13 +1613,13 @@ fn unset_builtin(shell: *Shell, argv: str[]) -> i64 {
             if mode == 'v' {
                 shell.error("unset: `{name}': not a valid identifier")
                 status = 1
-            } else {
-                shell.functions.delete(name)
+            } else if !shell.unset_function(name) {
+                status = 1
             }
             continue
         }
         if mode == 0 && shell.lookup(name) == none && shell.functions[name] != none {
-            shell.functions.delete(name)
+            status = 1 when !shell.unset_function(name) else status
             continue
         }
         if mode == 'n' && !shell.is_nameref(name) {
@@ -1621,6 +1635,22 @@ fn unset_builtin(shell: *Shell, argv: str[]) -> i64 {
         }
     }
     status
+}
+
+/// Removes the function `name`, and returns false when it is read-only.
+fn unset_function(shell: *Shell, name: str) -> bool {
+    if shell.is_fixed_function(name) {
+        shell.error("unset: {name}: cannot unset: readonly function")
+        return false
+    }
+    shell.functions.delete(name)
+    shell.exported_functions.delete(name)
+    if shell.function_marks[name] != none {
+        var marks = copy_pairs(shell.function_marks)
+        marks.delete(name)
+        shell.function_marks = marks
+    }
+    true
 }
 
 fn is_nameref(shell: *Shell, name: str) -> bool {
@@ -1650,7 +1680,12 @@ fn unset_element(shell: *Shell, name: str, key: str) -> bool {
     if key.len == 0 {
         return true
     }
-    let given = shell.arith(key) or return true
+    let given = shell.expansion_arith(key) catch {
+        failure => {
+            let _ = shell.fault_status(failure)
+            return false
+        }
+    }
     match variable.value {
         Indexed(items) => {
             let index = variable.element_index(given) ?? {
