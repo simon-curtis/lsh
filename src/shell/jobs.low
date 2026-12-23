@@ -287,7 +287,9 @@ fn job_status(shell: *Shell, group: *Group, exit: process.Exit) -> i64 {
         Signaled(signal) => {
             if group.inline && signal == signals.Signal.Interrupt {
                 select {
-                    shell.trapping.pending <- "INT" => {}
+                    shell.trapping.pending <- "INT" => {
+                        let _ = atomic.set(shell.trapping.arrived)
+                    }
                     else => {}
                 }
             }
@@ -772,7 +774,9 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
         some(group) => {
             if group.end_signal() == some(signals.Signal.Interrupt) {
                 select {
-                    shell.trapping.pending <- "INT" => {}
+                    shell.trapping.pending <- "INT" => {
+                        let _ = atomic.set(shell.trapping.arrived)
+                    }
                     else => {}
                 }
             }

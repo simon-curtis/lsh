@@ -35,6 +35,7 @@ fn background(shell: *Shell, body: syntax.AndOr) {
     child.opts.interactive = false
     child.interrupts = atomic.int(0)
     child.trapping.pending = chan[str](16)
+    child.trapping.arrived = atomic.flag()
     var group: *Group? = none
     if shell.tasks.runs_jobs && shell.opts.monitor && shell.tasks.control != none {
         group = some(new_group(false))

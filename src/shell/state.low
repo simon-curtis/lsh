@@ -298,6 +298,8 @@ pub struct Trapping {
     pub in_trap: bool
     /// The names of signals that arrived and whose traps have not run yet.
     pub pending: chan[str]
+    /// Set after each signal joins `pending`, so a shell with none waiting need not lock the channel to know.
+    pub arrived: atomic.Flag
     pub watched: str[]
     /// The shell ends because a signal without a trap killed it.
     pub killed: bool

@@ -749,7 +749,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now() })
         tasks: new(Tasks { jobs: [], last_job: 0, owned: [], holds: new_holds() })
         session: new(Session {})
-        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), watched: [], killed: false })
+        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), watched: [], killed: false })
         process_subs: new(ProcessSubs {})
     })
     shell.import_functions(inherited)
@@ -852,15 +852,16 @@ pub fn watch_signal(shell: *Shell, name: str) {
     let which = signal_of(number) ?? return
     let watch = signals.notify_handle([which]) or return
     shell.trapping.watched.push(name)
-    spawn forward(watch, name, shell.trapping.pending, shell.interrupts)
+    spawn forward(watch, name, shell.trapping.pending, shell.trapping.arrived, shell.interrupts)
 }
 
-fn forward(watch: signals.WatchHandle, name: str, pending: chan[str], interrupts: atomic.Int) {
+fn forward(watch: signals.WatchHandle, name: str, pending: chan[str], arrived: atomic.Flag, interrupts: atomic.Int) {
     for _ in watch.signals {
         if name == "INT" {
             let _ = atomic.add_int(interrupts, 1)
         }
         pending <- name
+        let _ = atomic.set(arrived)
     }
 }
 
@@ -883,6 +884,7 @@ pub fn deliver(shell: *Shell, name: str) {
         some(action) => {
             if action.len > 0 {
                 shell.trapping.pending <- name
+                let _ = atomic.set(shell.trapping.arrived)
             }
         }
         none => {
@@ -898,9 +900,10 @@ pub fn deliver(shell: *Shell, name: str) {
 
 /// Runs the traps of signals that arrived since the last check.
 pub fn poll_signals(shell: *Shell) {
-    if shell.trapping.in_trap {
+    if shell.trapping.in_trap || !atomic.is_set(shell.trapping.arrived) {
         return
     }
+    let _ = atomic.clear(shell.trapping.arrived)
     for {
         let name = select {
             arrived = <-shell.trapping.pending => arrived ?? ""
