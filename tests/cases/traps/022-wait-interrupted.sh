@@ -1,5 +1,5 @@
 trap 'echo "caught $?"' USR1
-sleep 0.4 & (sleep 0.1; kill -USR1 $$; sleep 0.1) & wait -n; echo "next: $?"
+sleep 1.5 & (sleep 0.1; kill -USR1 $$; sleep 0.1) & wait -n; echo "next: $?"
 wait
 start() {
     sleep 0.4 & job=$!

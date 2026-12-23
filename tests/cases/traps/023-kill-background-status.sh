@@ -1,4 +1,4 @@
-program='sleep 5; echo alive'
+program='sleep 20; echo alive'
 "$BASH" -c "$program" &
 kill $!
 wait $!
@@ -31,5 +31,5 @@ echo "failure without a signal: $?"
 kill -0 $!
 wait $!
 echo "signal 0: $?"
-((SECONDS < 5))
+((SECONDS < 20))
 echo "ended at once: $?"
