@@ -1,0 +1,14 @@
+status 0
+5 outside
+printed []
+6 outside 7
+[lines
+
+]
+2 inner
+outside
+<c><d><c:d>
+g () 
+{ 
+    result=${|REPLY=1; }
+}

@@ -3239,21 +3239,22 @@ fn ulimit(shell: *Shell, argv: str[]) -> i64 {
 
 /// Prints the line and script of the current call, or with a frame number the line, function and script of that call, as bash's `caller` does.
 fn caller(shell: *Shell, argv: str[]) -> i64 {
-    if shell.frames.len == 0 {
+    let calls = shell.calls()
+    if calls.len == 0 {
         return 1
     }
     let requested: i64 = text.parse_int(argv[1]) or -1 when argv.len > 1 else -1
     let level = 0 when requested < 0 else requested
-    if level >= shell.frames.len {
+    if level >= calls.len {
         return 1
     }
-    let position = shell.frames.len - 1 - level
+    let position = calls.len - 1 - level
     if position == 0 && requested >= 0 && shell.files.len == 0 && level > 0 {
         return 1
     }
-    let frame = shell.frames[position]
-    let outer = "main" when position == 0 else shell.frames[position - 1].name
-    let file = shell.frames[position - 1].file when position > 0 else (shell.files[0] when shell.files.len > 0 else shell.invocation.arg0)
+    let frame = calls[position]
+    let outer = "main" when position == 0 else calls[position - 1].name
+    let file = calls[position - 1].file when position > 0 else (shell.files[0] when shell.files.len > 0 else shell.invocation.arg0)
     if requested < 0 {
         return shell.out("{frame.line} {file when file.len > 0 else shell.invocation.arg0}\n")
     }

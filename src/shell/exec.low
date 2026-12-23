@@ -370,18 +370,21 @@ fn end_abandon(shell: *Shell) {
 
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
 pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
-    let parser = syntax.parser(src)
+    let parser = shell.reader(src)
     parser.base_line = shell.lineno when shell.lineno > 0 && syntax.one_of(origin, ["eval", "error trap", "debug trap", "return trap"]) else 1
-    parser.aliases = shell.aliases
-    parser.expand_aliases = shell.opts.expand_aliases
     for {
         let parsed = parser.next() catch {
             failure => {
+                shell.warn(parser)
                 shell.syntax_error(failure, origin)
-                shell.status = 2
-                return 2
+                shell.status = 1 when failure.is_discarding() else 2
+                if failure.is_discarding() {
+                    shell.flow = Flow.Discard
+                }
+                return shell.status
             }
         }
+        shell.warn(parser)
         match parsed {
             some(list) => {
                 let _ = shell.run_list(list)
@@ -399,15 +402,35 @@ pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
 /// Reports a syntax error as bash does: by file and line with the offending line quoted, or by message alone at the prompt. `origin` names the builtin that parsed the text, as `eval`.
 pub fn syntax_error(shell: *Shell, problem: syntax.Problem, origin: str) {
     let prompt = origin.len == 0 && shell.opts.interactive && shell.sources == 0
-    match problem {
-        Syntax(message, line, source) => {
-            shell.parse_error(origin, line, message)
-            if !prompt {
-                shell.parse_error(origin, line, "`{source}'")
-            }
+    for message in problem.messages() {
+        if !prompt || !message.quotes {
+            shell.parse_error(origin, message.line, message.text)
         }
-        Incomplete(message, line) => shell.parse_error(origin, line, message)
     }
+}
+
+/// A parser of `src` that follows the aliases and options of the shell.
+fn reader(shell: *Shell, src: str) -> *syntax.Parser {
+    let parser = syntax.parser(src)
+    shell.guide(parser)
+    parser
+}
+
+fn guide(shell: *Shell, parser: *syntax.Parser) {
+    parser.aliases = shell.aliases
+    parser.expand_aliases = shell.opts.expand_aliases
+    parser.extglob = shell.opts.extglob
+}
+
+/// Reports what `parser` warns of in the command it parsed last.
+fn warn(shell: *Shell, parser: *syntax.Parser) {
+    let line = shell.lineno
+    for warning in parser.warnings {
+        shell.lineno = warning.line
+        shell.error(warning.text)
+    }
+    shell.lineno = line
+    parser.warnings = []
 }
 
 fn parse_error(shell: *Shell, origin: str, line: i64, message: str) {
@@ -736,6 +759,7 @@ fn fault_status(shell: *Shell, failure: Fault) -> i64 {
             shell.status = 1
             1
         }
+        Left => shell.status
     }
 }
 
@@ -915,6 +939,11 @@ fn run_while(shell: *Shell, cond: *syntax.List, body: *syntax.List, until: bool)
 /// Runs a `select` loop: shows the numbered menu and `PS3` on standard error, reads a line into `REPLY` and sets `name` to the chosen item, or to empty for a bad choice. An empty line shows the menu again, and end of input ends the loop after a newline on standard output, as bash writes it.
 fn run_select(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List, line: i64) -> i64 {
     shell.lineno = line
+    if !syntax.is_name(name) {
+        shell.error("`{name}': not a valid identifier")
+        shell.status = 1
+        return 1
+    }
     let items = match words {
         some(given) => shell.expand_words(given) catch {
             failure => return shell.fault_status(failure)
@@ -1033,6 +1062,11 @@ fn free_fd(shell: *Shell, from: i64) -> i64 {
 
 fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List, line: i64) -> i64 {
     shell.lineno = line
+    if !syntax.is_name(name) {
+        shell.error("`{name}': not a valid identifier")
+        shell.status = 1
+        return 1
+    }
     let items = match words {
         some(given) => shell.expand_words(given) catch {
             failure => return shell.fault_status(failure)
@@ -2017,17 +2051,23 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
     shell.lineno = shell.frames[shell.frames.len - 1].line
     shell.give_back_traps(withheld)
     shell.loops = loops
-    match shell.frames[shell.frames.len - 1].options {
+    shell.leave_frame(scan)
+    shell.status
+}
+
+/// Drops the innermost frame, and puts back the options and the `getopts` position it made local. `scan` is the position from before the frame.
+fn leave_frame(shell: *Shell, scan: OptionScan) {
+    let frame = shell.frames[shell.frames.len - 1]
+    match frame.options {
         some(options) => {
             shell.opts = new(options)
         }
         none => {}
     }
-    if shell.frames[shell.frames.len - 1].vars["OPTIND"] != none {
+    if frame.vars["OPTIND"] != none {
         shell.scan = scan
     }
     shell.frames.truncate(shell.frames.len - 1)
-    shell.status
 }
 
 /// Runs a command line given as words, for utilities such as `xargs` that start commands.
@@ -2441,34 +2481,34 @@ pub fn run_source(shell: *Shell, src: str) -> i64 {
 pub fn run_text(shell: *Shell, src: str) -> bool {
     let parser = syntax.parser(src)
     for {
-        parser.aliases = shell.aliases
-        parser.expand_aliases = shell.opts.expand_aliases
+        shell.guide(parser)
         let parsed = parser.next() catch {
             failure => {
+                shell.warn(parser)
                 shell.syntax_error(failure, "")
-                shell.status = 2
+                shell.status = 1 when failure.is_discarding() else 2
+                if failure.is_discarding() && !(shell.invocation.reading == 'c' && shell.files.len == 0) {
+                    parser.skip_line()
+                    continue
+                }
                 return false
             }
         }
-        match parsed {
-            some(list) => {
-                if !shell.opts.noexec {
-                    let _ = shell.run_list(list)
-                    shell.run_child_trap()
-                }
-                shell.end_abandon()
-                if shell.flow == Flow.Discard && shell.sources == 0 {
-                    shell.status = 2
-                    shell.flow = Flow.Normal
-                }
-                if shell.flow != Flow.Normal {
-                    break
-                }
-            }
-            none => break
+        shell.warn(parser)
+        let list = parsed ?? return true
+        if !shell.opts.noexec {
+            let _ = shell.run_list(list)
+            shell.run_child_trap()
+        }
+        shell.end_abandon()
+        if shell.flow == Flow.Discard && shell.sources == 0 {
+            shell.status = 2
+            shell.flow = Flow.Normal
+        }
+        if shell.flow != Flow.Normal {
+            return true
         }
     }
-    true
 }
 
 fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) -> i64 {

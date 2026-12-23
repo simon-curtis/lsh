@@ -1,0 +1,27 @@
+status 0
+abc 2
+<a><b><a b>
+5 []
+
+status 3
+2 one three
+three
+four f main
+status 4
+1
+outer "nested"
+if brace tab newline
+4 default
+here document
+32999
+piped
+goes on
+ends 1
+exits 5
+f () 
+{ 
+    result=${ echo "$1" "${FUNCNAME[*]}"; };
+    echo "$result";
+    return 4;
+    echo no
+}

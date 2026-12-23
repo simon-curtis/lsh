@@ -268,6 +268,8 @@ pub struct Frame {
     pub file: str = ""
     /// The options `local -` saved, restored when the function returns.
     pub options: Options? = none
+    /// The frame belongs to `${ ...; }`, which has local variables and `return` but is no call.
+    pub inline: bool = false
 }
 
 /// The value found last for each of a few names, by a slot of the name, which spares hashing it in a loop.
@@ -562,7 +564,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     let globals = copy_vars(shell.globals)
     var frames: Frame[] = []
     for frame in shell.frames {
-        frames.push(Frame { vars: copy_vars(frame.vars), positional: frame.positional, name: frame.name, line: frame.line, file: frame.file, options: frame.options })
+        frames.push(Frame { vars: copy_vars(frame.vars), positional: frame.positional, name: frame.name, line: frame.line, file: frame.file, options: frame.options, inline: frame.inline })
     }
     let functions: [str: *syntax.Function] = [:]
     for key, value in shell.functions {

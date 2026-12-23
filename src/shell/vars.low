@@ -921,19 +921,20 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
         "_" => scalar(shell.last_arg)
         "BASH_SOURCE" => {
             let items: [i64: str] = [:]
+            let calls = shell.calls()
             if shell.files.len == 0 {
                 return new(Var { value: Value.Indexed(items) })
             }
-            if shell.frames.len == 0 {
+            if calls.len == 0 {
                 for index, file in shell.files {
                     items[shell.files.len - 1 - index] = file
                 }
                 return new(Var { value: Value.Indexed(items) })
             }
             var position: i64 = 0
-            var index = shell.frames.len - 1
+            var index = calls.len - 1
             for index >= 0 {
-                items[position] = shell.frames[index].file
+                items[position] = calls[index].file
                 position += 1
                 index -= 1
             }
@@ -942,13 +943,14 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
         }
         "BASH_LINENO" => {
             let items: [i64: str] = [:]
-            if shell.frames.len == 0 {
+            let calls = shell.calls()
+            if calls.len == 0 {
                 return new(Var { value: Value.Indexed(items) })
             }
             var position: i64 = 0
-            var index = shell.frames.len - 1
+            var index = calls.len - 1
             for index >= 0 {
-                items[position] = "{shell.frames[index].line}"
+                items[position] = "{calls[index].line}"
                 position += 1
                 index -= 1
             }
@@ -959,13 +961,14 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
         }
         "FUNCNAME" => {
             let items: [i64: str] = [:]
-            if shell.frames.len == 0 {
+            let calls = shell.calls()
+            if calls.len == 0 {
                 return new(Var { value: Value.Indexed(items), unset: true })
             }
             var position: i64 = 0
-            var index = shell.frames.len - 1
+            var index = calls.len - 1
             for index >= 0 {
-                items[position] = shell.frames[index].name
+                items[position] = calls[index].name
                 position += 1
                 index -= 1
             }

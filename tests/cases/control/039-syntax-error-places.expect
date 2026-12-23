@@ -1,0 +1,44 @@
+status 0
+eval: line 3: syntax error near unexpected token `newline'
+eval: line 3: `echo ('
+eval: line 3: syntax error near unexpected token `;'
+eval: line 3: `echo a | ;'
+eval: line 3: syntax error near unexpected token `;&'
+eval: line 3: `echo a ;& echo'
+eval: line 3: syntax error near unexpected token `newline'
+eval: line 3: `case x in a'
+eval: line 3: syntax error near unexpected token `newline'
+eval: line 3: `for'
+eval: line 4: syntax error: unexpected end of file from `(' command on line 3
+eval: line 3: syntax error near unexpected token `echo'
+eval: line 3: `f() echo'
+eval: line 4: unexpected EOF while looking for matching `}'
+eval: line 3: syntax error near unexpected token `;' while looking for matching `)'
+eval: line 3: `echo $(echo (); echo b'
+eval: line 3: syntax error near unexpected token `)'
+eval: line 3: `echo $(if)'
+eval: line 3: unexpected token `b', conditional binary operator expected
+eval: line 3: syntax error near `b'
+eval: line 3: `[[ a b ]]'
+eval: line 3: unexpected argument `]]' to conditional unary operator
+eval: line 3: syntax error near `]]'
+eval: line 3: `[[ -n ]]'
+eval: line 3: unexpected token `]]', expected `)'
+eval: line 3: syntax error near `]]'
+eval: line 3: `[[ ( a ]]'
+eval: line 4: unexpected token `EOF' in conditional command
+eval: line 4: syntax error: unexpected end of file from `[[' command on line 3
+eval: line 3: unexpected token `;', conditional binary operator expected
+eval: line 3: syntax error near `;'
+eval: line 3: `[[ -n]]; echo'
+eval: line 3: syntax error: `;' unexpected
+eval: line 3: syntax error: `((1;2;3;4))'
+eval: line 3: syntax error near unexpected token `;'
+eval: line 3: `a=(1 ; 2)'
+line 4: warning: here-document at line 3 delimited by end-of-file (wanted `END')
+text
+line 23: `1x': not a valid identifier
+smaller
+greater
+0
+1

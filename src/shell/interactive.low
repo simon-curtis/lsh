@@ -195,7 +195,7 @@ pub fn interactive(shell: *Shell) {
                     }
                 }
                 buffer += line + "\n"
-                if incomplete(buffer) {
+                if shell.awaits_more(buffer) {
                     continue
                 }
                 shell.add_history(history_entry(buffer))
@@ -269,12 +269,17 @@ fn joins_next(line: str) -> bool {
     false
 }
 
-fn incomplete(src: str) -> bool {
-    let _ = syntax.parse(src) catch {
-        Incomplete(_, _) => return true
-        _ => return false
+/// Whether the prompt has to read more lines before the commands in `src` can run, also for a here-document that lacks its end.
+fn awaits_more(shell: *Shell, src: str) -> bool {
+    let parser = shell.reader(src)
+    for {
+        let parsed = parser.next() catch {
+            failure => return failure.is_incomplete()
+        }
+        if parsed == none || parser.warnings.len > 0 {
+            return parser.warnings.len > 0
+        }
     }
-    false
 }
 
 /// Discards signals that arrived while the prompt waited, so a stale Ctrl+C does not stop the next command.

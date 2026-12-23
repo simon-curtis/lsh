@@ -487,6 +487,13 @@ fn part_into(shell: *Shell, builder: *Builder, part: syntax.Part, quoted: bool) 
             let out = shell.capture(body)?
             builder.emit(trim_newlines(out), quoted)
         }
+        Inline(body, value) => builder.emit(shell.capture_inline(body, value)?, quoted)
+        Broken(problem) => {
+            shell.syntax_error(problem, "command substitution")
+            shell.status = 2
+            shell.substitutions += 1
+            builder.emit("", quoted)
+        }
         Arith(word) => {
             let expr = shell.expand_one(word)?
             let value = shell.expansion_arith(expr)?
@@ -670,6 +677,7 @@ pub fn expansion_arith(shell: *Shell, expr: str) -> i64 ! Fault {
 pub fn abandoning(shell: *Shell, failure: Fault) -> Fault {
     shell.flow = match failure {
         Arithmetic(_) => Flow.Abandon
+        Left => shell.flow
         _ => Flow.Reject
     }
     failure

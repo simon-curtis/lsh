@@ -1,0 +1,102 @@
+import host
+import std/file
+import std/sys
+import syntax
+
+/// The value of `${ body; }`, which runs `body` in this shell: what it prints without the newlines at the end, or with `value`, for `${| body; }`, the `REPLY` it leaves.
+fn capture_inline(shell: *Shell, body: *syntax.List, value: bool) -> str ! Fault {
+    shell.substitutions += 1
+    let line = shell.lineno
+    let scan = shell.scan
+    shell.frames.push(Frame { vars: [:], positional: shell.positional(), name: "", line, inline: true })
+    if value {
+        shell.frames[shell.frames.len - 1].vars["REPLY"] = absent()
+    }
+    let printed = "" when value else shell.printed_by(body) catch {
+        failure => {
+            shell.leave_frame(scan)
+            fail failure
+        }
+    }
+    if value {
+        shell.run_inline(body)
+    }
+    let reply = shell.get_or("REPLY", "") when value else printed
+    let arguments = shell.positional()
+    shell.leave_frame(scan)
+    shell.set_positional(arguments)
+    shell.lineno = line
+    match shell.flow {
+        Normal => reply
+        Break(_) => reply
+        Continue(_) => reply
+        Return => {
+            shell.flow = Flow.Normal
+            reply
+        }
+        _ => fail Fault.Left
+    }
+}
+
+fn run_inline(shell: *Shell, body: *syntax.List) {
+    let strict = shell.opts.errexit
+    shell.opts.errexit = strict && shell.opts.inherit_errexit
+    shell.captures += 1
+    shell.status = 0
+    let _ = shell.run_list(body)
+    shell.captures -= 1
+    shell.opts.errexit = strict
+}
+
+/// What `body` prints while it runs in this shell with its output in a file, without the newlines at the end.
+fn printed_by(shell: *Shell, body: *syntax.List) -> str ! Fault {
+    let kept = shell.output_file()?
+    let fds = copy_fds(shell.fds)
+    let owned = shell.tasks.owned
+    shell.tasks.owned = []
+    shell.fds[1] = kept.handle.fd
+    shell.run_inline(body)
+    shell.fds = fds
+    for descriptor in shell.tasks.owned {
+        shell.close_fd(descriptor)
+    }
+    shell.tasks.owned = owned
+    trim_newlines(shell.taken_from(kept))
+}
+
+/// An empty file for the output of a command: one in memory, or where there is none a temporary file.
+fn output_file(shell: *Shell) -> TempFile ! Fault {
+    let descriptor = sys.memory_file("substitution") or {
+        let dir = host.own_temp() catch {
+            failure => fail fault("command substitution: {host.reason(failure)}")
+        }
+        return shell.fresh_temp_file(dir)?
+    }
+    TempFile { path: "", handle: sys.wrap(descriptor) }
+}
+
+/// The whole content of `kept`, which is closed and removed.
+fn taken_from(shell: *Shell, kept: TempFile) -> str {
+    let descriptor = kept.handle.fd
+    if kept.path.len > 0 {
+        shell.close_fd(descriptor)
+        let content = file.read_file(kept.path) or []
+        sys.unlink(kept.path) or {}
+        return str(content)
+    }
+    let _ = sys.seek(descriptor, 0, sys.Seek.FromStart) or 0
+    let content = host.read_all(descriptor) or []
+    shell.close_fd(descriptor)
+    str(content)
+}
+
+/// The running functions, outermost first, without the frames of inline substitutions, which bash does not count as calls.
+fn calls(shell: *Shell) -> Frame[] {
+    var found: Frame[] = []
+    for frame in shell.frames {
+        if !frame.inline {
+            found.push(frame)
+        }
+    }
+    found
+}
