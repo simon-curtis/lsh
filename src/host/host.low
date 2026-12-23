@@ -63,6 +63,23 @@ pub struct Process {
     pub usage: Usage = Usage {}
 }
 
+/// `every` with the parent -1 for a process that started before the one its parent id names. Windows keeps the id of a parent that has ended and gives that id to other processes.
+fn without_reused_parents(every: Process[]) -> Process[] {
+    let starts: [i64: i64] = [:]
+    for candidate in every {
+        starts[candidate.pid] = candidate.started
+    }
+    var out: Process[] = []
+    for candidate in every {
+        var kept = candidate
+        if candidate.started > 0 && (starts[candidate.parent] ?? 0) > candidate.started {
+            kept.parent = -1
+        }
+        out.push(kept)
+    }
+    out
+}
+
 /// A process's threads, CPU time, memory and scheduling as `ps` shows them.
 pub struct Usage {
     pub threads: i64 = 0

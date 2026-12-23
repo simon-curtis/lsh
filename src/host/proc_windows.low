@@ -141,7 +141,7 @@ pub fn processes() -> Process[] {
         }
         entry += next
     }
-    out
+    without_reused_parents(out)
 }
 
 fn process_snapshot() -> Snapshot? {

@@ -1,0 +1,19 @@
+import std/testing
+
+fn started_at(pid: i64, parent: i64, started: i64) -> Process {
+    Process { pid, parent, name: "", command: "", user: -1, effective_user: -1, started }
+}
+
+fn test_a_process_older_than_its_parent_id_has_no_parent(test: *testing.T) {
+    let every = without_reused_parents([
+        started_at(10, 4, 500)
+        started_at(11, 10, 400)
+        started_at(12, 10, 500)
+        started_at(13, 10, 600)
+        started_at(14, 99, 100)
+        started_at(15, 10, 0)
+    ])
+    for index, parent in [4, -1, 10, 10, 99, 10] {
+        test.equal(every[index].parent, parent)
+    }
+}
