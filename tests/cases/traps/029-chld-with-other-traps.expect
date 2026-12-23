@@ -1,0 +1,25 @@
+status 3
+chld
+err 1
+a
+chld
+err 2
+b
+chld
+chld
+err 1
+c
+err 1
+d
+inner
+exit 4
+chld
+status 4
+chld
+usr1
+e
+chld
+exit
+chld
+end
+chld

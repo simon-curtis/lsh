@@ -201,6 +201,8 @@ pub struct Options {
 pub struct Deferred {
     pub path: str
     pub body: *syntax.List?
+    /// Where the end of the substitution is counted.
+    pub counted: atomic.Int
 }
 
 pub struct Job {
@@ -221,6 +223,8 @@ pub struct Job {
     /// A job of the shell this subshell copies, which `jobs` lists but `wait` cannot wait for.
     pub inherited: bool = false
     pub disowned: bool = false
+    /// Where the ends of the programs of a job that stopped at the prompt are counted.
+    pub resumed: atomic.Int? = none
 }
 
 /// Where `getopts` is in the arguments it reads.
@@ -457,6 +461,7 @@ pub struct Trapping {
     pub redirected: Saved? = none
     /// The shell ends because a signal without a trap killed it.
     pub killed: bool
+    pub children: Children
 }
 
 /// What process substitutions leave to clean up once the command that made them ends.
@@ -526,6 +531,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.tasks.id = highest_pid + 1 + atomic.add_int(shell.tasks.taken, 1)
     child.session = new(*shell.session)
     child.trapping = new(*shell.trapping)
+    child.trapping.children = children_of(shell.trapping.children.counted)
     child.process_subs = new(*shell.process_subs)
     child.globals = globals
     child.pipestatus = none

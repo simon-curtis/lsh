@@ -38,6 +38,7 @@ fn wait(shell: *Shell, argv: str[]) -> i64 {
     let outer = shell.trapping.waiting
     shell.trapping.waiting = true
     let waited = shell.wait_as(options, argv[first..])
+    shell.run_child_trap()
     let interrupted = !shell.trapping.waiting
     shell.trapping.waiting = outer
     if interrupted || shell.flow != Flow.Normal {
@@ -229,7 +230,7 @@ fn await_or_wake(shell: *Shell, job: *Job, force: bool) -> i64? {
         none => chan[bool](1)
     }
     let wake = shell.trapping.wake when shell.takes_signals() else chan[bool](1)
-    let pause = 3600000 when job.group == none else 20
+    let pause = 3600000 when job.group == none && !shell.trapping.children.trapped else 20
     for {
         if shell.roused() {
             return none
@@ -251,10 +252,11 @@ fn await_or_wake(shell: *Shell, job: *Job, force: bool) -> i64? {
     }
 }
 
-/// Runs the traps of signals that arrived, and returns whether they end the wait.
+/// Runs the traps of children that ended and of signals that arrived, and returns whether they end the wait.
 fn roused(shell: *Shell) -> bool {
+    shell.run_child_trap()
     if !shell.takes_signals() {
-        return false
+        return shell.flow != Flow.Normal
     }
     shell.poll_signals()
     if shell.job_signal() != 0 {

@@ -2247,6 +2247,10 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
         } else {
             shell.trapping.traps[name] = action
         }
+        if name == "CHLD" {
+            shell.trapping.children.count_ends(action != "-" && action.len > 0)
+            continue
+        }
         shell.note_trap(name, action != "-")
     }
     status

@@ -477,6 +477,7 @@ pub fn add_job(shell: *Shell, command: str, group: *Group?, identifier: i64) -> 
             if !job_group.inline {
                 return job
             }
+            job.resumed = some(shell.trapping.children.ended)
             spawn watch_stopped(job_group, job.done)
         }
         none => {}
@@ -533,6 +534,15 @@ pub fn await_job(job: *Job) -> i64 {
 fn record(job: *Job, status: i64) {
     let signal = job.killed_by()
     job.status = some(128 + signal when signal > 0 else status)
+    job.count_resumed()
+}
+
+fn count_resumed(job: *Job) {
+    let counter = job.resumed ?? return
+    let group = job.group ?? return
+    for _ in group.members() {
+        counter.count_end()
+    }
 }
 
 /// The signal that ended the job, or 0.

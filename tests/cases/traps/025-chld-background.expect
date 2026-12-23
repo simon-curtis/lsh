@@ -1,0 +1,56 @@
+status 0
+chld 0
+all 0
+chld 0
+pid 4
+again 4
+chld 0
+next 5
+none 127
+chld 0
+chld 0
+first 6
+open
+chld 0
+second 7
+chld 0
+chld 0
+ended first 9
+open
+chld 0
+ended last 8
+chld 0
+chld 0
+chld 0
+chld 0
+three
+chld 0
+chld 0
+two stages
+chld 0
+chld 0
+chld 0
+three stages
+chld 0
+one subshell
+chld 0
+one list
+chld 0
+one group
+chld 0
+one loop
+chld 0
+one function
+chld 0
+one assignment
+chld 0
+one missing program
+chld 0
+killed 143
+chld 0
+process substitution hi
+chld 0
+coprocess 3
+chld 0
+trap removed first
+late

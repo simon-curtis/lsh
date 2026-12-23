@@ -1,4 +1,5 @@
 import host
+import std/atomic
 import std/file
 import std/io
 import std/os
@@ -14,6 +15,12 @@ import utils
 /// Runs every item of `list` in order and returns the status of the last.
 pub fn run_list(shell: *Shell, list: *syntax.List) -> i64 {
     for item in list.items {
+        if shell.trapping.children.trapped {
+            shell.run_child_trap()
+            if shell.flow != Flow.Normal {
+                break
+            }
+        }
         if item.background {
             shell.background(item.body)
         } else {
@@ -21,6 +28,9 @@ pub fn run_list(shell: *Shell, list: *syntax.List) -> i64 {
         }
         if shell.takes_signals() {
             shell.poll_signals()
+        }
+        if shell.trapping.children.trapped && (list.items.len > 1 || !item.body.is_subshell()) {
+            shell.run_child_trap()
         }
         if shell.job_signal() != 0 {
             shell.flow = Flow.Exit
@@ -32,9 +42,30 @@ pub fn run_list(shell: *Shell, list: *syntax.List) -> i64 {
     shell.status
 }
 
+/// Whether `body` is one `( ... )` or `! ( ... )`, after which bash runs the CHLD trap only as the command around it ends.
+fn is_subshell(body: syntax.AndOr) -> bool {
+    if body.rest.len != 0 || body.first.timed || body.first.commands.len != 1 {
+        return false
+    }
+    match body.first.commands[0] {
+        Compound(compound, _) => compound.forks()
+        _ => false
+    }
+}
+
+fn forks(compound: *syntax.Compound) -> bool {
+    match *compound {
+        Subshell(_) => true
+        _ => false
+    }
+}
+
 fn background(shell: *Shell, command: syntax.AndOr) {
     let body = unwrapped(command)
-    let child = shell.fork_state()
+    let child = shell.fork_job()
+    if command.rest.len == 0 && command.first.commands.len > 1 && !command.first.timed {
+        child.trapping.children.count_stages()
+    }
     child.opts.interactive = false
     var group: *Group? = none
     if shell.tasks.runs_jobs && shell.opts.monitor && shell.tasks.control != none {
@@ -108,6 +139,11 @@ pub fn run_and_or(shell: *Shell, and_or: syntax.AndOr) -> i64 {
         if (and && status != 0) || (!and && status == 0) {
             continue
         }
+        shell.run_child_trap()
+        if shell.flow != Flow.Normal {
+            status = shell.status
+            break
+        }
         let last = index == and_or.rest.len - 1
         if last {
             shell.quiet_errexit -= 1
@@ -133,6 +169,12 @@ fn check_errexit(shell: *Shell, pipeline: syntax.Pipeline, status: i64) {
         return
     }
     if pipeline.commands.len == 1 && !is_leaf(pipeline.commands[0]) {
+        return
+    }
+    if shell.opts.errexit || shell.trapping.traps["ERR"] != none {
+        shell.run_child_trap()
+    }
+    if shell.flow != Flow.Normal {
         return
     }
     shell.run_err_trap()
@@ -271,6 +313,7 @@ fn run_timed(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
     let start = time.monotonic()
     let cpu = host.cpu_seconds()
     let status = shell.run_untimed(pipeline)
+    shell.run_child_trap()
     let after = host.cpu_seconds()
     let real = f64(time.monotonic() - start) / 1000000000.0
     let format = "real %2R\nuser %2U\nsys %2S" when pipeline.posix_time else shell.get("TIMEFORMAT") ?? "\nreal\t%3lR\nuser\t%3lU\nsys\t%3lS"
@@ -447,7 +490,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         writes.push(pair.second)
     }
     var dones: chan[i64][] = []
-    let last_here = shell.opts.lastpipe && !shell.opts.interactive
+    let last_here = shell.opts.lastpipe && !shell.opts.interactive && !shell.trapping.children.stages_only
     for index, command in pipeline.commands {
         if last_here && index == count - 1 {
             break
@@ -510,6 +553,7 @@ fn run_stage(stage: Stage, done: chan[i64]) {
     for descriptor in stage.ends {
         stage.sh.close_fd(descriptor)
     }
+    stage.sh.trapping.children.parent.count_end()
     done <- stage.sh.status
 }
 
@@ -564,7 +608,7 @@ fn run_compound(shell: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -
         shell.status = status
         return status
     }
-    let saved = shell.apply_redirs(redirs) catch {
+    let saved = shell.redirect_command(redirs, body.forks()) catch {
         failure => return shell.fault_status(failure)
     }
     let status = shell.run_compound_body(body)
@@ -641,6 +685,7 @@ pub fn subshell(shell: *Shell, list: *syntax.List) -> i64 {
     }
     child.run_exit_trap()
     child.close_owned()
+    child.trapping.children.parent.count_end()
     shell.status = child.status
     child.status
 }
@@ -773,7 +818,7 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
             return 1
         }
     }
-    let child = shell.fork_state()
+    let child = shell.fork_job()
     child.opts.interactive = false
     child.fds[0] = input.first
     child.fds[1] = output.second
@@ -958,6 +1003,16 @@ pub fn apply_redirs(shell: *Shell, redirs: syntax.Redir[]) -> Saved ! Fault {
         }
     }
     saved
+}
+
+/// Applies the redirections of a command. What they start does not count as a child of the shell when the command `forks`, since bash starts it from the process it forked.
+fn redirect_command(shell: *Shell, redirs: syntax.Redir[], forks: bool) -> Saved ! Fault {
+    let counted = shell.trapping.children.counted
+    if forks {
+        shell.trapping.children.counted = atomic.int(uncounted)
+    }
+    defer shell.trapping.children.counted = counted
+    shell.apply_redirs(redirs)
 }
 
 /// Applies `redirs` for good, as `exec` with no command does.
@@ -1274,6 +1329,7 @@ fn run_capture(shell: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
     shell.run_exit_trap()
     shell.close_owned()
     shell.close_fd(out)
+    shell.trapping.children.parent.count_end()
     done <- shell.status
 }
 
@@ -1305,11 +1361,12 @@ fn file_substitution(shell: *Shell, body: *syntax.List, output: bool) -> str ! F
     let path = host.shell_path(temp.path, shell.invocation.mounts)
     if output {
         sys.close_on(handle)
-        shell.process_subs.deferred.push(Deferred { path, body: some(body) })
+        shell.process_subs.deferred.push(Deferred { path, body: some(body), counted: shell.trapping.children.counted })
         return path
     }
-    shell.run_substitution(body, 1, handle.fd)
-    shell.process_subs.deferred.push(Deferred { path, body: none })
+    let counted = shell.trapping.children.counted
+    shell.run_substitution(body, 1, handle.fd, counted)
+    shell.process_subs.deferred.push(Deferred { path, body: none, counted })
     path
 }
 
@@ -1331,9 +1388,10 @@ fn fresh_temp_file(shell: *Shell, dir: str) -> TempFile ! Fault {
     }
 }
 
-/// Runs `body` in a subshell whose descriptor `slot` is `descriptor`, which it closes at the end.
-fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i64) {
+/// Runs `body` in a subshell whose descriptor `slot` is `descriptor`, which it closes at the end, and counts its end in `counted`.
+fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i64, counted: atomic.Int) {
     let child = shell.fork_state()
+    child.trapping.children.parent = counted
     child.fds[slot] = descriptor
     child.run_capture(body, descriptor, shell.note_substitution(child))
 }
@@ -1347,7 +1405,7 @@ fn finish_deferred(shell: *Shell, mark: i64) {
                     sys.unlink(native) or {}
                     continue
                 }
-                shell.run_substitution(body, 0, handle.fd)
+                shell.run_substitution(body, 0, handle.fd, deferred.counted)
             }
             none => {}
         }
@@ -1409,13 +1467,14 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
     if shell.opts.xtrace {
         shell.trace(argv)
     }
-    let saved = shell.apply_redirs(simple.redirs) catch {
+    let forks = simple.redirs.len > 0 && !shell.runs_inside(argv[0])
+    let saved = shell.redirect_command(simple.redirs, forks) catch {
         failure => {
             shell.drop_temporaries(temps)
             return shell.fault_status(failure)
         }
     }
-    if simple.redirs.len > 0 && !shell.runs_inside(argv[0]) {
+    if forks {
         shell.trapping.redirected = some(saved)
     }
     let status = shell.dispatch_with(argv, extra, simple.decls)
@@ -1584,8 +1643,14 @@ fn runs_inside(shell: *Shell, name: str) -> bool {
     syntax.is_declaration(name) || shell.functions[name] != none || (shell.disabled[name] == none && shell.builtin_for(name) != none)
 }
 
-/// Runs a program or in-process utility, skipping functions and builtins, as `command` does.
+/// Runs a program or in-process utility, skipping functions and builtins, as `command` does. It counts as a child that ended whether or not lsh starts a process for it.
 pub fn run_program(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
+    let status = shell.run_named(argv, extra)
+    shell.trapping.children.counted.count_end()
+    status
+}
+
+fn run_named(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
     let name = argv[0]
     if host.windows {
         return shell.run_windows_program(argv, extra)
@@ -1698,6 +1763,7 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -
     let scan = shell.scan
     shell.loops = 0
     let _ = shell.run_command(*definition.body)
+    shell.run_child_trap()
     shell.loops = loops
     match shell.frames[shell.frames.len - 1].options {
         some(options) => {
@@ -2084,7 +2150,8 @@ pub fn run_text(shell: *Shell, src: str) -> bool {
         match parsed {
             some(list) => {
                 if !shell.opts.noexec {
-                    shell.run_list(list)
+                    let _ = shell.run_list(list)
+                    shell.run_child_trap()
                 }
                 shell.end_abandon()
                 if shell.flow != Flow.Normal {

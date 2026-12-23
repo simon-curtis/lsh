@@ -1,0 +1,40 @@
+status 0
+in 3
+after 3
+in 1
+or 1
+in 5
+substitution 5
+in 7
+in 1
+stages 0 7
+7 1 7
+run 1
+a
+b
+c
+run 2
+run 3
+run 4
+run 5
+d
+e
+once
+once
+once
+once
+once
+removed
+first
+second
+changed
+1
+chld
+break
+1
+chld
+2
+chld
+continue
+chld
+return 6

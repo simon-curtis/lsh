@@ -24,11 +24,16 @@ pub struct Inside {
     /// Set once the job runs nothing more but its EXIT trap.
     leaving: atomic.Flag
     finished: atomic.Flag
+    /// Set once the end of the job is counted in `parent`.
+    counted: atomic.Flag
+    /// Where the end of the job is counted, which is nowhere for a pipeline whose stages count instead.
+    parent: atomic.Int
 }
 
 /// Makes `child` the copy of the shell that runs `job`, with signals of its own.
 fn run_inside(child: *Shell, job: *Job) {
-    let inside = new(Inside { shell: child, lock: sync.mutex(), signal: atomic.int(0), ended: chan[bool](1), started: chan[i64](1), leaving: atomic.flag(), finished: atomic.flag() })
+    let parent = atomic.int(uncounted) when child.trapping.children.stages_only else child.trapping.children.parent
+    let inside = new(Inside { shell: child, lock: sync.mutex(), signal: atomic.int(0), ended: chan[bool](1), started: chan[i64](1), leaving: atomic.flag(), finished: atomic.flag(), counted: atomic.flag(), parent })
     job.inside = some(inside)
     child.tasks.inside = some(inside)
     child.interrupts = atomic.int(0)
@@ -65,6 +70,7 @@ fn finish_inside(shell: *Shell, done: chan[i64]) {
     shell.close_owned()
     match inside {
         some(job) => {
+            job.count_job()
             let _ = atomic.set(job.finished)
         }
         none => {}
@@ -104,8 +110,16 @@ fn await_done(inside: *Inside, done: chan[i64]) -> i64 {
             after(100) => none
         }
         if late != none || !atomic.is_set(inside.leaving) {
+            inside.count_job()
             return late ?? 0
         }
+    }
+}
+
+/// Counts the job as one child that ended.
+fn count_job(inside: *Inside) {
+    if atomic.set(inside.counted) {
+        inside.parent.count_end()
     }
 }
 

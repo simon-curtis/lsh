@@ -1,0 +1,76 @@
+status 0
+chld
+program
+chld
+status 3
+chld
+subshell 4
+one
+chld
+nested subshells
+chld
+substitution hi
+a b
+chld
+chld
+two substitutions
+deep
+chld
+nested substitution
+a
+chld
+chld
+two stages
+a
+chld
+chld
+chld
+chld
+four stages
+chld
+chld
+chld
+utilities
+chld
+command
+word
+chld
+chld
+xargs
+chld
+missing 127
+chld
+missing path 127
+word
+builtins
+in call
+chld
+end call
+function
+chld
+in argument
+chld
+end argument
+function with a substitution
+chld
+and
+chld
+or
+chld
+not 1
+chld
+chld
+elif
+chld
+chld
+until 2
+chld
+x
+y
+chld
+case
+chld
+test
+chld
+eval
+done

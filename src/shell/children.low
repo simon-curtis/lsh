@@ -1,0 +1,94 @@
+import std/atomic
+
+/// What a counter of ended children holds while the shell has no CHLD trap, so ends are not counted.
+const uncounted: i64 = -1
+
+/// The children of a shell that ended and whose CHLD trap has not run yet. Everything bash forks for counts as a child, although most of it runs inside this process.
+pub struct Children {
+    /// The shell has a CHLD trap.
+    trapped: bool = false
+    /// How many children ended, or `uncounted`.
+    ended: atomic.Int
+    /// Where the ends of children that start now are counted: `ended`, or elsewhere while the trap runs or a command that bash forks for is redirected.
+    counted: atomic.Int
+    /// Where the end of this shell is counted, as a child of the shell it copies.
+    parent: atomic.Int
+    /// The shell only starts the stages of a background pipeline, which count as children of the shell that started the job.
+    stages_only: bool = false
+    running: bool = false
+    /// The children the trap itself started, whose traps run when another child ends, so that the trap does not run without end.
+    held_over: i64 = 0
+}
+
+/// The children of a shell whose own end `parent` counts.
+fn children_of(parent: atomic.Int) -> Children {
+    let ended = atomic.int(uncounted)
+    Children { ended, counted: ended, parent }
+}
+
+fn count_stages(mut children: Children) {
+    children.stages_only = true
+    children.counted = children.parent
+}
+
+/// Starts or stops counting, as the CHLD trap is set or not.
+fn count_ends(mut children: Children, trapped: bool) {
+    children.trapped = trapped
+    if trapped {
+        let _ = atomic.compare_and_swap_int(children.ended, uncounted, 0)
+    } else {
+        atomic.store_int(children.ended, uncounted)
+    }
+}
+
+/// Counts a child that ended. A shell without a CHLD trap ignores it.
+fn count_end(counter: atomic.Int) {
+    if atomic.load_int(counter) != uncounted {
+        let _ = atomic.update_int(counter, fn(count: i64) count when count == uncounted else count + 1)
+    }
+}
+
+/// Copies `shell` for a background job, whose end counts even when the CHLD trap starts it.
+fn fork_job(shell: *Shell) -> *Shell {
+    let child = shell.fork_state()
+    if shell.trapping.children.running {
+        child.trapping.children.parent = shell.trapping.children.ended
+    }
+    child
+}
+
+/// Runs the CHLD trap once for each child that ended since it last ran.
+pub fn run_child_trap(shell: *Shell) {
+    let trapping = shell.trapping
+    if !trapping.children.trapped || trapping.children.running || shell.flow != Flow.Normal {
+        return
+    }
+    if atomic.load_int(trapping.children.ended) <= 0 {
+        return
+    }
+    let action = trapping.traps["CHLD"] ?? return
+    let count = atomic.swap_int(trapping.children.ended, 0) + trapping.children.held_over
+    let status = shell.status
+    let line = shell.lineno
+    let statuses = copy_var(shell.pipestatus_var())
+    let in_trap = trapping.in_trap
+    let started = atomic.int(0)
+    trapping.children.running = true
+    trapping.children.counted = started
+    trapping.in_trap = true
+    for _ in 0..count {
+        let _ = shell.eval_text(action, "trap")
+        if shell.flow != Flow.Normal {
+            break
+        }
+    }
+    trapping.in_trap = in_trap
+    trapping.children.counted = trapping.children.ended
+    trapping.children.running = false
+    trapping.children.held_over = 0 when trapping.waiting else atomic.load_int(started)
+    if shell.flow == Flow.Normal {
+        *shell.pipestatus_var() = *statuses
+        shell.status = status
+        shell.lineno = line
+    }
+}

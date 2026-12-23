@@ -1,0 +1,55 @@
+status 0
+inside
+end
+chld
+not inherited
+inner
+inside
+inner
+chld
+subshell
+inner
+waited 2
+chld
+subshell job
+inner
+chld
+chld
+stage
+inner
+x
+inner
+chld
+job
+chld
+inner x
+child
+chld
+child shell
+from fn
+set
+from 
+function
+chld
+program
+group
+chld
+group of a subshell
+chld
+group of a negated subshell
+group of two
+wait
+chld
+redirected program
+chld
+redirected subshell
+redirected group
+text
+chld
+here-document
+chld
+here-string text
+chld
+temporary variable
+value 
+trap without it

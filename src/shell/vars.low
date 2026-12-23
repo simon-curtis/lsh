@@ -903,7 +903,7 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now(), counted_from: time.now() -% seconds })
         tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds() })
         session: new(Session {})
-        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watched: [], trapped: atomic.int(0), fatal: atomic.int(0), ending: atomic.int(0), killed: false })
+        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), wake: chan[bool](1), watched: [], trapped: atomic.int(0), fatal: atomic.int(0), ending: atomic.int(0), killed: false, children: children_of(atomic.int(uncounted)) })
         process_subs: new(ProcessSubs {})
     })
     shell.import_functions(inherited)
@@ -1143,6 +1143,9 @@ pub fn signal_subshell(shell: *Shell, name: str) {
     if name == "KILL" {
         shell.trapping.traps.delete("EXIT")
     }
+    if name == "CHLD" {
+        return
+    }
     let action = shell.trapping.traps[name] ?? {
         shell.deliver(name)
         return
@@ -1152,8 +1155,11 @@ pub fn signal_subshell(shell: *Shell, name: str) {
     }
 }
 
-/// Delivers a signal that `kill` sent to this shell.
+/// Delivers a signal that `kill` sent to this shell. CHLD has no effect, since its trap runs for a child that ended, whoever sends the signal.
 pub fn deliver(shell: *Shell, name: str) {
+    if name == "CHLD" {
+        return
+    }
     match shell.trapping.traps[name] {
         some(action) => {
             if action.len > 0 {
@@ -1162,7 +1168,7 @@ pub fn deliver(shell: *Shell, name: str) {
             }
         }
         none => {
-            if name == "CHLD" || name == "WINCH" || name == "CONT" {
+            if name == "WINCH" || name == "CONT" {
                 return
             }
             shell.status = 128 + signal_number(name)
@@ -1197,7 +1203,7 @@ pub fn takes_signals(shell: *Shell) -> bool {
 
 /// Ends the `wait` that runs, with the status of the signal `name`, whose trap runs next.
 fn interrupt_wait(shell: *Shell, name: str) {
-    if !shell.trapping.waiting || name == "CHLD" {
+    if !shell.trapping.waiting {
         return
     }
     shell.trapping.waiting = false

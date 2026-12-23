@@ -1,0 +1,18 @@
+status 0
+chld
+set
+ignored 4
+waited 5
+trap -- '' SIGCHLD
+inner
+subshell
+removed x
+again
+again
+number
+number
+no child ended
+number
+one child ended
+number
+job signalled
