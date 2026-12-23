@@ -1,0 +1,48 @@
+status 0
+< for i in 1 2 2>
+<1 echo $i 3>
+1
+<1 for i in 1 2 2>
+<2 echo $i 3>
+2
+<2 ((i=0)) 5>
+<0 ((i<2)) 5>
+<0 : 5>
+<0 ((i++)) 5>
+<1 ((i<2)) 5>
+<1 : 5>
+<1 ((i++)) 5>
+<2 ((i<2)) 5>
+<2 case x$i in  6>
+<2 echo m 7>
+m
+<2 [[ a == b ]] 8>
+<2 ((i+=1)) 8>
+<3 [ $i -lt 5 ] 9>
+<3 i=5 9>
+<5 [ $i -lt 5 ] 9>
+<5 a=1 b=2 echo "q r" 'x y' > out 2>&1 10>
+<5 f 12>
+in
+<5 eval 'echo ev' 13>
+<5 echo ev 13>
+ev
+<5 echo 'echo src' > src 14>
+<5 . ./src 15>
+src
+<5 echo a 16>
+<5 cat 16>
+a
+sub
+<5 x=$(echo captured) 17>
+<5 false 18>
+<5 echo "$?" 18>
+1
+<5 false 19>
+<5 true 19>
+<5 echo "${PIPESTATUS[@]}" 19>
+1 0
+<5 trap -p DEBUG 20>
+trap -- 'echo "<$i $BASH_COMMAND $LINENO>"' DEBUG
+<5 trap - DEBUG 21>
+untraced

@@ -1142,6 +1142,7 @@ pub fn option_value(shell: *Shell, name: str) -> bool? {
         "nounset" => shell.opts.nounset
         "pipefail" => shell.opts.pipefail
         "errtrace" => shell.opts.errtrace
+        "functrace" => shell.opts.functrace
         "noglob" => shell.opts.noglob
         "noclobber" => shell.opts.noclobber
         "xtrace" => shell.opts.xtrace
@@ -1178,6 +1179,9 @@ pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
         }
         "errtrace" => {
             shell.opts.errtrace = enabled
+        }
+        "functrace" => {
+            shell.opts.functrace = enabled
         }
         "noglob" => {
             shell.opts.noglob = enabled
@@ -1483,6 +1487,8 @@ pub fn set_shopt(shell: *Shell, name: str, enabled: bool) -> bool {
         }
         "extdebug" => {
             shell.opts.extdebug = enabled
+            shell.opts.errtrace = enabled
+            shell.opts.functrace = enabled
         }
         "localvar_inherit" => {
             shell.opts.localvar_inherit = enabled
@@ -1780,7 +1786,9 @@ fn source_file(shell: *Shell, name: str, path: str, args: str[]) -> i64 {
     }
     shell.sources += 1
     shell.files.push(name)
+    let suspended = shell.suspend_debug(false)
     let _ = shell.run_text(src)
+    shell.resume_debug(suspended)
     shell.arguments.truncate(arguments)
     shell.files.truncate(shell.files.len - 1)
     shell.sources -= 1
@@ -2599,6 +2607,9 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
         if name == "CHLD" {
             shell.trapping.children.count_ends(action != "-" && action.len > 0)
             continue
+        }
+        if name == "DEBUG" {
+            shell.trapping.debugging = action != "-" && action.len > 0
         }
         shell.note_trap(name, action != "-")
     }

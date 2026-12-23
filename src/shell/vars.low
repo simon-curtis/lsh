@@ -1307,6 +1307,7 @@ fn can_be_ordinary(name: str) -> bool {
         "BASH_ARGV0" => true
         "BASH_ALIASES" => true
         "BASH_CMDS" => true
+        "BASH_COMMAND" => true
         "BASH_MONOSECONDS" => true
         "HISTCMD" => true
         "DIRSTACK" => true
@@ -1383,6 +1384,8 @@ fn compute(shell: *Shell, name: str) -> *Var? {
         "BASH_MONOSECONDS" => scalar("{time.monotonic() / 1000000000}")
         "BASH_ALIASES" => new(Var { value: Value.Assoc(copy_pairs(shell.aliases)), computed: Computed.Aliases })
         "BASH_CMDS" => shell.remembered_commands()
+        "BASH_COMMAND" => scalar(shell.running_text())
+        "BASH_TRAPSIG" => scalar("{shell.trapping.signal}") when shell.trapping.signal >= 0
         "BASH_ARGC" => shell.counted_arguments()
         "BASH_ARGV" => shell.listed_arguments()
         "DIRSTACK" => {
@@ -1869,7 +1872,7 @@ pub fn signal_subshell(shell: *Shell, name: str) {
         return
     }
     if action.len > 0 {
-        shell.run_trap(action, "trap")
+        shell.run_trap(action, "trap", signal_number(name))
     }
 }
 
@@ -1954,7 +1957,7 @@ fn take_arrivals(shell: *Shell) {
             some(action) => {
                 if action.len > 0 {
                     shell.interrupt_wait(name)
-                    shell.run_trap(action, "trap")
+                    shell.run_trap(action, "trap", signal_number(name))
                 }
             }
             none => {

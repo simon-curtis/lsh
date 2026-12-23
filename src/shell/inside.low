@@ -227,7 +227,7 @@ fn unwrapped(body: syntax.AndOr) -> syntax.AndOr {
     match body.first.commands[0] {
         Compound(compound, redirs) => {
             match *compound {
-                Subshell(list) => list.inner(redirs)
+                Subshell(list, _) => list.inner(redirs)
                 _ => body
             }
         }

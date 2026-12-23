@@ -71,6 +71,33 @@ pub fn command_text(list: *List) -> str {
     str(writer.out)
 }
 
+/// The text of `simple` as `BASH_COMMAND` shows it.
+pub fn simple_text(simple: *Simple) -> str {
+    let writer = printer(false)
+    writer.put_simple(simple, false)
+    writer.flush_heredocs("")
+    str(writer.out)
+}
+
+/// The text of `compound` as `BASH_COMMAND` shows it: only the first line of a loop or `case`.
+pub fn head_text(compound: *Compound) -> str {
+    match *compound {
+        For(name, words, _, _) => for_head("for", name, words)
+        Select(name, words, _, _) => for_head("select", name, words)
+        Case(subject, _, _) => case_head(subject)
+        _ => {
+            let writer = printer(false)
+            writer.put_compound(compound)
+            str(writer.out)
+        }
+    }
+}
+
+/// The text of `expression`, one of those in `for ((init; test; step))`, as `BASH_COMMAND` shows it.
+pub fn expression_text(expression: Word) -> str {
+    "((" + arith_for_part(expression, Quoting.Bare) + "))"
+}
+
 /// Prints the body of a function and returns the redirections of a `{ }` body, which bash prints after the closing brace.
 fn put_body(printer: *Printer, body: *Command) -> Redir[] {
     match *body {
@@ -399,7 +426,7 @@ fn put_function(printer: *Printer, definition: *Function) {
 fn put_compound(printer: *Printer, compound: *Compound) {
     match *compound {
         Brace(body) => printer.put_group(body)
-        Subshell(body) => {
+        Subshell(body, _) => {
             printer.put("( ")
             printer.skip_indent += 1
             printer.put_node(list_node(body))
@@ -409,8 +436,8 @@ fn put_compound(printer: *Printer, compound: *Compound) {
         }
         If(clauses, otherwise) => printer.put_if(clauses, otherwise)
         While(cond, body, until) => printer.put_while(cond, body, "until" when until else "while")
-        For(name, words, body) => printer.put_for("for", name, words, body)
-        Select(name, words, body) => printer.put_for("select", name, words, body)
+        For(name, words, body, _) => printer.put_for("for", name, words, body)
+        Select(name, words, body, _) => printer.put_for("select", name, words, body)
         Coproc(name, body) => {
             printer.put("coproc ")
             match *body {
@@ -424,7 +451,7 @@ fn put_compound(printer: *Printer, compound: *Compound) {
             printer.put("for ((" + arith_for_part(init, Quoting.Bare) + "; " + arith_for_part(test, Quoting.Bare) + "; " + arith_for_part(step, Quoting.Arith) + "))")
             printer.put_do_done(body)
         }
-        Case(subject, arms) => printer.put_case(subject, arms)
+        Case(subject, arms, _) => printer.put_case(subject, arms)
         Arith(expr, _) => printer.put("((" + parts_text(expr.parts, Quoting.Arith) + "))")
         Test(cond, _) => printer.put("[[ " + cond_text(cond) + " ]]")
     }
@@ -512,9 +539,13 @@ fn put_while(printer: *Printer, cond: *List, body: *List, which: str) {
     printer.put_newline("done")
 }
 
-fn put_for(printer: *Printer, keyword: str, name: str, words: Word[]?, body: *List) {
+fn for_head(keyword: str, name: str, words: Word[]?) -> str {
     let list = words_text(words ?? [Word { parts: [Part.Double([Part.Param(new(Param { name: "@", index: none, indirect: false, operator: Op.Plain, bare: true }))])] }], " ")
-    printer.put(keyword + " " + name + " in " + list + ";")
+    keyword + " " + name + " in " + list
+}
+
+fn put_for(printer: *Printer, keyword: str, name: str, words: Word[]?, body: *List) {
+    printer.put(for_head(keyword, name, words) + ";")
     printer.put_do_done(body)
 }
 
@@ -539,8 +570,12 @@ fn arith_for_part(word: Word, quoting: Quoting) -> str {
     expression when expression.len > 0 else "1"
 }
 
+fn case_head(subject: Word) -> str {
+    "case " + word_text(subject) + " in "
+}
+
 fn put_case(printer: *Printer, subject: Word, arms: Arm[]) {
-    printer.put("case " + word_text(subject) + " in ")
+    printer.put(case_head(subject))
     printer.indentation += INDENT
     var first = true
     for arm in arms {

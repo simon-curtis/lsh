@@ -1,0 +1,11 @@
+status 0
+3
+line 4: nosuch: command not found
+7
+3
+line 4: nosuch: command not found
+line 7: nosuch2: command not found
+line 9: 1/0: division by 0 (error token is "0")
+line 12: x: bad
+line 15: a: readonly variable
+line 15: a: readonly variable

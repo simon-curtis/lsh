@@ -193,6 +193,7 @@ pub struct Options {
     pub nounset: bool = false
     pub pipefail: bool = false
     pub errtrace: bool = false
+    pub functrace: bool = false
     pub noglob: bool = false
     pub noclobber: bool = false
     pub xtrace: bool = false
@@ -366,6 +367,7 @@ pub struct Shell {
     /// The script and the files being sourced, innermost last.
     pub files: str[] = []
     pub lineno: i64 = 0
+    running: Running = Running.Nothing
     /// The last argument of the previous simple command, `$_`.
     pub last_arg: str = ""
     /// The shell this one is a subshell or job of, the one `$$` names; none for that shell itself.
@@ -482,6 +484,11 @@ pub struct Trapping {
     pub parent_traps: [str: str] = [:]
     pub own_traps: bool = true
     pub in_trap: bool
+    /// The DEBUG trap has an action, which runs before each command.
+    pub debugging: bool = false
+    pub in_debug: bool = false
+    /// The number of the signal whose trap runs, or -1.
+    pub signal: i64 = -1
     /// The status the shell ends with while its EXIT trap runs.
     pub leaving: i64? = none
     /// The names of signals that arrived and whose traps have not run yet.
@@ -566,7 +573,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     }
     let traps: [str: str] = [:]
     for key, value in shell.trapping.traps {
-        if key != "EXIT" && value.len == 0 {
+        if (key != "EXIT" && value.len == 0) || (key == "DEBUG" && shell.opts.functrace) {
             traps[key] = value
         }
     }
@@ -605,6 +612,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.trapping.traps = traps
     child.trapping.parent_traps = shell.trapping.traps when shell.trapping.own_traps else shell.trapping.parent_traps
     child.trapping.own_traps = false
+    child.trapping.debugging = shell.trapping.debugging && shell.opts.functrace
     child.trapping.leaving = none
     child.own_completions = false
     child.disabled = copy_flags(shell.disabled)

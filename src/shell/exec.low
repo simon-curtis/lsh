@@ -55,12 +55,18 @@ fn is_subshell(body: syntax.AndOr) -> bool {
 
 fn forks(compound: *syntax.Compound) -> bool {
     match *compound {
-        Subshell(_) => true
+        Subshell(_, _) => true
         _ => false
     }
 }
 
 fn background(shell: *Shell, command: syntax.AndOr) {
+    if shell.trapping.debugging && lone_command(command) {
+        shell.note_running(command.first.commands[0])
+        if !shell.run_debug_trap() {
+            return
+        }
+    }
     let body = unwrapped(command)
     let child = shell.fork_job()
     if command.rest.len == 0 && command.first.commands.len > 1 && !command.first.timed {
@@ -118,6 +124,14 @@ fn is_lone(pipeline: syntax.Pipeline) -> bool {
 }
 
 fn run_command_alone(shell: *Shell, command: syntax.Command) -> i64 {
+    match command {
+        Simple(simple) => {
+            if !shell.starts_simple(simple) {
+                return shell.status
+            }
+        }
+        _ => {}
+    }
     let status = shell.run_command(command)
     shell.set_lone_pipestatus(status)
     shell.status = status
@@ -193,7 +207,7 @@ fn is_leaf(command: syntax.Command) -> bool {
         Simple(_) => true
         Compound(body, _) => {
             match *body {
-                Subshell(_) => true
+                Subshell(_, _) => true
                 Arith(_, _) => true
                 Test(_, _) => true
                 _ => false
@@ -208,15 +222,21 @@ fn run_err_trap(shell: *Shell) {
     if action.len == 0 || shell.trapping.in_trap || (shell.frames.len > 0 && !shell.opts.errtrace) {
         return
     }
-    shell.run_trap(action, "error trap")
+    shell.run_trap(action, "error trap", error_signal)
 }
 
-/// Runs a trap's `action`; `origin` is what bash calls the trap in a syntax error.
-pub fn run_trap(shell: *Shell, action: str, origin: str) {
+/// Runs a trap's `action` for `signal`; `origin` is what bash calls the trap in a syntax error.
+pub fn run_trap(shell: *Shell, action: str, origin: str, signal: i64) {
     let saved = shell.status
+    let line = shell.lineno
+    let in_trap = shell.trapping.in_trap
+    let outer = shell.trapping.signal
     shell.trapping.in_trap = true
+    shell.trapping.signal = signal
     let _ = shell.eval_text(action, origin)
-    shell.trapping.in_trap = false
+    shell.trapping.in_trap = in_trap
+    shell.trapping.signal = outer
+    shell.lineno = line
     if shell.flow != Flow.Exit {
         shell.status = saved
     }
@@ -233,9 +253,11 @@ pub fn run_exit_trap(shell: *Shell) {
     shell.flow = Flow.Normal
     shell.trapping.in_trap = true
     shell.trapping.leaving = some(saved)
+    shell.trapping.signal = 0
     let _ = shell.eval_text(action, "exit trap")
     shell.trapping.leaving = none
     shell.trapping.in_trap = false
+    shell.trapping.signal = -1
     if shell.flow != Flow.Exit {
         shell.status = saved
     }
@@ -255,7 +277,7 @@ fn end_abandon(shell: *Shell) {
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
 pub fn eval_text(shell: *Shell, src: str, origin: str) -> i64 {
     let parser = syntax.parser(src)
-    parser.base_line = shell.lineno when origin == "eval" && shell.lineno > 0 else 1
+    parser.base_line = shell.lineno when shell.lineno > 0 && syntax.one_of(origin, ["eval", "error trap", "debug trap"]) else 1
     parser.aliases = shell.aliases
     parser.expand_aliases = shell.opts.expand_aliases
     for {
@@ -494,6 +516,12 @@ struct Stage {
 }
 
 fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
+    for command in pipeline.commands {
+        shell.note_running(command)
+        if shell.trapping.debugging && command.is_simple() && !shell.run_debug_trap() {
+            return shell.status
+        }
+    }
     let count = pipeline.commands.len
     var reads: i64[] = []
     var writes: i64[] = []
@@ -515,6 +543,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         }
         let child = shell.fork_state()
         child.enter_subshell(command.is_simple())
+        child.note_running(command)
         var ends: i64[] = []
         if index > 0 {
             child.fds[0] = reads[index - 1]
@@ -667,7 +696,10 @@ fn run_compound(shell: *Shell, body: *syntax.Compound, redirs: syntax.Redir[]) -
 fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
     match *body {
         Brace(list) => shell.run_list(list)
-        Subshell(list) => shell.subshell(list)
+        Subshell(list, _) => {
+            shell.note_running(syntax.Command.Compound(body, []))
+            shell.subshell(list)
+        }
         If(clauses, otherwise) => {
             for clause in clauses {
                 shell.quiet_errexit += 1
@@ -689,16 +721,31 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
             }
         }
         While(cond, list, until) => shell.run_while(cond, list, until)
-        For(name, words, list) => shell.run_for(name, words, list)
-        Select(name, words, list) => shell.run_select(name, words, list)
+        For(name, words, list, line) => {
+            shell.lineno = line
+            shell.run_for(body, name, words, list)
+        }
+        Select(name, words, list, line) => {
+            if !shell.starts(Running.Head(body), line) {
+                return shell.status
+            }
+            shell.run_select(name, words, list)
+        }
         Coproc(name, body) => shell.start_coproc(name, body)
         ArithFor(init, test, step, list, line) => {
             shell.lineno = line
             shell.run_arith_for(init, test, step, list)
         }
-        Case(subject, arms) => shell.run_case(subject, arms)
+        Case(subject, arms, line) => {
+            if !shell.starts(Running.Head(body), line) {
+                return shell.status
+            }
+            shell.run_case(subject, arms)
+        }
         Arith(word, line) => {
-            shell.lineno = line
+            if !shell.starts(Running.Head(body), line) {
+                return shell.status
+            }
             let expr = shell.expand_one(word) catch {
                 failure => return shell.fault_status(failure)
             }
@@ -709,7 +756,9 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
             shell.status
         }
         Test(condition, line) => {
-            shell.lineno = line
+            if !shell.starts(Running.Head(body), line) {
+                return shell.status
+            }
             let succeeded = shell.cond(condition) catch {
                 failure => {
                     let _ = shell.fault_status(failure when shell.flow != Flow.Normal else failure.within("[["))
@@ -904,16 +953,24 @@ fn free_fd(shell: *Shell, from: i64) -> i64 {
     descriptor
 }
 
-fn run_for(shell: *Shell, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
+fn run_for(shell: *Shell, loop: *syntax.Compound, name: str, words: syntax.Word[]?, body: *syntax.List) -> i64 {
     let items = match words {
         some(given) => shell.expand_words(given) catch {
             failure => return shell.fault_status(failure)
         }
         none => shell.positional()
     }
+    let line = shell.lineno
     var status = 0
     shell.loops += 1
     for item in items {
+        if !shell.starts(Running.Head(loop), line) {
+            if shell.flow == Flow.Normal {
+                continue
+            }
+            status = shell.status
+            break
+        }
         if !shell.set_loop(name, item) {
             status = 1
             break
@@ -943,6 +1000,11 @@ fn set_loop(shell: *Shell, name: str, item: str) -> bool {
 }
 
 fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: syntax.Word, body: *syntax.List) -> i64 {
+    let line = shell.lineno
+    let tracing = shell.trapping.debugging
+    if tracing && !shell.starts(Running.Expression(new(init)), line) {
+        return shell.status
+    }
     let first = shell.expand_one(init) catch {
         failure => return shell.fault_status(failure)
     }
@@ -952,6 +1014,10 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
     var status = 0
     shell.loops += 1
     for {
+        if tracing && !shell.starts(Running.Expression(new(test)), line) {
+            status = shell.status
+            break
+        }
         let condition = shell.expand_one(test) catch {
             failure => {
                 status = shell.fault_status(failure)
@@ -971,6 +1037,10 @@ fn run_arith_for(shell: *Shell, init: syntax.Word, test: syntax.Word, step: synt
         }
         status = shell.run_list(body)
         if shell.flow != Flow.Normal && shell.loop_flow() {
+            break
+        }
+        if tracing && !shell.starts(Running.Expression(new(step)), line) {
+            status = shell.status
             break
         }
         let advance = shell.expand_one(step) catch {
@@ -1859,7 +1929,9 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
         shell.flow = Flow.Exit
         return 1
     }
-    shell.frames.push(Frame { vars, positional: argv[1..], name: definition.name, line: shell.lineno, file: definition.file })
+    let line = shell.lineno
+    shell.frames.push(Frame { vars, positional: argv[1..], name: definition.name, line, file: definition.file })
+    let suspended = shell.suspend_debug(shell.trapping.debugging && text.index_byte(shell.function_letters(definition.name), 't') >= 0)
     let arguments = shell.arguments.len
     if shell.opts.extdebug {
         shell.arguments.push(argv[1..])
@@ -1867,14 +1939,20 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
     let loops = shell.loops
     let scan = shell.scan
     shell.loops = 0
-    let _ = shell.run_command(*definition.body)
+    if shell.trapping.debugging {
+        shell.lineno = definition.line
+    }
+    if !shell.trapping.debugging || shell.run_debug_trap() {
+        let _ = shell.run_command(*definition.body)
+    }
+    shell.resume_debug(suspended)
     shell.run_child_trap()
     if shell.flow == Flow.Return {
         shell.flow = Flow.Normal
     }
     let returning = shell.trapping.traps["RETURN"] ?? ""
     if returning.len > 0 && !shell.trapping.in_trap && shell.flow == Flow.Normal {
-        shell.run_trap(returning, "return trap")
+        shell.run_trap(returning, "return trap", return_signal)
     }
     shell.loops = loops
     match shell.frames[shell.frames.len - 1].options {
@@ -1888,6 +1966,7 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], v
     }
     shell.frames.truncate(shell.frames.len - 1)
     shell.arguments.truncate(arguments)
+    shell.lineno = line
     shell.status
 }
 

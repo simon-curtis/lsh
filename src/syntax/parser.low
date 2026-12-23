@@ -539,9 +539,9 @@ fn opening_word(parser: *Parser) -> str {
 fn command_body(parser: *Parser) -> Command ! Problem {
     let byte = parser.peek()
     if byte == '(' {
+        let line = parser.line()
         if parser.peek_at(1) == '(' {
             let start = parser.pos
-            let line = parser.line()
             let arith: Word? = parser.arith_command() or none
             match arith {
                 some(word) => return parser.compound(Compound.Arith(word, line))
@@ -557,7 +557,7 @@ fn command_body(parser: *Parser) -> Command ! Problem {
             parser.unexpected()?
         }
         parser.pos += 1
-        return parser.compound(Compound.Subshell(body))
+        return parser.compound(Compound.Subshell(body, line))
     }
     match parser.reserved() {
         "{{" => {
@@ -661,10 +661,10 @@ fn do_group(parser: *Parser) -> *List ! Problem {
 }
 
 fn for_clause(parser: *Parser, menu: bool) -> Command ! Problem {
+    let line = parser.line()
     parser.pos += 6 when menu else 3
     parser.skip_blanks()
     if !menu && parser.looking_at("((") {
-        let line = parser.line()
         parser.pos += 2
         let init = Word { parts: parser.parts(Mode.Brace, ";")? }
         parser.pos += 1
@@ -721,7 +721,7 @@ fn for_clause(parser: *Parser, menu: bool) -> Command ! Problem {
         }
     }
     let body = parser.do_group()?
-    parser.compound(Compound.Select(name, words, body) when menu else Compound.For(name, words, body))
+    parser.compound(Compound.Select(name, words, body, line) when menu else Compound.For(name, words, body, line))
 }
 
 /// Parses `coproc [name] command`. A name is taken only before a compound command, as bash takes it.
@@ -748,6 +748,7 @@ fn starts_compound(parser: *Parser) -> bool {
 }
 
 fn case_clause(parser: *Parser) -> Command ! Problem {
+    let line = parser.line()
     parser.pos += 4
     parser.skip_blanks()
     let subject = parser.word(Mode.Bare)? ?? fail parser.token_problem()
@@ -793,7 +794,7 @@ fn case_clause(parser: *Parser) -> Command ! Problem {
         }
         arms.push(Arm { patterns, body, next })
     }
-    parser.compound(Compound.Case(subject, arms))
+    parser.compound(Compound.Case(subject, arms, line))
 }
 
 fn function_keyword(parser: *Parser) -> Command ! Problem {
@@ -817,13 +818,14 @@ fn function_keyword(parser: *Parser) -> Command ! Problem {
 }
 
 fn function_body(parser: *Parser, name: str) -> Command ! Problem {
+    let line = parser.line()
     parser.skip_lines()?
     let body = parser.command()?
     match body {
         Compound(_, _) => {}
         _ => parser.unexpected()?
     }
-    Command.Define(new(Function { name, body: new(body) }))
+    Command.Define(new(Function { name, body: new(body), line }))
 }
 
 fn test_clause(parser: *Parser) -> Command ! Problem {

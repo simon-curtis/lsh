@@ -1,0 +1,25 @@
+status 4
+[quiet]
+quiet
+[renews]
+new echo renewed
+renewed
+new echo after
+after
+new trap 'echo "$1 $LINENO $FUNCNAME"' DEBUG
+ 11 
+ 12 
+zz 8 traced
+zz 9 traced
+traced
+ 13 
+ 14 
+ 2 quiet
+ 2 quiet
+trap -- 'echo "$1 $LINENO $FUNCNAME"' DEBUG
+ 2 quiet
+quiet
+ 15 
+inside
+ 16 
+ 16 

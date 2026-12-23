@@ -1,0 +1,126 @@
+import syntax
+
+/// What the shell runs, which `BASH_COMMAND` shows as text once it is read.
+pub enum Running {
+    Nothing
+    Simple(command: *syntax.Simple)
+    /// The first line of a loop, or a whole command such as `[[ ... ]]`.
+    Head(command: *syntax.Compound)
+    /// An expression of `for ((...))`.
+    Expression(content: *syntax.Word)
+}
+
+/// The signal numbers bash gives the traps that are not for signals.
+const debug_signal = 65
+const error_signal = 66
+const return_signal = 67
+
+fn running_text(shell: *Shell) -> str {
+    match shell.running {
+        Nothing => ""
+        Simple(command) => syntax.simple_text(command)
+        Head(command) => syntax.head_text(command)
+        Expression(content) => syntax.expression_text(*content)
+    }
+}
+
+/// Notes that `running`, at `line`, runs next, and runs the DEBUG trap. Returns false when the trap ends what runs, or skips it under `extdebug`.
+fn starts(shell: *Shell, running: Running, line: i64) -> bool {
+    shell.lineno = line
+    if !shell.trapping.in_trap {
+        shell.running = running
+    }
+    !shell.trapping.debugging || shell.run_debug_trap()
+}
+
+/// The same for `simple`, which sets the line itself as it runs.
+fn starts_simple(shell: *Shell, simple: *syntax.Simple) -> bool {
+    let trapping = shell.trapping
+    if trapping.debugging {
+        return shell.starts(Running.Simple(simple), simple.line)
+    }
+    if !trapping.in_trap {
+        shell.running = Running.Simple(simple)
+    }
+    true
+}
+
+/// Notes that `command`, a simple command or a subshell, runs next.
+fn note_running(shell: *Shell, command: syntax.Command) {
+    if shell.trapping.in_trap {
+        return
+    }
+    match command {
+        Simple(simple) => {
+            shell.lineno = simple.line
+            shell.running = Running.Simple(simple)
+        }
+        Compound(body, _) => {
+            match *body {
+                Subshell(_, line) => {
+                    shell.lineno = line
+                    shell.running = Running.Head(body)
+                }
+                _ => {}
+            }
+        }
+        Define(_) => {}
+    }
+}
+
+/// Runs the DEBUG trap, and returns whether the command it runs before goes on. Under `extdebug` a status other than 0 skips the command, and 2 returns from the function or sourced file.
+fn run_debug_trap(shell: *Shell) -> bool {
+    let trapping = shell.trapping
+    if trapping.in_debug {
+        return true
+    }
+    let action = trapping.traps["DEBUG"] ?? return true
+    let status = shell.status
+    let line = shell.lineno
+    let statuses = copy_var(shell.pipestatus_var())
+    let in_trap = trapping.in_trap
+    let signal = trapping.signal
+    trapping.in_debug = true
+    trapping.in_trap = true
+    trapping.signal = debug_signal
+    let result = shell.eval_text(action, "debug trap")
+    trapping.in_debug = false
+    trapping.in_trap = in_trap
+    trapping.signal = signal
+    if shell.flow != Flow.Normal {
+        return false
+    }
+    *shell.pipestatus_var() = *statuses
+    shell.lineno = line
+    if !shell.opts.extdebug || result == 0 {
+        shell.status = status
+        return true
+    }
+    shell.status = 0
+    if result == 2 && (shell.frames.len > 0 || shell.sources > 0) {
+        shell.status = 2
+        shell.flow = Flow.Return
+    }
+    false
+}
+
+/// Takes the DEBUG trap away for a function or sourced file, unless `functrace` or `traced` hands it down, and returns its action.
+fn suspend_debug(shell: *Shell, traced: bool) -> str? {
+    let trapping = shell.trapping
+    if !trapping.debugging || trapping.in_debug || traced || shell.opts.functrace {
+        return none
+    }
+    let action = trapping.traps["DEBUG"]
+    trapping.traps.delete("DEBUG")
+    trapping.debugging = false
+    action
+}
+
+/// Gives back what `suspend_debug` took, unless another trap was set meanwhile.
+fn resume_debug(shell: *Shell, suspended: str?) {
+    let action = suspended ?? return
+    if shell.trapping.traps["DEBUG"] == none {
+        shell.trapping.traps["DEBUG"] = action
+        shell.trapping.debugging = true
+    }
+}

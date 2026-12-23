@@ -1,0 +1,18 @@
+status 0
+echo $BASH_COMMAND
+echo "$BASH_COMMAND" a b a b
+x=$BASH_COMMAND
+echo "$BASH_COMMAND"
+echo $BASH_COMMAND z
+false 5 66
+( exit 3 ) 6 66
+[[ a == b ]] 7 66
+((0)) 8 66
+false 11 66
+false 12 66
+echo $BASH_COMMAND
+1
+[]
+7
+unset
+7 0
