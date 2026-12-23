@@ -6,7 +6,6 @@ ls agrees
 find agrees
 ./link
 stat agrees
-cp agrees
 mv agrees
 same directory
 same directory with a slash
