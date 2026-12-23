@@ -1,0 +1,20 @@
+status 0
+1 data
+1 data
+1 data
+1 data
+1 old
+0 data
+0 data
+0 data file
+0 nothing
+0 file
+'taken' -> 'file'
+.:
+dir
+file
+link
+taken
+
+dir:
+file

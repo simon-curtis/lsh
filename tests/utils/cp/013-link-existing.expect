@@ -1,0 +1,22 @@
+status 0
+1 old
+1 old
+0 data file
+0 data
+0 file
+0 file
+cp: dir/file: can make relative symbolic links only in current directory
+1
+0 data
+0 data
+.:
+dir
+file
+gone
+hard
+here
+other
+soft
+
+dir:
+file

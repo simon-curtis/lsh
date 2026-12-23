@@ -87,7 +87,8 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
 
 ## Differences from bash
 
-- On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. Symbolic links need Windows developer mode.
+- On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits.
+- On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.
 - On Windows, `uname -s` reports `Windows_NT`, `-r` the Windows version such as `10.0`, `-v` the build and `-o` `MS/Windows`. `OSTYPE` is `windows` and `MACHTYPE` is `x86_64-pc-windows`.
 - On Windows, `UID` and `EUID` are `-1`, and text sorts by byte in every locale.
 - `pgrep` and `pkill` never choose the shell they run in, so a pattern that matches the shell's own command line neither lists it nor signals it. Both carry out `-c`, `-f`, `-i`, `-n`, `-o`, `-x`, `-P`, `-p`, `-u` and `-U`. `pgrep` also carries out `-a`, `-d`, `-l` and `-v`, and `pkill` also `-signal`, `--signal` and `-e`.

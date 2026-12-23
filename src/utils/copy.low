@@ -177,12 +177,9 @@ fn copy_entry(utility: *Tool, settings: CopyOptions, src: str, dst: str, top: bo
                 return
             }
         }
-        if exists(utility, dst) {
-            sys.unlink(host.native(utility.x, dst)) or {}
-        }
-        sys.symlink(target, host.native(utility.x, dst)) catch {
+        utility.store_symlink(target, dst, true) catch {
             failure => {
-                utility.warn("cannot create symbolic link {shell_quote_always(dst)}: {host.reason(failure)}")
+                utility.warn("cannot create symbolic link {shell_quote_always(dst)}: {link_reason(failure)}")
                 return
             }
         }
@@ -199,12 +196,12 @@ fn copy_report(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
 }
 
 fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sys.Stat) {
-    if settings.remove_first || settings.hard_link || settings.symbolic {
-        sys.unlink(host.native(utility.x, dst)) or {}
-    }
     if settings.hard_link || settings.symbolic {
         utility.copy_link(settings, src, dst)
         return
+    }
+    if settings.remove_first {
+        sys.unlink(host.native(utility.x, dst)) or {}
     }
     copy_bytes(utility, src, dst, stat.mode) catch {
         failure => {
@@ -227,20 +224,26 @@ fn copy_file(utility: *Tool, settings: CopyOptions, src: str, dst: str, stat: sy
     utility.copy_report(settings, src, dst)
 }
 
-fn copy_link_made(utility: *Tool, settings: CopyOptions, src: str, dst: str) ! io.Error {
-    if settings.symbolic {
-        sys.symlink(src, host.native(utility.x, dst))?
-    } else {
-        sys.link(host.native(utility.x, src), host.native(utility.x, dst))?
-    }
-}
-
 fn copy_link(utility: *Tool, settings: CopyOptions, src: str, dst: str) {
-    copy_link_made(utility, settings, src, dst) catch {
-        failure => {
-            let kind = "symbolic link" when settings.symbolic else "hard link"
-            utility.warn("cannot create {kind} {shell_quote_always(dst)} to {shell_quote_always(src)}: {host.reason(failure)}")
+    let replace = settings.force || settings.remove_first
+    let ends = "{shell_quote_always(dst)} to {shell_quote_always(src)}"
+    if settings.symbolic {
+        if !host.is_absolute(src) && entry_path(utility, dst) != entry_path(utility, base_name(dst)) {
+            utility.warn("{dst}: can make relative symbolic links only in current directory")
             return
+        }
+        utility.make_symlink(src, dst, replace) catch {
+            failure => {
+                utility.warn("cannot create symbolic link {ends}: {link_reason(failure)}")
+                return
+            }
+        }
+    } else {
+        utility.make_hard_link(src, dst, replace) catch {
+            failure => {
+                utility.warn("cannot create hard link {ends}: {host.reason(failure)}")
+                return
+            }
         }
     }
     utility.copy_report(settings, src, dst)

@@ -1,5 +1,6 @@
 import host
 import std/io
+import std/os
 import std/sys
 import std/text
 
@@ -71,16 +72,27 @@ fn ln_main(context: host.Io, args: str[]) -> i64 {
                 utility.warn("{shell_quote_always(link)}: cannot overwrite directory")
                 continue
             }
-            sys.unlink(host.native(context, link)) or {}
-        }
-        if symbolic {
-            utility.make_symlink(ln_relative(utility, target, link) when relative else target, link)
-        } else {
-            sys.link(host.native(context, target), host.native(context, link)) catch {
-                failure => utility.warn("failed to create hard link {shell_quote_always(link)} => {shell_quote_always(target)}: {host.reason(failure)}")
+            if same_entry(utility, target, link, symbolic) {
+                utility.warn("{shell_quote_always(target)} and {shell_quote_always(link)} are the same file")
+                continue
             }
         }
-        if verbose && utility.status == 0 {
+        if symbolic {
+            utility.make_symlink(ln_relative(utility, target, link) when relative else target, link, force) catch {
+                failure => {
+                    utility.warn("failed to create symbolic link {shell_quote_always(link)}: {link_reason(failure)}")
+                    continue
+                }
+            }
+        } else {
+            utility.make_hard_link(target, link, force) catch {
+                failure => {
+                    utility.warn("failed to create hard link {shell_quote_always(link)} => {shell_quote_always(target)}: {host.reason(failure)}")
+                    continue
+                }
+            }
+        }
+        if verbose {
             utility.o.line("{shell_quote_always(link)} {"->" when symbolic else "=>"} {shell_quote_always(target)}")
         }
     }
@@ -99,20 +111,85 @@ fn lstat_kind(utility: *Tool, path: str) -> sys.Kind? {
     stat.kind
 }
 
-/// Makes `link` a symbolic link holding `target`. Where Windows refuses symbolic links, `link` becomes a copy of what `target` names.
-fn make_symlink(utility: *Tool, target: str, link: str) {
+/// Whether a new link at `link` to `target` would take the place of `target` itself, or of what it leads to for a symbolic link.
+fn same_entry(utility: *Tool, target: str, link: str, symbolic: bool) -> bool {
+    let source = (canonical(utility, target, Canon.Existing, true) or "") when symbolic else entry_path(utility, target)
+    let current = entry_path(utility, link)
+    text.lower(source) == text.lower(current) when host.windows else source == current
+}
+
+/// `path` with the links in its directory resolved and its last name kept.
+fn entry_path(utility: *Tool, path: str) -> str {
+    let parent = dir_name(path)
+    join_path(canonical(utility, parent, Canon.Missing, true) or parent, base_name(path))
+}
+
+/// The Windows error for a symbolic link made without developer mode or the right to make one.
+const privilege_not_held = 1314
+
+/// Why a symbolic link could not be made, for the handler of `failure`.
+fn link_reason(failure: io.Error) -> str {
+    if host.windows && os.error_code(failure) == some(privilege_not_held) {
+        return "Windows allows symbolic links only in developer mode or with the right to create them"
+    }
+    host.reason(failure)
+}
+
+/// Makes `link` a symbolic link to the shell path `target`, in place of a file already there when `replace` is set.
+fn make_symlink(utility: *Tool, target: str, link: str, replace: bool) ! io.Error {
     let stored = host.native(utility.x, target) when host.windows && host.is_absolute(target) else target
-    sys.symlink(stored, host.native(utility.x, link)) catch {
+    utility.store_symlink(stored, link, replace)?
+}
+
+/// Makes `link` a symbolic link holding the text `stored`, in place of a file already there when `replace` is set.
+fn store_symlink(utility: *Tool, stored: str, link: str, replace: bool) ! io.Error {
+    let path = host.native(utility.x, link)
+    sys.symlink(stored, path) catch {
         failure => {
-            if !host.windows {
-                utility.warn("failed to create symbolic link {shell_quote_always(link)}: {host.reason(failure)}")
-                return
+            if !replace || failure != Exists {
+                fail failure
             }
-            let parent = dir_name(link)
-            let source = target when host.is_absolute(target) else join_path(parent, target)
-            utility.copy_entry(CopyOptions { recursive: true, preserve: true }, source, link, true)
+            let fresh = fresh_beside(path)
+            sys.symlink(stored, fresh)?
+            put_in_place(fresh, path)?
         }
     }
+}
+
+/// Makes `link` a hard link to `target`, in place of a file already there when `replace` is set.
+fn make_hard_link(utility: *Tool, target: str, link: str, replace: bool) ! io.Error {
+    let source = host.native(utility.x, target)
+    let path = host.native(utility.x, link)
+    sys.link(source, path) catch {
+        failure => {
+            if !replace || failure != Exists {
+                fail failure
+            }
+            let fresh = fresh_beside(path)
+            sys.link(source, fresh)?
+            put_in_place(fresh, path)?
+        }
+    }
+}
+
+/// An unused name in the directory of `path`.
+fn fresh_beside(path: str) -> str {
+    let suffix = text.encode_hex(sys.random_bytes(8) or [1, 2, 3, 4, 5, 6, 7, 8])
+    "{path}.{suffix}"
+}
+
+/// Moves the new link `fresh` over `path`, and removes it when that fails.
+fn put_in_place(fresh: str, path: str) ! io.Error {
+    if host.windows {
+        sys.unlink(path) or {}
+    }
+    sys.rename(fresh, path) catch {
+        failure => {
+            sys.unlink(fresh) or {}
+            fail failure
+        }
+    }
+    sys.unlink(fresh) or {}
 }
 
 fn chmod_main(context: host.Io, args: str[]) -> i64 {
