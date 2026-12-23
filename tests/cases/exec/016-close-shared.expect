@@ -1,0 +1,13 @@
+status 0
+copy
+piped
+captured
+around
+subshell
+pipeline
+capture
+job
+coproc
+named
+status 1
+still

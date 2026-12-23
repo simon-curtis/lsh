@@ -54,9 +54,14 @@ fn printed_by(shell: *Shell, body: *syntax.List) -> str ! Fault {
     let fds = copy_fds(shell.fds)
     let owned = shell.tasks.owned
     shell.tasks.owned = []
+    let kept_before = shell.tasks.kept.len
+    for _, descriptor in fds {
+        shell.tasks.kept.push(descriptor)
+    }
     shell.fds[1] = kept.handle.fd
     shell.run_inline(body)
     shell.fds = fds
+    shell.tasks.kept.truncate(kept_before)
     for descriptor in shell.tasks.owned {
         shell.close_fd(descriptor)
     }

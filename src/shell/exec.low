@@ -610,8 +610,6 @@ fn replace_only(variable: *Var, status: i64) -> bool {
 struct Stage {
     shell: *Shell
     command: syntax.Command
-    /// Pipe ends this stage owns and closes when it ends.
-    ends: i64[]
 }
 
 fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
@@ -643,27 +641,29 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
         let child = shell.fork_state()
         child.enter_subshell(command.is_simple())
         child.note_running(command)
-        var ends: i64[] = []
         if index > 0 {
             child.fds[0] = reads[index - 1]
-            ends.push(reads[index - 1])
+            child.tasks.owned.push(reads[index - 1])
         }
         if index < count - 1 {
             child.fds[1] = writes[index]
             if pipeline.both[index] {
                 child.fds[2] = writes[index]
             }
-            ends.push(writes[index])
+            child.tasks.owned.push(writes[index])
         }
         let done = chan[i64](1)
         dones.push(done)
-        spawn (Stage { shell: child, command, ends }).run_stage(done)
+        spawn (Stage { shell: child, command }).run_stage(done)
     }
     var last = 0
     if last_here {
         let saved = shell.fds[0]
+        let kept_before = shell.tasks.kept.len
+        shell.tasks.kept.push(saved ?? -1)
         shell.fds[0] = reads[count - 2]
         last = shell.run_command(pipeline.commands[count - 1])
+        shell.tasks.kept.truncate(kept_before)
         match saved {
             some(descriptor) => {
                 shell.fds[0] = descriptor
@@ -697,9 +697,7 @@ fn run_stage(stage: Stage, done: chan[i64]) {
         stage.shell.flow = Flow.Normal
     }
     stage.shell.run_exit_trap()
-    for descriptor in stage.ends {
-        stage.shell.close_fd(descriptor)
-    }
+    stage.shell.close_owned()
     stage.shell.trapping.children.parent.count_end()
     done <- stage.shell.status
 }
@@ -959,6 +957,8 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     child.opts.interactive = false
     child.fds[0] = input.first
     child.fds[1] = output.second
+    child.tasks.held = child.hold_fds()
+    child.tasks.owned = [input.first, output.second]
     let job = shell.add_job("coproc {name}", none, child.tasks.process_id)
     shell.tasks.last_job = job.process_id
     child.run_inside(job)
@@ -968,6 +968,8 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     shell.fds[read_end] = output.first
     let write_end = shell.free_fd(read_end - 1)
     shell.fds[write_end] = input.second
+    shell.tasks.owned.push(output.first)
+    shell.tasks.owned.push(input.second)
     shell.var_for(name).set_array([0: "{read_end}", 1: "{write_end}"])
     let _ = shell.set("{name}_PID", "{identifier}")
     shell.status = 0
@@ -976,8 +978,6 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
 
 fn run_coproc(shell: *Shell, body: syntax.Command, done: chan[i64]) {
     let _ = shell.run_command(body)
-    shell.close_fd(shell.fds[0] ?? -1)
-    shell.close_fd(shell.fds[1] ?? -1)
     shell.finish_inside(done)
 }
 
@@ -1152,6 +1152,8 @@ pub struct Saved {
     previous: [i64: i64]
     opened: i64[]
     absent: i64[]
+    /// How many descriptors the redirections around these keep.
+    kept_before: i64
 }
 
 fn remember(mut saved: Saved, shell: *Shell, slot: i64) {
@@ -1161,6 +1163,7 @@ fn remember(mut saved: Saved, shell: *Shell, slot: i64) {
     match shell.fds[slot] {
         some(descriptor) => {
             saved.previous[slot] = descriptor
+            shell.tasks.kept.push(descriptor)
         }
         none => saved.absent.push(slot)
     }
@@ -1168,7 +1171,7 @@ fn remember(mut saved: Saved, shell: *Shell, slot: i64) {
 
 /// Applies `redirs` to the descriptor table and returns what they replaced.
 pub fn apply_redirs(shell: *Shell, redirs: syntax.Redir[]) -> Saved ! Fault {
-    var saved = Saved { previous: [:], opened: [], absent: [] }
+    var saved = Saved { previous: [:], opened: [], absent: [], kept_before: shell.tasks.kept.len }
     for redir in redirs {
         shell.apply_redir(redir, mut saved) catch {
             failure => {
@@ -1192,13 +1195,47 @@ fn redirect_command(shell: *Shell, redirs: syntax.Redir[], forks: bool) -> Saved
 
 /// Applies `redirs` for good, as `exec` with no command does.
 pub fn apply_permanent(shell: *Shell, redirs: syntax.Redir[]) ! Fault {
-    var saved = Saved { previous: [:], opened: [], absent: [] }
-    for redir in redirs {
-        shell.apply_redir(redir, mut saved)?
-    }
+    let saved = shell.apply_redirs(redirs)?
+    shell.tasks.kept.truncate(saved.kept_before)
     for descriptor in saved.opened {
         shell.tasks.owned.push(descriptor)
     }
+    for descriptor in saved.opened {
+        shell.let_go(descriptor)
+    }
+    for _, descriptor in saved.previous {
+        shell.let_go(descriptor)
+    }
+}
+
+/// Ends the shell's own use of `descriptor` unless its descriptor table or a redirection around the command still needs it. One that belongs to a shell around this one stays open.
+fn let_go(shell: *Shell, descriptor: i64) {
+    if shell.tasks.kept.contains(descriptor) || shell.maps(descriptor) {
+        return
+    }
+    if take_out(mut shell.tasks.held, descriptor) {
+        shell.release_fds([descriptor])
+    }
+    if take_out(mut shell.tasks.owned, descriptor) {
+        shell.close_fd(descriptor)
+    }
+}
+
+/// Whether a number of the shell's descriptor table stands for `descriptor`.
+fn maps(shell: *Shell, descriptor: i64) -> bool {
+    for _, target in shell.fds {
+        if target == descriptor {
+            return true
+        }
+    }
+    false
+}
+
+/// Removes `descriptor` from `descriptors` and returns whether it was there.
+fn take_out(mut descriptors: i64[], descriptor: i64) -> bool {
+    let position = slices.index(descriptors, descriptor) ?? return false
+    let _ = slices.remove(mut descriptors, position)
+    true
 }
 
 pub fn restore(shell: *Shell, saved: Saved) {
@@ -1216,6 +1253,7 @@ fn undo(shell: *Shell, saved: Saved) {
     for slot in saved.absent {
         shell.fds.delete(slot)
     }
+    shell.tasks.kept.truncate(saved.kept_before)
 }
 
 pub fn close_owned(shell: *Shell) {
@@ -1349,12 +1387,12 @@ fn apply_redir(shell: *Shell, redir: syntax.Redir, mut saved: Saved) ! Fault {
     }
 }
 
-/// Closes shell descriptor `slot` for `{name}>&-`, which closes for good the descriptor that `{name}>` opened.
+/// Closes shell descriptor `slot` for `{name}>&-`, which lasts after the command too.
 fn close_named(shell: *Shell, slot: i64) {
     match shell.fds[slot] {
         some(descriptor) => {
-            shell.close_fd(descriptor)
             shell.fds.delete(slot)
+            shell.let_go(descriptor)
         }
         none => {}
     }
@@ -1385,6 +1423,9 @@ fn duplicate(shell: *Shell, redir: syntax.Redir, slot: i64, mut saved: Saved) ! 
     match number {
         some(from) => {
             let descriptor = shell.fds[from] ?? fail fault("{from}: Bad file descriptor")
+            if from == slot {
+                return
+            }
             saved.remember(shell, slot)
             shell.fds[slot] = descriptor
             if move {
@@ -1489,8 +1530,9 @@ pub fn capture(shell: *Shell, body: *syntax.List) -> str ! Fault {
     child.captures = shell.captures + 1
     child.opts.errexit = shell.opts.errexit && shell.opts.inherit_errexit
     child.fds[1] = pair.second
+    child.tasks.owned.push(pair.second)
     let done = chan[i64](1)
-    spawn child.run_capture(body, pair.second, done)
+    spawn child.run_capture(body, done)
     let stepped = shell.step_aside()
     let data = host.read_all(pair.first) or []
     let status = (<-done) ?? 1
@@ -1501,14 +1543,15 @@ pub fn capture(shell: *Shell, body: *syntax.List) -> str ! Fault {
     str(data)
 }
 
-fn run_capture(shell: *Shell, body: *syntax.List, out: i64, done: chan[i64]) {
+fn run_capture(shell: *Shell, body: *syntax.List, done: chan[i64]) {
     let _ = shell.run_list(body)
     if shell.flow == Flow.Exit {
         shell.flow = Flow.Normal
     }
     shell.run_exit_trap()
+    shell.release_fds(shell.tasks.held)
+    shell.tasks.held = []
     shell.close_owned()
-    shell.close_fd(out)
     shell.trapping.children.parent.count_end()
     done <- shell.status
 }
@@ -1525,7 +1568,9 @@ pub fn process_substitution(shell: *Shell, body: *syntax.List, output: bool) -> 
     let mine = pair.first when !output else pair.second
     let theirs = pair.second when !output else pair.first
     child.fds[1 when !output else 0] = theirs
-    spawn child.run_capture(body, theirs, shell.note_substitution(child))
+    child.tasks.held = child.hold_fds()
+    child.tasks.owned.push(theirs)
+    spawn child.run_capture(body, shell.note_substitution(child))
     shell.process_subs.substituted.push(mine)
     "/proc/{os.pid()}/fd/{sys.wrap(mine).fd}"
 }
@@ -1573,9 +1618,10 @@ fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i6
     let child = shell.fork_state()
     child.trapping.children.parent = counted
     child.fds[slot] = descriptor
+    child.tasks.owned.push(descriptor)
     let done = shell.note_substitution(child)
     let stepped = shell.step_aside()
-    child.run_capture(body, descriptor, done)
+    child.run_capture(body, done)
     shell.step_back(stepped)
 }
 
@@ -2367,6 +2413,7 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     child.tasks.inline = true
     child.tasks.inside = shell.tasks.inside
     child.tasks.terminals = shell.tasks.terminals
+    child.tasks.holds = shell.tasks.holds
     child.interrupts = shell.interrupts
     shell.adopt(child)
     let _ = child.run_source(src)

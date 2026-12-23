@@ -456,7 +456,10 @@ pub struct Tasks {
     pub process_id: i64 = 0
     /// How many such numbers are taken, counted for the whole process.
     pub taken: atomic.Int
+    /// The descriptors this shell opened to keep, which it closes at the latest when it ends.
     pub owned: i64[]
+    /// The descriptors that the redirections around the current command put back when they end.
+    pub kept: i64[] = []
     pub holds: *Holds
     pub terminals: *Terminals
     /// The descriptors this background job holds open, as `hold_fds` gave them.
@@ -651,6 +654,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.dirstack = copy_strs(shell.dirstack)
     child.arguments = shell.arguments[..]
     child.tasks.owned = []
+    child.tasks.kept = []
     child.tasks.held = []
     child.tasks.last_in_job = false
     child.tasks.runs_simple = false
