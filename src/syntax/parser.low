@@ -1736,7 +1736,7 @@ fn braced(parser: *Parser, quoted: bool) -> Part ! Problem {
         if parser.peek() == '[' {
             index = some(parser.subscript()?)
         }
-        if parser.peek() == '}' {
+        if parser.peek() == '}' && !is_empty(index) {
             parser.pos += 1
             return Part.Param(new(Param { name, index, indirect: false, op: Op.Length }))
         }
@@ -1755,12 +1755,20 @@ fn braced(parser: *Parser, quoted: bool) -> Part ! Problem {
         index = some(parser.subscript()?)
     }
     let operator = parser.param_op(quoted, indirect, index)?
-    if parser.peek() != '}' || is_bad(operator) {
+    if parser.peek() != '}' || is_bad(operator) || is_empty(index) {
         return parser.bad_param(start)
     }
     parser.pos += 1
     let final_indirect = indirect && !is_names_op(operator)
     Part.Param(new(Param { name, index, indirect: final_indirect, op: operator }))
+}
+
+/// Whether `index` is the empty subscript of `${a[]}`.
+fn is_empty(index: Word?) -> bool {
+    match index {
+        some(subscript) => subscript.parts.len == 0
+        none => false
+    }
 }
 
 fn is_bad(operator: Op) -> bool {

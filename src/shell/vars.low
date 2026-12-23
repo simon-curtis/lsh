@@ -127,6 +127,11 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
             match element.key {
                 some(key_word) => {
                     let key = shell.expand_one(key_word)?
+                    if key.len == 0 {
+                        target.value = Value.Assoc(items)
+                        target.unset = false
+                        fail element.bad_key()
+                    }
                     items[key] = shape(target, shell.expand_value(element.value)?)
                 }
                 none => {
@@ -172,7 +177,12 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
     for element in elements {
         match element.key {
             some(key_word) => {
-                let index = shell.arith(shell.expand_one(key_word)?)?
+                let index = shell.element_place(element, key_word, top) catch {
+                    failure => {
+                        target.set_array(items)
+                        fail failure
+                    }
+                }
                 items[index] = shell.element_value(target, shell.expand_value(element.value)?)?
                 next = index +% 1
                 passed_largest = passed_largest || next < 0
@@ -194,6 +204,27 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
     target.unset = false
 }
 
+/// The index that the key `key_word` of `element` names in an array that ends at `top`.
+fn element_place(shell: *Shell, element: syntax.Element, key_word: syntax.Word, top: i64) -> i64 ! Fault {
+    if key_word.parts.len == 0 {
+        fail element.bad_key()
+    }
+    let index = shell.expansion_arith(shell.expand_one(key_word)?)?
+    if index >= 0 {
+        return index
+    }
+    let counted = top +% index
+    if counted < 0 {
+        fail element.bad_key()
+    }
+    counted
+}
+
+fn bad_key(element: syntax.Element) -> Fault {
+    let key = syntax.word_text(element.key ?? syntax.lit(""))
+    fault("[{key}]={syntax.word_text(element.value)}: bad array subscript")
+}
+
 fn element_value(shell: *Shell, target: *Var, raw: str) -> str ! Fault {
     if target.integer {
         return "{shell.arith(raw)?}"
@@ -210,32 +241,27 @@ pub fn assign_element(shell: *Shell, name: str, subscript: syntax.Word, value: s
     shell.store_element(name, target, subscript, value, false)
 }
 
+fn bad_subscript(name: str, subscript: syntax.Word) -> Fault {
+    fault("{name}[{syntax.word_text(subscript)}]: bad array subscript")
+}
+
 fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word, value: str, append: bool) ! Fault {
     match target.value {
         Assoc(items) => {
             let key = shell.expand_one(subscript)?
+            if key.len == 0 {
+                fail bad_subscript(name, subscript)
+            }
             let old = items[key] ?? ""
             items[key] = shape(target, old + value when append else value)
         }
-        Indexed(items) => {
-            var index = shell.arith(shell.expand_one(subscript)?)?
-            if index < 0 {
-                index = target.array_end(items) +% index
-                if index < 0 {
-                    fail Fault.Error("{name}[{index}]: bad array subscript", 1, false)
-                }
-            }
-            let old = items[index] ?? ""
-            items[index] = shell.element_value(target, old + value when append else value)?
-            target.grow(index)
-        }
         _ => {
-            let index = shell.arith(shell.expand_one(subscript)?)?
-            let items = target.as_elements()
-            let old = items[index] ?? ""
-            items[index] = shell.element_value(target, old + value when append else value)?
-            target.value = Value.Indexed(items)
-            target.end = -1
+            if subscript.parts.len == 0 {
+                fail bad_subscript(name, subscript)
+            }
+            let index = target.place_index(shell.expansion_arith(shell.expand_one(subscript)?)?) ?? fail bad_subscript(name, subscript)
+            let old = target.element(index) ?? ""
+            target.put_element(index, shell.element_value(target, old + value when append else value)?)
         }
     }
     target.unset = false
@@ -343,10 +369,7 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
             continue
         }
         shell.assign_into(variable, assignment) catch {
-            failure => {
-                status = shell.fault_status(failure)
-                continue
-            }
+            failure => return shell.fault_status(shell.abandoning(failure))
         }
         if has('r') {
             variable.readonly = true

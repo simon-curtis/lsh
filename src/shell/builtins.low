@@ -791,7 +791,7 @@ fn octal(value: i64) -> str {
 /// Assigns `value` to `target`, which may be `name` or `name[index]`.
 fn assign_target(shell: *Shell, target: str, value: str) -> bool {
     let open = text.index_byte(target, '[')
-    if open > 0 && target[target.len - 1] == ']' {
+    if open > 0 && open < target.len - 2 && target[target.len - 1] == ']' && syntax.is_name(target[..open]) {
         shell.assign_element(target[..open], syntax.lit(target[open + 1..target.len - 1]), value) catch {
             failure => {
                 let _ = shell.fault_status(failure)
@@ -1402,7 +1402,9 @@ fn unset_builtin(shell: *Shell, argv: str[]) -> i64 {
         }
         let open = text.index_byte(name, '[')
         if open > 0 && name[name.len - 1] == ']' {
-            shell.unset_element(name[..open], name[open + 1..name.len - 1])
+            if !shell.unset_element(name[..open], name[open + 1..name.len - 1]) {
+                status = 1
+            }
             continue
         }
         if !syntax.is_name(name) {
@@ -1427,34 +1429,42 @@ fn unset_builtin(shell: *Shell, argv: str[]) -> i64 {
     status
 }
 
-fn unset_element(shell: *Shell, name: str, key: str) {
-    let variable = shell.lookup(name) ?? return
+/// Removes element `key` of the array `name`, and returns whether the subscript was a valid one.
+fn unset_element(shell: *Shell, name: str, key: str) -> bool {
+    let variable = shell.lookup(name) ?? return true
     if key == "@" || key == "*" {
         let _ = shell.unset(name)
-        return
+        return true
     }
     match variable.value {
         Assoc(items) => {
             var table = items
             table.delete(key)
+            return true
         }
+        _ => {}
+    }
+    if key.len == 0 {
+        return true
+    }
+    let given = shell.arith(key) or return true
+    match variable.value {
         Indexed(items) => {
-            var subscript = shell.arith(key) or return
-            if subscript < 0 {
-                let subscripts = indices(items)
-                if subscripts.len == 0 {
-                    return
-                }
-                subscript = subscripts[subscripts.len - 1] +% 1 +% subscript
+            let index = variable.element_index(given) ?? {
+                shell.error("unset: [{key}]: bad array subscript")
+                return false
             }
             var table = items
-            table.delete(subscript)
+            table.delete(index)
             variable.end = -1
+            true
         }
         _ => {
-            if key == "0" {
-                shell.unset(name)
+            if given != 0 {
+                shell.error("unset: {name}: not an array variable")
+                return false
             }
+            shell.unset(name)
         }
     }
 }
@@ -1792,7 +1802,11 @@ fn mapfile(shell: *Shell, argv: str[]) -> i64 {
                 skip = text.parse_int(value) or 0
             }
             'O' => {
-                origin = text.parse_int(value) or 0
+                origin = text.parse_int(value) or -1
+                if origin < 0 {
+                    shell.error("mapfile: {value}: invalid array origin")
+                    return 1
+                }
                 keep = true
             }
             'u' => {

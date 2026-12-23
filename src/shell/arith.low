@@ -4,6 +4,8 @@ import syntax
 pub enum Fault {
     /// An error that ends the command with `status`. `fatal` ends a non-interactive shell too.
     Error(message: str, status: i64, fatal: bool)
+    /// An expression that could not be read or evaluated, which ends the command with status 1.
+    Arithmetic(message: str)
 }
 
 pub fn fault(message: str) -> Fault {
@@ -14,6 +16,7 @@ pub fn fault(message: str) -> Fault {
 pub fn within(fault: Fault, name: str) -> Fault {
     match fault {
         Error(message, status, fatal) => Fault.Error("{name}: {message}", status, fatal)
+        Arithmetic(message) => Fault.Arithmetic("{name}: {message}")
     }
 }
 
@@ -80,7 +83,7 @@ pub fn arith(shell: *Shell, expr: str) -> i64 ! Fault {
 
 fn arith_depth(shell: *Shell, expr: str, depth: i64) -> i64 ! Fault {
     if depth > 64 {
-        fail Fault.Error("{expr}: expression recursion level exceeded", 1, false)
+        fail Fault.Arithmetic("{expr}: expression recursion level exceeded")
     }
     let arith = new(Arith { sh: shell, s: expr, pos: 0, depth, last: 0 })
     let compiled = shell.compiled(expr) ?? arith.compile()?
@@ -190,7 +193,7 @@ fn fault_at(arith: *Arith, message: str, from: i64) -> Fault {
     for lead < arith.s.len && (arith.s[lead] == ' ' || arith.s[lead] == '\t' || arith.s[lead] == '\n') {
         lead += 1
     }
-    Fault.Error("{arith.s[lead..]}: {message} (error token is \"{arith.s[from..]}\")", 1, false)
+    Fault.Arithmetic("{arith.s[lead..]}: {message} (error token is \"{arith.s[from..]}\")")
 }
 
 /// Where the next token starts, or the last one read at the end of the expression.
@@ -302,18 +305,20 @@ fn read_place(arith: *Arith, place: Place) -> i64 ! Fault {
 fn place_text(arith: *Arith, place: Place) -> str ! Fault {
     match place.index {
         some(subscript) => {
-            let variable = arith.sh.lookup(place.name) ?? return ""
+            let variable = arith.sh.lookup(place.name) ?? absent()
             match variable.value {
-                Assoc(items) => items[subscript] ?? ""
-                Indexed(items) => {
-                    let index = from_end(items, arith_depth(arith.sh, subscript, arith.depth + 1)?)
-                    items[index] ?? ""
-                }
-                _ => {
-                    let index = arith_depth(arith.sh, subscript, arith.depth + 1)?
-                    variable.first() ?? "" when index == 0 else ""
-                }
+                Assoc(items) => return items[subscript] ?? ""
+                _ => {}
             }
+            if subscript.len == 0 {
+                arith.sh.error("{place.name}[]: bad array subscript")
+                return ""
+            }
+            let index = variable.element_index(arith_depth(arith.sh, subscript, arith.depth + 1)?) ?? {
+                arith.sh.error("{place.name}: bad array subscript")
+                return ""
+            }
+            "" when variable.unset else variable.element(index) ?? ""
         }
         none => {
             match arith.sh.get(place.name) {
@@ -385,16 +390,16 @@ fn write_place(arith: *Arith, place: Place, number: i64) ! Fault {
                 Assoc(items) => {
                     items[subscript] = value
                 }
-                Indexed(items) => {
-                    let index = from_end(items, arith_depth(arith.sh, subscript, arith.depth + 1)?)
-                    items[index] = value
-                    target.grow(index)
-                }
                 _ => {
-                    let items = target.as_elements()
-                    items[arith_depth(arith.sh, subscript, arith.depth + 1)?] = value
-                    target.value = Value.Indexed(items)
-                    target.end = -1
+                    if subscript.len == 0 {
+                        arith.sh.error("`{place.name}[]': not a valid identifier")
+                        return
+                    }
+                    let index = target.place_index(arith_depth(arith.sh, subscript, arith.depth + 1)?) ?? {
+                        arith.sh.error("{place.name}[{subscript}]: bad array subscript")
+                        return
+                    }
+                    target.put_element(index, value)
                 }
             }
             target.unset = false
@@ -612,7 +617,7 @@ fn postfix(arith: *Arith) -> *Node ! Fault {
     if arith.take("(", []) {
         let node = arith.comma()?
         if !arith.take(")", []) {
-            fail Fault.Error("{arith.s}: missing `)'", 1, false)
+            fail Fault.Arithmetic("{arith.s}: missing `)'")
         }
         return node
     }
@@ -626,7 +631,7 @@ fn postfix(arith: *Arith) -> *Node ! Fault {
     }
     let token = arith.s[arith.pos..end]
     arith.last = arith.pos
-    let number = parse_number(token) ?? fail Fault.Error("{token}: value too great for base (error token is \"{token}\")", 1, false)
+    let number = parse_number(token) ?? fail Fault.Arithmetic("{token}: value too great for base (error token is \"{token}\")")
     arith.pos = end
     new(Node.Number(number))
 }

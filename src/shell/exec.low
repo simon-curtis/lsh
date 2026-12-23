@@ -198,10 +198,12 @@ pub fn run_exit_trap(shell: *Shell) {
 
 /// Ends an abandoned command line at its top-level command, `eval` or sourced file, with status 1.
 fn end_abandon(shell: *Shell) {
-    if shell.flow == Flow.Abandon {
-        shell.flow = Flow.Normal
-        shell.status = 1
+    let rejected = shell.flow == Flow.Reject
+    if !rejected && shell.flow != Flow.Abandon {
+        return
     }
+    shell.status = 1
+    shell.flow = Flow.Exit when rejected && shell.opts.errexit && shell.quiet_errexit == 0 else Flow.Normal
 }
 
 /// Parses and runs `src` in the current shell, as `eval` and traps do.
@@ -551,6 +553,11 @@ fn fault_status(shell: *Shell, failure: Fault) -> i64 {
             }
             status
         }
+        Arithmetic(message) => {
+            shell.error(message)
+            shell.status = 1
+            1
+        }
     }
 }
 
@@ -617,7 +624,7 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
             shell.lineno = line
             let succeeded = shell.cond(condition) catch {
                 failure => {
-                    let _ = shell.fault_status(failure when shell.flow == Flow.Abandon else failure.within("[["))
+                    let _ = shell.fault_status(failure when shell.flow != Flow.Normal else failure.within("[["))
                     shell.status = 2
                     return 2
                 }
@@ -1360,7 +1367,7 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
         for assignment in simple.assigns {
             let before = shell.get(assignment.name) ?? "" when shell.opts.xtrace else ""
             shell.assign(assignment, false) catch {
-                failure => return shell.fault_status(failure)
+                failure => return shell.fault_status(shell.abandoning(failure))
             }
             if shell.opts.xtrace {
                 shell.trace_assignment(assignment, before)

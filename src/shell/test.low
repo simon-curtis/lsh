@@ -164,12 +164,14 @@ fn is_set(shell: *Shell, name: str) -> bool {
         }
         match variable.value {
             Assoc(items) => return items[key] != none
-            Indexed(items) => {
-                let index = shell.arith(key) or return false
-                return items[index] != none
-            }
-            _ => return key == "0"
+            _ => {}
         }
+        let given = shell.arith(key) or return false
+        let index = variable.element_index(given) ?? {
+            shell.error("{base}: bad array subscript")
+            return false
+        }
+        return variable.element(index) != none
     }
     if name.len > 0 && name[0] >= '0' && name[0] <= '9' {
         let number = text.parse_int(name) or return false
@@ -214,6 +216,7 @@ pub fn test_builtin(shell: *Shell, argv: str[]) -> i64 {
         failure => {
             match failure {
                 Error(message, _, _) => shell.error("{argv[0]}: {message}")
+                Arithmetic(message) => shell.error("{argv[0]}: {message}")
             }
             return 2
         }

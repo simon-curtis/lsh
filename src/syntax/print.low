@@ -747,7 +747,8 @@ fn words_text(words: Word[], sep: str) -> str {
     text.join(shown, sep)
 }
 
-fn word_text(word: Word) -> str {
+/// The source text of `word`.
+pub fn word_text(word: Word) -> str {
     parts_text(word.parts, Quoting.Bare)
 }
 

@@ -548,8 +548,15 @@ fn lookup_param(shell: *Shell, param: *syntax.Param) -> Got ! Fault {
         }
     }
     match index {
-        some(subscript) => shell.lookup_element(name, subscript)
+        some(subscript) => shell.lookup_element(name, subscript, is_length(param.op))
         none => shell.lookup_name(name)
+    }
+}
+
+fn is_length(operator: syntax.Op) -> bool {
+    match operator {
+        Length => true
+        _ => false
     }
 }
 
@@ -563,7 +570,8 @@ fn is_special(name: str) -> bool {
     name.len == 1 && text.index_byte("@*#?-$!", name[0]) >= 0
 }
 
-fn lookup_element(shell: *Shell, name: str, subscript: syntax.Word) -> Got ! Fault {
+/// Looks up `${name[subscript]}`. A subscript before the first element reads as unset, except under `${#`, where `measured` makes it an error.
+fn lookup_element(shell: *Shell, name: str, subscript: syntax.Word, measured: bool) -> Got ! Fault {
     let key_text = syntax.plain(subscript)
     let variable = shell.lookup(name)
     if key_text == "@" || key_text == "*" {
@@ -573,31 +581,28 @@ fn lookup_element(shell: *Shell, name: str, subscript: syntax.Word) -> Got ! Fau
         }
         return Got { vals, multi: true, star: key_text == "*", isset: vals.len > 0 }
     }
-    let target = variable ?? return single(none)
-    if target.unset {
-        return single(none)
-    }
+    let target = variable ?? absent()
     match target.value {
         Assoc(items) => {
             let key = shell.expand_one(subscript)?
-            single(items[key])
-        }
-        Indexed(items) => {
-            var position = shell.expansion_arith(shell.expand_one(subscript)?)?
-            if position < 0 {
-                let positions = indices(items)
-                if positions.len == 0 {
-                    fail Fault.Error("{name}: bad array subscript", 1, false)
-                }
-                position = positions[positions.len - 1] +% 1 +% position
+            if key.len == 0 {
+                shell.error("{name}: bad array subscript")
             }
-            single(items[position])
+            return single(items[key])
         }
-        _ => {
-            let position = shell.expansion_arith(shell.expand_one(subscript)?)?
-            single(target.first() when position == 0 || position == -1)
-        }
+        _ => {}
     }
+    let index = target.element_index(shell.expansion_arith(shell.expand_one(subscript)?)?) ?? {
+        if measured && target.unset {
+            return single(none)
+        }
+        if measured {
+            fail shell.abandoning(fault("[{syntax.word_text(subscript)}]: bad array subscript"))
+        }
+        shell.error("{name}: bad array subscript")
+        return single(none)
+    }
+    single(none when target.unset else target.element(index))
 }
 
 fn lookup_name(shell: *Shell, name: str) -> Got ! Fault {
@@ -639,13 +644,19 @@ fn lookup_name(shell: *Shell, name: str) -> Got ! Fault {
 }
 
 /// Evaluates arithmetic inside a word, where bash abandons the whole command line on an error.
-fn expansion_arith(shell: *Shell, expr: str) -> i64 ! Fault {
+pub fn expansion_arith(shell: *Shell, expr: str) -> i64 ! Fault {
     shell.arith(expr) catch {
-        failure => {
-            shell.flow = Flow.Abandon
-            fail failure
-        }
+        failure => fail shell.abandoning(failure)
     }
+}
+
+/// `failure`, which abandons the whole command line, as bash does.
+pub fn abandoning(shell: *Shell, failure: Fault) -> Fault {
+    shell.flow = match failure {
+        Arithmetic(_) => Flow.Abandon
+        _ => Flow.Reject
+    }
+    failure
 }
 
 fn flags(shell: *Shell) -> str {
@@ -676,7 +687,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
         none => {}
     }
     match param.op {
-        Bad(substitution) => fail Fault.Error("{substitution}: bad substitution", 1, true)
+        Bad(substitution) => fail shell.abandoning(fault("{substitution}: bad substitution"))
         _ => {}
     }
     let got = shell.lookup_param(param)?
@@ -715,7 +726,9 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
             if is_missing(got, colon) {
                 let value = shell.expand_one(word)?
                 match param.index {
-                    some(subscript) => shell.assign_element(param.name, subscript, value)?
+                    some(subscript) => shell.assign_element(param.name, subscript, value) catch {
+                        failure => fail shell.abandoning(failure)
+                    }
                     none => {
                         if !syntax.is_name(param.name) {
                             fail Fault.Error("${param.name}: cannot assign in this way", 1, true)

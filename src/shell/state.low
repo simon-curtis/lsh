@@ -70,6 +70,52 @@ pub fn array_end(variable: *Var, items: [i64: str]) -> i64 {
     variable.end
 }
 
+/// The index of `variable` that `index` names, where a negative one counts back from the end, or none when that lies before the first element.
+pub fn element_index(variable: *Var, index: i64) -> i64? {
+    if index >= 0 {
+        return some(index)
+    }
+    match variable.value {
+        Indexed(items) => {
+            let position = variable.array_end(items) +% index
+            none when position < 0 else some(position)
+        }
+        _ => none
+    }
+}
+
+/// The index at which a value stored under `index` goes, as `element_index` but counting a scalar as an array of one element.
+pub fn place_index(variable: *Var, index: i64) -> i64? {
+    match variable.value {
+        Indexed(_) => variable.element_index(index)
+        _ => some(0) when index == -1 && !variable.unset else variable.element_index(index)
+    }
+}
+
+/// Element `index` of `variable`, whose only element is 0 when it is a scalar.
+pub fn element(variable: *Var, index: i64) -> str? {
+    match variable.value {
+        Indexed(items) => items[index]
+        _ => variable.first() when index == 0 else none
+    }
+}
+
+/// Stores `value` as element `index`, making a scalar `variable` an array.
+pub fn put_element(variable: *Var, index: i64, value: str) {
+    match variable.value {
+        Indexed(items) => {
+            items[index] = value
+            variable.grow(index)
+        }
+        _ => {
+            let items = variable.as_elements()
+            items[index] = value
+            variable.value = Value.Indexed(items)
+            variable.end = -1
+        }
+    }
+}
+
 /// Notes that index `index` of `variable` holds a value now.
 pub fn grow(variable: *Var, index: i64) {
     if variable.end >= 0 && index >= variable.end {
@@ -103,6 +149,8 @@ pub enum Flow {
     Interrupt
     /// An arithmetic error in an expansion abandons the command line, up to the nearest `eval`, subshell or top-level command.
     Abandon
+    /// A rejected assignment or substitution abandons it as far, and there ends the shell under `set -e`.
+    Reject
 }
 
 pub struct Options {
@@ -360,6 +408,11 @@ pub struct ProcessSubs {
 
 pub fn scalar(value: str) -> *Var {
     new(Var { value: Value.Scalar(value) })
+}
+
+/// A variable with no value, for a name that is not set.
+pub fn absent() -> *Var {
+    new(Var { value: Value.Scalar(""), unset: true })
 }
 
 /// A program the shell remembers by name, and how often it has run from there.
@@ -719,21 +772,6 @@ pub fn set_positional(shell: *Shell, args: str[]) {
         return
     }
     shell.frames[shell.frames.len - 1].positional = args
-}
-
-/// The sorted indices of an indexed array.
-/// Counts a negative subscript back from one past the highest index, as `a[-1]` names the last element.
-pub fn from_end(items: [i64: str], index: i64) -> i64 {
-    if index >= 0 {
-        return index
-    }
-    var top: i64 = -1
-    for key in items {
-        if key > top {
-            top = key
-        }
-    }
-    top +% 1 +% index
 }
 
 pub fn indices(items: [i64: str]) -> i64[] {
