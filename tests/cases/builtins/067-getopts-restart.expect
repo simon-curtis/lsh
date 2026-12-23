@@ -1,0 +1,156 @@
+status 0
+OPTIND=1
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=0
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=-1
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=01
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=2
+  0 a 1 []
+  0 b 2 []
+  0 c 3 []
+  1 ? 3 []
+OPTIND=3
+  0 a 1 []
+  1 ? 3 []
+  1 ? 3 []
+  1 ? 3 []
+OPTIND=9
+  0 a 1 []
+  1 ? 3 []
+  1 ? 3 []
+  1 ? 3 []
+OPTIND+=0
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND+=1
+  0 a 1 []
+  0 b 2 []
+  0 c 3 []
+  1 ? 3 []
+((OPTIND = 1))
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+printf -v OPTIND 1
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+read OPTIND <<< 1
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+for OPTIND in 1; do :; done
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+reference=1
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+declare OPTIND
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+declare OPTIND=1
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+export OPTIND
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+  0 d 2 []
+export OPTIND=1
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+unset OPTIND
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=1 :
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=2 :
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=1 eval :
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+OPTIND=1 /bin/true
+  0 a 1 []
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+(OPTIND=1)
+  0 a 1 []
+  0 b 1 []
+  0 c 2 []
+  0 d 2 []
+OPTIND=1; OPTIND=2
+  0 a 1 []
+  0 b 2 []
+  0 c 3 []
+  1 ? 3 []
+function without a local
+  0 a 1 []
+  0 a 1 []
+function with a local that sets the global
+  0 a 1 []
+  0 a 1 []
+temporary for a function
+  0 a 1 []
+  0 c 1 []
+  0 d 1 []
+  0 a 1 []
+temporary for getopts
+  0 a 1 []
+a
+  0 a 1 []
+going back
+  0 a 2 []
+  0 b 2 []
+  0 c 3 []
+  0 d 3 []
+  0 e 4 []
+  0 b 2 []
+  0 c 3 []
+  0 d 3 []
+  0 e 4 []

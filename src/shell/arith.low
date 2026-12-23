@@ -370,7 +370,7 @@ fn write_place(arith: *Arith, place: Place, number: i64) ! Fault {
             if variable.readonly {
                 fail Fault.Error("{place.name}: readonly variable", 1, false)
             }
-            arith.sh.forget_paths_on(place.name)
+            arith.sh.note_change(place.name)
             variable.hold(number)
             arith.sh.note_assigned(variable)
             return

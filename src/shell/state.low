@@ -223,6 +223,18 @@ pub struct Job {
     pub disowned: bool = false
 }
 
+/// Where `getopts` is in the arguments it reads.
+pub struct OptionScan {
+    /// The argument to read once the current group of options ends, as `OPTIND` counts them, or 0 to leave the group and start over.
+    pub next: i64 = 0
+    /// The argument that holds the current group.
+    pub group: i64 = 1
+    /// The position in the group of its next option, or 0 between groups.
+    pub offset: i64 = 0
+    /// Something other than `getopts` changed `OPTIND`, so its value decides where to go on.
+    pub moved: bool = true
+}
+
 pub struct Frame {
     pub vars: [str: *Var]
     pub positional: str[]
@@ -311,7 +323,7 @@ pub struct Shell {
     pub dirstack: str[]
     pub hash: [str: *Hashed]
     pub loops: i64
-    pub optchar: i64
+    pub scan: OptionScan = OptionScan {}
     pub exiting: bool
     pub sources: i64
     /// The script and the files being sourced, innermost last.
@@ -339,7 +351,6 @@ pub struct Shell {
     pub own_completions: bool = true
     /// The specification of the completion running now, which `compopt` changes.
     pub completing: *CompSpec? = none
-    pub optind: i64
     /// The state of the generator behind `RANDOM`, or none before its first use.
     pub seed: i64?
     /// The value `RANDOM` had last, which it does not give twice in a row.
@@ -675,7 +686,7 @@ pub fn get_or(shell: *Shell, name: str, fallback: str) -> str {
 /// Sets `name` to `value` in the scope that holds it, or globally. Fails when it is read-only.
 pub fn set(shell: *Shell, name: str, value: str) -> bool {
     let target = shell.resolve(name)
-    shell.forget_paths_on(target)
+    shell.note_change(target)
     match shell.find_var(target) {
         some(variable) => {
             if variable.readonly {
@@ -768,16 +779,22 @@ pub fn var_for(shell: *Shell, name: str) -> *Var {
     shell.lookup(name) ?? shell.global_var(shell.resolve(name))
 }
 
-/// Forgets the remembered program paths when `name` is `PATH`, as bash does whenever it is assigned or unset.
-pub fn forget_paths_on(shell: *Shell, name: str) {
-    if name == "PATH" {
-        shell.hash = [:]
+/// Acts on a change to the variable `name`, assigned or unset: `PATH` forgets the remembered program paths and `OPTIND` moves `getopts`.
+pub fn note_change(shell: *Shell, name: str) {
+    match name {
+        "PATH" => {
+            shell.hash = [:]
+        }
+        "OPTIND" => {
+            shell.scan.moved = true
+        }
+        _ => {}
     }
 }
 
 /// Removes `name`, and leaves it computed when the shell computes it. A local of the running function stays local, with no value.
 pub fn unset(shell: *Shell, name: str) -> bool {
-    shell.forget_paths_on(name)
+    shell.note_change(name)
     var index = shell.frames.len - 1
     for index >= 0 {
         match shell.frames[index].vars[name] {

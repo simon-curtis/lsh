@@ -1980,29 +1980,28 @@ fn getopts(shell: *Shell, argv: str[]) -> i64 {
     if silent {
         spec = spec[1..]
     }
-    var ind = text.parse_int(shell.get_or("OPTIND", "1")) or 1
-    if ind != shell.optind || ind < 1 {
-        shell.optchar = 0
+    shell.follow_optind()
+    if shell.scan.next == 0 {
+        shell.scan = OptionScan { next: 1, moved: false }
     }
-    if ind < 1 {
-        ind = 1
+    if shell.scan.next > args.len {
+        return shell.getopts_end(name, args.len + 1)
     }
-    if shell.optchar == 0 {
-        if ind > args.len {
+    var ind = shell.scan.next
+    if !shell.scan.is_within(args) {
+        let word = args[ind - 1]
+        if word.len < 2 || word[0] != '-' {
             return shell.getopts_end(name, ind)
         }
-        let arg = args[ind - 1]
-        if arg.len < 2 || arg[0] != '-' {
-            return shell.getopts_end(name, ind)
-        }
-        if arg == "--" {
+        if word == "--" {
             return shell.getopts_end(name, ind + 1)
         }
-        shell.optchar = 1
+        shell.scan.group = ind
+        shell.scan.offset = 1
     }
-    let arg = args[ind - 1]
-    let byte = arg[shell.optchar]
-    shell.optchar += 1
+    let arg = args[shell.scan.group - 1]
+    let byte = arg[shell.scan.offset]
+    shell.scan.offset += 1
     let position = text.index_byte(spec, byte)
     let letter = text.from_char(u32(byte))
     if position < 0 || byte == ':' {
@@ -2012,9 +2011,9 @@ fn getopts(shell: *Shell, argv: str[]) -> i64 {
             host.complain(shell.io_quick(), shell.error_name(), "illegal option -- {letter}")
             shell.unset("OPTARG")
         }
-        if shell.optchar >= arg.len {
+        if shell.scan.offset >= arg.len {
             ind += 1
-            shell.optchar = 0
+            shell.scan.offset = 0
         }
         shell.set_optind(ind)
         let _ = shell.set(name, "?")
@@ -2022,24 +2021,24 @@ fn getopts(shell: *Shell, argv: str[]) -> i64 {
     }
     let wants = position + 1 < spec.len && spec[position + 1] == ':'
     if !wants {
-        if shell.optchar >= arg.len {
+        if shell.scan.offset >= arg.len {
             ind += 1
-            shell.optchar = 0
+            shell.scan.offset = 0
         }
-        let _ = shell.unset("OPTARG")
+        shell.clear_optarg()
         shell.set_optind(ind)
         let _ = shell.set(name, letter)
         return 0
     }
-    if shell.optchar < arg.len {
-        let _ = shell.set("OPTARG", arg[shell.optchar..])
+    if shell.scan.offset < arg.len {
+        let _ = shell.set("OPTARG", arg[shell.scan.offset..])
         ind += 1
     } else if ind < args.len {
         let _ = shell.set("OPTARG", args[ind])
         ind += 2
     } else {
         ind += 1
-        shell.optchar = 0
+        shell.scan.offset = 0
         shell.set_optind(ind)
         if silent {
             let _ = shell.set(name, ":")
@@ -2051,19 +2050,44 @@ fn getopts(shell: *Shell, argv: str[]) -> i64 {
         }
         return 0
     }
-    shell.optchar = 0
+    shell.scan.offset = 0
     shell.set_optind(ind)
     let _ = shell.set(name, letter)
     0
 }
 
+/// Takes the place `OPTIND` names when something other than `getopts` changed it.
+fn follow_optind(shell: *Shell) {
+    if !shell.scan.moved {
+        return
+    }
+    let next = text.parse_int(shell.get_or("OPTIND", "")) or 0
+    shell.scan.next = next when next > 1 else 0
+    shell.scan.moved = false
+}
+
+/// Whether options are left in the current group. The arguments can differ from call to call.
+fn is_within(scan: OptionScan, args: str[]) -> bool {
+    scan.offset > 0 && scan.group <= args.len && scan.offset < args[scan.group - 1].len
+}
+
 fn set_optind(shell: *Shell, ind: i64) {
-    shell.optind = ind
-    shell.set("OPTIND", "{ind}")
+    let _ = shell.set("OPTIND", "{ind}")
+    shell.scan.next = ind
+    shell.scan.moved = false
+}
+
+/// Leaves `OPTARG` without a value in the scope that holds it, so an outer one stays hidden.
+fn clear_optarg(shell: *Shell) {
+    let variable = shell.var_for("OPTARG")
+    if !variable.readonly {
+        variable.value = Value.Scalar("")
+        variable.unset = true
+    }
 }
 
 fn getopts_end(shell: *Shell, name: str, ind: i64) -> i64 {
-    shell.optchar = 0
+    let _ = shell.unset("OPTARG")
     shell.set_optind(ind)
     let _ = shell.set(name, "?")
     1

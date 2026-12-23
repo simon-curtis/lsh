@@ -1510,7 +1510,7 @@ struct Temp {
 }
 
 fn set_temporary(shell: *Shell, name: str, value: str) -> Temp {
-    shell.forget_paths_on(name)
+    shell.note_change(name)
     let computed = shell.is_computed(name)
     let old: *Var? = none when computed else shell.lookup(name)
     let saved: *Var? = match old {
@@ -1528,7 +1528,7 @@ fn drop_temporaries(shell: *Shell, temps: Temp[]) {
     var index = temps.len - 1
     for index >= 0 {
         let temp = temps[index]
-        shell.forget_paths_on(temp.name)
+        shell.note_change(temp.name)
         match temp.old {
             some(original) => {
                 let variable = shell.var_for(temp.name)
@@ -1695,6 +1695,7 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -
     }
     shell.frames.push(Frame { vars: [:], positional: argv[1..], name: definition.name, line: shell.lineno, file: definition.file })
     let loops = shell.loops
+    let scan = shell.scan
     shell.loops = 0
     let _ = shell.run_command(*definition.body)
     shell.loops = loops
@@ -1703,6 +1704,9 @@ pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -
             shell.opts = new(options)
         }
         none => {}
+    }
+    if shell.frames[shell.frames.len - 1].vars["OPTIND"] != none {
+        shell.scan = scan
     }
     shell.frames.truncate(shell.frames.len - 1)
     if shell.flow == Flow.Return {

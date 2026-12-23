@@ -1,0 +1,20 @@
+status 0
+outer: ? 1 z
+helper: x 2 value
+helper: ? 2 unset
+outer: b 1 unset
+helper: x 2 value
+helper: ? 2 unset
+outer: a 3 argument
+1
+outer: ? 3 unset
+flag: a 2 unset
+hide: a 2 unset
+global
+outer: ? 1 unset
+noisy: ? 1 unset
+noisy: ? 2 unset
+outer: a 2 unset
+set: a 1 unset
+none: ? 1 unset
+again: b 1 unset
