@@ -1,0 +1,72 @@
+status 0
+> head -n $B <<<a
+a
+> tail -n +$B <<<a
+> tail -c $B <<<a
+a
+> head -c ${N}K <<<a
+a
+> seq $N $N
+9223372036854775807
+> seq 9223372036854775806 $N
+9223372036854775806
+9223372036854775807
+> seq -9223372036854775807 -1 -9223372036854775808
+-9223372036854775807
+-9223372036854775808
+> seq 9007199254740993 9007199254740994
+9007199254740993
+9007199254740994
+> seq $B 100000000000000000001
+99999999999999999999
+100000000000000000000
+100000000000000000001
+> expr $N + 1
+9223372036854775808
+> expr $N '*' 2
+18446744073709551614
+> expr -9223372036854775808 / -1
+9223372036854775808
+> expr -9223372036854775808 % -1
+0
+> expr $B + 1
+100000000000000000000
+> expr $B '<' 100000000000000000000
+1
+> expr substr abc 1 $B
+abc
+> expr $B : '9*'
+20
+> expr abc + 1
+expr: non-integer argument
+> nl -i $N -v $N <<<$'a\nb'
+9223372036854775807	a
+nl: line number overflow
+> uniq -f $B <<<a
+a
+> uniq -s $B <<<a
+a
+> sed -n 1,+${B}p <<<a
+a
+> sed ${B}q <<<a
+a
+> sed s/a/b/$B <<<a
+a
+> cmp -n $B f f
+> cmp -i $B f f
+> tr a "[b*$N]" <<<a
+b
+> diff -U $N f g | tail -n +3
+@@ -1 +1 @@
+-abc
++abd
+> awk 'BEGIN{print mktime("9223372036854775807 1 1 0 0 0")}'
+-1
+> touch -d "$N days" f 2> /dev/null; echo $?
+1
+> date -d @$N > /dev/null 2>&1; echo $?
+1
+> printf "a\nb\n" | sort -R | wc -l
+2
+> timeout 0.1 "$BASH" -c "sleep inf"; echo $?
+124

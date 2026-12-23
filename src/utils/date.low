@@ -1,4 +1,5 @@
 import host
+import std/math
 import std/text
 import std/time
 import std/time/calendar
@@ -50,8 +51,22 @@ fn civil_of(epoch: i64) -> Broken {
     broken_at(epoch, 0, "UTC")
 }
 
+/// The last year C's `struct tm` can hold, and the end of the years on both sides that dates may name.
+const last_year: i64 = 2147485547
+const last_epoch: i64 = 67768036191676799
+
+/// `epoch`, or none when its year is too large.
+fn dated(epoch: i64) -> i64? {
+    some(epoch) when epoch <= last_epoch && epoch >= -last_epoch else none
+}
+
+/// The time `amount` units after `start`.
+fn after_units(start: i64, amount: i64, unit: i64) -> i64? {
+    dated(math.checked_add(start, math.checked_mul(amount, unit) ?? return none) ?? return none)
+}
+
 fn epoch_of(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64? {
-    if month < 1 || month > 12 || day < 1 || day > calendar.days_in_month(year, month) || hour > 23 || minute > 59 || second > 60 {
+    if year > last_year || year < -last_year || month < 1 || month > 12 || day < 1 || day > calendar.days_in_month(year, month) || hour > 23 || minute > 59 || second > 60 {
         return none
     }
     calendar.days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
@@ -78,7 +93,8 @@ pub fn format_time(context: host.Io, format: str, epoch: i64) -> str {
     strftime(format, broken_in(date_zone(context, false), epoch))
 }
 
-fn broken_in(timezone: zone.Zone, epoch: i64) -> Broken {
+fn broken_in(timezone: zone.Zone, requested: i64) -> Broken {
+    let epoch = dated(requested) ?? 0
     let instant = timestamp.from_unix(epoch) or timestamp.epoch()
     let info = zone.info_at(timezone, instant)
     broken_at(epoch, offset.seconds_of(info.offset), info.abbreviation)
@@ -88,7 +104,7 @@ fn broken_in(timezone: zone.Zone, epoch: i64) -> Broken {
 fn date_value(input: str) -> i64? {
     let value = text.trim(input)
     if text.starts_with(value, "@") {
-        return integer(value[1..])
+        return dated(integer(value[1..]) ?? return none)
     }
     let now = time.now()
     let today = floor_div(now, 86400) * 86400
@@ -104,12 +120,12 @@ fn date_value(input: str) -> i64? {
     if words.len == 3 && words[2] == "ago" {
         let amount = integer(words[0]) ?? return none
         let unit = date_unit(words[1]) ?? return none
-        return now - amount * unit
+        return after_units(now, amount, -unit)
     }
     if words.len == 2 && (words[0][0] == '+' || words[0][0] == '-' || text.is_digits(words[0])) {
         let amount = integer(words[0]) ?? return none
         let unit = date_unit(words[1]) ?? return none
-        return now + amount * unit
+        return after_units(now, amount, unit)
     }
     let spaced = value[..10] + " " + value[11..] when value.len > 10 && value[10] == 'T' else value
     let body = text.trim(text.trim_suffix(text.trim_suffix(spaced, "UTC"), "Z"))

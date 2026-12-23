@@ -70,6 +70,9 @@ pub fn hold(variable: *Var, number: i64) {
     }
 }
 
+/// The largest index, and the largest number.
+const largest_index: i64 = 9223372036854775807
+
 /// One past the highest index of `items`, the indexed value of `variable`, counted once and then kept as elements are added.
 pub fn array_end(variable: *Var, items: [i64: str]) -> i64 {
     if variable.end < 0 {

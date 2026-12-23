@@ -76,7 +76,7 @@ fn awk_parse_format(fmt: str) -> AwkPiece[] {
         } else if index < fmt.len && awk_is_digit(fmt[index]) {
             piece.width = 0
             for index < fmt.len && awk_is_digit(fmt[index]) {
-                piece.width = piece.width * 10 + i64(fmt[index] - '0')
+                piece.width = with_digit(piece.width, fmt[index])
                 index += 1
             }
         }
@@ -88,7 +88,7 @@ fn awk_parse_format(fmt: str) -> AwkPiece[] {
                 index += 1
             } else {
                 for index < fmt.len && awk_is_digit(fmt[index]) {
-                    piece.precision = piece.precision * 10 + i64(fmt[index] - '0')
+                    piece.precision = with_digit(piece.precision, fmt[index])
                     index += 1
                 }
             }
@@ -1094,6 +1094,9 @@ fn ak_mktime(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     var fields: i64[] = []
     for index in 0..6 {
         let number = integer(parts[index]) ?? return awk_num(-1.0)
+        if number > last_year || number < -last_year {
+            return awk_num(-1.0)
+        }
         fields.push(number)
     }
     let months = fields[0] * 12 + fields[1] - 1

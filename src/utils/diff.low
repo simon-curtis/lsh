@@ -142,8 +142,11 @@ fn diff_context_value(utility: *Tool, value: str) -> i64? {
         utility.warn("invalid context length {shell_quote_always(value)}")
         return none
     }
-    length
+    length when length < largest_context else largest_context
 }
+
+/// More lines than a file can have.
+const largest_context: i64 = 1099511627776
 
 /// The arguments other than the two operands, which a directory comparison repeats before each pair of files it compares.
 fn diff_switches(args: str[], ops: str[]) -> str {

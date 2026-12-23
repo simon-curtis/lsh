@@ -158,6 +158,9 @@ fn printenv_main(context: host.Io, args: str[]) -> i64 {
     1 when missing else 0
 }
 
+/// 100 years in seconds, for a time that is longer or `inf`.
+const longest_sleep: f64 = 3155760000.0
+
 fn sleep_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "sleep")
     let parsed = utility.options(args[1..], Spec { numeric: true }) ?? return utility.bad_usage(1)
@@ -173,7 +176,7 @@ fn sleep_main(context: host.Io, args: str[]) -> i64 {
         }
         total += seconds
     }
-    130 when !host.pause(context, total) else 0
+    130 when !host.pause(context, total when total < longest_sleep else longest_sleep) else 0
 }
 
 /// The seconds in a time interval such as `1.5`, `30s`, `2m`, `1h` or `1d`, or `none` when it is not one.

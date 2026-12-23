@@ -1,5 +1,6 @@
 import host
 import std/io
+import std/math
 import std/sys
 import std/text
 
@@ -438,7 +439,7 @@ fn size_value(input: str) -> i64? {
     var total = 0
     var index = 0
     for index < input.len && input[index] >= '0' && input[index] <= '9' {
-        total = total * 10 + i64(input[index] - '0')
+        total = with_digit(total, input[index])
         index += 1
     }
     if index == 0 {
@@ -461,7 +462,15 @@ fn size_value(input: str) -> i64? {
         "GB" => 1000 * 1000 * 1000
         _ => return none
     }
-    total * scale
+    math.checked_mul(total, scale) ?? largest
+}
+
+/// The largest number, where a count too large for 64 bits stops.
+const largest: i64 = 9223372036854775807
+
+/// `number` with the decimal digit `digit` after it, or the largest number when that is too large.
+fn with_digit(number: i64, digit: u8) -> i64 {
+    math.checked_add(math.checked_mul(number, 10) ?? return largest, i64(digit - '0')) ?? largest
 }
 
 fn base_name(path: str) -> str {

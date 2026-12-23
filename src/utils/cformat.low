@@ -64,14 +64,14 @@ fn picture(format: str) -> Picture? {
             position += 1
         }
         for position < format.len && format[position] >= '0' && format[position] <= '9' {
-            conversion.width = conversion.width * 10 + i64(format[position] - '0')
+            conversion.width = with_digit(conversion.width, format[position])
             position += 1
         }
         if position < format.len && format[position] == '.' {
             position += 1
             conversion.precision = 0
             for position < format.len && format[position] >= '0' && format[position] <= '9' {
-                conversion.precision = conversion.precision * 10 + i64(format[position] - '0')
+                conversion.precision = with_digit(conversion.precision, format[position])
                 position += 1
             }
         }

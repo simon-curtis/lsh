@@ -3,6 +3,9 @@ import std/io
 import std/text
 
 /// A parsed tr set: its bytes in order, and where a `[c*]` fill sits when it has one.
+/// How often `[c*n]` repeats a character at most, more than any set can use.
+const most_repeats: i64 = 1048576
+
 struct TrSet {
     chars: u8[]
     fill_at: i64
@@ -119,7 +122,7 @@ fn tr_set(utility: *Tool, input: str, translating: bool) -> TrSet? {
                             utility.warn("invalid repeat count '{count_text}' in [c*n] construct")
                             return none
                         }
-                        for _ in 0..repeat {
+                        for _ in 0..(repeat when repeat < most_repeats else most_repeats) {
                             set.chars.push(character.value)
                         }
                         if repeat == 0 {

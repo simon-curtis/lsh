@@ -49,7 +49,7 @@ fn uniq_main(context: host.Io, args: str[]) -> i64 {
                 config.delim = 0
             }
             _ => {
-                let number = integer(opt.value) ?? {
+                let number = count_value(opt.value) ?? {
                     utility.warn("{opt.value}: invalid number")
                     return utility.finish()
                 }
@@ -109,9 +109,21 @@ fn uniq_method(utility: *Tool, value: str, fallback: str, choices: str[], flag: 
     none
 }
 
+/// A count, which stops at the largest number, or none when `input` is no whole number.
+fn count_value(input: str) -> i64? {
+    let digits = text.trim_prefix(input, "+")
+    if digits.len == 0 || !text.is_digits(digits) {
+        return none
+    }
+    text.parse_int(digits) or largest
+}
+
 fn uniq_key(config: UniqConfig, line: str) -> str {
     var offset = 0
     for _ in 0..config.skip_fields {
+        if offset == line.len {
+            break
+        }
         for offset < line.len && (line[offset] == ' ' || line[offset] == '\t') {
             offset += 1
         }
@@ -119,10 +131,7 @@ fn uniq_key(config: UniqConfig, line: str) -> str {
             offset += 1
         }
     }
-    offset += config.skip_chars
-    if offset > line.len {
-        offset = line.len
-    }
+    offset = offset + config.skip_chars when config.skip_chars < line.len - offset else line.len
     var key = line[offset..]
     if config.width >= 0 && key.len > config.width {
         key = key[..config.width]

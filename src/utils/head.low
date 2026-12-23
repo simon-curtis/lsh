@@ -1,5 +1,6 @@
 import host
 import std/io
+import std/math
 import std/sys
 import std/text
 
@@ -37,7 +38,7 @@ fn dash_span(arg: str) -> Span? {
     var index = 1
     var count = 0
     for index < arg.len && arg[index] >= '0' && arg[index] <= '9' {
-        count = count * 10 + i64(arg[index] - '0')
+        count = with_digit(count, arg[index])
         index += 1
     }
     let unit = arg[index..]
@@ -51,7 +52,7 @@ fn dash_span(arg: str) -> Span? {
         "m" => 1024 * 1024
         _ => 1
     }
-    Span { count: count * scale, bytes, from_start: arg[0] == '+', all_but: false }
+    Span { count: math.checked_mul(count, scale) ?? largest, bytes, from_start: arg[0] == '+', all_but: false }
 }
 
 fn display_name(path: str) -> str {

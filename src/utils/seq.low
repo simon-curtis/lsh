@@ -1,4 +1,5 @@
 import host
+import std/math
 import std/text
 
 struct SeqNumber {
@@ -6,6 +7,8 @@ struct SeqNumber {
     whole: i64
     integer: bool
     precision: i64
+    /// A whole number too large for 64 bits.
+    wide: bool = false
 }
 
 fn seq_number(input: str) -> SeqNumber? {
@@ -33,8 +36,8 @@ fn seq_number(input: str) -> SeqNumber? {
             precision = 0
         }
     }
-    let integer = point < 0 && exponent_index < 0
-    SeqNumber { value, whole: i64(value) when integer else 0, integer, precision }
+    let exact: i64? = text.parse_int(body) or none
+    SeqNumber { value, whole: exact ?? 0, integer: exact != none, precision, wide: exact == none && point < 0 && exponent_index < 0 }
 }
 
 fn seq_main(context: host.Io, args: str[]) -> i64 {
@@ -72,6 +75,10 @@ fn seq_main(context: host.Io, args: str[]) -> i64 {
         let number = seq_number(operand) ?? {
             utility.warn("invalid floating point argument: '{operand}'")
             return utility.bad_usage(1)
+        }
+        if number.wide {
+            utility.refuse("{operand}: number is too large")
+            return host.passed_on when utility.passed else utility.give_up(1)
         }
         numbers.push(number)
     }
@@ -130,7 +137,7 @@ fn seq_integers(utility: *Tool, first: i64, step: i64, last: i64, separator: str
         }
         started = true
         utility.o.put(zero_pad("{current}", width))
-        current += step
+        current = math.checked_add(current, step) ?? break
     }
     if started {
         utility.o.put("\n")

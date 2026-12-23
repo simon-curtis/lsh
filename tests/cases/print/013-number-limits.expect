@@ -1,0 +1,31 @@
+status 0
+> echo {1..3..9223372036854775807}
+1
+> echo {9223372036854775807..9223372036854775807}
+9223372036854775807
+> echo {9223372036854775805..9223372036854775807}
+9223372036854775805 9223372036854775806 9223372036854775807
+> echo {-9223372036854775808..-9223372036854775806}
+-9223372036854775808 -9223372036854775807 -9223372036854775806
+> echo {9223372036854775807..3..9223372036854775807}
+9223372036854775807
+> echo {5..1..-2}
+5 3 1
+> printf '%(%Y)T\n' $N
+1970
+> printf '%99999999999999999999d|\n' 1
+printf: Value too large for defined data type
+> printf '%.4294967297f|\n' 1
+printf: Value too large for defined data type
+> printf '%*d|\n' $B 1
+printf: 99999999999999999999: Numerical result out of range
+1|
+> printf '%*d|%.*s\n' -5 1 2 abc
+1    |ab
+> mapfile -O $N a <<<b; echo ${!a[@]}
+mapfile: 9223372036854775807: invalid array origin
+
+> SHLVL=998 "$BASH" -c 'echo $SHLVL; :'
+999
+> SHLVL=-5 "$BASH" -c 'echo $SHLVL; :'
+0

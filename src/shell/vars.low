@@ -853,8 +853,8 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
     for name, value in ["PPID": host.parent_pid(), "UID": os.uid(), "EUID": os.euid()] {
         shell.globals[name] = new(Var { value: Value.Scalar("{value}"), readonly: true, integer: true })
     }
-    let level = text.parse_int(shell.get_or("SHLVL", "0")) or 0
-    let _ = shell.set("SHLVL", "{level + 1}")
+    let level = (text.parse_int(shell.get_or("SHLVL", "0")) or 0) +% 1
+    let _ = shell.set("SHLVL", "{level when level >= 0 && level < 1000 else (0 when level < 0 else 1)}")
     shell.export_name("SHLVL")
     shell.set_option_defaults()
     if shell.get("SHELL") == none {

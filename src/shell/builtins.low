@@ -381,7 +381,7 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         index += 1
     }
     if index < format.len && format[index] == '*' {
-        directive.width = formatter.int_arg()
+        directive.width = formatter.width_arg()
         if directive.width < 0 {
             directive.left = true
             directive.width = -directive.width
@@ -389,7 +389,7 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         index += 1
     } else {
         for index < format.len && format[index] >= '0' && format[index] <= '9' {
-            directive.width = directive.width * 10 + i64(format[index] - '0')
+            directive.width = width_with(directive.width, format[index])
             index += 1
         }
     }
@@ -397,14 +397,20 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         index += 1
         directive.precision = 0
         if index < format.len && format[index] == '*' {
-            directive.precision = formatter.int_arg()
+            directive.precision = formatter.width_arg()
             index += 1
         } else {
             for index < format.len && format[index] >= '0' && format[index] <= '9' {
-                directive.precision = directive.precision * 10 + i64(format[index] - '0')
+                directive.precision = width_with(directive.precision, format[index])
                 index += 1
             }
         }
+    }
+    if directive.width > largest_width || directive.precision > largest_width {
+        formatter.sh.error("printf: Value too large for defined data type")
+        formatter.status = 1
+        formatter.stop = true
+        return format.len
     }
     if index < format.len && format[index] == '(' {
         let close = index + 1 + text.index_byte(format[index + 1..], ')')
@@ -443,6 +449,26 @@ fn int_arg(formatter: *Formatter) -> i64 {
     formatter.to_int(argument)
 }
 
+/// The widest field C's `printf` accepts.
+const largest_width: i64 = 2147483647
+
+/// `width` with the decimal digit `digit` after it, or past `largest_width` once it is too large.
+fn width_with(width: i64, digit: u8) -> i64 {
+    width when width > largest_width else width * 10 + i64(digit - '0')
+}
+
+/// The argument of `*`, which counts as 0 when it is out of range.
+fn width_arg(formatter: *Formatter) -> i64 {
+    let argument = formatter.take_arg() ?? return 0
+    let number = formatter.read_number(argument)
+    if number.magnitude > u64(largest_width) {
+        formatter.out_of_range(argument, number)
+        return 0
+    }
+    let width = i64(number.magnitude)
+    -width when number.negative else width
+}
+
 fn unsigned_arg(formatter: *Formatter) -> u64 {
     let argument = formatter.take_arg() ?? return 0
     let number = formatter.read_number(argument)
@@ -455,15 +481,14 @@ fn unsigned_arg(formatter: *Formatter) -> u64 {
 
 fn to_int(formatter: *Formatter, argument: str) -> i64 {
     let number = formatter.read_number(argument)
-    let largest: i64 = 9223372036854775807
-    if number.magnitude <= u64(largest) {
+    if number.magnitude <= u64(largest_index) {
         let value = i64(number.magnitude)
         return -value when number.negative else value
     }
-    if !number.negative || number.overflow || number.magnitude - 1 > u64(largest) {
+    if !number.negative || number.overflow || number.magnitude - 1 > u64(largest_index) {
         formatter.out_of_range(argument, number)
     }
-    -largest - 1 when number.negative else largest
+    -largest_index - 1 when number.negative else largest_index
 }
 
 /// A `printf` argument read as an integer.
@@ -1856,7 +1881,7 @@ fn mapfile(shell: *Shell, argv: str[]) -> i64 {
             }
             'O' => {
                 origin = text.parse_int(value) or -1
-                if origin < 0 {
+                if origin < 0 || origin == largest_index {
                     shell.error("mapfile: {value}: invalid array origin")
                     return 1
                 }
@@ -1904,7 +1929,7 @@ fn mapfile(shell: *Shell, argv: str[]) -> i64 {
             break
         }
         items[index] = piece
-        index += 1
+        index = index +% 1
         taken += 1
     }
     variable.set_array(items)

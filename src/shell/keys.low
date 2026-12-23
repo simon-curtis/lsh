@@ -29,7 +29,7 @@ fn decode_press(sequence: u8[]) -> Press {
     if separator >= 0 {
         var code = 0
         for byte in sequence[separator + 1..last] {
-            if byte >= '0' && byte <= '9' {
+            if byte >= '0' && byte <= '9' && code < 1000000 {
                 code = code * 10 + i64(byte - '0')
             }
         }

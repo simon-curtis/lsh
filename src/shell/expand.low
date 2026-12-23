@@ -1,3 +1,4 @@
+import std/math
 import std/slices
 import std/text
 import syntax
@@ -1566,7 +1567,7 @@ fn sequence(content: str) -> str[]? {
             step = 1
         }
         if step < 0 {
-            step = -step
+            step = math.checked_mul(step, -1) ?? largest_index
         }
     }
     let start_text = parts[0]
@@ -1584,13 +1585,13 @@ fn sequence(content: str) -> str[]? {
                 var current = start_value
                 for current <= end_value {
                     out.push(pad_number(current, width))
-                    current += step
+                    current = math.checked_add(current, step) ?? break
                 }
             } else {
                 var current = start_value
                 for current >= end_value {
                     out.push(pad_number(current, width))
-                    current -= step
+                    current = math.checked_sub(current, step) ?? break
                 }
             }
             return out
