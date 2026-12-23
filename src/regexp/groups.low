@@ -1,44 +1,107 @@
 import chars
+import std/math
 import std/slices
 
 /// The groups of a match while it is retraced, with the rules of C's `regexec` for groups that match nothing.
 struct Registers {
-    /// The start and end of each group, or `-1`.
-    slots: i64[]
-    /// The slots at the last group that took any text.
-    settled: i64[]
+    /// The start and end of each group.
+    slots: Slot[]
+    epoch: i64 = 0
+    last_epoch: i64 = 0
+    /// The writes to undo when another branch is tried, and those since the last group that took any text.
+    journal: Write[] = []
+    settled_at: i64 = 0
+    /// Whether a branch may be tried again, so that the journal has to go back to the start.
+    branching: bool
 }
 
-fn registers(groups: i64) -> Registers {
-    Registers { slots: slices.repeat([-1], 2 * groups + 2), settled: slices.repeat([-1], 2 * groups + 2) }
+struct Slot {
+    /// A position, or `-1`.
+    value: i64 = -1
+    /// The value at the last group that took any text, when `stamp` is the current epoch. Otherwise `value` is still that.
+    settled: i64 = -1
+    stamp: i64 = -1
 }
 
-fn copy(marks: Registers) -> Registers {
-    Registers { slots: slices.clone(marks.slots), settled: slices.clone(marks.settled) }
+/// What a slot held before it was written.
+struct Write {
+    index: i64
+    before: Slot
 }
 
-fn open(marks: Registers, number: i64, position: i64) {
-    marks.slots[2 * number] = position
-    marks.slots[2 * number + 1] = -1
+/// A point that `rewind` goes back to.
+struct Mark {
+    writes: i64
+    settled_at: i64
+    epoch: i64
 }
 
-fn close(marks: Registers, number: i64, position: i64, optional: bool) {
-    if marks.slots[2 * number] < position {
-        marks.slots[2 * number + 1] = position
-        marks.settled.replace(marks.slots)
+fn registers(groups: i64, branching: bool) -> *Registers {
+    new(Registers { slots: slices.repeat([Slot {}], 2 * groups + 2), branching })
+}
+
+fn mark(marks: *Registers) -> Mark {
+    Mark { writes: marks.journal.len, settled_at: marks.settled_at, epoch: marks.epoch }
+}
+
+fn rewind(marks: *Registers, point: Mark) {
+    for marks.journal.len > point.writes {
+        let last = marks.journal.pop() ?? break
+        marks.slots[last.index] = last.before
+    }
+    marks.settled_at = point.settled_at
+    marks.epoch = point.epoch
+}
+
+fn positions(marks: *Registers) -> i64[] {
+    var values: i64[] = []
+    for slot in marks.slots {
+        values.push(slot.value)
+    }
+    values
+}
+
+fn write_slot(marks: *Registers, index: i64, value: i64) {
+    let before = marks.slots[index]
+    marks.journal.push(Write { index, before })
+    let settled = before.settled when before.stamp == marks.epoch else before.value
+    marks.slots[index] = Slot { value, settled, stamp: marks.epoch }
+}
+
+fn settle(marks: *Registers) {
+    if !marks.branching {
+        marks.journal.truncate(0)
+    }
+    marks.settled_at = marks.journal.len
+    marks.last_epoch += 1
+    marks.epoch = marks.last_epoch
+}
+
+fn settled_slot(marks: *Registers, slot: i64) -> i64 {
+    let held = marks.slots[slot]
+    held.settled when held.stamp == marks.epoch else held.value
+}
+
+fn open(marks: *Registers, number: i64, position: i64) {
+    marks.write_slot(2 * number, position)
+    marks.write_slot(2 * number + 1, -1)
+}
+
+fn close(marks: *Registers, number: i64, position: i64, optional: bool) {
+    if marks.slots[2 * number].value < position {
+        marks.write_slot(2 * number + 1, position)
+        marks.settle()
         return
     }
-    if optional && marks.settled[2 * number] >= 0 {
-        marks.slots.replace(marks.settled)
+    if optional && marks.settled_slot(2 * number) >= 0 {
+        for index in marks.settled_at..marks.journal.len {
+            let slot = marks.journal[index].index
+            marks.write_slot(slot, marks.settled_slot(slot))
+        }
+        marks.settle()
         return
     }
-    marks.slots[2 * number + 1] = position
-}
-
-fn replace(target: i64[], source: i64[]) {
-    for index in 0..source.len {
-        target[index] = source[index]
-    }
+    marks.write_slot(2 * number + 1, position)
 }
 
 /// A match whose groups are being found.
@@ -50,13 +113,23 @@ struct Trace {
     /// The position before each character of the match, and its end.
     stops: i64[] = []
     letters: i64[] = []
-    /// How many steps each step is from the next character on a way to the end of the match, at each stop, or `-1` when no way leads there.
-    distances: i64[] = []
+    /// How many steps each step is from the next character on a way to the end of the match, at each stop of one window, or `-1` when no way leads there.
+    distances: i32[] = []
+    /// The number of stops in a window.
+    window: i64
+    /// The first stop of the window that `distances` holds.
+    first: i64 = 0
+    /// The steps that lead out of each window, when there are several.
+    exits: i64[][] = []
 }
+
+/// The room that the distances of one window take, unless a single stop needs more.
+const most_distances = 4000000
 
 /// The slots of each group of the match `start..end`.
 fn trace_groups(re: *Regex, input: str, start: i64, end: i64) -> i64[] {
-    let trace = new(Trace { re, program: re.program(), machine: re.forward(), input })
+    let program = re.program()
+    let trace = new(Trace { re, program, machine: re.forward(), input, window: math.max(most_distances / program.steps.len, 1) })
     var position = start
     for position < end {
         let letter = re.encoding.letter_at(input, position)
@@ -67,43 +140,67 @@ fn trace_groups(re: *Regex, input: str, start: i64, end: i64) -> i64[] {
     }
     trace.stops.push(end)
     trace.find_distances()
-    trace.walk(registers(re.groups))
+    trace.walk(registers(re.groups, false))
 }
 
 fn index_of(trace: *Trace, stop: i64, step: i64) -> i64 {
-    stop * trace.program.steps.len + step
+    (stop - trace.first) * trace.program.steps.len + step
 }
 
 fn find_distances(trace: *Trace) {
-    let sources = trace.re.sources()
-    trace.distances = trace.re.blank_distances(trace.stops.len * trace.program.steps.len)
+    let windows = (trace.stops.len - 1) / trace.window + 1
     var pending = [trace.program.steps.len - 1]
-    var stop = trace.stops.len - 1
+    let none_yet: i64[] = []
+    if windows > 1 {
+        trace.exits = slices.repeat([none_yet], windows)
+    }
+    for index in 0..windows {
+        let window = windows - 1 - index
+        if windows > 1 {
+            trace.exits[window] = slices.clone(pending)
+        }
+        pending = trace.fill_window(window * trace.window, pending)
+    }
+}
+
+/// Finds the distances at the window of stops from `first` on, given the steps that lead out of it. Returns the steps that lead into it.
+fn fill_window(trace: *Trace, first: i64, exits: i64[]) -> i64[] {
+    let sources = trace.re.sources()
+    let end = math.min(first + trace.window, trace.stops.len)
+    let width = trace.program.steps.len
+    let distances = trace.re.blank_distances((end - first) * width)
+    trace.first = first
+    trace.distances = distances
+    var pending = exits
+    var stop = end - 1
     for {
+        let row = (stop - first) * width
         for step in pending {
-            trace.distances[trace.index_of(stop, step)] = 0
+            distances[row + step] = 0
         }
         var index = 0
         for index < pending.len {
             let step = pending[index]
             index += 1
             for source in sources[step] {
-                let at = trace.index_of(stop, source)
-                if trace.distances[at] < 0 && trace.passes(source, stop) {
-                    trace.distances[at] = trace.distances[trace.index_of(stop, step)] + 1
+                if distances[row + source] < 0 && trace.passes(source, stop) {
+                    distances[row + source] = distances[row + step] + 1
                     pending.push(source)
                 }
             }
         }
         pending.truncate(0)
         if stop == 0 {
-            return
+            return pending
         }
         stop -= 1
         for step in trace.takers(trace.letters[stop]) {
-            if trace.distances[trace.index_of(stop + 1, step + 1)] >= 0 {
+            if distances[row + step + 1] >= 0 {
                 pending.push(step)
             }
+        }
+        if stop < first {
+            return pending
         }
     }
 }
@@ -141,7 +238,7 @@ fn edge_holds(encoding: chars.Encoding, input: str, edge: Edge, position: i64) -
 }
 
 /// Takes the first choice that can still reach the end of the match at each fork, but not one already taken since the last character.
-fn walk(trace: *Trace, marks: Registers) -> i64[] {
+fn walk(trace: *Trace, marks: *Registers) -> i64[] {
     let visited = slices.repeat([-1], trace.program.steps.len)
     var step = 0
     var stop = 0
@@ -151,6 +248,9 @@ fn walk(trace: *Trace, marks: Registers) -> i64[] {
             Take(_) => {
                 stop += 1
                 step += 1
+                if stop == trace.first + trace.window {
+                    let _ = trace.fill_window(stop, slices.clone(trace.exits[stop / trace.window]))
+                }
             }
             Fork(other) => {
                 let first = trace.distances[trace.index_of(stop, step + 1)]
@@ -169,7 +269,7 @@ fn walk(trace: *Trace, marks: Registers) -> i64[] {
                 marks.close(number, trace.stops[stop], optional)
                 step += 1
             }
-            Accept => return marks.slots
+            Accept => return marks.positions()
             _ => {
                 step += 1
             }

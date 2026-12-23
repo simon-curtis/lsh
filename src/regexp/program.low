@@ -1,6 +1,5 @@
 import chars
 import std/math
-import std/slices
 
 enum Step {
     /// Takes one character of the set.
@@ -40,45 +39,83 @@ struct Program {
     checks: bool = false
 }
 
+/// A step to write, or a part whose steps are to be written.
+enum Task {
+    Emit(step: Step)
+    Write(node: Node, optional: bool)
+    /// The parts of a sequence after the first `written` in the order of the program.
+    Rest(parts: Node[], written: i64)
+}
+
+/// The parts still to be written, the next one last.
+struct Assembly {
+    program: *Program
+    tasks: Task[] = []
+}
+
 fn assemble(root: Node, sets: CharSet[], ignore_case: bool, encoding: chars.Encoding, purpose: Purpose) -> *Program {
     let program = new(Program { purpose, sets, ignore_case, encoding, any: sets.len - 1 })
-    program.write(root, false)
-    program.steps.push(Step.Accept)
+    let assembly = new(Assembly { program, tasks: [Task.Emit(Step.Accept), Task.Write(root, false)] })
+    for {
+        match assembly.tasks.pop() ?? break {
+            Emit(step) => program.steps.push(step)
+            Write(node, optional) => assembly.write(node, optional)
+            Rest(parts, written) => assembly.write_parts(parts, written)
+        }
+    }
     program
 }
 
-fn write(program: *Program, node: Node, optional: bool) {
-    match node {
+fn write(assembly: *Assembly, node: Node, optional: bool) {
+    let program = assembly.program
+    let forward = program.purpose == Purpose.Forward
+    match node.shape {
         Empty => {}
         Chars(set) => program.steps.push(Step.Take(set))
-        Sequence(parts) => {
-            for index in 0..parts.len {
-                program.write(parts[parts.len - 1 - index when program.purpose == Purpose.Backward else index], false)
-            }
-        }
-        Choice(branches) => program.write_choice(branches)
-        Repeat(body, least, most) => program.write_repeat(*body, least, most)
+        Sequence(parts) => assembly.write_parts(parts, 0)
+        Choice(branches) => assembly.write_choice(branches, program.steps.len + program.size(node))
+        Repeat(body, least, most) => assembly.write_repeat(*body, least, most)
         Group(body, number) => {
-            if program.purpose != Purpose.Forward {
-                program.write(*body, false)
-                return
+            if forward {
+                program.steps.push(Step.Open(number))
+                assembly.tasks.push(Task.Emit(Step.Close(number, optional)))
             }
-            program.steps.push(Step.Open(number))
-            program.write(*body, false)
-            program.steps.push(Step.Close(number, optional))
+            assembly.later(*body, false)
         }
         At(edge) => {
             program.checks = true
             program.steps.push(Step.Check(mirrored(edge) when program.purpose == Purpose.Backward else edge))
         }
         Reference(number) => {
-            if program.purpose == Purpose.Forward {
+            if forward {
                 program.steps.push(Step.Same(number))
                 return
             }
-            program.write_loop(Node.Chars(program.any))
+            assembly.write_repeat(leaf(Shape.Chars(program.any), 1), 0, -1)
         }
     }
+}
+
+/// Writes the parts up to the first that is not a single character, and leaves the others for later. A sequence never holds others more than a few levels deep, as any group in it is left for later too.
+fn write_parts(assembly: *Assembly, parts: Node[], written: i64) {
+    let program = assembly.program
+    for index in written..parts.len {
+        let part = parts[parts.len - 1 - index when program.purpose == Purpose.Backward else index]
+        match part.shape {
+            Chars(set) => program.steps.push(Step.Take(set))
+            _ => {
+                if index + 1 < parts.len {
+                    assembly.tasks.push(Task.Rest(parts, index + 1))
+                }
+                assembly.write(part, false)
+                return
+            }
+        }
+    }
+}
+
+fn later(assembly: *Assembly, node: Node, optional: bool) {
+    assembly.tasks.push(Task.Write(node, optional))
 }
 
 fn mirrored(edge: Edge) -> Edge {
@@ -95,111 +132,118 @@ fn mirrored(edge: Edge) -> Edge {
     }
 }
 
-fn write_choice(program: *Program, branches: Node[]) {
-    var exits: i64[] = []
-    for index, branch in branches {
-        if index == branches.len - 1 {
-            program.write(branch, false)
-            break
-        }
-        let fork = program.reserve()
-        program.write(branch, false)
-        exits.push(program.reserve())
-        program.steps[fork] = Step.Fork(program.steps.len)
-    }
-    for exit in exits {
-        program.steps[exit] = Step.Jump(program.steps.len)
+/// Writes `branches` so that they end before the step `end`.
+fn write_choice(assembly: *Assembly, branches: Node[], end: i64) {
+    let last = branches.len - 1
+    assembly.later(branches[last], false)
+    var next = end - assembly.program.size(branches[last])
+    for index in 1..branches.len {
+        let branch = branches[last - index]
+        assembly.tasks.push(Task.Emit(Step.Jump(end)))
+        assembly.later(branch, false)
+        assembly.tasks.push(Task.Emit(Step.Fork(next)))
+        next -= assembly.program.size(branch) + 2
     }
 }
 
-/// Adds a step to be filled in when its target is known.
-fn reserve(program: *Program) -> i64 {
-    program.steps.push(Step.Accept)
-    program.steps.len - 1
-}
-
-fn write_repeat(program: *Program, body: Node, least: i64, most: i64) {
-    for _ in 0..least {
-        program.write(body, false)
-    }
+fn write_repeat(assembly: *Assembly, body: Node, least: i64, most: i64) {
+    let size = assembly.program.size(body)
+    let first = assembly.program.steps.len + least * size
+    let options = most - least
     if most < 0 {
-        program.write_loop(body)
-        return
+        assembly.tasks.push(Task.Emit(Step.Jump(first)))
+        assembly.later(body, true)
+        assembly.tasks.push(Task.Emit(Step.Fork(first + size + 2)))
+    } else if assembly.program.purpose == Purpose.Forward && body.has_group {
+        assembly.write_nested_options(body, options, first + options)
+    } else {
+        for _ in 0..options {
+            assembly.later(body, true)
+            assembly.tasks.push(Task.Emit(Step.Fork(first + options * (size + 1))))
+        }
     }
-    if program.purpose == Purpose.Forward && has_group(body) {
-        program.write_nested_options(body, most - least)
-        return
-    }
-    var forks: i64[] = []
-    for _ in least..most {
-        forks.push(program.reserve())
-        program.write(body, true)
-    }
-    for fork in forks {
-        program.steps[fork] = Step.Fork(program.steps.len)
+    for _ in 0..least {
+        assembly.later(body, false)
     }
 }
 
-fn write_loop(program: *Program, body: Node) {
-    let fork = program.reserve()
-    program.write(body, true)
-    program.steps.push(Step.Jump(fork))
-    program.steps[fork] = Step.Fork(program.steps.len)
-}
-
-/// Writes `x{0,3}` as `((x?x)?x)?`, the form that decides which groups C's `regexec` reports.
-fn write_nested_options(program: *Program, body: Node, count: i64) {
-    let first = program.steps.len
+/// Writes `x{0,3}` as `((x?x)?x)?`, the form that decides which groups C's `regexec` reports. The first `x` is at the step `start`.
+fn write_nested_options(assembly: *Assembly, body: Node, count: i64, start: i64) {
     for _ in 0..count {
-        let _ = program.reserve()
+        assembly.later(body, true)
     }
-    for index in 0..count {
-        program.write(body, true)
-        program.steps[first + count - 1 - index] = Step.Fork(program.steps.len)
-    }
-}
-
-fn has_group(node: Node) -> bool {
-    match node {
-        Sequence(parts) => slices.any(parts, has_group)
-        Choice(branches) => slices.any(branches, has_group)
-        Repeat(body, _, _) => has_group(*body)
-        Group(_, _) => true
-        _ => false
+    for index in 1..count + 1 {
+        assembly.tasks.push(Task.Emit(Step.Fork(start + index * assembly.program.size(body))))
     }
 }
 
-/// Whether every match of `node` begins where the text does.
-fn is_anchored(node: Node) -> bool {
-    match node {
-        At(edge) => edge == Edge.TextStart
-        Sequence(parts) => is_anchored(parts[0])
-        Choice(branches) => slices.all(branches, is_anchored)
-        Repeat(body, least, _) => least > 0 && is_anchored(*body)
-        Group(body, _) => is_anchored(*body)
-        _ => false
+/// The steps `node` takes in this program.
+fn size(program: *Program, node: Node) -> i64 {
+    node.traced when program.purpose == Purpose.Forward else node.plain
+}
+
+/// A part that takes one step to find groups, and `plain` steps otherwise.
+fn leaf(shape: Shape, plain: i64) -> Node {
+    Node { shape, traced: 1, plain }
+}
+
+fn edge_node(edge: Edge) -> Node {
+    Node { shape: Shape.At(edge), traced: 1, plain: 1, anchored: edge == Edge.TextStart }
+}
+
+fn sequence(parts: Node[]) -> Node {
+    if parts.len < 2 {
+        return parts[0] when parts.len == 1 else Node { shape: Shape.Empty }
+    }
+    joined(Shape.Sequence(parts), parts, 0, parts[0].anchored)
+}
+
+fn choice(branches: Node[]) -> Node {
+    if branches.len == 1 {
+        return branches[0]
+    }
+    var anchored = true
+    for branch in branches {
+        anchored = anchored && branch.anchored
+    }
+    joined(Shape.Choice(branches), branches, 2 * branches.len - 2, anchored)
+}
+
+fn joined(shape: Shape, parts: Node[], extra: i64, anchored: bool) -> Node {
+    var traced = extra
+    var plain = extra
+    var has_group = false
+    for part in parts {
+        has_group = has_group || part.has_group
+        traced += part.traced
+        plain += part.plain
+    }
+    Node { shape, traced: capped(traced), plain: capped(plain), has_group, anchored }
+}
+
+fn group(body: Node, number: i64) -> Node {
+    Node { shape: Shape.Group(new(body), number), traced: capped(body.traced + 2), plain: body.plain, has_group: true, anchored: body.anchored }
+}
+
+/// `body` repeated, which is empty where it takes no steps and `body` itself where it comes once.
+fn repeat(body: Node, least: i64, most: i64) -> Node {
+    if body.traced == 0 || most == 0 {
+        return Node { shape: Shape.Empty }
+    }
+    if least == 1 && most == 1 {
+        return body
+    }
+    let copies = least + 1 when most < 0 else most
+    let extra = 2 when most < 0 else most - least
+    Node {
+        shape: Shape.Repeat(new(body), least, most)
+        traced: capped(body.traced * copies + extra)
+        plain: capped(body.plain * copies + extra)
+        has_group: body.has_group
+        anchored: least > 0 && body.anchored
     }
 }
 
-/// The number of steps `node` takes in any program, no higher than just past `most_steps`.
-fn step_count(node: Node) -> i64 {
-    let count = match node {
-        Empty => 0
-        Chars(_) => 1
-        Sequence(parts) => total_steps(parts)
-        Choice(branches) => total_steps(branches) + 2 * branches.len
-        Repeat(body, least, most) => (step_count(*body) + 2) * math.max(least + 1, most)
-        Group(body, _) => step_count(*body) + 2
-        At(_) => 1
-        Reference(_) => 3
-    }
-    math.min(count, most_steps + 1)
-}
-
-fn total_steps(nodes: Node[]) -> i64 {
-    var total = 0
-    for node in nodes {
-        total = math.min(total + step_count(node), most_steps + 1)
-    }
-    total
+fn capped(steps: i64) -> i64 {
+    math.min(steps, most_steps + 1)
 }

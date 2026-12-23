@@ -37,7 +37,19 @@ enum Edge {
     BeforeNonWord
 }
 
-enum Node {
+/// Part of a pattern, with what is known of it from its parts so that no pass has to walk down a deep pattern.
+struct Node {
+    shape: Shape
+    /// The steps it takes in a program that finds groups, no higher than just past `most_steps`.
+    traced: i64 = 0
+    /// The steps it takes in any other program, with the same limit.
+    plain: i64 = 0
+    has_group: bool = false
+    /// Whether every match of it begins where the text does.
+    anchored: bool = false
+}
+
+enum Shape {
     Empty
     Chars(set: i64)
     Sequence(parts: Node[])
@@ -49,8 +61,22 @@ enum Node {
     Reference(number: i64)
 }
 
+/// A group whose end is still to be read, or the whole pattern.
+struct Level {
+    number: i64
+    branches: Node[] = []
+    parts: Node[] = []
+    /// Whether the branch has no item so far.
+    first: bool = true
+    nothing_to_repeat: bool = true
+    /// The groups closed before the first branch, and after any of the branches.
+    before: i64
+    known: i64
+}
+
 struct Parser {
     grammar: Grammar
+    extended: bool
     multiline: bool
     encoding: chars.Encoding
     sets: CharSet[] = []
@@ -59,7 +85,6 @@ struct Parser {
     referenced: i64[] = []
     source: str = ""
     position: i64 = 0
-    depth: i64 = 0
     /// The groups before this pattern, when several patterns are read as one.
     earlier: i64 = 0
     /// A bit for each of the groups 1 to 9 that has closed on this branch, which a back-reference may name.
@@ -102,7 +127,7 @@ fn parse(parser: *Parser, source: str) -> Node ! Error {
     for !parser.at_end() {
         letters.push(parser.parse_letter())
     }
-    Node.Sequence(letters)
+    sequence(letters)
 }
 
 fn at_end(parser: *Parser) -> bool {
@@ -112,14 +137,14 @@ fn at_end(parser: *Parser) -> bool {
 /// Whether the operator `symbol` comes next, which a basic pattern writes as `\symbol`.
 fn sees(parser: *Parser, symbol: u8) -> bool {
     let at = parser.position
-    if is_extended(parser.grammar) {
+    if parser.extended {
         return at < parser.source.len && parser.source[at] == symbol
     }
     at + 1 < parser.source.len && parser.source[at] == '\\' && parser.source[at + 1] == symbol
 }
 
 fn operator_width(parser: *Parser) -> i64 {
-    1 when is_extended(parser.grammar) else 2
+    1 when parser.extended else 2
 }
 
 fn sees_repeat(parser: *Parser) -> bool {
@@ -154,7 +179,7 @@ fn is_digit(byte: u8) -> bool {
 
 fn chars(parser: *Parser, set: CharSet) -> Node {
     parser.sets.push(set)
-    Node.Chars(parser.sets.len - 1)
+    leaf(Shape.Chars(parser.sets.len - 1), 1)
 }
 
 fn literal(parser: *Parser, code: i64) -> Node {
@@ -167,51 +192,95 @@ fn parse_letter(parser: *Parser) -> Node {
     parser.literal(letter.code)
 }
 
-fn parse_choice(parser: *Parser) -> Node ! Error {
-    let before = parser.closed
-    var known = before
-    var branches: Node[] = []
-    for {
-        parser.closed = before
-        branches.push(parser.parse_sequence()?)
-        known = known | parser.closed
-        if !parser.sees('|') {
-            break
-        }
-        parser.position += parser.operator_width()
-    }
-    parser.closed = known
-    branches[0] when branches.len == 1 else Node.Choice(branches)
+fn new_level(parser: *Parser, number: i64) -> *Level {
+    new(Level { number, before: parser.closed, known: parser.closed })
 }
 
-fn parse_sequence(parser: *Parser) -> Node ! Error {
-    var parts: Node[] = []
-    var nothing_to_repeat = true
-    for !parser.at_end() && !parser.sees('|') && !(parser.depth > 0 && parser.sees(')')) {
-        if nothing_to_repeat && parser.sees_repeat() && is_extended(parser.grammar) {
-            if parser.grammar != Grammar.Extended {
-                fail Error.Invalid(bad_repeat)
-            }
-            parser.position = parser.parse_bounds()?.next
+fn parse_choice(parser: *Parser) -> Node ! Error {
+    var level = parser.new_level(0)
+    var outer: *Level[] = []
+    for {
+        if parser.at_end() || parser.sees('|') || outer.len > 0 && parser.sees(')') {
+            let body = parser.end_branch(level) ?? continue
+            let enclosing = outer.pop() ?? return body
+            let item = group(body, level.number)
+            parser.close_group(level.number)?
+            level = enclosing
+            parser.add_item(level, item)?
             continue
         }
-        var item = parser.parse_stray_operator() when nothing_to_repeat && parser.sees_repeat() else parser.parse_item(parts.len == 0)?
-        let is_edge = match item {
-            At(_) => true
-            _ => false
+        if parser.sees('(') {
+            parser.position += parser.operator_width()
+            parser.groups += 1
+            outer.push(level)
+            level = parser.new_level(parser.groups)
+            continue
         }
-        nothing_to_repeat = is_edge && parser.grammar != Grammar.Awk
-        for !nothing_to_repeat && parser.sees_repeat() {
-            let bounds = parser.parse_bounds()?
-            parser.position = bounds.next
-            item = Node.Repeat(new(item), bounds.least, bounds.most)
-        }
-        parts.push(item)
+        parser.parse_part(level)?
     }
-    match parts.len {
-        0 => Node.Empty
-        1 => parts[0]
-        _ => Node.Sequence(parts)
+}
+
+
+/// Reads one item and its repeats onto the branch.
+fn parse_part(parser: *Parser, level: *Level) ! Error {
+    let stray = level.nothing_to_repeat && parser.sees_repeat()
+    if stray && parser.extended {
+        if parser.grammar != Grammar.Extended {
+            fail Error.Invalid(bad_repeat)
+        }
+        parser.position = parser.parse_bounds()?.next
+        return
+    }
+    parser.add_item(level, parser.parse_stray_operator() when stray else parser.parse_item(level.first)?)?
+}
+
+fn add_item(parser: *Parser, level: *Level, single: Node) ! Error {
+    var item = single
+    let is_edge = match item.shape {
+        At(_) => true
+        _ => false
+    }
+    level.first = false
+    level.nothing_to_repeat = is_edge && parser.grammar != Grammar.Awk
+    for !level.nothing_to_repeat && parser.sees_repeat() {
+        let bounds = parser.parse_bounds()?
+        parser.position = bounds.next
+        item = repeat(item, bounds.least, bounds.most)
+    }
+    if item.traced > 0 {
+        level.parts.push(item)
+    }
+}
+
+/// Ends the branch of `level` that was being read. Returns the whole choice, or `none` when another branch follows.
+fn end_branch(parser: *Parser, level: *Level) -> Node? {
+    let branch = sequence(level.parts)
+    level.known = level.known | parser.closed
+    if parser.sees('|') {
+        level.branches.push(branch)
+        parser.position += parser.operator_width()
+        parser.closed = level.before
+        level.parts = []
+        level.first = true
+        level.nothing_to_repeat = true
+        return none
+    }
+    parser.closed = level.known
+    if level.branches.len == 0 {
+        return branch
+    }
+    level.branches.push(branch)
+    choice(level.branches)
+}
+
+fn close_group(parser: *Parser, number: i64) ! Error {
+    if !parser.sees(')') {
+        fail Error.Invalid("Unmatched ( or \\(")
+    }
+    parser.position += parser.operator_width()
+    let own = number - parser.earlier
+    if own <= 9 {
+        parser.closed = parser.closed | (1 << own)
     }
 }
 
@@ -233,7 +302,7 @@ fn parse_bounds(parser: *Parser) -> Bounds ! Error {
         '?' => return Bounds { least: 0, most: 1, next: body }
         _ => {}
     }
-    let close = "}}" when is_extended(parser.grammar) else "\\}}"
+    let close = "}}" when parser.extended else "\\}}"
     let length = text.index(parser.source[body..], close)
     if length < 0 {
         fail Error.Invalid("Unmatched \\{{")
@@ -268,11 +337,7 @@ fn bound(digits: str, missing: i64) -> i64 {
 }
 
 fn parse_item(parser: *Parser, first: bool) -> Node ! Error {
-    let extended = is_extended(parser.grammar)
-    if parser.sees('(') {
-        return parser.parse_group()?
-    }
-    if parser.sees(')') && (!extended || parser.grammar == Grammar.SedExtended) {
+    if parser.sees(')') && (!parser.extended || parser.grammar == Grammar.SedExtended) {
         fail Error.Invalid("Unmatched ) or \\)")
     }
     match parser.source[parser.position] {
@@ -283,40 +348,22 @@ fn parse_item(parser: *Parser, first: bool) -> Node ! Error {
             parser.chars(CharSet { negated: true })
         }
         '^' => {
-            if !extended && !first {
+            if !parser.extended && !first {
                 return parser.parse_letter()
             }
             parser.position += 1
-            Node.At(Edge.LineStart when parser.multiline else Edge.TextStart)
+            edge_node(Edge.LineStart when parser.multiline else Edge.TextStart)
         }
         '$' => {
             let rest = parser.source[parser.position + 1..]
-            if !extended && rest.len > 0 && !text.starts_with(rest, "\\)") && !text.starts_with(rest, "\\|") {
+            if !parser.extended && rest.len > 0 && !text.starts_with(rest, "\\)") && !text.starts_with(rest, "\\|") {
                 return parser.parse_letter()
             }
             parser.position += 1
-            Node.At(Edge.LineEnd when parser.multiline else Edge.TextEnd)
+            edge_node(Edge.LineEnd when parser.multiline else Edge.TextEnd)
         }
         _ => parser.parse_letter()
     }
-}
-
-fn parse_group(parser: *Parser) -> Node ! Error {
-    parser.position += parser.operator_width()
-    parser.groups += 1
-    let number = parser.groups
-    parser.depth += 1
-    let body = parser.parse_choice()?
-    parser.depth -= 1
-    if !parser.sees(')') {
-        fail Error.Invalid("Unmatched ( or \\(")
-    }
-    parser.position += parser.operator_width()
-    let own = number - parser.earlier
-    if own <= 9 {
-        parser.closed = parser.closed | (1 << own)
-    }
-    Node.Group(new(body), number)
 }
 
 fn parse_escape(parser: *Parser) -> Node ! Error {
@@ -334,15 +381,15 @@ fn parse_escape(parser: *Parser) -> Node ! Error {
         }
         parser.position += 2
         parser.referenced.push(parser.earlier + number)
-        return Node.Reference(parser.earlier + number)
+        return leaf(Shape.Reference(parser.earlier + number), 3)
     }
     let item = match letter {
-        '<' => Node.At(Edge.WordStart)
-        '>' => Node.At(Edge.WordEnd)
-        'b' => Node.At(Edge.WordEdge)
-        'B' => Node.At(Edge.WordInside)
-        '`' => Node.At(Edge.TextStart)
-        '\'' => Node.At(Edge.TextEnd)
+        '<' => edge_node(Edge.WordStart)
+        '>' => edge_node(Edge.WordEnd)
+        'b' => edge_node(Edge.WordEdge)
+        'B' => edge_node(Edge.WordInside)
+        '`' => edge_node(Edge.TextStart)
+        '\'' => edge_node(Edge.TextEnd)
         'w' => parser.chars(CharSet { classes: [chars.Class.Word] })
         'W' => parser.chars(CharSet { excluded: [chars.Class.Word] })
         's' => parser.chars(CharSet { classes: [chars.Class.Space] })
@@ -426,7 +473,7 @@ fn parse_bytes(parser: *Parser) -> Node {
         parts.push(parser.literal(letter.code))
         index += letter.width
     }
-    parts[0] when parts.len == 1 else Node.Sequence(parts)
+    sequence(parts)
 }
 
 fn at_letter_end(parser: *Parser, spelled: u8[]) -> bool {

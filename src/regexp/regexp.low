@@ -38,7 +38,7 @@ pub struct Regex {
     /// The steps that take a character of each letter group.
     taking: i64[][] = []
     /// Room for the distances of a `Trace`, kept from one match to the next.
-    distances: i64[] = []
+    distances: i32[] = []
 }
 
 pub struct Match {
@@ -59,31 +59,31 @@ pub fn compile(source: str, options: Options) -> *Regex ! Error {
 
 /// Compiles a pattern that matches what any of `sources` does. Each numbers its back-references from its own first group.
 pub fn compile_any(sources: str[], options: Options) -> *Regex ! Error {
-    let parser = new(Parser { grammar: options.grammar, encoding: options.encoding, multiline: options.multiline })
+    let parser = new(Parser { grammar: options.grammar, extended: is_extended(options.grammar), encoding: options.encoding, multiline: options.multiline })
     var branches: Node[] = []
     for source in sources {
         branches.push(parser.parse(source)?)
     }
-    var root = branches[0] when branches.len == 1 else Node.Choice(branches)
+    var root = choice(branches)
     let framed = options.ignore_case || options.starts || options.whole || options.words
     let literal: str? = none when framed else parser.literal_text(root)
     if options.words {
-        root = Node.Sequence([Node.At(Edge.AfterNonWord), root, Node.At(Edge.BeforeNonWord)])
+        root = sequence([edge_node(Edge.AfterNonWord), root, edge_node(Edge.BeforeNonWord)])
     }
     if options.starts || options.whole {
-        root = Node.Sequence([Node.At(Edge.TextStart), root])
+        root = sequence([edge_node(Edge.TextStart), root])
     }
     if options.whole {
-        root = Node.Sequence([root, Node.At(Edge.TextEnd)])
+        root = sequence([root, edge_node(Edge.TextEnd)])
     }
     parser.sets.push(CharSet { negated: true })
-    if step_count(root) > most_steps {
+    if math.max(root.traced, root.plain) > most_steps {
         fail Error.Invalid("Regular expression too big")
     }
     new(Regex {
         groups: parser.groups
         literal
-        anchored: is_anchored(root)
+        anchored: root.anchored
         referenced: parser.referenced
         root
         sets: parser.sets
@@ -211,9 +211,10 @@ fn backward(re: *Regex) -> *Automaton {
     }
 }
 
-fn blank_distances(re: *Regex, count: i64) -> i64[] {
-    for index in 0..math.min(count, re.distances.len) {
-        re.distances[index] = -1
+fn blank_distances(re: *Regex, count: i64) -> i32[] {
+    let distances = re.distances
+    for index in 0..math.min(count, distances.len) {
+        distances[index] = -1
     }
     for re.distances.len < count {
         re.distances.push(-1)
@@ -246,7 +247,8 @@ fn sources(re: *Regex) -> i64[][] {
 }
 
 fn literal_text(parser: *Parser, node: Node) -> str? {
-    match node {
+    match node.shape {
+        Empty => ""
         Chars(set) => {
             let only = parser.sets[set]
             if only.negated || only.classes.len + only.excluded.len > 0 || only.ranges.len != 1 {

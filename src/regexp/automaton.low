@@ -36,6 +36,10 @@ struct Automaton {
     /// The move from each state over each letter group: twice the next state, plus one when a match ends before the character, or `-1` when it is not known.
     moves: i32[] = []
     width: i64 = 16
+    /// The steps that all states list together.
+    listed: i64 = 0
+    /// Whether the states built so far take too much room.
+    full: bool = false
     round: i64 = 0
     entered: i64[]
     kept: i64[]
@@ -46,7 +50,7 @@ struct Automaton {
 const outside_letters = 0
 const dead = 0
 const most_moves = 1000000
-
+const most_listed = 4000000
 
 fn automaton(program: *Program) -> *Automaton {
     let machine = new(Automaton {
@@ -64,6 +68,8 @@ fn clear(machine: *Automaton) {
     machine.states = []
     machine.state_ids = [:]
     machine.moves = []
+    machine.listed = 0
+    machine.full = false
     let _ = machine.state_id(State { reached: [], before: Side.Other, searching: false })
 }
 
@@ -131,6 +137,8 @@ fn state_id(machine: *Automaton, state: State) -> i64 {
     for _ in 0..machine.width {
         machine.moves.push(-1)
     }
+    machine.listed += state.reached.len
+    machine.full = machine.moves.len >= most_moves || machine.listed >= most_listed
     id
 }
 
@@ -151,7 +159,7 @@ fn start_state(machine: *Automaton, before: Side, searching: bool) -> i64 {
 
 /// Makes room for `letters` and drops the states built so far when they take too much of it, then returns the new number of the state `current`.
 fn make_room(machine: *Automaton, current: i64, letters: i64) -> i64 {
-    if letters < machine.width && machine.moves.len < most_moves {
+    if letters < machine.width && !machine.full {
         return current
     }
     let state = machine.states[current]

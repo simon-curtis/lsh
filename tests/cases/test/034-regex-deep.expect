@@ -1,0 +1,15 @@
+status 0
+nested: 0 6001 <a>
+nested without a match: 1 0 <>
+substitution: 0 6001 <a>
+subshell: 0 6001 <a>
+pipeline: 0 6001 <a>
+background: 0 6001 <a>
+optional: 0 301 <ab>
+alternation: 0 1001 <c>
+nested reference: 0 1502 <aa>
+once each: 0 1 <a>
+aaa>
+aab>
+bound: 2 1 <a>
+group of another start: 1 0 <>

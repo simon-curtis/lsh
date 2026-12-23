@@ -5,19 +5,23 @@ import std/text
 struct Branch {
     step: i64
     position: i64
-    marks: Registers
+    mark: Mark
 }
 
 /// A search for the longest match from one start of a pattern with back-references, which tries every path.
 struct Attempt {
     re: *Regex
     input: str
+    marks: *Registers
     branches: Branch[] = []
     /// The forks already met with the same text in the groups that back-references name.
     met: [str: bool] = [:]
     end: i64 = -1
     slots: i64[] = []
 }
+
+/// How many forks an attempt remembers. It forgets them all to make room for more.
+const most_met = 1000000
 
 /// The leftmost longest match of a pattern with back-references that starts at or after `from`.
 fn find_with_references(re: *Regex, input: str, from: i64) -> Match? {
@@ -26,8 +30,9 @@ fn find_with_references(re: *Regex, input: str, from: i64) -> Match? {
         return none
     }
     var start = re.backward().scan_backward(input, from, outline_end)
+    let marks = registers(re.groups, true)
     for {
-        let attempt = new(Attempt { re, input })
+        let attempt = new(Attempt { re, input, marks })
         attempt.run(start)
         if attempt.end >= 0 {
             return Match { start, end: attempt.end, slots: attempt.slots }
@@ -40,17 +45,20 @@ fn find_with_references(re: *Regex, input: str, from: i64) -> Match? {
 }
 
 fn run(attempt: *Attempt, start: i64) {
-    attempt.branches.push(Branch { step: 0, position: start, marks: registers(attempt.re.groups) })
+    let blank = attempt.marks.mark()
+    attempt.branches.push(Branch { step: 0, position: start, mark: blank })
     for attempt.branches.len > 0 && attempt.end < attempt.input.len {
         let branch = attempt.branches[attempt.branches.len - 1]
         attempt.branches.truncate(attempt.branches.len - 1)
         attempt.follow_branch(branch)
     }
+    attempt.marks.rewind(blank)
 }
 
 fn follow_branch(attempt: *Attempt, branch: Branch) {
     let program = attempt.re.program()
-    let marks = branch.marks
+    let marks = attempt.marks
+    marks.rewind(branch.mark)
     var step = branch.step
     var position = branch.position
     for {
@@ -70,8 +78,11 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
                 if attempt.met[name] != none {
                     return
                 }
+                if attempt.met.len >= most_met {
+                    attempt.met = [:]
+                }
                 attempt.met[name] = true
-                attempt.branches.push(Branch { step: other, position, marks: copy(marks) })
+                attempt.branches.push(Branch { step: other, position, mark: marks.mark() })
             }
             Jump(target) => {
                 step = target
@@ -93,7 +104,7 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
             Accept => {
                 if position > attempt.end {
                     attempt.end = position
-                    attempt.slots = marks.slots
+                    attempt.slots = marks.positions()
                 }
                 return
             }
@@ -102,18 +113,18 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
     }
 }
 
-fn name_fork(attempt: *Attempt, step: i64, position: i64, marks: Registers) -> str {
+fn name_fork(attempt: *Attempt, step: i64, position: i64, marks: *Registers) -> str {
     var name = "{step} {position}"
     for number in attempt.re.referenced {
-        name += " {marks.slots[2 * number]} {marks.slots[2 * number + 1]}"
+        name += " {marks.slots[2 * number].value} {marks.slots[2 * number + 1].value}"
     }
     name
 }
 
 /// The position past the text of group `number` when that text comes again at `position`, or `-1`.
-fn after_repeat(attempt: *Attempt, marks: Registers, number: i64, position: i64) -> i64 {
-    let start = marks.slots[2 * number]
-    let end = marks.slots[2 * number + 1]
+fn after_repeat(attempt: *Attempt, marks: *Registers, number: i64, position: i64) -> i64 {
+    let start = marks.slots[2 * number].value
+    let end = marks.slots[2 * number + 1].value
     if start < 0 || end < 0 {
         return -1
     }
