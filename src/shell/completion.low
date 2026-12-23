@@ -294,7 +294,7 @@ fn generate(shell: *Shell, spec: *CompSpec, word: str, context: CompLine?) -> st
         }
     }
     if spec.glob.len > 0 {
-        for path in expand_paths(shell.io_quick(), spec.glob, GlobOptions { dotglob: shell.opts.dotglob, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating() }) {
+        for path in expand_paths(shell.io_quick(), spec.glob, GlobOptions { dotglob: shell.opts.dotglob, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating(), encoding: shell.encoding() }) {
             found.push(path)
         }
     }
@@ -324,7 +324,7 @@ fn generate(shell: *Shell, spec: *CompSpec, word: str, context: CompLine?) -> st
         let pat = text.replace(spec.filter[1..] when negate else spec.filter, "&", word)
         var kept: str[] = []
         for candidate in found {
-            if matches(pat, candidate, shell.opts.extglob, false) == negate {
+            if shell.matching(pat, candidate, shell.opts.extglob, false).matches(pat, candidate) == negate {
                 kept.push(candidate)
             }
         }

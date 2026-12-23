@@ -1,3 +1,4 @@
+import chars
 import std/slices
 
 /// The groups of a match while it is retraced, with the rules of C's `regexec` for groups that match nothing.
@@ -58,7 +59,7 @@ fn trace_groups(re: *Regex, input: str, start: i64, end: i64) -> i64[] {
     let trace = new(Trace { re, program: re.program(), machine: re.forward(), input })
     var position = start
     for position < end {
-        let letter = letter_at(input, position)
+        let letter = re.encoding.letter_at(input, position)
         trace.stops.push(position)
         let known = i64(trace.machine.ascii[input[position]])
         trace.letters.push(trace.machine.sort_letter(letter) when known < 0 else known)
@@ -130,13 +131,13 @@ fn takers(trace: *Trace, letters: i64) -> i64[] {
 /// Whether the way past `step` is open at `stop`.
 fn passes(trace: *Trace, step: i64, stop: i64) -> bool {
     match trace.program.steps[step] {
-        Check(edge) => trace.input.edge_holds(edge, trace.stops[stop])
+        Check(edge) => trace.re.encoding.edge_holds(trace.input, edge, trace.stops[stop])
         _ => true
     }
 }
 
-fn edge_holds(input: str, edge: Edge, position: i64) -> bool {
-    holds(edge, side_before(input, position), side_after(input, position))
+fn edge_holds(encoding: chars.Encoding, input: str, edge: Edge, position: i64) -> bool {
+    holds(edge, encoding.side_before(input, position), encoding.side_after(input, position))
 }
 
 /// Takes the first choice that can still reach the end of the match at each fork, but not one already taken since the last character.

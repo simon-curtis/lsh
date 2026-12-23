@@ -1,3 +1,4 @@
+import chars
 import std/math
 import std/slices
 import std/text
@@ -18,6 +19,8 @@ struct Builder {
     /// 0 inside a field, 1 after a field ended at IFS white space, 2 after it ended at another IFS character.
     state: i64
     ifs: str
+    /// What a character is to `ifs`: bytes unless it holds more than ASCII.
+    encoding: chars.Encoding
     split: bool
     regex: bool
     /// The last quoted list expansion had no elements, so `"$@"` alone makes no field.
@@ -25,7 +28,8 @@ struct Builder {
 }
 
 fn builder(shell: *Shell, split: bool) -> *Builder {
-    new(Builder { fields: [], text: [], pat: [], patterned: true, started: false, state: 0, ifs: shell.ifs(), split, regex: false, vanished: false })
+    let ifs = shell.ifs()
+    new(Builder { fields: [], text: [], pat: [], patterned: true, started: false, state: 0, ifs, encoding: shell.encoding_of_text(ifs), split, regex: false, vanished: false })
 }
 
 pub fn ifs(shell: *Shell) -> str {
@@ -84,18 +88,20 @@ fn add_split(builder: *Builder, content: str) {
         builder.add_raw(content)
         return
     }
-    for index in 0..content.len {
-        let byte = content[index]
-        if text.index_byte(builder.ifs, byte) < 0 {
+    var next = 0
+    for next < content.len {
+        let index = next
+        next += builder.encoding.width_at(content, index)
+        if !builder.encoding.is_among(content, index, builder.ifs) {
             builder.started = true
             builder.state = 0
-            builder.text.push(byte)
+            builder.text.append(content[index..next])
             if builder.patterned {
-                builder.pat.push(byte)
+                builder.pat.append(content[index..next])
             }
             continue
         }
-        if is_ifs_space(byte) {
+        if is_ifs_space(content[index]) {
             if builder.state == 0 && builder.started {
                 builder.push_field()
                 builder.state = 1
@@ -190,7 +196,7 @@ fn expand_into(shell: *Shell, word: syntax.Word, mut out: str[]) ! Fault {
             continue
         }
         let ignore = shell.get_or("GLOBIGNORE", "")
-        let found = shell.glob_ignore(ignore, expand_paths(shell.io_quick(), field.pat, GlobOptions { dotglob: shell.opts.dotglob || ignore.len > 0, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating() }))
+        let found = shell.glob_ignore(ignore, expand_paths(shell.io_quick(), field.pat, GlobOptions { dotglob: shell.opts.dotglob || ignore.len > 0, globstar: shell.opts.globstar, extglob: shell.opts.extglob, nocase: shell.opts.nocaseglob, collate: shell.collating(), encoding: shell.encoding() }))
         if found.len > 0 {
             for path in found {
                 out.push(path)
@@ -216,7 +222,7 @@ fn glob_ignore(shell: *Shell, ignore: str, paths: str[]) -> str[] {
     for path in paths {
         var hit = false
         for pat in patterns {
-            if pat.len > 0 && matches(pat, path, shell.opts.extglob, false) {
+            if pat.len > 0 && shell.matching(pat, path, shell.opts.extglob, false).matches(pat, path) {
                 hit = true
             }
         }
@@ -708,7 +714,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                     fail Fault.Error("{label}: unbound variable", 1, true)
                 }
                 let value = got.vals[0] when got.vals.len > 0 else ""
-                builder.emit("{char_count(value)}", quoted)
+                builder.emit("{shell.encoding_of_text(value).count(value)}", quoted)
             }
         }
         Default(colon, word) => {
@@ -789,7 +795,7 @@ fn param_into(shell: *Shell, builder: *Builder, param: *syntax.Param, quoted: bo
                 builder.emit_list(Got { vals: picked, multi: true, star: got.star, isset: true }, quoted)
             } else {
                 let value = got.vals[0] when got.vals.len > 0 else ""
-                builder.emit(slice_str(value, offset, length)?, quoted)
+                builder.emit(shell.encoding_of_text(value).slice_str(value, offset, length)?, quoted)
             }
         }
         Transform(operator) => {
@@ -836,23 +842,23 @@ fn edit(shell: *Shell, operator: syntax.Op) -> (fn(str) -> str) ! Fault {
     match operator {
         Prefix(longest, word) => {
             let pat = shell.expand_pattern(word)?
-            fn(value: str) -> str { trim_prefix(shell, value, pat, longest) }
+            fn(value: str) -> str { shell.trim_prefix(value, pat, longest) }
         }
         Suffix(longest, word) => {
             let pat = shell.expand_pattern(word)?
-            fn(value: str) -> str { trim_suffix(shell, value, pat, longest) }
+            fn(value: str) -> str { shell.trim_suffix(value, pat, longest) }
         }
         Replace(all, anchor, pattern_word, with_word) => {
             let pat = shell.expand_pattern(pattern_word)?
             let with = shell.expand_pattern(with_word)?
-            fn(value: str) -> str { replace(shell, value, pat, with, all, anchor) }
+            fn(value: str) -> str { shell.replace(value, pat, with, all, anchor) }
         }
         Case(mode, all, pattern_word) => {
             let pat = match pattern_word {
                 some(word) => shell.expand_pattern(word)?
                 none => "?"
             }
-            fn(value: str) -> str { change_case(shell, value, pat, mode, all) }
+            fn(value: str) -> str { shell.change_case(value, pat, mode, all) }
         }
         _ => fn(value: str) -> str { value }
     }
@@ -957,7 +963,7 @@ fn emit_list(builder: *Builder, got: Got, quoted: bool) {
         return
     }
     if got.star && (quoted || !builder.split) {
-        let sep = builder.ifs[..1] when builder.ifs.len > 0 else ""
+        let sep = chars.first(builder.encoding, builder.ifs)
         let joined = text.join(got.vals, sep)
         builder.emit(joined, quoted)
         return
@@ -977,18 +983,13 @@ fn emit_list(builder: *Builder, got: Got, quoted: bool) {
     }
 }
 
-pub fn char_count(content: str) -> i64 {
-    var count = 0
-    for index in 0..content.len {
-        if (content[index] & 0xC0) != 0x80 {
-            count += 1
-        }
-    }
-    count
+fn glob_match(shell: *Shell, pat: str, content: str) -> bool {
+    shell.pattern_matching(pat, content).matches(pat, content)
 }
 
-fn glob_match(shell: *Shell, pat: str, content: str) -> bool {
-    matches(pat, content, shell.opts.extglob, shell.opts.nocasematch)
+/// How this shell matches `pat` against parts of `value`.
+fn pattern_matching(shell: *Shell, pat: str, value: str) -> Matching {
+    shell.matching(pat, value, shell.opts.extglob, shell.opts.nocasematch)
 }
 
 /// Whether `pat` matches only its own text under the shell's options.
@@ -1000,10 +1001,11 @@ fn trim_prefix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     if shell.matches_itself(pat) {
         return value[pat.len..] when text.starts_with(value, pat) else value
     }
+    let rules = shell.pattern_matching(pat, value)
     if longest {
         var cut = value.len
         for cut >= 0 {
-            if shell.glob_match(pat, value[..cut]) {
+            if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[..cut]) {
                 return value[cut..]
             }
             cut -= 1
@@ -1011,7 +1013,7 @@ fn trim_prefix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
         return value
     }
     for cut in 0..value.len + 1 {
-        if shell.glob_match(pat, value[..cut]) {
+        if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[..cut]) {
             return value[cut..]
         }
     }
@@ -1022,9 +1024,10 @@ fn trim_suffix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     if shell.matches_itself(pat) {
         return value[..value.len - pat.len] when text.ends_with(value, pat) else value
     }
+    let rules = shell.pattern_matching(pat, value)
     if longest {
         for cut in 0..value.len + 1 {
-            if shell.glob_match(pat, value[cut..]) {
+            if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[cut..]) {
                 return value[..cut]
             }
         }
@@ -1032,7 +1035,7 @@ fn trim_suffix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     }
     var cut = value.len
     for cut >= 0 {
-        if shell.glob_match(pat, value[cut..]) {
+        if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[cut..]) {
             return value[..cut]
         }
         cut -= 1
@@ -1067,10 +1070,11 @@ fn replace(shell: *Shell, value: str, pat: str, with: str, all: bool, anchor: u8
     if pat.len == 0 && anchor == 0 {
         return value
     }
+    let rules = shell.pattern_matching(pat, value)
     if anchor == '#' {
         var cut = value.len
         for cut >= 0 {
-            if shell.glob_match(pat, value[..cut]) {
+            if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[..cut]) {
                 return shell.replacement(with, value[..cut]) + value[cut..]
             }
             cut -= 1
@@ -1079,7 +1083,7 @@ fn replace(shell: *Shell, value: str, pat: str, with: str, all: bool, anchor: u8
     }
     if anchor == '%' {
         for cut in 0..value.len + 1 {
-            if shell.glob_match(pat, value[cut..]) {
+            if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[cut..]) {
                 return value[..cut] + shell.replacement(with, value[cut..])
             }
         }
@@ -1098,15 +1102,16 @@ fn replace(shell: *Shell, value: str, pat: str, with: str, all: bool, anchor: u8
         var hit = -1
         var cut = value.len
         for cut > index {
-            if shell.glob_match(pat, value[index..cut]) {
+            if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[index..cut]) {
                 hit = cut
                 break
             }
             cut -= 1
         }
         if hit < 0 {
-            out.push(value[index])
-            index += 1
+            let next = index + rules.encoding.width_at(value, index)
+            out.append(value[index..next])
+            index = next
             continue
         }
         for byte in bytes(shell.replacement(with, value[index..hit])) {
@@ -1141,66 +1146,57 @@ fn replace_text(shell: *Shell, value: str, wanted: str, with: str, all: bool) ->
 }
 
 fn change_case(shell: *Shell, value: str, pat: str, mode: syntax.CaseMode, all: bool) -> str {
-    if pat == "?" && all {
-        var changed: u8[] = []
-        for byte in bytes(value) {
-            changed.push(case_byte(byte, mode))
-        }
-        return str(changed)
-    }
+    let rules = shell.pattern_matching(pat, value)
+    let encoding = shell.encoding_of_text(value)
     var out: u8[] = []
-    for index in 0..value.len {
-        let byte = value[index]
-        if (all || index == 0) && shell.glob_match(pat, value[index..index + 1]) {
-            out.push(case_byte(byte, mode))
+    var index = 0
+    for index < value.len && (all || index == 0) {
+        let letter = encoding.letter_at(value, index)
+        let next = index + letter.width
+        if pat == "?" || rules.matches(pat, value[index..next]) {
+            out.append(chars.spell(mode.change(letter.code)))
         } else {
-            out.push(byte)
+            out.append(value[index..next])
         }
+        index = next
     }
+    out.append(value[index..])
     str(out)
 }
 
-fn case_byte(byte: u8, mode: syntax.CaseMode) -> u8 {
-    let lowercase = byte >= 'a' && byte <= 'z'
-    let uppercase = byte >= 'A' && byte <= 'Z'
+fn change(mode: syntax.CaseMode, code: i64) -> i64 {
     match mode {
-        Upper => byte - 32 when lowercase else byte
-        Lower => byte + 32 when uppercase else byte
+        Upper => chars.upper_code(code)
+        Lower => chars.lower_code(code)
         Toggle => {
-            if lowercase {
-                return byte - 32
-            }
-            byte + 32 when uppercase else byte
+            let lower = chars.lower_code(code)
+            lower when lower != code else chars.upper_code(code)
         }
     }
 }
 
-fn slice_str(value: str, offset: i64, length: i64?) -> str ! Fault {
+fn slice_str(encoding: chars.Encoding, value: str, offset: i64, length: i64?) -> str ! Fault {
     var start = offset
-    if start < 0 {
-        start = value.len + start
+    if offset < 0 {
+        start += encoding.count(value)
         if start < 0 {
             return ""
         }
     }
-    if start > value.len {
+    let first = encoding.offset_of(value, start)
+    let rest = value[first..]
+    let amount = length ?? return rest
+    if amount >= 0 {
+        return rest[..encoding.offset_of(rest, amount)]
+    }
+    if first == value.len && encoding.count(value) < start {
         return ""
     }
-    var end = value.len
-    match length {
-        some(amount) => {
-            if amount < 0 {
-                end = value.len + amount
-                if end < start {
-                    fail Fault.Error("{amount}: substring expression < 0", 1, false)
-                }
-            } else if amount < value.len - start {
-                end = start + amount
-            }
-        }
-        none => {}
+    let kept = encoding.count(rest) + amount
+    if kept < 0 {
+        fail Fault.Error("{amount}: substring expression < 0", 1, false)
     }
-    value[start..end]
+    rest[..encoding.offset_of(rest, kept)]
 }
 
 /// Slices an indexed array by subscript, so `${a[@]:2}` starts at the first element whose index is at least 2.
@@ -1333,9 +1329,9 @@ fn transform(shell: *Shell, name: str, value: str, operator: u8) -> str {
             }
             str(out)
         }
-        'U' => text.upper(value)
-        'L' => text.lower(value)
-        'u' => text.upper(value[..1]) + value[1..] when value.len > 0 else value
+        'U' => shell.encoding_of_text(value).upper(value)
+        'L' => shell.encoding_of_text(value).lower(value)
+        'u' => shell.encoding_of_text(value).capitalize(value)
         'A' => {
             let attrs = shell.attributes(name)
             let assignment = "{name}={shell_quote(value)}"

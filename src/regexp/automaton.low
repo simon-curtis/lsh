@@ -1,3 +1,4 @@
+import chars
 import std/slices
 
 /// What lies on one side of a position, as far as edges can tell.
@@ -70,19 +71,19 @@ fn side_of(code: i64) -> Side {
     if code == '\n' {
         return Side.Newline
     }
-    Side.Word when is_word(code) else Side.Other
+    Side.Word when chars.is_word(code) else Side.Other
 }
 
-fn side_before(input: str, position: i64) -> Side {
-    Side.Outside when position == 0 else side_of(letter_before(input, position).code)
+fn side_before(encoding: chars.Encoding, input: str, position: i64) -> Side {
+    Side.Outside when position == 0 else side_of(encoding.letter_before(input, position).code)
 }
 
-fn side_after(input: str, position: i64) -> Side {
-    Side.Outside when position == input.len else side_of(letter_at(input, position).code)
+fn side_after(encoding: chars.Encoding, input: str, position: i64) -> Side {
+    Side.Outside when position == input.len else side_of(encoding.letter_at(input, position).code)
 }
 
 /// The letter group of `letter`, which `ascii` does not list yet.
-fn sort_letter(machine: *Automaton, letter: Letter) -> i64 {
+fn sort_letter(machine: *Automaton, letter: chars.Letter) -> i64 {
     if letter.code >= 128 {
         match machine.wide[letter.code] {
             some(known) => return known
@@ -260,7 +261,7 @@ fn follow(machine: *Automaton, start: i64, before: Side, group: Letters) -> bool
 
 /// Where the leftmost match at or after `from` ends, as far right as it can, or `-1`. `earliest` settles for the first end of any match.
 fn scan_forward(machine: *Automaton, input: str, from: i64, searching: bool, earliest: bool) -> i64 {
-    var state = machine.start_state(side_before(input, from) when machine.program.checks else Side.Other, searching)
+    var state = machine.start_state(machine.program.encoding.side_before(input, from) when machine.program.checks else Side.Other, searching)
     var found = -1
     var position = from
     let ascii = machine.ascii
@@ -272,7 +273,7 @@ fn scan_forward(machine: *Automaton, input: str, from: i64, searching: bool, ear
         if position < input.len {
             letters = i64(ascii[input[position]])
             if letters < 0 {
-                let letter = letter_at(input, position)
+                let letter = machine.program.encoding.letter_at(input, position)
                 letters = machine.sort_letter(letter)
                 width = letter.width
                 state = machine.make_room(state, letters)
@@ -303,7 +304,7 @@ fn scan_forward(machine: *Automaton, input: str, from: i64, searching: bool, ear
 
 /// Where the longest match that ends at `end` starts, at or after `from`.
 fn scan_backward(machine: *Automaton, input: str, from: i64, end: i64) -> i64 {
-    var state = machine.start_state(side_after(input, end) when machine.program.checks else Side.Other, false)
+    var state = machine.start_state(machine.program.encoding.side_after(input, end) when machine.program.checks else Side.Other, false)
     var found = end
     var position = end
     for state != dead {
@@ -312,7 +313,7 @@ fn scan_backward(machine: *Automaton, input: str, from: i64, end: i64) -> i64 {
         if position > 0 {
             letters = i64(machine.ascii[input[position - 1]])
             if letters < 0 {
-                let letter = letter_before(input, position)
+                let letter = machine.program.encoding.letter_before(input, position)
                 letters = machine.sort_letter(letter)
                 width = letter.width
             }

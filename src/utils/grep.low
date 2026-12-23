@@ -1,3 +1,4 @@
+import chars
 import host
 import regexp
 import std/regex
@@ -56,6 +57,7 @@ struct PerlMatcher {
 
 struct GrepRun {
     t: *Tool
+    encoding: chars.Encoding
     c: GrepConfig
     m: Matcher
     matched: bool
@@ -252,7 +254,7 @@ fn grep_main(context: host.Io, args: str[]) -> i64 {
     if names == 0 && (operands.len > 1 || config.recursive) {
         config.names = 1
     }
-    let run = new(GrepRun { t: utility, c: config, m: matcher, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
+    let run = new(GrepRun { t: utility, encoding: utility.encoding(), c: config, m: matcher, matched: false, errors: false, files: 0, last_file: -1, last_number: 0 })
     for path in operands {
         if config.recursive && path != "-" {
             run.grep_tree(path, implicit, true)
@@ -288,7 +290,7 @@ fn grep_matcher(utility: *Tool, config: GrepConfig) -> Matcher? {
         Extended => regexp.Grammar.Extended
         _ => regexp.Grammar.Basic
     }
-    let options = regexp.Options { grammar, ignore_case: config.ignore_case, whole: config.lines, words: config.words }
+    let options = regexp.Options { grammar, encoding: utility.encoding(), ignore_case: config.ignore_case, whole: config.lines, words: config.words }
     let compiled = regexp.compile_any(config.patterns, options) catch {
         Invalid(message) => {
             utility.warn(message)
@@ -372,12 +374,12 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     }
     if stat.kind != sys.Kind.Dir {
         let shown = path[2..] when implicit && text.starts_with(path, "./") else path
-        if top || grep_included(run.c, base_name(path)) {
+        if top || run.encoding.grep_included(run.c, base_name(path)) {
             run.grep_file(path, shown)
         }
         return
     }
-    if !top && glob_any(run.c.exclude_dirs, base_name(path)) {
+    if !top && run.encoding.glob_any(run.c.exclude_dirs, base_name(path)) {
         return
     }
     let entries = sys.list_dir(host.native_dir(run.t.x, path)) catch {
@@ -401,16 +403,16 @@ fn grep_tree(run: *GrepRun, path: str, implicit: bool, top: bool) {
     }
 }
 
-fn grep_included(config: GrepConfig, name: str) -> bool {
-    if glob_any(config.excludes, name) {
+fn grep_included(encoding: chars.Encoding, config: GrepConfig, name: str) -> bool {
+    if encoding.glob_any(config.excludes, name) {
         return false
     }
-    config.includes.len == 0 || glob_any(config.includes, name)
+    config.includes.len == 0 || encoding.glob_any(config.includes, name)
 }
 
-fn glob_any(globs: str[], name: str) -> bool {
+fn glob_any(encoding: chars.Encoding, globs: str[], name: str) -> bool {
     for glob in globs {
-        if glob_match(glob, name, false) {
+        if encoding.glob_match(glob, name, false) {
             return true
         }
     }

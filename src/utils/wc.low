@@ -25,12 +25,6 @@ struct WcScan {
     column: i64
 }
 
-fn utf8_locale(context: host.Io) -> bool {
-    let value = context.env["LC_ALL"] ?? context.env["LC_CTYPE"] ?? context.env["LANG"] ?? ""
-    let lower = text.lower(value)
-    text.contains(lower, "utf-8") || text.contains(lower, "utf8")
-}
-
 fn wc_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "wc")
     let spec = Spec {
@@ -68,7 +62,7 @@ fn wc_main(context: host.Io, args: str[]) -> i64 {
     }
     let files = parsed.operands when parsed.operands.len > 0 else ["-"]
     let width = wc_width(utility, show, files)
-    let utf8 = utf8_locale(context)
+    let utf8 = utility.encoding() == Utf8
     var total = Counts {}
     for path in files {
         let src = utility.open_source(path) ?? continue

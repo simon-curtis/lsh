@@ -1,0 +1,32 @@
+status 0
+yes: is é ?
+yes: is é [[:alpha:]]
+no: is é [[:upper:]]
+yes: is é [é]
+yes: is é [!a]
+no: is é [!é]
+yes: is é [à-ü]
+yes: is é [[=é=]]
+yes: is - [é-]
+yes: is éà +([[:alpha:]])
+yes: is éé *(é)
+yes: is éa !(é)
+yes: is 日本 ??
+yes: is � ?
+yes: is é �*
+upper
+regex
+yes: is ÉA éa
+yes: is É [à-ü]
+no: is É [[:lower:]]
+no: is A [[:lower:]]
+no: is é ?
+yes: is é ??
+no: is é [[:alpha:]]*
+two bytes
+yes: is é ?
+a É é
+a é
+é É àb é
+ab É àb é
+É é

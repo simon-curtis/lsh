@@ -20,12 +20,13 @@ const most_patterns = 256
 
 /// Compiles the right side of `=~`, or finds it among the patterns compiled before.
 fn pattern(shell: *Shell, source: str) -> *regexp.Regex ! regexp.Error {
-    let name = ("i" when shell.opts.nocasematch else "c") + source
+    let encoding = shell.encoding()
+    let name = "{shell.opts.nocasematch} {encoding == Utf8} {source}"
     match shell.patterns[name] {
         some(known) => return known
         none => {}
     }
-    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, ignore_case: shell.opts.nocasematch })?
+    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, encoding, ignore_case: shell.opts.nocasematch })?
     if shell.patterns.len >= most_patterns {
         shell.patterns = [:]
     }
@@ -42,7 +43,7 @@ fn binary_cond(shell: *Shell, operator: str, left_word: syntax.Word, right_word:
     let left = shell.expand_one(left_word)?
     if operator == "==" || operator == "=" || operator == "!=" {
         let pat = shell.expand_pattern(right_word)?
-        let hit = matches(pat, left, true, shell.opts.nocasematch)
+        let hit = shell.matching(pat, left, true, shell.opts.nocasematch).matches(pat, left)
         return hit when operator != "!=" else !hit
     }
     if operator == "=~" {

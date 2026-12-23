@@ -256,7 +256,7 @@ fn help(shell: *Shell, argv: str[]) -> i64 {
     for pattern in argv[index..] {
         var found = false
         for name in names {
-            if !matches(pattern, name, false, false) {
+            if !shell.matching(pattern, name, false, false).matches(pattern, name) {
                 continue
             }
             let full = help_text(name) ?? continue

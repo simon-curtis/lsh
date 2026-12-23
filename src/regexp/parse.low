@@ -1,3 +1,4 @@
+import chars
 import std/math
 import std/text
 
@@ -51,6 +52,7 @@ enum Node {
 struct Parser {
     grammar: Grammar
     multiline: bool
+    encoding: chars.Encoding
     sets: CharSet[] = []
     groups: i64 = 0
     /// The groups that back-references name.
@@ -160,7 +162,7 @@ fn literal(parser: *Parser, code: i64) -> Node {
 }
 
 fn parse_letter(parser: *Parser) -> Node {
-    let letter = letter_at(parser.source, parser.position)
+    let letter = parser.encoding.letter_at(parser.source, parser.position)
     parser.position += letter.width
     parser.literal(letter.code)
 }
@@ -341,10 +343,10 @@ fn parse_escape(parser: *Parser) -> Node ! Error {
         'B' => Node.At(Edge.WordInside)
         '`' => Node.At(Edge.TextStart)
         '\'' => Node.At(Edge.TextEnd)
-        'w' => parser.chars(CharSet { classes: [Class.Word] })
-        'W' => parser.chars(CharSet { excluded: [Class.Word] })
-        's' => parser.chars(CharSet { classes: [Class.Space] })
-        'S' => parser.chars(CharSet { excluded: [Class.Space] })
+        'w' => parser.chars(CharSet { classes: [chars.Class.Word] })
+        'W' => parser.chars(CharSet { excluded: [chars.Class.Word] })
+        's' => parser.chars(CharSet { classes: [chars.Class.Space] })
+        'S' => parser.chars(CharSet { excluded: [chars.Class.Space] })
         'n' => parser.literal('\n' when parser.grammar == Grammar.Awk else 'n')
         't' => parser.literal('\t' when parser.grammar == Grammar.Awk else 't')
         _ => {
@@ -420,21 +422,21 @@ fn parse_bytes(parser: *Parser) -> Node {
     var parts: Node[] = []
     var index = 0
     for index < letters.len {
-        let letter = letter_at(letters, index)
+        let letter = parser.encoding.letter_at(letters, index)
         parts.push(parser.literal(letter.code))
         index += letter.width
     }
     parts[0] when parts.len == 1 else Node.Sequence(parts)
 }
 
-fn at_letter_end(_: *Parser, spelled: u8[]) -> bool {
-    spelled[0] < 128 || letter_at(str(spelled), 0).width > 1
+fn at_letter_end(parser: *Parser, spelled: u8[]) -> bool {
+    spelled[0] < 128 || parser.encoding.letter_at(str(spelled), 0).width > 1
 }
 
 /// One end of a range in brackets: a character, or a whole class.
 struct Element {
     code: i64
-    class: Class? = none
+    class: chars.Class? = none
 }
 
 fn parse_bracket(parser: *Parser) -> Node ! Error {
@@ -507,13 +509,13 @@ fn parse_element(parser: *Parser) -> Element ! Error {
         let escape = parser.byte_escape()
         if is_sed(parser.grammar) && escape.width > 0 {
             parser.position += escape.width
-            return Element { code: letter_at(str([escape.byte]), 0).code }
+            return Element { code: parser.encoding.letter_at(str([escape.byte]), 0).code }
         }
     }
     if parser.at_end() {
         fail Error.Invalid(open_bracket)
     }
-    let letter = letter_at(parser.source, at)
+    let letter = parser.encoding.letter_at(parser.source, at)
     parser.position += letter.width
     Element { code: letter.code }
 }
@@ -528,7 +530,7 @@ fn parse_named_element(parser: *Parser, kind: u8) -> Element ! Error {
     let name = parser.source[start..start + length]
     parser.position = start + length + 2
     if kind == ':' {
-        return Element { code: 0, class: class_named(name) ?? fail Error.Invalid("Invalid character class name") }
+        return Element { code: 0, class: chars.class_named(name) ?? fail Error.Invalid("Invalid character class name") }
     }
     if name.len != 1 {
         fail Error.Invalid("Invalid collation character")

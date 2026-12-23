@@ -1,3 +1,4 @@
+import chars
 import host
 import regexp
 import std/sys
@@ -48,7 +49,7 @@ enum AwkPlace {
     Item(arr: *AwkArray, key: str)
 }
 
-/// How a record splits into fields: ` ` on runs of blanks, `c` at one byte, `e` into single bytes and `r` at a regex, as `FS` sets; `p` into the matches of `FPAT`; `w` by the `FIELDWIDTHS` in `widths`, a gap and a width for each field with -1 for the rest; `v` as CSV.
+/// How a record splits into fields: ` ` on runs of blanks, `c` at one byte, `e` into single characters and `r` at a regex, as `FS` sets; `p` into the matches of `FPAT`; `w` by the `FIELDWIDTHS` in `widths`, a gap and a width for each field with -1 for the rest; `v` as CSV.
 struct AwkSplitter {
     mode: u8
     byte: u8
@@ -71,6 +72,9 @@ struct AwkFormat {
 
 /// A running awk program.
 struct Awk {
+    encoding: chars.Encoding
+    /// The last long text found to be ASCII, so that a loop over its characters does not read it all at each step.
+    plain: str
     t: *Tool
     prog: *AwkProgram
     globals: AwkCell[]
@@ -388,8 +392,8 @@ fn ak_compare(awk: *Awk, left: AwkCell, right: AwkCell) -> i64 {
     let left_text = awk.ak_text(left)
     let right_text = awk.ak_text(right)
     if awk.ignore_case {
-        let left_lower = text.lower(left_text)
-        let right_lower = text.lower(right_text)
+        let left_lower = awk.encoding.lower(left_text)
+        let right_lower = awk.encoding.lower(right_text)
         return -1 when left_lower < right_lower else (1 when left_lower > right_lower else 0)
     }
     if left_text < right_text {
@@ -417,7 +421,7 @@ fn awk_new(utility: *Tool, prog: AwkProgram) -> *Awk {
     let std_out = new(AwkStream { o: utility.o, kind: 's', handle: none, temp: "", cmd: "" })
     let std_err = new(AwkStream { o: host.out(utility.x.stderr), kind: 'e', handle: none, temp: "", cmd: "" })
     let awk = new(Awk {
-        t: utility, prog: new(prog), globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
+        encoding: utility.encoding(), plain: "", t: utility, prog: new(prog), globals: [], slots: [:], frame: [], depth: 0, record: "", fields: [], split: true, nf: 0, rebuild: false,
         format: new(AwkFormat {
             splitter: AwkSplitter { mode: ' ', byte: ' ', re: none }, fs: " ", rs: "\n", rs_re: none, ofs: " ", ors: "\n",
             subsep: "\x1c", convfmt: "%.6g", ofmt: "%.6g"
@@ -706,13 +710,13 @@ fn ak_ensure_split(awk: *Awk) {
         return
     }
     awk.fields.truncate(0)
-    awk_split_text(awk.record, mut awk.fields, awk.format.splitter)
+    awk.encoding.awk_split_text(awk.record, mut awk.fields, awk.format.splitter)
     awk.nf = awk.fields.len
     awk.split = true
 }
 
 /// Splits `content` into `out` with `splitter`.
-fn awk_split_text(content: str, mut out: str[], splitter: AwkSplitter) {
+fn awk_split_text(encoding: chars.Encoding, content: str, mut out: str[], splitter: AwkSplitter) {
     if content.len == 0 {
         return
     }
@@ -746,8 +750,8 @@ fn awk_split_text(content: str, mut out: str[], splitter: AwkSplitter) {
             }
         }
         'e' => {
-            for index in 0..content.len {
-                out.push(content[index..index + 1])
+            for letter in encoding.split(content) {
+                out.push(letter)
             }
         }
         'v' => awk_csv_fields(content, mut out)
@@ -755,12 +759,12 @@ fn awk_split_text(content: str, mut out: str[], splitter: AwkSplitter) {
             var position = 0
             var entry = 0
             for entry + 1 < splitter.widths.len && position < content.len {
-                position += splitter.widths[entry]
+                position += encoding.offset_of(content[position..], splitter.widths[entry])
                 if position >= content.len {
                     return
                 }
                 let width = splitter.widths[entry + 1]
-                let end = content.len when width < 0 || position + width > content.len else position + width
+                let end = content.len when width < 0 else position + encoding.offset_of(content[position..], width)
                 out.push(content[position..end])
                 position = end
                 entry += 2
@@ -1419,7 +1423,7 @@ fn ak_compile_dynamic(awk: *Awk, source: str) -> *regexp.Regex? {
         some(cached) => return cached
         none => {}
     }
-    let compiled = awk_compile(source, awk.ignore_case) catch {
+    let compiled = awk.encoding.awk_compile(source, awk.ignore_case) catch {
         Invalid(message) => {
             awk.ak_fatal("invalid regexp: {message}: /{source}/")
             return none

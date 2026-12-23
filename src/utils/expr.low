@@ -1,3 +1,4 @@
+import chars
 import host
 import regexp
 import std/math
@@ -10,6 +11,7 @@ struct ExprValue {
 
 struct ExprState {
     args: str[]
+    encoding: chars.Encoding
     i: i64
     problem: str
     status: i64
@@ -67,7 +69,7 @@ fn expr_main(context: host.Io, args: str[]) -> i64 {
         utility.warn("missing operand")
         return utility.bad_usage(2)
     }
-    let state = new(ExprState { args: rest, i: 0, problem: "", status: 0 })
+    let state = new(ExprState { args: rest, encoding: utility.encoding(), i: 0, problem: "", status: 0 })
     let result = state.expr_or()
     if state.problem.len == 0 && state.i < rest.len {
         let _ = state.expr_fail("syntax error: unexpected argument {shell_quote_always(rest[state.i])}", 2)
@@ -217,13 +219,13 @@ fn expr_match(state: *ExprState) -> ExprValue {
 }
 
 fn expr_regex(state: *ExprState, subject: str, pattern: str) -> ExprValue {
-    let expression = regexp.compile(pattern, regexp.Options { grammar: Basic, starts: true }) catch {
+    let expression = regexp.compile(pattern, regexp.Options { grammar: Basic, encoding: state.encoding, starts: true }) catch {
         Invalid(message) => return state.expr_fail(message, 2)
     }
     let grouped = regexp.group_count(expression) > 0
     let matched = regexp.find(expression, subject, 0) ?? return ExprValue { s: "" when grouped else "0" }
     if !grouped {
-        return ExprValue { s: "{matched.end}" }
+        return ExprValue { s: "{state.encoding.count(subject[..matched.end])}" }
     }
     let first = regexp.groups(expression, subject, matched)[1] ?? return ExprValue { s: "" }
     ExprValue { s: subject[first.start..first.end] }
@@ -262,7 +264,7 @@ fn expr_primary(state: *ExprState) -> ExprValue {
         "+" => state.expr_take(tok)
         "length" => {
             let operand = state.expr_primary()
-            ExprValue { s: "{operand.s.len}" }
+            ExprValue { s: "{state.encoding.count(operand.s)}" }
         }
         "match" => {
             let subject = state.expr_primary()
@@ -271,9 +273,9 @@ fn expr_primary(state: *ExprState) -> ExprValue {
         }
         "index" => {
             let subject = state.expr_primary()
-            let chars = state.expr_primary()
-            for offset in 0..subject.s.len {
-                if text.index_byte(chars.s, subject.s[offset]) >= 0 {
+            let wanted = state.expr_primary()
+            for offset, letter in state.encoding.split(subject.s) {
+                if state.encoding.is_among(letter, 0, wanted.s) {
                     return ExprValue { s: "{offset + 1}" }
                 }
             }
@@ -283,11 +285,11 @@ fn expr_primary(state: *ExprState) -> ExprValue {
             let subject = state.expr_primary()
             let pos = state.expr_int(state.expr_primary()) ?? -1
             let len = state.expr_int(state.expr_primary()) ?? -1
-            if pos < 1 || len < 1 || pos > subject.s.len {
+            if pos < 1 || len < 1 {
                 return ExprValue { s: "" }
             }
-            let end = pos - 1 + len
-            ExprValue { s: subject.s[pos - 1..(end when end < subject.s.len else subject.s.len)] }
+            let rest = subject.s[state.encoding.offset_of(subject.s, pos - 1)..]
+            ExprValue { s: rest[..state.encoding.offset_of(rest, len)] }
         }
         _ => ExprValue { s: tok }
     }

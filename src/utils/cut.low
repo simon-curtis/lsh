@@ -1,3 +1,4 @@
+import chars
 import host
 import std/text
 
@@ -9,13 +10,15 @@ struct Range {
 enum CutMode {
     Unset
     Bytes
+    Characters
     Fields
 }
 
 struct CutConfig {
     mode: CutMode = Unset
     ranges: Range[] = []
-    delim: u8 = '\t'
+    delim: str = "\t"
+    encoding: chars.Encoding
     output: str? = none
     only_delimited: bool = false
     complement: bool = false
@@ -108,11 +111,11 @@ fn cut_main(context: host.Io, args: str[]) -> i64 {
         longs: ["bytes=/b", "characters=/c", "delimiter=/d", "fields=/f", "only-delimited/s", "complement", "output-delimiter=", "zero-terminated/z"]
     }
     let parsed = utility.options(args[1..], spec) ?? return utility.bad_usage(1)
-    var config = CutConfig {}
+    var config = CutConfig { encoding: utility.encoding() }
     for opt in parsed.list {
         let mode = match opt.key {
             "b" => CutMode.Bytes
-            "c" => CutMode.Bytes
+            "c" => CutMode.Characters
             "f" => CutMode.Fields
             _ => CutMode.Unset
         }
@@ -121,11 +124,11 @@ fn cut_main(context: host.Io, args: str[]) -> i64 {
         }
         match opt.key {
             "d" => {
-                if opt.value.len > 1 {
+                if config.encoding.count(opt.value) > 1 {
                     utility.warn("the delimiter must be a single character")
                     return utility.bad_usage(1)
                 }
-                config.delim = opt.value[0] when opt.value.len == 1 else 0
+                config.delim = opt.value when opt.value.len > 0 else "\0"
             }
             "s" => {
                 config.only_delimited = true
@@ -155,10 +158,10 @@ fn cut_main(context: host.Io, args: str[]) -> i64 {
         let line_reader = reader(context, src.fd, config.end)
         for !utility.o.failed {
             let line = line_reader.next_line() ?? break
-            if config.mode == Bytes {
-                utility.cut_bytes(config, line.text)
-            } else {
-                utility.cut_fields(config, line.text)
+            match config.mode {
+                Bytes => utility.cut_bytes(config, line.text)
+                Characters => utility.cut_characters(config, line.text)
+                _ => utility.cut_fields(config, line.text)
             }
         }
         utility.report_failure(path, line_reader)
@@ -198,16 +201,41 @@ fn cut_bytes(utility: *Tool, config: CutConfig, line: str) {
     utility.o.put_bytes([config.end])
 }
 
+fn cut_characters(utility: *Tool, config: CutConfig, line: str) {
+    if config.encoding == Bytes || text.is_ascii(line) {
+        utility.cut_bytes(config, line)
+        return
+    }
+    var rest = line
+    var passed = 0
+    var first = true
+    for range in config.ranges {
+        rest = rest[config.encoding.offset_of(rest, range.lo - 1 - passed)..]
+        if rest.len == 0 {
+            break
+        }
+        if !first {
+            utility.o.put(config.output ?? "")
+        }
+        first = false
+        let taken = config.encoding.offset_of(rest, range.hi - range.lo + 1)
+        utility.o.put(rest[..taken])
+        rest = rest[taken..]
+        passed = range.hi
+    }
+    utility.o.put_bytes([config.end])
+}
+
 fn cut_fields(utility: *Tool, config: CutConfig, line: str) {
-    if text.index_byte(line, config.delim) < 0 {
+    if text.index(line, config.delim) < 0 {
         if !config.only_delimited {
             utility.o.put(line)
             utility.o.put_bytes([config.end])
         }
         return
     }
-    let fields = text.split(line, config.delim)
-    let joiner = config.output ?? line[text.index_byte(line, config.delim)..text.index_byte(line, config.delim) + 1]
+    let fields = text.split(line, config.delim[0]) when config.delim.len == 1 else text.split_str(line, config.delim)
+    let joiner = config.output ?? config.delim
     var first = true
     for range in config.ranges {
         if range.lo > fields.len {

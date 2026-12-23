@@ -4,7 +4,7 @@ import std/text
 fn rev_main(context: host.Io, args: str[]) -> i64 {
     let utility = tool(context, "rev")
     let parsed = utility.options(args[1..], Spec {}) ?? return utility.bad_usage(1)
-    let utf8 = utf8_locale(context)
+    let utf8 = utility.encoding() == Utf8
     let from_stdin = parsed.operands.len == 0
     let files = ["-"] when from_stdin else parsed.operands
     for path in files {

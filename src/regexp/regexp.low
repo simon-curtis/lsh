@@ -1,9 +1,11 @@
+import chars
 import std/math
 import std/text
 
 /// How a pattern is read and what it must match.
 pub struct Options {
     pub grammar: Grammar
+    pub encoding: chars.Encoding
     pub ignore_case: bool = false
     /// Whether `^` and `$` also match around the newlines inside a text.
     pub multiline: bool = false
@@ -17,7 +19,7 @@ pub struct Options {
 
 /// A POSIX regular expression ready to match: the match that starts first wins, and of those the longest.
 ///
-/// Text is UTF-8, and a byte that is not part of a character counts as one. A `Regex` learns as it matches, so one thread uses it at a time.
+/// A byte that is not part of a character counts as one. A `Regex` learns as it matches, so one thread uses it at a time.
 pub struct Regex {
     groups: i64
     /// The text a pattern without operators matches.
@@ -28,6 +30,7 @@ pub struct Regex {
     root: Node
     sets: CharSet[]
     ignore_case: bool
+    encoding: chars.Encoding
     grouping: *Program? = none
     forwards: *Automaton? = none
     backwards: *Automaton? = none
@@ -56,7 +59,7 @@ pub fn compile(source: str, options: Options) -> *Regex ! Error {
 
 /// Compiles a pattern that matches what any of `sources` does. Each numbers its back-references from its own first group.
 pub fn compile_any(sources: str[], options: Options) -> *Regex ! Error {
-    let parser = new(Parser { grammar: options.grammar, multiline: options.multiline })
+    let parser = new(Parser { grammar: options.grammar, encoding: options.encoding, multiline: options.multiline })
     var branches: Node[] = []
     for source in sources {
         branches.push(parser.parse(source)?)
@@ -85,6 +88,7 @@ pub fn compile_any(sources: str[], options: Options) -> *Regex ! Error {
         root
         sets: parser.sets
         ignore_case: options.ignore_case
+        encoding: options.encoding
     })
 }
 
@@ -143,7 +147,7 @@ pub fn next(scan: *Matches) -> Match? {
         scan.last_end = found.end
         scan.from = found.end
         if found.start == found.end {
-            scan.from += letter_at(scan.input, found.end).width when found.end < scan.input.len else 1
+            scan.from += scan.re.encoding.letter_at(scan.input, found.end).width when found.end < scan.input.len else 1
         }
         if !touches {
             return found
@@ -179,7 +183,7 @@ pub fn groups(re: *Regex, input: str, found: Match) -> Span?[] {
 }
 
 fn assembled(re: *Regex, purpose: Purpose) -> *Program {
-    assemble(re.root, re.sets, re.ignore_case, purpose)
+    assemble(re.root, re.sets, re.ignore_case, re.encoding, purpose)
 }
 
 /// The program that finds the groups of a match.
@@ -249,10 +253,10 @@ fn literal_text(parser: *Parser, node: Node) -> str? {
                 return none
             }
             let range = only.ranges[0]
-            if range.low != range.high || range.low >= raw_base {
+            if range.low != range.high || range.low >= chars.raw_base && parser.encoding == Utf8 {
                 return none
             }
-            text.from_char(u32(range.low))
+            chars.spell(range.low)
         }
         Sequence(parts) => {
             var joined = ""

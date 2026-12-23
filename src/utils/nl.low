@@ -14,7 +14,7 @@ fn nl_style(utility: *Tool, value: str, section: str) -> NlStyle? {
         return NlStyle { kind: value[0], re: none }
     }
     if value.len > 0 && value[0] == 'p' {
-        let compiled = regexp.compile(value[1..], regexp.Options { grammar: Basic }) catch {
+        let compiled = regexp.compile(value[1..], regexp.Options { grammar: Basic, encoding: utility.encoding() }) catch {
             Invalid(message) => {
                 utility.warn(message)
                 return none

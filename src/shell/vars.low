@@ -64,7 +64,7 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
     } else if assignment.append {
         value = scalar_of(target) + raw
     }
-    value = shape(target, value)
+    value = shell.shape(target, value)
     match target.value {
         Indexed(items) => {
             items[0] = value
@@ -181,13 +181,13 @@ fn assign_array(shell: *Shell, name: str, target: *Var, elements: syntax.Element
                         target.unset = false
                         fail element.bad_key()
                     }
-                    items[key] = shape(target, shell.expand_value(element.value)?)
+                    items[key] = shell.shape(target, shell.expand_value(element.value)?)
                 }
                 none => {
                     let word = shell.expand_value(element.value)?
                     match pending {
                         some(key) => {
-                            items[key] = shape(target, word)
+                            items[key] = shell.shape(target, word)
                             pending = none
                         }
                         none => {
@@ -278,7 +278,7 @@ fn element_value(shell: *Shell, target: *Var, raw: str) -> str ! Fault {
     if target.integer {
         return "{shell.arith(raw)?}"
     }
-    shape(target, raw)
+    shell.shape(target, raw)
 }
 
 /// Assigns `value` to element `subscript` of the array `name`, making it an array when needed.
@@ -302,7 +302,7 @@ fn store_element(shell: *Shell, name: str, target: *Var, subscript: syntax.Word,
                 fail bad_subscript(name, subscript)
             }
             let old = items[key] ?? ""
-            items[key] = shape(target, old + value when append else value)
+            items[key] = shell.shape(target, old + value when append else value)
         }
         _ => {
             if subscript.parts.len == 0 {

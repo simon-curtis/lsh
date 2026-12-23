@@ -1,7 +1,9 @@
+import chars
 import host
 import regexp
 import std/atomic
 import std/text
+import std/unicode
 import syntax
 
 pub enum Value {
@@ -677,7 +679,7 @@ pub fn set(shell: *Shell, name: str, value: str) -> bool {
             if variable.readonly {
                 return false
             }
-            let shaped = shape(variable, value)
+            let shaped = shell.shape(variable, value)
             match variable.value {
                 Indexed(items) => {
                     items[0] = shaped
@@ -706,10 +708,10 @@ pub fn set(shell: *Shell, name: str, value: str) -> bool {
 }
 
 /// Applies the case attribute of `variable` to `value`. The integer attribute is applied by the caller, which can evaluate arithmetic.
-pub fn shape(variable: *Var, value: str) -> str {
+pub fn shape(shell: *Shell, variable: *Var, value: str) -> str {
     match variable.case {
-        1 => text.lower(value)
-        2 => text.upper(value)
+        1 => shell.encoding_of_text(value).lower(value)
+        2 => shell.encoding_of_text(value).upper(value)
         _ => value
     }
 }
@@ -878,7 +880,6 @@ fn merge_ints(mut numbers: i64[], mut tmp: i64[], low: i64, high: i64) {
     }
 }
 
-/// Sorts strings by bytes, stably.
 /// Whether this shell's locale orders text by language rules, as bash's globs and `[[ < ]]` then do.
 pub fn collating(shell: *Shell) -> bool {
     for name in ["LC_ALL", "LC_COLLATE", "LANG"] {
@@ -890,6 +891,36 @@ pub fn collating(shell: *Shell) -> bool {
     false
 }
 
+/// What this shell's locale takes for a character.
+pub fn encoding(shell: *Shell) -> chars.Encoding {
+    for name in chars.locale_names() {
+        let locale = shell.get_or(name, "")
+        if locale.len > 0 {
+            return chars.named_encoding(locale)
+        }
+    }
+    chars.default_encoding()
+}
+
+/// Text up to this long is cheaper to look through than the locale.
+const short_text = 64
+
+fn is_short_ascii(content: str) -> bool {
+    content.len <= short_text && text.is_ascii(content)
+}
+
+/// The encoding to read `content` with. ASCII reads the same in each, so short ASCII text does without the locale.
+pub fn encoding_of_text(shell: *Shell, content: str) -> chars.Encoding {
+    chars.Encoding.Bytes when is_short_ascii(content) else shell.encoding()
+}
+
+/// How this shell matches `pattern` against `subject`: by byte when `pattern` holds bytes that are not characters.
+pub fn matching(shell: *Shell, pattern: str, subject: str, extglob: bool, nocase: bool) -> Matching {
+    let encoding = shell.encoding_of_text(pattern) when is_short_ascii(subject) else shell.encoding()
+    let whole = encoding == Bytes || unicode.utf8_valid(pattern)
+    Matching { encoding: encoding when whole else chars.Encoding.Bytes, extglob, nocase }
+}
+
 /// Whether `first` sorts before `second` in this shell's locale.
 pub fn sorts_before(shell: *Shell, first: str, second: str) -> bool {
     if shell.collating() {
@@ -898,6 +929,7 @@ pub fn sorts_before(shell: *Shell, first: str, second: str) -> bool {
     first < second
 }
 
+/// Sorts strings by bytes, stably.
 pub fn sort_strs(mut strings: str[]) {
     if strings.len < 2 {
         return

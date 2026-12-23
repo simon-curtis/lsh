@@ -1,7 +1,8 @@
+import chars
 import host
 
 /// The delimiter list of `paste -d`, with `\0` standing for no delimiter.
-fn paste_delims(list: str) -> str[] {
+fn paste_delims(encoding: chars.Encoding, list: str) -> str[] {
     var out: str[] = []
     var index = 0
     for index < list.len {
@@ -17,8 +18,9 @@ fn paste_delims(list: str) -> str[] {
             index += 2
             continue
         }
-        out.push(list[index..index + 1])
-        index += 1
+        let next = index + encoding.width_at(list, index)
+        out.push(list[index..next])
+        index = next
     }
     out
 }
@@ -33,7 +35,7 @@ fn paste_main(context: host.Io, args: str[]) -> i64 {
     for opt in parsed.list {
         match opt.key {
             "d" => {
-                delims = paste_delims(opt.value)
+                delims = utility.encoding().paste_delims(opt.value)
             }
             "s" => {
                 serial = true

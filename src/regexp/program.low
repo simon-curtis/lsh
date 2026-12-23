@@ -1,3 +1,4 @@
+import chars
 import std/math
 import std/slices
 
@@ -32,14 +33,15 @@ struct Program {
     purpose: Purpose
     sets: CharSet[]
     ignore_case: bool
+    encoding: chars.Encoding
     /// The set of every character, for a back-reference in an outline.
     any: i64
     /// Whether any step checks an edge, so that states depend on the characters around them.
     checks: bool = false
 }
 
-fn assemble(root: Node, sets: CharSet[], ignore_case: bool, purpose: Purpose) -> *Program {
-    let program = new(Program { purpose, sets, ignore_case, any: sets.len - 1 })
+fn assemble(root: Node, sets: CharSet[], ignore_case: bool, encoding: chars.Encoding, purpose: Purpose) -> *Program {
+    let program = new(Program { purpose, sets, ignore_case, encoding, any: sets.len - 1 })
     program.write(root, false)
     program.steps.push(Step.Accept)
     program

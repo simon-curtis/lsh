@@ -1,3 +1,4 @@
+import chars
 import host
 import regexp
 import std/io
@@ -17,6 +18,11 @@ struct Tool {
 
 fn tool(context: host.Io, name: str) -> *Tool {
     new(Tool { x: context, name, o: host.out_for(context, context.stdout), status: 0 })
+}
+
+/// What the locale that `utility` runs in takes for a character.
+fn encoding(utility: *Tool) -> chars.Encoding {
+    chars.encoding_of(utility.x.env)
 }
 
 /// Reports `message` as `name: message`, after the output written so far, and marks the run as failed.

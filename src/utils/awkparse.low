@@ -1,3 +1,4 @@
+import chars
 import regexp
 import std/text
 
@@ -158,6 +159,7 @@ enum AwkSyntax {
 }
 
 struct AwkParser {
+    encoding: chars.Encoding
     src: str
     files: AwkSource[]
     toks: AwkToken[]
@@ -565,10 +567,10 @@ fn awk_lex(src: str) -> AwkLexed {
 }
 
 /// Parses the joined program text. `files` names where each piece of `src` came from.
-fn awk_parse(src: str, files: AwkSource[]) -> AwkProgram ! AwkSyntax {
+fn awk_parse(encoding: chars.Encoding, src: str, files: AwkSource[]) -> AwkProgram ! AwkSyntax {
     let lexed = awk_lex(src)
     let parser = new(AwkParser {
-        src, files, toks: lexed.toks, i: 0,
+        encoding, src, files, toks: lexed.toks, i: 0,
         prog: AwkProgram { rules: [], funcs: [], globals: [], regexes: [], sources: [], plain: [], literals: [] },
         global_slots: [:], func_slots: [:], params: [], in_function: false, printing: false, loops: 0, problem: ""
     })
@@ -1625,7 +1627,7 @@ fn awk_arity(identifier: AwkBuiltin) -> AwkArity {
 
 /// Compiles a regex literal of the program, reporting a bad one as a syntax error.
 fn ap_regex(parser: *AwkParser, source: str, position: i64) -> i64 {
-    let compiled = awk_compile(source, false) catch {
+    let compiled = parser.encoding.awk_compile(source, false) catch {
         Invalid(message) => {
             parser.problem = parser.ap_fatal(position, "invalid regexp: {message}: /{source}/")
             parser.i = parser.toks.len - 1
@@ -1749,6 +1751,6 @@ fn awk_plain_text(src: str) -> str? {
     str(out)
 }
 
-fn awk_compile(source: str, ignore_case: bool) -> *regexp.Regex ! regexp.Error {
-    regexp.compile(awk_regex_text(source), regexp.Options { grammar: Awk, ignore_case })?
+fn awk_compile(encoding: chars.Encoding, source: str, ignore_case: bool) -> *regexp.Regex ! regexp.Error {
+    regexp.compile(awk_regex_text(source), regexp.Options { grammar: Awk, encoding, ignore_case })?
 }

@@ -1,3 +1,4 @@
+import chars
 import host
 import std/io
 import std/os
@@ -32,6 +33,7 @@ struct FindParser {
 
 struct FindRun {
     t: *Tool
+    encoding: chars.Encoding
     nodes: FindNode[]
     root: i64
     max_depth: i64
@@ -97,6 +99,7 @@ fn find_main(context: host.Io, args: str[]) -> i64 {
         root = print when root < 0 else parser.find_node(FindNode { op: "-a", left: root, right: print })
     }
     let run = new(FindRun {
+        encoding: utility.encoding()
         t: utility
         nodes: parser.nodes
         root
@@ -535,14 +538,14 @@ fn find_eval(run: *FindRun, index: i64, entry: *FindEntry) -> bool {
             run.quit = true
             true
         }
-        "-name" => glob_match(node.args[0], find_base(entry.path), node.fold)
-        "-path" => glob_match(node.args[0], entry.path, node.fold)
+        "-name" => run.encoding.glob_match(node.args[0], find_base(entry.path), node.fold)
+        "-path" => run.encoding.glob_match(node.args[0], entry.path, node.fold)
         "-lname" => {
             if entry.kind != sys.Kind.Symlink {
                 return false
             }
             let target = sys.readlink(host.native(run.t.x, entry.path)) or return false
-            glob_match(node.args[0], target, node.fold)
+            run.encoding.glob_match(node.args[0], target, node.fold)
         }
         "-type" => find_type_matches(node, entry.kind)
         "-xtype" => {

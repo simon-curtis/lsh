@@ -1,0 +1,386 @@
+import host
+import std/text
+import std/unicode
+
+/// How bytes make up the characters of a text.
+pub enum Encoding {
+    /// Each byte is a character, and only ASCII has letters.
+    Bytes
+    Utf8
+}
+
+/// The encoding that the locale of `env` names: `LC_ALL`, then `LC_CTYPE`, then `LANG`, skipping empty ones. Without a locale text is UTF-8 on Windows, and bytes elsewhere as in C.
+pub fn encoding_of(env: [str: str]) -> Encoding {
+    for name in locale_names() {
+        let locale = env[name] ?? ""
+        if locale.len > 0 {
+            return named_encoding(locale)
+        }
+    }
+    default_encoding()
+}
+
+/// The variables that name the locale of characters, the first that is not empty deciding.
+pub fn locale_names() -> str[] {
+    ["LC_ALL", "LC_CTYPE", "LANG"]
+}
+
+pub fn default_encoding() -> Encoding {
+    Encoding.Utf8 when host.windows else Encoding.Bytes
+}
+
+pub fn named_encoding(locale: str) -> Encoding {
+    let lower = text.lower(locale)
+    Encoding.Utf8 when text.contains(lower, "utf-8") || text.contains(lower, "utf8") else Encoding.Bytes
+}
+
+/// Bytes that are not part of a character have codes from here up, so each stands for itself alone.
+pub const raw_base = 0x110000
+
+/// A character of a text and the bytes it takes.
+pub struct Letter {
+    pub code: i64
+    pub width: i64
+}
+
+pub fn letter_at(encoding: Encoding, input: str, position: i64) -> Letter {
+    let lead = input[position]
+    if lead < 128 {
+        return Letter { code: i64(lead), width: 1 }
+    }
+    if encoding == Encoding.Bytes {
+        return Letter { code: raw_base + i64(lead), width: 1 }
+    }
+    let rune = unicode.decode_rune(input, position)
+    if unicode.is_invalid(rune) {
+        return Letter { code: raw_base + i64(lead), width: 1 }
+    }
+    Letter { code: i64(rune.code), width: rune.size }
+}
+
+/// The number of bytes in the character at `position`.
+pub fn width_at(encoding: Encoding, input: str, position: i64) -> i64 {
+    1 when encoding == Encoding.Bytes || input[position] < 128 else encoding.letter_at(input, position).width
+}
+
+/// The number of bytes that follow `lead` in a character that starts with it.
+pub fn trailing(encoding: Encoding, lead: u8) -> i64 {
+    if encoding == Encoding.Bytes || lead < 0xC2 || lead > 0xF4 {
+        return 0
+    }
+    if lead < 0xE0 {
+        return 1
+    }
+    2 when lead < 0xF0 else 3
+}
+
+/// Whether the character at `position` of `input` is one of those in `set`.
+pub fn is_among(encoding: Encoding, input: str, position: i64, set: str) -> bool {
+    if encoding == Encoding.Bytes || input[position] < 128 {
+        return text.index_byte(set, input[position]) >= 0
+    }
+    let wanted = encoding.letter_at(input, position)
+    var index = 0
+    for index < set.len {
+        let letter = encoding.letter_at(set, index)
+        if letter.code == wanted.code {
+            return true
+        }
+        index += letter.width
+    }
+    false
+}
+
+/// The character that ends at `position`.
+pub fn letter_before(encoding: Encoding, input: str, position: i64) -> Letter {
+    var start = position - 1
+    for encoding == Encoding.Utf8 && start > 0 && position - start < 4 && input[start] >= 128 && input[start] < 192 {
+        start -= 1
+    }
+    let letter = encoding.letter_at(input, start)
+    if start + letter.width == position {
+        return letter
+    }
+    Letter { code: raw_base + i64(input[position - 1]), width: 1 }
+}
+
+/// Whether `position` lies between two characters of `input`, or at an end.
+pub fn is_boundary(encoding: Encoding, input: str, position: i64) -> bool {
+    if encoding == Encoding.Bytes || position <= 0 || position >= input.len || input[position] < 128 || input[position] >= 192 {
+        return true
+    }
+    var start = position - 1
+    for start > 0 && position - start < 3 && input[start] >= 128 && input[start] < 192 {
+        start -= 1
+    }
+    start + encoding.letter_at(input, start).width <= position
+}
+
+/// The number of characters in `input`.
+pub fn count(encoding: Encoding, input: str) -> i64 {
+    if encoding == Encoding.Bytes || text.is_ascii(input) {
+        return input.len
+    }
+    var total = 0
+    var position = 0
+    for position < input.len {
+        position += encoding.letter_at(input, position).width
+        total += 1
+    }
+    total
+}
+
+/// The offset in bytes of the character `letters` characters into `input`, or the length of `input` when it has fewer.
+pub fn offset_of(encoding: Encoding, input: str, letters: i64) -> i64 {
+    if letters >= input.len {
+        return input.len
+    }
+    if encoding == Encoding.Bytes || text.is_ascii(input) {
+        return letters
+    }
+    var position = 0
+    for _ in 0..letters {
+        if position >= input.len {
+            break
+        }
+        position += encoding.letter_at(input, position).width
+    }
+    position
+}
+
+/// Each character of `input`.
+pub fn split(encoding: Encoding, input: str) -> str[] {
+    var letters: str[] = []
+    var position = 0
+    for position < input.len {
+        let next = position + encoding.letter_at(input, position).width
+        letters.push(input[position..next])
+        position = next
+    }
+    letters
+}
+
+/// The first character of `input`, or nothing when it is empty.
+pub fn first(encoding: Encoding, input: str) -> str {
+    input[..encoding.offset_of(input, 1)]
+}
+
+/// The bytes of the character `code`.
+pub fn spell(code: i64) -> str {
+    str([u8(code - raw_base)]) when code >= raw_base else text.from_char(u32(code))
+}
+
+pub fn upper(encoding: Encoding, input: str) -> str {
+    if encoding == Encoding.Bytes || text.is_ascii(input) {
+        return text.upper(input)
+    }
+    encoding.map(input, upper_code)
+}
+
+pub fn lower(encoding: Encoding, input: str) -> str {
+    if encoding == Encoding.Bytes || text.is_ascii(input) {
+        return text.lower(input)
+    }
+    encoding.map(input, lower_code)
+}
+
+/// `input` with its first character in upper case.
+pub fn capitalize(encoding: Encoding, input: str) -> str {
+    let start = encoding.first(input)
+    encoding.upper(start) + input[start.len..]
+}
+
+/// `input` with its first character in lower case.
+pub fn uncapitalize(encoding: Encoding, input: str) -> str {
+    let start = encoding.first(input)
+    encoding.lower(start) + input[start.len..]
+}
+
+/// `input` with each character replaced by what `change` makes of its code.
+pub fn map(encoding: Encoding, input: str, change: fn(i64) -> i64) -> str {
+    var out: u8[] = []
+    var position = 0
+    for position < input.len {
+        let letter = encoding.letter_at(input, position)
+        text.append(mut out, spell(change(letter.code)))
+        position += letter.width
+    }
+    str(out)
+}
+
+/// Whether two characters are the same but for their case.
+pub fn same_fold(left: i64, right: i64) -> bool {
+    left == right || lower_code(left) == lower_code(right) || upper_code(left) == upper_code(right)
+}
+
+/// What the brackets of a shell pattern say about one character.
+pub struct Bracket {
+    /// The index after the closing `]`, or 0 when the brackets do not close.
+    pub end: i64
+    pub hit: bool
+}
+
+/// Matches the character `code` against the brackets that open at `open` in `pattern`. `fold` ignores case, except in named classes.
+pub fn bracket(encoding: Encoding, pattern: str, open: i64, code: i64, fold: bool) -> Bracket {
+    var index = open + 1
+    let negated = index < pattern.len && (pattern[index] == '!' || pattern[index] == '^')
+    if negated {
+        index += 1
+    }
+    var hit = false
+    var is_first = true
+    for index < pattern.len {
+        if pattern[index] == ']' && !is_first {
+            return Bracket { end: index + 1, hit: hit != negated }
+        }
+        is_first = false
+        if pattern[index] == '[' && index + 1 < pattern.len && pattern[index + 1] == ':' {
+            let close = text.index(pattern[index + 2..], ":]")
+            if close >= 0 {
+                hit = hit || in_named_class(pattern[index + 2..index + 2 + close], code)
+                index += close + 4
+                continue
+            }
+        }
+        let low = encoding.element(pattern, index)
+        index += low.width
+        if index + 1 >= pattern.len || pattern[index] != '-' || pattern[index + 1] == ']' {
+            hit = hit || low.code == code || fold && same_fold(low.code, code)
+            continue
+        }
+        let high = encoding.element(pattern, index + 1)
+        index += 1 + high.width
+        hit = hit || code >= low.code && code <= high.code || fold && in_folded_range(low.code, high.code, code)
+    }
+    Bracket { end: 0, hit: false }
+}
+
+/// The character in brackets at `index`, with the backslash that may quote it.
+fn element(encoding: Encoding, pattern: str, index: i64) -> Letter {
+    if pattern[index] == '[' && index + 1 < pattern.len && (pattern[index + 1] == '=' || pattern[index + 1] == '.') {
+        let close = text.index(pattern[index + 2..], str([pattern[index + 1], ']']))
+        if close > 0 {
+            let named = encoding.letter_at(pattern, index + 2)
+            if named.width == close {
+                return Letter { code: named.code, width: close + 4 }
+            }
+        }
+    }
+    if pattern[index] != '\\' || index + 1 >= pattern.len {
+        return encoding.letter_at(pattern, index)
+    }
+    let quoted = encoding.letter_at(pattern, index + 1)
+    Letter { code: quoted.code, width: quoted.width + 1 }
+}
+
+fn in_folded_range(low: i64, high: i64, code: i64) -> bool {
+    let lower = lower_code(code)
+    let upper = upper_code(code)
+    lower >= low && lower <= high || upper >= low && upper <= high || lower >= lower_code(low) && lower <= lower_code(high)
+}
+
+fn in_named_class(name: str, code: i64) -> bool {
+    let class = Class.Word when name == "word" else class_named(name) ?? return false
+    in_class(class, code)
+}
+
+/// The named classes of characters that patterns use.
+pub enum Class {
+    Alpha
+    Digit
+    Alnum
+    Upper
+    Lower
+    Space
+    Blank
+    Punct
+    Print
+    Graph
+    Cntrl
+    Xdigit
+    Word
+}
+
+pub fn class_named(name: str) -> Class? {
+    match name {
+        "alpha" => Class.Alpha
+        "digit" => Class.Digit
+        "alnum" => Class.Alnum
+        "upper" => Class.Upper
+        "lower" => Class.Lower
+        "space" => Class.Space
+        "blank" => Class.Blank
+        "punct" => Class.Punct
+        "print" => Class.Print
+        "graph" => Class.Graph
+        "cntrl" => Class.Cntrl
+        "xdigit" => Class.Xdigit
+        _ => none
+    }
+}
+
+fn in_ascii_class(class: Class, code: i64) -> bool {
+    let upper = code >= 'A' && code <= 'Z'
+    let lower = code >= 'a' && code <= 'z'
+    let digit = code >= '0' && code <= '9'
+    match class {
+        Alpha => upper || lower
+        Digit => digit
+        Alnum => upper || lower || digit
+        Upper => upper
+        Lower => lower
+        Space => code == ' ' || code >= 9 && code <= 13
+        Blank => code == ' ' || code == '\t'
+        Punct => code > 32 && code < 127 && !upper && !lower && !digit
+        Print => code >= 32 && code < 127
+        Graph => code > 32 && code < 127
+        Cntrl => code < 32 || code == 127
+        Xdigit => digit || code >= 'a' && code <= 'f' || code >= 'A' && code <= 'F'
+        Word => upper || lower || digit || code == '_'
+    }
+}
+
+pub fn in_class(class: Class, code: i64) -> bool {
+    if code < 128 {
+        return in_ascii_class(class, code)
+    }
+    if code >= raw_base {
+        return false
+    }
+    let rune = u32(code)
+    let alphanumeric = unicode.is_letter(rune) || unicode.is_number(rune) || unicode.is_mark(rune)
+    let no_break = code == 0xa0 || code == 0x2007 || code == 0x202f
+    match class {
+        Alpha => alphanumeric
+        Digit => false
+        Alnum => alphanumeric
+        Upper => unicode.is_upper(rune)
+        Lower => unicode.is_lower(rune)
+        Space => unicode.is_space(rune) && !no_break
+        Blank => unicode.is_space(rune) && !no_break && code != 0x85 && code != 0x2028 && code != 0x2029
+        Punct => !alphanumeric && !unicode.is_space(rune) && !unicode.is_control(rune)
+        Print => !unicode.is_control(rune)
+        Graph => !unicode.is_control(rune) && !unicode.is_space(rune)
+        Cntrl => unicode.is_control(rune) || code == 0x2028 || code == 0x2029
+        Xdigit => false
+        Word => alphanumeric
+    }
+}
+
+pub fn is_word(code: i64) -> bool {
+    in_class(Class.Word, code)
+}
+
+pub fn lower_code(code: i64) -> i64 {
+    if code < 128 {
+        return code + 32 when code >= 'A' && code <= 'Z' else code
+    }
+    code when code >= raw_base else i64(unicode.to_lower(u32(code)))
+}
+
+pub fn upper_code(code: i64) -> i64 {
+    if code < 128 {
+        return code - 32 when code >= 'a' && code <= 'z' else code
+    }
+    code when code >= raw_base else i64(unicode.to_upper(u32(code)))
+}

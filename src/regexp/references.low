@@ -1,3 +1,4 @@
+import chars
 import std/text
 
 /// A fork whose second choice is still to be tried.
@@ -34,7 +35,7 @@ fn find_with_references(re: *Regex, input: str, from: i64) -> Match? {
         if re.anchored || start >= input.len {
             return none
         }
-        start += letter_at(input, start).width
+        start += attempt.re.encoding.letter_at(input, start).width
     }
 }
 
@@ -58,7 +59,7 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
                 if position >= attempt.input.len {
                     return
                 }
-                let letter = letter_at(attempt.input, position)
+                let letter = attempt.re.encoding.letter_at(attempt.input, position)
                 if !program.sets[set].accepts(letter.code, program.ignore_case) {
                     return
                 }
@@ -77,7 +78,7 @@ fn follow_branch(attempt: *Attempt, branch: Branch) {
                 continue
             }
             Check(edge) => {
-                if !attempt.input.edge_holds(edge, position) {
+                if !attempt.re.encoding.edge_holds(attempt.input, edge, position) {
                     return
                 }
             }
@@ -126,9 +127,9 @@ fn after_repeat(attempt: *Attempt, marks: Registers, number: i64, position: i64)
         if to >= input.len {
             return -1
         }
-        let first = letter_at(input, from)
-        let second = letter_at(input, to)
-        if first.code != second.code && lower_code(first.code) != lower_code(second.code) {
+        let first = attempt.re.encoding.letter_at(input, from)
+        let second = attempt.re.encoding.letter_at(input, to)
+        if first.code != second.code && chars.lower_code(first.code) != chars.lower_code(second.code) {
             return -1
         }
         from += first.width

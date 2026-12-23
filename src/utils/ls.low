@@ -237,8 +237,9 @@ fn ls_dir(utility: *Tool, settings: LsOptions, path: str, header: bool, ignores:
             entries.push(ls_entry(utility, special, join_path(path, special), stat))
         }
     }
+    let encoding = utility.encoding()
     for name in names {
-        if name[0] == '.' && !settings.all && !settings.almost || glob_any(ignores, name) && !settings.all && !settings.almost {
+        if name[0] == '.' && !settings.all && !settings.almost || encoding.glob_any(ignores, name) && !settings.all && !settings.almost {
             continue
         }
         let child = join_path(path, name)

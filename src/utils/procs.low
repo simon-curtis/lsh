@@ -102,8 +102,8 @@ fn user_list(value: str, mut bad: str) -> i64[]? {
 }
 
 /// The pattern as a regular expression over a whole name or command line when `exact`, or anywhere in it.
-fn process_pattern(source: str, exact: bool, ignore_case: bool) -> *regexp.Regex? {
-    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, ignore_case, whole: exact }) or return none
+fn process_pattern(utility: *Tool, source: str, exact: bool, ignore_case: bool) -> *regexp.Regex? {
+    let compiled = regexp.compile(source, regexp.Options { grammar: Shell, encoding: utility.encoding(), ignore_case, whole: exact }) or return none
     some(compiled)
 }
 
@@ -188,7 +188,7 @@ fn chosen_processes(utility: *Tool, parsed: Opts) -> host.Process[]? {
     }
     if parsed.operands.len == 1 {
         let source = parsed.operands[0]
-        selection.pattern = process_pattern(source, exact, ignore_case) ?? {
+        selection.pattern = utility.process_pattern(source, exact, ignore_case) ?? {
             utility.procps_reject("regex error: Invalid regular expression")
             return none
         }

@@ -1,3 +1,4 @@
+import chars
 import host
 import std/io
 import std/os
@@ -416,7 +417,7 @@ fn spec(formatter: *Formatter, format: str, start: i64) -> i64 {
         let close = index + 1 + text.index_byte(format[index + 1..], ')')
         if close > index && close + 1 < format.len && format[close + 1] == 'T' {
             let shown = formatter.time_arg(format[index + 1..close])
-            formatter.put(pad(shown[..directive.precision] when directive.precision >= 0 && directive.precision < shown.len else shown, directive, false))
+            formatter.put(formatter.pad(shown[..directive.precision] when directive.precision >= 0 && directive.precision < shown.len else shown, directive, false))
             return close + 2
         }
     }
@@ -504,10 +505,11 @@ struct Number {
 /// Reads `argument` as C's `strtol` does, up to the first byte that is not part of the number, or a quote and the character it stands for.
 fn read_number(formatter: *Formatter, argument: str) -> Number {
     if argument.len >= 1 && (argument[0] == '\'' || argument[0] == '"') {
-        for _, char in argument[1..] {
-            return Number { magnitude: u64(char) }
+        if argument.len == 1 {
+            return Number { magnitude: 0 }
         }
-        return Number { magnitude: 0 }
+        let code = formatter.sh.encoding_of_text(argument).letter_at(argument, 1).code
+        return Number { magnitude: u64(code - chars.raw_base when code >= chars.raw_base else code) }
     }
     var body = text.trim_start(argument)
     let negative = body.len > 0 && body[0] == '-'
@@ -573,8 +575,8 @@ fn to_float(formatter: *Formatter, argument: str) -> f64 {
     }
 }
 
-fn pad(content: str, directive: Spec, numeric: bool) -> str {
-    let count = char_count(content)
+fn pad(formatter: *Formatter, content: str, directive: Spec, numeric: bool) -> str {
+    let count = formatter.sh.encoding_of_text(content).count(content)
     if count >= directive.width {
         return content
     }
@@ -603,7 +605,7 @@ fn convert(formatter: *Formatter, conv: u8, directive: Spec) {
         's' => {
             let argument = formatter.take_arg() ?? ""
             let shown = argument[..directive.precision] when directive.precision >= 0 && directive.precision < argument.len else argument
-            formatter.put(pad(shown, directive, false))
+            formatter.put(formatter.pad(shown, directive, false))
         }
         'b' => {
             let argument = formatter.take_arg() ?? ""
@@ -613,28 +615,28 @@ fn convert(formatter: *Formatter, conv: u8, directive: Spec) {
             }
             let decoded = str(buf)
             let cut = decoded[..directive.precision] when directive.precision >= 0 && directive.precision < decoded.len else decoded
-            formatter.put(pad(cut, directive, false))
+            formatter.put(formatter.pad(cut, directive, false))
         }
         'q' => {
             let argument = formatter.take_arg() ?? ""
-            formatter.put(pad(backslash_quote(argument), directive, false))
+            formatter.put(formatter.pad(backslash_quote(argument), directive, false))
         }
         'c' => {
             let argument = formatter.take_arg() ?? ""
-            formatter.put(pad(argument[..1] when argument.len > 0 else "\x00", directive, false))
+            formatter.put(formatter.pad(argument[..1] when argument.len > 0 else "\x00", directive, false))
         }
-        'd' => formatter.put(pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
-        'i' => formatter.put(pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
-        'u' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 10, false, directive), directive, directive.precision < 0))
-        'o' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 8, false, directive), directive, directive.precision < 0))
-        'x' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 16, false, directive), directive, directive.precision < 0))
-        'X' => formatter.put(pad(unsigned_text(formatter.unsigned_arg(), 16, true, directive), directive, directive.precision < 0))
-        'f' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'F' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'e' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'E' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'g' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
-        'G' => formatter.put(pad(float_text(formatter.float_arg(), conv, directive), directive, true))
+        'd' => formatter.put(formatter.pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
+        'i' => formatter.put(formatter.pad(signed_text(formatter.int_arg(), directive), directive, directive.precision < 0))
+        'u' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 10, false, directive), directive, directive.precision < 0))
+        'o' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 8, false, directive), directive, directive.precision < 0))
+        'x' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 16, false, directive), directive, directive.precision < 0))
+        'X' => formatter.put(formatter.pad(unsigned_text(formatter.unsigned_arg(), 16, true, directive), directive, directive.precision < 0))
+        'f' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
+        'F' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
+        'e' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
+        'E' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
+        'g' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
+        'G' => formatter.put(formatter.pad(float_text(formatter.float_arg(), conv, directive), directive, true))
         _ => {
             formatter.sh.error("printf: `{text.from_char(u32(conv))}': invalid format character")
             formatter.status = 1
@@ -1689,10 +1691,10 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
     }
     let line = shell.read_line(descriptor, options)
     shell.return_terminal()
-    let chars = line.chars
+    let data = str(line.data)
     let escaped = line.escaped
     if options.array.len > 0 {
-        let fields = shell.split_read(str(chars), escaped, -1)
+        let fields = shell.split_read(data, escaped, -1)
         let variable = shell.var_for(options.array)
         if variable.readonly {
             shell.error("{options.array}: readonly variable")
@@ -1702,10 +1704,10 @@ fn read(shell: *Shell, argv: str[]) -> i64 {
         return 0 when line.complete else 1
     }
     if names.len == 0 {
-        let _ = shell.set("REPLY", str(chars))
+        let _ = shell.set("REPLY", data)
         return 0 when line.complete else 1
     }
-    let fields = shell.split_read(str(chars), escaped, names.len)
+    let fields = shell.split_read(data, escaped, names.len)
     for field_index, name in names {
         let value = fields[field_index] when field_index < fields.len else ""
         if !shell.assign_target(name, value) {
@@ -1764,40 +1766,50 @@ fn read_lines(shell: *Shell, descriptor: i64, count: i64, delim: u8) -> u8[] {
 }
 
 struct Line {
-    chars: u8[]
+    data: u8[]
     escaped: bool[]
     complete: bool
 }
 
 fn read_line(shell: *Shell, descriptor: i64, options: ReadOptions) -> Line {
-    var chars: u8[] = []
+    var data: u8[] = []
     var escaped: bool[] = []
     let input = shell.input(descriptor)
     defer input.give_back()
     var pending_escape = false
+    let encoding = shell.encoding() when options.count > 0 else chars.Encoding.Bytes
+    var taken = 0
+    var missing = 0
     for {
-        if options.count >= 0 && chars.len >= options.count {
-            return Line { chars, escaped, complete: true }
+        if options.count >= 0 && taken >= options.count && missing == 0 {
+            return Line { data, escaped, complete: true }
         }
-        let byte = input.next_input() ?? return Line { chars, escaped, complete: false }
+        let byte = input.next_input() ?? return Line { data, escaped, complete: false }
         if pending_escape {
             pending_escape = false
             if byte == '\n' {
                 continue
             }
-            chars.push(byte)
+            data.push(byte)
             escaped.push(true)
+            taken += 1
             continue
         }
         if !options.exact && i64(byte) == options.delim {
-            return Line { chars, escaped, complete: true }
+            return Line { data, escaped, complete: true }
         }
         if byte == '\\' && !options.raw {
             pending_escape = true
             continue
         }
-        chars.push(byte)
+        data.push(byte)
         escaped.push(false)
+        if missing > 0 && byte & 0xC0 == 0x80 {
+            missing -= 1
+            continue
+        }
+        taken += 1
+        missing = encoding.trailing(byte)
     }
 }
 
@@ -1807,7 +1819,8 @@ fn split_read(shell: *Shell, line: str, escaped: bool[], max: i64) -> str[] {
     var out: str[] = []
     var index = 0
     let length = line.len
-    let is_sep = fn(position: i64) -> bool { !escaped[position] && text.index_byte(ifs, line[position]) >= 0 }
+    let encoding = shell.encoding_of_text(ifs)
+    let is_sep = fn(position: i64) -> bool { !escaped[position] && encoding.is_among(line, position, ifs) }
     let is_white = fn(position: i64) -> bool { is_sep(position) && is_ifs_space(line[position]) }
     for index < length && is_white(index) {
         index += 1
@@ -1820,24 +1833,24 @@ fn split_read(shell: *Shell, line: str, escaped: bool[], max: i64) -> str[] {
             }
             var first = index
             for first < end && !is_sep(first) {
-                first += 1
+                first += encoding.width_at(line, first)
             }
-            if first == end - 1 && !is_white(first) {
-                end -= 1
+            if first < end && first + encoding.width_at(line, first) == end && !is_white(first) {
+                end = first
             }
             out.push(line[index..end])
             return out
         }
         let start = index
         for index < length && !is_sep(index) {
-            index += 1
+            index += encoding.width_at(line, index)
         }
         out.push(line[start..index])
         for index < length && is_white(index) {
             index += 1
         }
         if index < length && is_sep(index) && !is_white(index) {
-            index += 1
+            index += encoding.width_at(line, index)
             for index < length && is_white(index) {
                 index += 1
             }

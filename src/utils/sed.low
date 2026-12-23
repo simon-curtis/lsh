@@ -1,3 +1,4 @@
+import chars
 import host
 import regexp
 import std/io
@@ -35,7 +36,10 @@ struct SedCmd {
     occurrence: i64 = 1
     print: bool = false
     write: str = ""
+    /// What `y` makes of each byte, when it changes only bytes.
     map: u8[] = []
+    /// What `y` makes of each character, when some take more than a byte.
+    letters: [str: str] = [:]
     active: bool = false
     zero_done: bool = false
     end_line: i64 = 0
@@ -52,6 +56,7 @@ struct SedParser {
     s: str
     i: i64
     extended: bool
+    encoding: chars.Encoding
     sed: SedProgram
     blocks: i64[]
 }
@@ -126,6 +131,7 @@ fn sp_regex(parser: *SedParser, source: str, flags: str) -> i64 {
         grammar: SedExtended when parser.extended else Sed
         ignore_case: text.contains(flags, "I")
         multiline: text.contains(flags, "M")
+        encoding: parser.encoding
     }
     let compiled = regexp.compile(source, options) catch {
         Invalid(message) => {
@@ -334,15 +340,24 @@ fn sp_transliterate(parser: *SedParser, mut cmd: SedCmd) {
     parser.i += 1
     let from = sp_unescape(parser.sp_delimited(delimiter, false) ?? "")
     let target = sp_unescape(parser.sp_delimited(delimiter, false) ?? "")
-    if from.len != target.len {
-        parser.sp_fail("strings for `y' command are different lengths")
+    let sources = parser.encoding.split(str(from))
+    let targets = parser.encoding.split(str(target))
+    if sources.len != targets.len {
+        parser.sp_fail("'y' command strings have different lengths")
+        return
+    }
+    if from.len != sources.len || target.len != targets.len {
+        for index, letter in sources {
+            cmd.letters[letter] = cmd.letters[letter] ?? targets[index]
+        }
         return
     }
     for byte in 0..256 {
         cmd.map.push(u8(byte))
     }
-    for index, byte in from {
-        cmd.map[byte] = target[index]
+    for step in 0..from.len {
+        let index = step when parser.encoding == Bytes else from.len - 1 - step
+        cmd.map[from[index]] = target[index]
     }
 }
 
@@ -461,8 +476,8 @@ fn sp_command(parser: *SedParser) {
     }
 }
 
-fn sed_parse(script: str, extended: bool) -> SedProgram {
-    let parser = new(SedParser { s: script, i: 0, extended, sed: SedProgram { cmds: [], regexes: [], quiet: false, problem: "" }, blocks: [] })
+fn sed_parse(script: str, extended: bool, encoding: chars.Encoding) -> SedProgram {
+    let parser = new(SedParser { s: script, i: 0, extended, encoding, sed: SedProgram { cmds: [], regexes: [], quiet: false, problem: "" }, blocks: [] })
     for !sp_eof(parser) && parser.sed.problem.len == 0 {
         let byte = sp_peek(parser)
         if byte == ' ' || byte == '\t' || byte == '\n' || byte == ';' {
@@ -536,6 +551,7 @@ fn si_last(src_in: *SedInput) -> bool {
 
 struct Sed {
     t: *Tool
+    encoding: chars.Encoding
     prog: SedProgram
     input: *SedInput
     out: *host.Out
@@ -618,7 +634,8 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
     if text.starts_with(script, "#n\n") || script == "#n" {
         quiet = true
     }
-    var prog = sed_parse(script, extended)
+    let encoding = utility.encoding()
+    var prog = sed_parse(script, extended, encoding)
     if prog.problem.len > 0 {
         utility.warn(prog.problem)
         return utility.give_up(1)
@@ -628,7 +645,7 @@ fn sed_main(context: host.Io, args: str[]) -> i64 {
         files = ["-"]
     }
     let sed = new(Sed {
-        t: utility, prog, input: sed_input(utility, [], delim), out: utility.o, ps: "", held: [""], line: 0, chomped: true, appends: [],
+        t: utility, encoding, prog, input: sed_input(utility, [], delim), out: utility.o, ps: "", held: [""], line: 0, chomped: true, appends: [],
         replaced: false, last_re: -1, quit: false, exit: 0, missing: false, writers: [:], line_width: width
     })
     if !sed.sed_open_writers() {
@@ -1017,6 +1034,10 @@ fn sed_cycle(sed: *Sed) -> u8 {
             }
             'F' => sed.sed_emit(sed.out, "-" when sed.input.next_file == 0 else sed.input.files[sed.input.next_file - 1], true)
             'y' => {
+                if cmd.letters.len > 0 {
+                    sed.sed_transliterate(cmd.letters)
+                    continue
+                }
                 let out = bytes(sed.ps)
                 for index in 0..out.len {
                     out[index] = cmd.map[out[index]]
@@ -1031,6 +1052,14 @@ fn sed_cycle(sed: *Sed) -> u8 {
         }
     }
     ' '
+}
+
+fn sed_transliterate(sed: *Sed, letters: [str: str]) {
+    var out: u8[] = []
+    for letter in sed.encoding.split(sed.ps) {
+        text.append(mut out, letters[letter] ?? letter)
+    }
+    sed.ps = str(out)
 }
 
 fn sed_substitute(sed: *Sed, cmd: SedCmd) {
@@ -1051,7 +1080,7 @@ fn sed_substitute(sed: *Sed, cmd: SedCmd) {
         if names_groups {
             groups = regexp.groups(compiled, sed.ps, matched)
         }
-        out += sed.ps[position..matched.start] + sed_expand(cmd.pieces, sed.ps, groups)
+        out += sed.ps[position..matched.start] + sed.encoding.sed_expand(cmd.pieces, sed.ps, groups)
         position = matched.end
         changed = true
     }
@@ -1076,7 +1105,7 @@ fn names_group(piece: SedPiece) -> bool {
     }
 }
 
-fn sed_expand(pieces: SedPiece[], input: str, groups: regexp.Span?[]) -> str {
+fn sed_expand(encoding: chars.Encoding, pieces: SedPiece[], input: str, groups: regexp.Span?[]) -> str {
     var out = ""
     var mode: u8 = 'E'
     var once: u8 = ' '
@@ -1098,14 +1127,14 @@ fn sed_expand(pieces: SedPiece[], input: str, groups: regexp.Span?[]) -> str {
             continue
         }
         if mode == 'U' {
-            part = text.upper(part)
+            part = encoding.upper(part)
         } else if mode == 'L' {
-            part = text.lower(part)
+            part = encoding.lower(part)
         }
         if once == 'u' {
-            part = text.upper(part[..1]) + part[1..]
+            part = encoding.capitalize(part)
         } else if once == 'l' {
-            part = text.lower(part[..1]) + part[1..]
+            part = encoding.uncapitalize(part)
         }
         once = ' '
         out += part

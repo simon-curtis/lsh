@@ -1,3 +1,4 @@
+import chars
 import host
 import regexp
 import std/math
@@ -181,10 +182,15 @@ fn ak_format(awk: *Awk, fmt: str, args: AwkCell[]) -> str {
 }
 
 fn awk_pad(content: str, piece: AwkPiece) -> str {
-    if piece.width <= content.len {
+    content.awk_fill(content.len, piece)
+}
+
+/// Pads `content`, which is `width` characters wide, to the width of `piece`.
+fn awk_fill(content: str, width: i64, piece: AwkPiece) -> str {
+    if piece.width <= width {
         return content
     }
-    let fill = text.repeat(" ", piece.width - content.len)
+    let fill = text.repeat(" ", piece.width - width)
     content + fill when piece.left else fill + content
 }
 
@@ -197,22 +203,29 @@ fn awk_pad_number(sign: str, digits: str, piece: AwkPiece, zero_ok: bool) -> str
     awk_pad(sign + digits, piece)
 }
 
+/// The character that `%c` shows for `cell`: the one a number stands for, or the first of a string.
+fn ak_letter(awk: *Awk, cell: AwkCell) -> str {
+    if cell.kind != 1 {
+        let content = awk.ak_text(cell)
+        return awk.encoding.first(content) when content.len > 0 else "\0"
+    }
+    let code = awk_to_int(cell.n)
+    if awk.encoding == Utf8 && code >= 128 && code < chars.raw_base && !(code >= 0xD800 && code < 0xE000) {
+        return chars.spell(code)
+    }
+    str([u8(code & 255)])
+}
+
 fn ak_convert(awk: *Awk, piece: AwkPiece, cell: AwkCell) -> str {
     match piece.verb {
         's' => {
-            var content = awk.ak_text(cell)
-            if piece.precision >= 0 && piece.precision < content.len {
-                content = content[..piece.precision]
-            }
-            return awk_pad(content, piece)
+            let content = awk.ak_text(cell)
+            let shown = content[..awk.encoding.offset_of(content, piece.precision)] when piece.precision >= 0 else content
+            return shown.awk_fill(awk.encoding.count(shown), piece)
         }
         'c' => {
-            if cell.kind == 1 {
-                let code = awk_to_int(cell.n)
-                return awk_pad(str([u8(code & 255)]), piece)
-            }
-            let content = awk.ak_text(cell)
-            return awk_pad(content[..1] when content.len > 0 else str([u8(0)]), piece)
+            let letter = awk.ak_letter(cell)
+            return letter.awk_fill(awk.encoding.count(letter), piece)
         }
         _ => {}
     }
@@ -594,11 +607,37 @@ fn ak_array_arg(awk: *Awk, expression: AwkExpr) -> *AwkArray? {
     }
 }
 
+const long_text = 256
+
+/// The encoding to read `content` with, which is bytes for a long ASCII text.
+fn ak_encoding(awk: *Awk, content: str) -> chars.Encoding {
+    if awk.encoding == Bytes || content.len < long_text {
+        return awk.encoding
+    }
+    if content.len != awk.plain.len || content != awk.plain {
+        if !text.is_ascii(content) {
+            return awk.encoding
+        }
+        awk.plain = content
+    }
+    chars.Encoding.Bytes
+}
+
+/// The number of characters in `content`.
+fn ak_count(awk: *Awk, content: str) -> AwkCell {
+    awk_num(f64(awk.ak_encoding(content).count(content)))
+}
+
+/// The place, counted in characters from 1, of the byte at `offset` in `content`.
+fn ak_ordinal(awk: *Awk, content: str, offset: i64) -> AwkCell {
+    awk_num(f64(awk.encoding.count(content[..offset]) + 1))
+}
+
 fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
     match identifier {
         Length => {
             if args.len == 0 {
-                return awk_num(f64(awk.ak_record_text().len))
+                return awk.ak_count(awk.ak_record_text())
             }
             match args[0] {
                 Var(variable) => {
@@ -613,7 +652,7 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
                 }
                 _ => {}
             }
-            awk_num(f64(awk.ak_arg_text(args, 0).len))
+            awk.ak_count(awk.ak_arg_text(args, 0))
         }
         Substr => {
             let content = awk.ak_arg_text(args, 0)
@@ -629,19 +668,19 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
                 }
                 count = awk_to_int(awk_trunc(number))
             }
-            if start > content.len {
-                return awk_str("")
-            }
-            let end = content.len when count >= content.len - start + 1 else start - 1 + count
-            awk_str(content[start - 1..end])
+            let encoding = awk.ak_encoding(content)
+            let rest = content[encoding.offset_of(content, start - 1)..]
+            awk_str(rest[..encoding.offset_of(rest, count)])
         }
         Index => {
-            let content = awk.ak_arg_text(args, 0)
-            let needle = awk.ak_arg_text(args, 1)
+            var content = awk.ak_arg_text(args, 0)
+            var needle = awk.ak_arg_text(args, 1)
             if awk.ignore_case {
-                return awk_num(f64(text.index(text.lower(content), text.lower(needle)) + 1))
+                content = awk.encoding.lower(content)
+                needle = awk.encoding.lower(needle)
             }
-            awk_num(f64(text.index(content, needle) + 1))
+            let found = text.index(content, needle)
+            awk_num(0.0) when found < 0 else awk.ak_ordinal(content, found)
         }
         Split => awk.ak_split_builtin(args)
         Sub => awk.ak_substitute(args, false)
@@ -669,8 +708,8 @@ fn ak_builtin(awk: *Awk, identifier: AwkBuiltin, args: AwkExpr[]) -> AwkCell {
             awk.ak_seed(seed)
             awk_num(previous)
         }
-        Tolower => awk_str(text.lower(awk.ak_arg_text(args, 0)))
-        Toupper => awk_str(text.upper(awk.ak_arg_text(args, 0)))
+        Tolower => awk_str(awk.encoding.lower(awk.ak_arg_text(args, 0)))
+        Toupper => awk_str(awk.encoding.upper(awk.ak_arg_text(args, 0)))
         System => {
             let cmd = awk.ak_arg_text(args, 0)
             awk_num(f64(awk.ak_shell(cmd, awk.t.x.stdin, awk.t.x.stdout)))
@@ -901,7 +940,7 @@ fn ak_split_builtin(awk: *Awk, args: AwkExpr[]) -> AwkCell {
     }
     let splitter = chosen ?? return awk_num(0.0)
     var pieces: str[] = []
-    awk_split_text(content, mut pieces, splitter)
+    awk.encoding.awk_split_text(content, mut pieces, splitter)
     arr.m = [:]
     for index, piece in pieces {
         arr.m["{index + 1}"] = awk_strnum(piece)
@@ -1044,21 +1083,21 @@ fn ak_match(awk: *Awk, args: AwkExpr[]) -> AwkCell {
         awk.globals[awk_rlength] = awk_num(-1.0)
         return awk_num(0.0)
     }
-    let start = f64(matched.start + 1)
-    awk.globals[awk_rstart] = awk_num(start)
-    awk.globals[awk_rlength] = awk_num(f64(matched.end - matched.start))
+    let start = awk.ak_ordinal(content, matched.start)
+    awk.globals[awk_rstart] = start
+    awk.globals[awk_rlength] = awk.ak_count(content[matched.start..matched.end])
     match arr {
         some(groups) => {
             for group_index, group in regexp.groups(compiled, content, matched) {
                 let span = group ?? continue
                 groups.m["{group_index}"] = awk_strnum(content[span.start..span.end])
-                groups.m["{group_index}{awk.format.subsep}start"] = awk_num(f64(span.start + 1))
-                groups.m["{group_index}{awk.format.subsep}length"] = awk_num(f64(span.end - span.start))
+                groups.m["{group_index}{awk.format.subsep}start"] = awk.ak_ordinal(content, span.start)
+                groups.m["{group_index}{awk.format.subsep}length"] = awk.ak_count(content[span.start..span.end])
             }
         }
         none => {}
     }
-    awk_num(start)
+    start
 }
 
 fn ak_strftime(awk: *Awk, args: AwkExpr[]) -> AwkCell {
@@ -1238,7 +1277,7 @@ fn awk_main(context: host.Io, args: str[]) -> i64 {
         texts.push(operands[0])
         operands = operands[1..]
     }
-    let prog = awk_parse(text.join(texts, "\n"), sources) catch {
+    let prog = awk_parse(utility.encoding(), text.join(texts, "\n"), sources) catch {
         Rejected(message, status) => {
             utility.o.flush()
             sys.write_all(context.stderr, bytes(message + "\n")) or {}

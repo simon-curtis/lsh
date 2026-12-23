@@ -897,7 +897,7 @@ fn run_case(shell: *Shell, subject: syntax.Word, arms: syntax.Arm[]) -> i64 {
                 let pat = shell.expand_pattern(pattern_word) catch {
                     failure => return shell.fault_status(failure)
                 }
-                if matches(pat, value, shell.opts.extglob, shell.opts.nocasematch) {
+                if shell.glob_match(pat, value) {
                     hit = true
                     break
                 }

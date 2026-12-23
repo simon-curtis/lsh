@@ -1,129 +1,75 @@
+import chars
 import std/slices
-import std/text
 
 fn sort_names(mut names: str[]) {
     slices.sort(mut names)
 }
 
-fn fold_byte(byte: u8, fold: bool) -> u8 {
-    text.lower_byte(byte) when fold else byte
-}
-
-struct ClassMatch {
-    matched: bool
-    next: i64
-}
-
-/// Matches `byte` against the bracket expression opening at `position` in `pattern`, or returns `next < 0` when the bracket is not closed.
-fn glob_class(pattern: str, position: i64, byte: u8, fold: bool) -> ClassMatch {
-    var index = position + 1
-    var negate = false
-    if index < pattern.len && (pattern[index] == '!' || pattern[index] == '^') {
-        negate = true
-        index += 1
-    }
-    var matched = false
-    var first = true
-    for index < pattern.len {
-        if pattern[index] == ']' && !first {
-            return ClassMatch { matched: matched != negate, next: index + 1 }
-        }
-        first = false
-        if pattern[index] == '[' && index + 1 < pattern.len && pattern[index + 1] == ':' {
-            let close = text.index(pattern[index + 2..], ":]")
-            if close >= 0 {
-                let members = class_members(pattern[index + 2..index + 2 + close]) ?? []
-                for member in members {
-                    if fold_byte(member, fold) == fold_byte(byte, fold) {
-                        matched = true
-                    }
-                }
-                index += close + 4
-                continue
-            }
-        }
-        var range_start = pattern[index]
-        if range_start == '\\' && index + 1 < pattern.len {
-            index += 1
-            range_start = pattern[index]
-        }
-        index += 1
-        if index + 1 < pattern.len && pattern[index] == '-' && pattern[index + 1] != ']' {
-            var range_end = pattern[index + 1]
-            index += 2
-            if range_end == '\\' && index < pattern.len {
-                range_end = pattern[index]
-                index += 1
-            }
-            let folded = fold_byte(byte, fold)
-            if byte >= range_start && byte <= range_end || folded >= fold_byte(range_start, fold) && folded <= fold_byte(range_end, fold) {
-                matched = true
-            }
-            continue
-        }
-        if fold_byte(range_start, fold) == fold_byte(byte, fold) {
-            matched = true
-        }
-    }
-    ClassMatch { matched: false, next: -1 }
-}
-
 /// Whether `name` matches the shell pattern `pattern`, as fnmatch does without flags; `fold` ignores case.
-fn glob_match(pattern: str, name: str, fold: bool) -> bool {
+fn glob_match(encoding: chars.Encoding, pattern: str, name: str, fold: bool) -> bool {
     var pattern_index = 0
     var name_index = 0
-    var star_p = -1
-    var star_n = 0
+    var star_pattern = -1
+    var star_name = 0
     for name_index < name.len {
-        if pattern_index < pattern.len {
-            let byte = pattern[pattern_index]
-            if byte == '*' {
-                star_p = pattern_index
-                star_n = name_index
-                pattern_index += 1
-                continue
-            }
-            if byte == '?' {
-                pattern_index += 1
-                name_index += 1
-                continue
-            }
-            if byte == '[' {
-                let class = glob_class(pattern, pattern_index, name[name_index], fold)
-                if class.next >= 0 {
-                    if class.matched {
-                        pattern_index = class.next
-                        name_index += 1
-                        continue
-                    }
-                } else if name[name_index] == '[' {
-                    pattern_index += 1
-                    name_index += 1
-                    continue
-                }
-            } else {
-                var lit = byte
-                var width = 1
-                if byte == '\\' && pattern_index + 1 < pattern.len {
-                    lit = pattern[pattern_index + 1]
-                    width = 2
-                }
-                if fold_byte(lit, fold) == fold_byte(name[name_index], fold) {
-                    pattern_index += width
-                    name_index += 1
-                    continue
-                }
-            }
+        if pattern_index < pattern.len && pattern[pattern_index] == '*' {
+            pattern_index += 1
+            star_pattern = pattern_index
+            star_name = name_index
+            continue
         }
-        if star_p < 0 {
+        if star_pattern >= 0 && star_name == name_index && !may_start(pattern, pattern_index, name[name_index], fold) {
+            star_name += encoding.width_at(name, name_index)
+            name_index = star_name
+            continue
+        }
+        let letter = encoding.letter_at(name, name_index)
+        let end = encoding.glob_step(pattern, pattern_index, letter.code, fold)
+        if end > 0 {
+            pattern_index = end
+            name_index += letter.width
+            continue
+        }
+        if star_pattern < 0 {
             return false
         }
-        star_n += 1
-        name_index = star_n
-        pattern_index = star_p + 1
+        star_name += encoding.width_at(name, star_name)
+        name_index = star_name
+        pattern_index = star_pattern
     }
     for pattern_index < pattern.len && pattern[pattern_index] == '*' {
         pattern_index += 1
     }
     pattern_index == pattern.len
+}
+
+/// Whether the part of `pattern` at `position` may match a character that starts with `lead`.
+fn may_start(pattern: str, position: i64, lead: u8, fold: bool) -> bool {
+    if position >= pattern.len {
+        return false
+    }
+    let byte = pattern[position]
+    byte == lead || byte == '?' || byte == '[' || byte == '\\' || fold
+}
+
+/// The index after the part of `pattern` at `position` that matches the character `code`, or 0 when it does not match.
+fn glob_step(encoding: chars.Encoding, pattern: str, position: i64, code: i64, fold: bool) -> i64 {
+    if position >= pattern.len {
+        return 0
+    }
+    if pattern[position] == '?' {
+        return position + 1
+    }
+    if pattern[position] == '[' {
+        let brackets = encoding.bracket(pattern, position, code, fold)
+        if brackets.end > 0 {
+            return brackets.end when brackets.hit else 0
+        }
+    }
+    let start = position + 1 when pattern[position] == '\\' && position + 1 < pattern.len else position
+    let wanted = encoding.letter_at(pattern, start)
+    if wanted.code == code || fold && chars.same_fold(wanted.code, code) {
+        return start + wanted.width
+    }
+    0
 }

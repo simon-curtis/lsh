@@ -1,10 +1,18 @@
+import chars
 import host
 import std/sys
 import std/text
 
+/// How glob patterns read text.
+pub struct Matching {
+    pub encoding: chars.Encoding
+    pub extglob: bool
+    pub nocase: bool
+}
+
 /// Whether the glob `pattern` matches all of `subject`. A backslash in `pattern` quotes the next character.
-pub fn matches(pattern: str, subject: str, extglob: bool, nocase: bool) -> bool {
-    glob_at(pattern, 0, subject, 0, extglob, nocase)
+pub fn matches(rules: Matching, pattern: str, subject: str) -> bool {
+    rules.glob_at(pattern, 0, subject, 0)
 }
 
 /// Whether `pattern` holds an unquoted `*`, `?`, `[` or extended glob.
@@ -72,20 +80,7 @@ pub fn quote(subject: str) -> str {
     str(out)
 }
 
-fn char_len(subject: str, index: i64) -> i64 {
-    let byte = subject[index]
-    var length = 1
-    if byte >= 0xF0 {
-        length = 4
-    } else if byte >= 0xE0 {
-        length = 3
-    } else if byte >= 0xC0 {
-        length = 2
-    }
-    length when index + length <= subject.len else 1
-}
-
-fn glob_at(pattern: str, pattern_start: i64, subject: str, subject_start: i64, extglob: bool, nocase: bool) -> bool {
+fn glob_at(rules: Matching, pattern: str, pattern_start: i64, subject: str, subject_start: i64) -> bool {
     var pattern_index = pattern_start
     var subject_index = subject_start
     for {
@@ -93,38 +88,38 @@ fn glob_at(pattern: str, pattern_start: i64, subject: str, subject_start: i64, e
             return subject_index == subject.len
         }
         let byte = pattern[pattern_index]
-        if extglob && pattern_index + 1 < pattern.len && pattern[pattern_index + 1] == '(' && (byte == '@' || byte == '*' || byte == '+' || byte == '?' || byte == '!') {
+        if rules.extglob && pattern_index + 1 < pattern.len && pattern[pattern_index + 1] == '(' && (byte == '@' || byte == '*' || byte == '+' || byte == '?' || byte == '!') {
             let close = group_end(pattern, pattern_index + 1)
             if close < 0 {
                 return subject[subject_index..] == pattern[pattern_index..]
             }
-            return extended(pattern, pattern_index, close, subject, subject_index, extglob, nocase)
+            return rules.extended(pattern, pattern_index, close, subject, subject_index)
         }
         if byte == '*' {
-            for pattern_index < pattern.len && pattern[pattern_index] == '*' && !(extglob && pattern_index + 1 < pattern.len && pattern[pattern_index + 1] == '(') {
+            for pattern_index < pattern.len && pattern[pattern_index] == '*' && !(rules.extglob && pattern_index + 1 < pattern.len && pattern[pattern_index + 1] == '(') {
                 pattern_index += 1
             }
             if pattern_index >= pattern.len {
                 return true
             }
             let next = pattern[pattern_index]
-            let fixed = !nocase && is_ordinary(next) && !(extglob && pattern_index + 1 < pattern.len && pattern[pattern_index + 1] == '(')
+            let fixed = !rules.nocase && is_ordinary(next) && !(rules.extglob && pattern_index + 1 < pattern.len && pattern[pattern_index + 1] == '(')
             var offset = subject_index
             for offset <= subject.len {
                 if fixed && (offset == subject.len || subject[offset] != next) {
                     if offset == subject.len {
                         break
                     }
-                    offset += char_len(subject, offset)
+                    offset += rules.encoding.width_at(subject, offset)
                     continue
                 }
-                if glob_at(pattern, pattern_index, subject, offset, extglob, nocase) {
+                if rules.glob_at(pattern, pattern_index, subject, offset) {
                     return true
                 }
                 if offset == subject.len {
                     break
                 }
-                offset += char_len(subject, offset)
+                offset += rules.encoding.width_at(subject, offset)
             }
             return false
         }
@@ -133,31 +128,30 @@ fn glob_at(pattern: str, pattern_start: i64, subject: str, subject_start: i64, e
         }
         if byte == '?' {
             pattern_index += 1
-            subject_index += char_len(subject, subject_index)
+            subject_index += rules.encoding.width_at(subject, subject_index)
             continue
         }
+        let letter = rules.encoding.letter_at(subject, subject_index)
         if byte == '[' {
-            let result = bracket(pattern, pattern_index, subject[subject_index], nocase)
+            let result = rules.encoding.bracket(pattern, pattern_index, letter.code, rules.nocase)
             if result.end > 0 {
                 if !result.hit {
                     return false
                 }
                 pattern_index = result.end
-                subject_index += 1
+                subject_index += letter.width
                 continue
             }
         }
-        var want = byte
         if byte == '\\' && pattern_index + 1 < pattern.len {
             pattern_index += 1
-            want = pattern[pattern_index]
         }
-        let got = subject[subject_index]
-        if want != got && !(nocase && text.lower_byte(want) == text.lower_byte(got)) {
+        let wanted = rules.encoding.letter_at(pattern, pattern_index)
+        if wanted.code != letter.code && !(rules.nocase && chars.same_fold(wanted.code, letter.code)) {
             return false
         }
-        pattern_index += 1
-        subject_index += 1
+        pattern_index += wanted.width
+        subject_index += letter.width
     }
 }
 
@@ -209,34 +203,34 @@ fn alternatives(body: str) -> str[] {
     out
 }
 
-fn any_alt(alts: str[], subject: str, extglob: bool, nocase: bool) -> bool {
+fn any_alt(rules: Matching, alts: str[], subject: str) -> bool {
     for alternative in alts {
-        if glob_at(alternative, 0, subject, 0, extglob, nocase) {
+        if rules.glob_at(alternative, 0, subject, 0) {
             return true
         }
     }
     false
 }
 
-fn extended(pattern: str, position: i64, close: i64, subject: str, subject_index: i64, extglob: bool, nocase: bool) -> bool {
+fn extended(rules: Matching, pattern: str, position: i64, close: i64, subject: str, subject_index: i64) -> bool {
     let kind = pattern[position]
     let alts = alternatives(pattern[position + 2..close])
     let rest = pattern[close + 1..]
     match kind {
         '@' => {
             for end in subject_index..subject.len + 1 {
-                if any_alt(alts, subject[subject_index..end], extglob, nocase) && glob_at(rest, 0, subject, end, extglob, nocase) {
+                if rules.encoding.is_boundary(subject, end) && rules.any_alt(alts, subject[subject_index..end]) && rules.glob_at(rest, 0, subject, end) {
                     return true
                 }
             }
             false
         }
         '?' => {
-            if glob_at(rest, 0, subject, subject_index, extglob, nocase) {
+            if rules.glob_at(rest, 0, subject, subject_index) {
                 return true
             }
             for end in subject_index..subject.len + 1 {
-                if any_alt(alts, subject[subject_index..end], extglob, nocase) && glob_at(rest, 0, subject, end, extglob, nocase) {
+                if rules.encoding.is_boundary(subject, end) && rules.any_alt(alts, subject[subject_index..end]) && rules.glob_at(rest, 0, subject, end) {
                     return true
                 }
             }
@@ -244,100 +238,24 @@ fn extended(pattern: str, position: i64, close: i64, subject: str, subject_index
         }
         '!' => {
             for end in subject_index..subject.len + 1 {
-                if !any_alt(alts, subject[subject_index..end], extglob, nocase) && glob_at(rest, 0, subject, end, extglob, nocase) {
+                if rules.encoding.is_boundary(subject, end) && !rules.any_alt(alts, subject[subject_index..end]) && rules.glob_at(rest, 0, subject, end) {
                     return true
                 }
             }
             false
         }
         _ => {
-            if kind == '*' && glob_at(rest, 0, subject, subject_index, extglob, nocase) {
+            if kind == '*' && rules.glob_at(rest, 0, subject, subject_index) {
                 return true
             }
             let again = "*(" + pattern[position + 2..close] + ")" + rest
             for end in subject_index + 1..subject.len + 1 {
-                if any_alt(alts, subject[subject_index..end], extglob, nocase) && glob_at(again, 0, subject, end, extglob, nocase) {
+                if rules.encoding.is_boundary(subject, end) && rules.any_alt(alts, subject[subject_index..end]) && rules.glob_at(again, 0, subject, end) {
                     return true
                 }
             }
             false
         }
-    }
-}
-
-struct Bracket {
-    /// The index after the closing `]`, or 0 when the bracket is not well formed.
-    end: i64
-    hit: bool
-}
-
-fn bracket(pattern: str, open: i64, byte: u8, nocase: bool) -> Bracket {
-    var index = open + 1
-    var negate = false
-    if index < pattern.len && (pattern[index] == '!' || pattern[index] == '^') {
-        negate = true
-        index += 1
-    }
-    var hit = false
-    var first = true
-    for index < pattern.len {
-        var current = pattern[index]
-        if current == ']' && !first {
-            return Bracket { end: index + 1, hit: hit != negate }
-        }
-        first = false
-        if current == '[' && index + 1 < pattern.len && pattern[index + 1] == ':' {
-            let close = text.index(pattern[index + 2..], ":]")
-            if close >= 0 {
-                let name = pattern[index + 2..index + 2 + close]
-                if in_class(name, byte) || (nocase && (in_class(name, text.lower_byte(byte)) || in_class(name, byte - 32 when byte >= 'a' && byte <= 'z' else byte))) {
-                    hit = true
-                }
-                index += close + 4
-                continue
-            }
-        }
-        if current == '\\' && index + 1 < pattern.len {
-            index += 1
-            current = pattern[index]
-        }
-        if index + 2 < pattern.len && pattern[index + 1] == '-' && pattern[index + 2] != ']' {
-            var high = pattern[index + 2]
-            var skip = 3
-            if high == '\\' && index + 3 < pattern.len {
-                high = pattern[index + 3]
-                skip = 4
-            }
-            if (byte >= current && byte <= high) || (nocase && text.lower_byte(byte) >= text.lower_byte(current) && text.lower_byte(byte) <= text.lower_byte(high)) {
-                hit = true
-            }
-            index += skip
-            continue
-        }
-        if current == byte || (nocase && text.lower_byte(current) == text.lower_byte(byte)) {
-            hit = true
-        }
-        index += 1
-    }
-    Bracket { end: 0, hit: false }
-}
-
-fn in_class(name: str, byte: u8) -> bool {
-    match name {
-        "alpha" => (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
-        "digit" => byte >= '0' && byte <= '9'
-        "alnum" => (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9')
-        "upper" => byte >= 'A' && byte <= 'Z'
-        "lower" => byte >= 'a' && byte <= 'z'
-        "space" => byte == ' ' || (byte >= 9 && byte <= 13)
-        "blank" => byte == ' ' || byte == '\t'
-        "punct" => (byte >= 33 && byte <= 47) || (byte >= 58 && byte <= 64) || (byte >= 91 && byte <= 96) || (byte >= 123 && byte <= 126)
-        "print" => byte >= 32 && byte < 127
-        "graph" => byte > 32 && byte < 127
-        "cntrl" => byte < 32 || byte == 127
-        "xdigit" => (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F')
-        "word" => (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9') || byte == '_'
-        _ => false
     }
 }
 
@@ -348,6 +266,7 @@ pub struct GlobOptions {
     pub nocase: bool
     /// Sort the paths as the locale orders text, rather than by byte.
     pub collate: bool = false
+    pub encoding: chars.Encoding
 }
 
 /// The paths that `pattern` names, sorted, spelled as the shell spells them. Relative paths are resolved against `context.cwd`.
@@ -357,6 +276,7 @@ pub fn expand_paths(context: host.Io, pattern: str, options: GlobOptions) -> str
     if pattern.len > 0 && pattern[0] == '/' {
         bases = ["/"]
     }
+    let rules = Matching { encoding: options.encoding, extglob: options.extglob, nocase: options.nocase }
     let trailing = pattern.len > 0 && pattern[pattern.len - 1] == '/'
     for index, part in parts {
         let last = index == parts.len - 1 && !trailing
@@ -396,7 +316,7 @@ pub fn expand_paths(context: host.Io, pattern: str, options: GlobOptions) -> str
                     if name[0] == '.' && !options.dotglob && part[0] != '.' && !(part.len > 1 && part[0] == '\\' && part[1] == '.') {
                         continue
                     }
-                    if !matches(part, name, options.extglob, options.nocase) {
+                    if !rules.matches(part, name) {
                         continue
                     }
                     let path = join(base, name)
