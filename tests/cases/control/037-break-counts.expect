@@ -1,0 +1,53 @@
+status 0
+sh: line 1: break: 0: loop count out of range
+1
+[0] -c: for item in 1 2; do for inner in 1 2; do break 0; echo no; done; echo no; done; echo $?
+1
+[0] script: for item in 1 2; do for inner in 1 2; do break 0; echo no; done; echo no; done; echo $?
+sh: line 1: continue: -1: loop count out of range
+1
+[0] -c: for item in 1 2; do continue -1; echo no; done; echo $?
+1
+[0] script: for item in 1 2; do continue -1; echo no; done; echo $?
+sh: line 1: break: 0: loop count out of range
+1
+[0] -c: for item in 1 2; do eval "break 0; echo no"; echo no; done; echo $?
+1
+[0] script: for item in 1 2; do eval "break 0; echo no"; echo no; done; echo $?
+sh: line 1: break: 0: loop count out of range
+[1] -c: set -e; for item in 1 2; do break 0; done; echo no
+[1] script: set -e; for item in 1 2; do break 0; done; echo no
+sh: line 1: break: bad: numeric argument required
+[2] -c: for item in 1 2; do break bad; echo no; done; echo no
+[2] script: for item in 1 2; do break bad; echo no; done; echo no
+sh: line 1: continue: : numeric argument required
+[2] -c: f() { for item in 1 2; do continue ""; done; echo no; }; f; echo no
+[2] script: f() { for item in 1 2; do continue ""; done; echo no; }; f; echo no
+sh: line 1: break: bad: numeric argument required
+2
+[0] -c: (for item in 1 2; do break bad; done; echo no); echo $?
+2
+[0] script: (for item in 1 2; do break bad; done; echo no); echo $?
+sh: line 1: break: too many arguments
+[1] -c: for item in 1 2; do break 1 2; echo no; done; echo no
+echo $?
+2
+[0] script: for item in 1 2; do break 1 2; echo no; done; echo no
+echo $?
+sh: line 1: break: too many arguments
+1
+[0] -c: (for item in 1 2; do break 1 2; done; echo no); echo $?
+2
+[0] script: (for item in 1 2; do break 1 2; done; echo no); echo $?
+1
+[0] -c: value=$(for item in 1 2; do break 1 2; done 2>/dev/null; echo no); echo $? $value
+1
+[0] script: value=$(for item in 1 2; do break 1 2; done 2>/dev/null; echo no); echo $? $value
+0 1
+[0] -c: for item in 1 2; do break 9; done; echo $? $item
+0 1
+[0] script: for item in 1 2; do break 9; done; echo $? $item
+0
+[0] -c: until continue; do echo no; done; echo $?
+0
+[0] script: until continue; do echo no; done; echo $?

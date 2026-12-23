@@ -81,7 +81,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     child.tasks.held = child.hold_fds()
     let lone = lone_command(body)
     child.tasks.last_in_job = lone
-    child.tasks.runs_simple = lone_command(command)
+    child.enter_subshell(lone_command(command))
     spawn child.run_background(body, job.done)
     if group != none || lone {
         shell.await_start(job)
@@ -512,7 +512,7 @@ fn run_stages(shell: *Shell, pipeline: syntax.Pipeline) -> i64 {
             break
         }
         let child = shell.fork_state()
-        child.tasks.runs_simple = command.is_simple()
+        child.enter_subshell(command.is_simple())
         var ends: i64[] = []
         if index > 0 {
             child.fds[0] = reads[index - 1]
@@ -716,6 +716,7 @@ fn run_compound_body(shell: *Shell, body: *syntax.Compound) -> i64 {
 /// Runs `list` in a copy of the shell, so that its changes stay inside.
 pub fn subshell(shell: *Shell, list: *syntax.List) -> i64 {
     let child = shell.fork_state()
+    child.enter_subshell(false)
     let _ = child.run_list(list)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
@@ -725,6 +726,14 @@ pub fn subshell(shell: *Shell, list: *syntax.List) -> i64 {
     child.trapping.children.parent.count_end()
     shell.status = child.status
     child.status
+}
+
+/// Prepares a subshell that runs one simple command, or a compound one, which starts outside every loop.
+fn enter_subshell(shell: *Shell, simple: bool) {
+    shell.tasks.runs_simple = simple
+    if !simple {
+        shell.loops = 0
+    }
 }
 
 fn loop_flow(shell: *Shell) -> bool {
@@ -756,6 +765,9 @@ fn run_while(shell: *Shell, cond: *syntax.List, body: *syntax.List, until: bool)
         if shell.flow != Flow.Normal {
             if shell.loop_flow() {
                 status = shell.status when shell.flow == Flow.Exit else status
+                break
+            }
+            if (condition_status == 0) == until {
                 break
             }
             continue
@@ -856,6 +868,7 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
         }
     }
     let child = shell.fork_job()
+    child.enter_subshell(false)
     child.opts.interactive = false
     child.fds[0] = input.first
     child.fds[1] = output.second
@@ -2230,6 +2243,10 @@ pub fn run_text(shell: *Shell, src: str) -> bool {
                     shell.run_child_trap()
                 }
                 shell.end_abandon()
+                if shell.flow == Flow.Discard && shell.sources == 0 {
+                    shell.status = 2
+                    shell.flow = Flow.Normal
+                }
                 if shell.flow != Flow.Normal {
                     break
                 }

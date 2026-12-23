@@ -1083,18 +1083,35 @@ fn continue_builtin(shell: *Shell, argv: str[]) -> i64 {
     shell.loop_control(argv, false)
 }
 
+/// `break` and `continue`. A count that is not a number ends the shell, more arguments abandon the command line, and a count below 1 leaves every loop.
 fn loop_control(shell: *Shell, argv: str[], is_break: bool) -> i64 {
-    let count = shell.number_arg(argv, 1) ?? return 1
+    if shell.loops == 0 {
+        shell.error("{argv[0]}: only meaningful in a `for', `while', or `until' loop")
+        return 0
+    }
+    let count = shell.number_arg(argv, 1) ?? {
+        shell.flow = Flow.Discard when shell.opts.interactive else Flow.Exit
+        return 2
+    }
+    if argv.len > 2 {
+        shell.error("{argv[0]}: too many arguments")
+        return shell.discard()
+    }
     if count < 1 {
         shell.error("{argv[0]}: {count}: loop count out of range")
+        shell.flow = Flow.Exit when shell.opts.errexit && shell.quiet_errexit == 0 else Flow.Break(shell.loops)
         return 1
-    }
-    if shell.loops == 0 {
-        return 0
     }
     let levels = count when count <= shell.loops else shell.loops
     shell.flow = Flow.Break(levels) when is_break else Flow.Continue(levels)
     0
+}
+
+/// Abandons the command line with status 2. That ends a subshell, and a shell started with `-c`.
+fn discard(shell: *Shell) -> i64 {
+    let command = shell.invocation.reading == 'c'
+    shell.flow = Flow.Exit when command || shell.subshell > 0 else Flow.Discard
+    1 when command || shell.captures > 0 else 2
 }
 
 fn shift(shell: *Shell, argv: str[]) -> i64 {

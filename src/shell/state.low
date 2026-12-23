@@ -166,6 +166,8 @@ pub enum Flow {
     Abandon
     /// A rejected assignment or substitution abandons it as far, and there ends the shell under `set -e`.
     Reject
+    /// `break` or `continue` with arguments bash refuses abandons the line of the script itself, also from `eval` and a sourced file.
+    Discard
 }
 
 pub struct Options {

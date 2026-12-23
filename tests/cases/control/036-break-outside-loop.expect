@@ -1,0 +1,48 @@
+status 0
+break: only meaningful in a `for', `while', or `until' loop
+break 0
+continue: only meaningful in a `for', `while', or `until' loop
+continue 0
+break: only meaningful in a `for', `while', or `until' loop
+bad 0
+break: only meaningful in a `for', `while', or `until' loop
+in 0
+after 1
+break: only meaningful in a `for', `while', or `until' loop
+in 0
+after 2
+continue: only meaningful in a `for', `while', or `until' loop
+in 0
+after 1
+continue: only meaningful in a `for', `while', or `until' loop
+in 0
+after 2
+break: only meaningful in a `for', `while', or `until' loop
+in 0
+after 1
+break: only meaningful in a `for', `while', or `until' loop
+in 0
+after 2
+break: only meaningful in a `for', `while', or `until' loop
+sourced
+in 0
+break: only meaningful in a `for', `while', or `until' loop
+subshell 0
+after 1
+break: only meaningful in a `for', `while', or `until' loop
+subshell 0
+after 2
+inner 0
+inner 0
+continue: only meaningful in a `for', `while', or `until' loop
+stage 0
+continue: only meaningful in a `for', `while', or `until' loop
+stage 0
+break: only meaningful in a `for', `while', or `until' loop
+job 0
+break: only meaningful in a `for', `while', or `until' loop
+job 0
+capture 0 
+capture 0 
+simple 0
+simple 0
