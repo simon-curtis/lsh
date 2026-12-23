@@ -289,7 +289,8 @@ fn run_handing_off(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
         return shell.run_program(argv, extra)
     }
     var files: str[] = []
-    var temps: Temp[] = []
+    let mark = shell.scopes.len
+    shell.scopes.push(Scope { vars: [:], depth: shell.frames.len })
     let env: [str: str] = [:]
     for key, value in extra {
         env[key] = value
@@ -297,16 +298,16 @@ fn run_handing_off(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
     for handoff in matched {
         let path = shell.handoff_file() ?? {
             shell.error("handoff: cannot create a temporary file")
-            shell.drop_temporaries(temps)
+            shell.close_scopes(mark, env)
             discard_files(files)
             return 1
         }
         files.push(path)
         env[handoff.variable] = path
-        temps.push(shell.set_temporary(handoff.variable, path))
+        shell.give(handoff.variable, path)
     }
     let status = shell.run_program(argv, env)
-    shell.drop_temporaries(temps)
+    shell.close_scopes(mark, env)
     var directives: str[] = []
     for path in files {
         directives.push(text.trim(file_text(path) ?? ""))

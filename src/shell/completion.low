@@ -410,7 +410,7 @@ fn call_completion(shell: *Shell, name: str, word: str, context: CompLine?) -> s
     let command = comp_line.words[0] when comp_line.words.len > 0 else ""
     let previous = comp_line.words[comp_line.cword - 1] when comp_line.cword > 0 && comp_line.cword <= comp_line.words.len else ""
     let status = shell.status
-    shell.restart_completion = shell.call_function(callee, [name, command, word, previous]) == 124
+    shell.restart_completion = shell.call_function(callee, [name, command, word, previous], [:]) == 124
     if shell.flow != Flow.Exit {
         shell.flow = Flow.Normal
     }
@@ -497,13 +497,8 @@ fn variable_names(shell: *Shell, exported: bool, arrays: bool) -> str[] {
         seen[name] = true
         names.push(name)
     }
-    for name, variable in shell.globals {
+    for name, variable in shell.visible_vars() {
         add(name, variable)
-    }
-    for frame in shell.frames {
-        for name, variable in frame.vars {
-            add(name, variable)
-        }
     }
     names
 }

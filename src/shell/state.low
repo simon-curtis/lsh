@@ -25,6 +25,10 @@ pub struct Var {
     pub unset: bool = false
     /// Declared with `-n`: the value names the variable it stands for.
     pub nameref: bool = false
+    /// Made by `local` or `declare` in a function, so `unset` there leaves it local.
+    pub local: bool = false
+    /// Given to one command, as by `X=2 f`.
+    pub temporary: bool = false
     /// One past the highest index of an indexed array, or negative until it is counted, as it stays when it would pass the largest number. Writes that replace or remove elements set it back to -1.
     pub end: i64 = -1
     /// What an assignment sets when the shell computes the value on each read.
@@ -303,6 +307,8 @@ pub struct Shell {
     /// The names `dynamic` computes that `unset` made ordinary variables, in a map that subshells share and that is replaced rather than changed.
     ordinary: [str: bool] = [:]
     pub frames: Frame[]
+    /// The variables given to the commands that run, innermost last.
+    pub scopes: Scope[] = []
     pub top_positional: str[]
     pub functions: [str: *syntax.Function]
     /// Parsed arithmetic expressions by their text.
@@ -498,17 +504,10 @@ pub struct Hashed {
 
 /// Copies `shell` for a subshell. Variables, functions and descriptors are copied so changes stay inside it.
 pub fn fork_state(shell: *Shell) -> *Shell {
-    let globals: [str: *Var] = [:]
-    for key, variable in shell.globals {
-        globals[key] = copy_var(variable)
-    }
+    let globals = copy_vars(shell.globals)
     var frames: Frame[] = []
     for frame in shell.frames {
-        let vars: [str: *Var] = [:]
-        for key, variable in frame.vars {
-            vars[key] = copy_var(variable)
-        }
-        frames.push(Frame { vars, positional: frame.positional, name: frame.name, line: frame.line, file: frame.file, options: frame.options })
+        frames.push(Frame { vars: copy_vars(frame.vars), positional: frame.positional, name: frame.name, line: frame.line, file: frame.file, options: frame.options })
     }
     let functions: [str: *syntax.Function] = [:]
     for key, value in shell.functions {
@@ -548,6 +547,10 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.recent_arith = recent()
     child.patterns = [:]
     child.frames = frames
+    child.scopes = []
+    for scope in shell.scopes {
+        child.scopes.push(Scope { vars: copy_vars(scope.vars), depth: scope.depth, command: scope.command, slots: scope.slots })
+    }
     child.functions = functions
     let exported_functions: [str: bool] = [:]
     for key, value in shell.exported_functions {
@@ -620,6 +623,14 @@ fn copy_strs(items: str[]) -> str[] {
     out
 }
 
+fn copy_vars(vars: [str: *Var]) -> [str: *Var] {
+    let out: [str: *Var] = [:]
+    for key, variable in vars {
+        out[key] = copy_var(variable)
+    }
+    out
+}
+
 fn copy_var(variable: *Var) -> *Var {
     let duplicate = new(*variable)
     match variable.value {
@@ -675,6 +686,12 @@ pub fn resolve(shell: *Shell, name: str) -> str {
 
 /// Finds `name` itself, without following a name reference.
 pub fn find_var(shell: *Shell, name: str) -> *Var? {
+    if shell.scopes.len > 0 && shell.may_be_given(name) {
+        match shell.holder(name) {
+            some(found) => return some(found.variable)
+            none => {}
+        }
+    }
     var index = shell.frames.len - 1
     for index >= 0 {
         match shell.frames[index].vars[name] {
@@ -745,28 +762,6 @@ pub fn shape(shell: *Shell, variable: *Var, value: str) -> str {
     }
 }
 
-/// Makes or finds `name` in the innermost function scope.
-pub fn local(shell: *Shell, name: str) -> *Var {
-    if shell.frames.len == 0 {
-        return shell.global_var(name)
-    }
-    let frame = shell.frames[shell.frames.len - 1]
-    match frame.vars[name] {
-        some(existing) => return existing
-        none => {}
-    }
-    let outer = shell.lookup(name)
-    let variable = new(Var { value: Value.Scalar(""), unset: true })
-    match outer {
-        some(enclosing) => {
-            variable.exported = enclosing.exported
-        }
-        none => {}
-    }
-    frame.vars[name] = variable
-    variable
-}
-
 fn find_global(shell: *Shell, name: str) -> *Var? {
     if name.len == 0 {
         return shell.globals[name]
@@ -808,28 +803,12 @@ pub fn note_change(shell: *Shell, name: str) {
     }
 }
 
-/// Removes `name`, and leaves it computed when the shell computes it. A local of the running function stays local, with no value.
+/// Removes `name`, and leaves it computed when the shell computes it.
 pub fn unset(shell: *Shell, name: str) -> bool {
     shell.note_change(name)
-    var index = shell.frames.len - 1
-    for index >= 0 {
-        match shell.frames[index].vars[name] {
-            some(variable) => {
-                if variable.readonly {
-                    return false
-                }
-                if index == shell.frames.len - 1 {
-                    variable.value = Value.Scalar("")
-                    variable.unset = true
-                    variable.nameref = false
-                } else {
-                    shell.frames[index].vars.delete(name)
-                }
-                return true
-            }
-            none => {}
-        }
-        index -= 1
+    match shell.holder(name) {
+        some(found) => return found.release(name)
+        none => {}
     }
     match shell.globals[name] {
         some(variable) => {
@@ -844,6 +823,23 @@ pub fn unset(shell: *Shell, name: str) -> bool {
         }
         none => {}
     }
+    true
+}
+
+/// Unsets the variable `name` that `holder` has. A local of the running function stays local, and any other goes, which shows the one it hid.
+fn release(holder: Holder, name: str) -> bool {
+    let variable = holder.variable
+    if variable.readonly {
+        return false
+    }
+    if holder.running && variable.local {
+        variable.value = Value.Scalar("")
+        variable.unset = true
+        variable.nameref = false
+        return true
+    }
+    var vars = holder.vars
+    vars.delete(name)
     true
 }
 
@@ -1065,8 +1061,8 @@ pub fn environment(shell: *Shell) -> [str: str] {
             env[key] = values(variable)[0] when values(variable).len > 0 else ""
         }
     }
-    for frame in shell.frames {
-        for key, variable in frame.vars {
+    for vars in shell.layers() {
+        for key, variable in vars {
             if variable.exported && !variable.unset {
                 env[key] = values(variable)[0] when values(variable).len > 0 else ""
             }

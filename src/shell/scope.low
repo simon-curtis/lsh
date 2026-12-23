@@ -1,0 +1,265 @@
+import syntax
+
+/// The variables given to one command that is not a function, as by `X=2 eval ...`. A function takes its own into its frame.
+pub struct Scope {
+    pub vars: [str: *Var]
+    /// How many functions were running, so the scope lies over the variables of the last of them.
+    pub depth: i64
+    /// The command's name, or empty when it does not matter.
+    pub command: str = ""
+    /// One bit for the slot of each name in `vars`, which tells most other names apart without hashing them.
+    slots: i64 = 0
+}
+
+/// Whether the command is `declare` or a relative, which keeps the variable it declares.
+fn declares(scope: Scope) -> bool {
+    syntax.is_declaration(scope.command)
+}
+
+/// The variable `name` of `scope`, which is not empty.
+fn given(scope: Scope, name: str) -> *Var? {
+    if (scope.slots >> slot_of(name)) & 1 == 0 {
+        return none
+    }
+    scope.vars[name]
+}
+
+/// Where a variable that is not global lives.
+struct Holder {
+    variable: *Var
+    vars: [str: *Var]
+    /// It belongs to the running function, or to a command that this function runs.
+    running: bool
+}
+
+/// Whether a command around may have been given a variable `name`.
+fn may_be_given(shell: *Shell, name: str) -> bool {
+    if name.len == 0 {
+        return false
+    }
+    let slot = slot_of(name)
+    for scope in shell.scopes {
+        if (scope.slots >> slot) & 1 == 1 {
+            return true
+        }
+    }
+    false
+}
+
+/// Finds the innermost function or command that has a variable `name` of its own.
+fn holder(shell: *Shell, name: str) -> Holder? {
+    var above = shell.scopes.len - 1 when name.len > 0 else -1
+    var depth = shell.frames.len
+    for depth >= 0 {
+        for above >= 0 && shell.scopes[above].depth == depth {
+            match shell.scopes[above].given(name) {
+                some(variable) => return some(Holder { variable, vars: shell.scopes[above].vars, running: depth == shell.frames.len })
+                none => {}
+            }
+            above -= 1
+        }
+        if depth > 0 {
+            let vars = shell.frames[depth - 1].vars
+            match vars[name] {
+                some(variable) => return some(Holder { variable, vars, running: depth == shell.frames.len })
+                none => {}
+            }
+        }
+        depth -= 1
+    }
+    none
+}
+
+/// The variables that functions and commands have of their own, outermost first.
+fn layers(shell: *Shell) -> [str: *Var][] {
+    var found: [str: *Var][] = []
+    var next = 0
+    for depth in 0..shell.frames.len + 1 {
+        if depth > 0 {
+            found.push(shell.frames[depth - 1].vars)
+        }
+        for next < shell.scopes.len && shell.scopes[next].depth == depth {
+            found.push(shell.scopes[next].vars)
+            next += 1
+        }
+    }
+    found
+}
+
+/// Every variable that the running command sees, by name.
+pub fn visible_vars(shell: *Shell) -> [str: *Var] {
+    if shell.frames.len == 0 && shell.scopes.len == 0 {
+        return shell.globals
+    }
+    let seen: [str: *Var] = [:]
+    for name, variable in shell.globals {
+        seen[name] = variable
+    }
+    for vars in shell.layers() {
+        for name, variable in vars {
+            seen[name] = variable
+        }
+    }
+    seen
+}
+
+/// Removes every variable `name`, those of enclosing functions included.
+fn forget(shell: *Shell, name: str) {
+    for vars in shell.layers() {
+        var held = vars
+        held.delete(name)
+    }
+    shell.globals.delete(name)
+    shell.recalled = recent()
+    shell.note_change(name)
+}
+
+/// Gives `name` the value `value` for the command that runs next, in the innermost scope.
+fn give(shell: *Shell, name: str, value: str) {
+    shell.note_change(name)
+    if is_shown_only(name) && shell.ordinary[name] == none {
+        return
+    }
+    let scope = shell.scopes.len - 1
+    shell.scopes[scope].slots |= 1 << slot_of(name)
+    shell.scopes[scope].vars[name] = new(Var { value: Value.Scalar(value), exported: true, temporary: true })
+}
+
+/// Whether bash goes on computing `name` for a command that is given a value for it.
+fn is_shown_only(name: str) -> bool {
+    match name {
+        "GROUPS" => true
+        "FUNCNAME" => true
+        "BASH_SOURCE" => true
+        "BASH_LINENO" => true
+        "_" => true
+        _ => false
+    }
+}
+
+/// Opens a scope for a command and gives it what `assigns` assign, also under each name in `extra`. Bash reports a name it cannot give and runs the command without it.
+fn give_all(shell: *Shell, assigns: syntax.Assign[], extra: [str: str], command: str) ! Fault {
+    shell.scopes.push(Scope { vars: [:], depth: shell.frames.len, command })
+    for assignment in assigns {
+        match assignment.index {
+            some(subscript) => {
+                shell.error("`{assignment.name}[{syntax.word_text(subscript)}]': not a valid identifier")
+                continue
+            }
+            none => {}
+        }
+        let raw = shell.expand_value(assignment.value)?
+        let name = shell.resolve(assignment.name)
+        let held: *Var? = none when shell.is_computed(name) else shell.find_var(name)
+        let variable = held ?? absent()
+        if variable.readonly {
+            shell.refuse_readonly(name)
+            continue
+        }
+        let value = shell.appended(variable, raw)? when assignment.append else raw
+        extra[name] = value
+        shell.give(name, value)
+        if shell.opts.xtrace {
+            shell.trace_line("{assignment.name}={trace_word(value)}")
+        }
+    }
+}
+
+fn refuse_readonly(shell: *Shell, name: str) {
+    shell.error("{name}: readonly variable")
+    if shell.opts.errexit && shell.quiet_errexit == 0 {
+        shell.status = 1
+        shell.flow = Flow.Exit
+    }
+}
+
+/// What `variable` holds once `raw` is added to it, as a number when it is an integer.
+fn appended(shell: *Shell, variable: *Var, raw: str) -> str ! Fault {
+    if !variable.integer {
+        return scalar_of(variable) + raw
+    }
+    let added = shell.arith(raw)?
+    "{shell.arith(scalar_of(variable))? +% added}"
+}
+
+/// Closes the scopes opened after the first `mark`, and notes a change of each name in `given`.
+fn close_scopes(shell: *Shell, mark: i64, given: [str: str]) {
+    shell.scopes.truncate(mark)
+    for name in given {
+        shell.note_change(name)
+    }
+}
+
+/// The variable `name` that the running function gave the command it runs, now local to that command, or to the function itself when the command is `local`.
+fn given_here(shell: *Shell, name: str) -> *Var? {
+    var above = shell.scopes.len - 1
+    for above >= 0 && shell.scopes[above].depth == shell.frames.len {
+        let scope = shell.scopes[above]
+        match scope.vars[name] {
+            some(variable) => {
+                variable.local = true
+                if scope.declares() {
+                    var vars = scope.vars
+                    vars.delete(name)
+                    variable.temporary = false
+                    shell.frames[shell.frames.len - 1].vars[name] = variable
+                }
+                return some(variable)
+            }
+            none => {}
+        }
+        above -= 1
+    }
+    none
+}
+
+/// Assigns the value that `export` or a relative was given for `name`, as in `X=2 export X`, to the variable it declares.
+fn settle_given(shell: *Shell, name: str) {
+    if shell.scopes.len == 0 || !shell.scopes[shell.scopes.len - 1].declares() {
+        return
+    }
+    var vars = shell.scopes[shell.scopes.len - 1].vars
+    let given = vars[name] ?? return
+    vars.delete(name)
+    let variable = shell.var_for(name)
+    variable.value = given.value
+    variable.exported = true
+    variable.unset = false
+}
+
+/// Makes or finds `name` in the innermost function scope. It starts with the value given to a command around it, as by `X=2 f`. None when it would hide a read-only global, which bash refuses.
+pub fn local(shell: *Shell, name: str) -> *Var? {
+    if shell.frames.len == 0 {
+        return shell.global_var(name)
+    }
+    if shell.scopes.len > 0 {
+        match shell.given_here(name) {
+            some(given) => return given
+            none => {}
+        }
+    }
+    let frame = shell.frames[shell.frames.len - 1]
+    match frame.vars[name] {
+        some(existing) => {
+            existing.local = true
+            return existing
+        }
+        none => {}
+    }
+    let outer = shell.find_var(name) ?? absent()
+    if outer.readonly && shell.holder(name) == none {
+        return none
+    }
+    let variable = outer.cover()
+    variable.local = true
+    frame.vars[name] = variable
+    variable
+}
+
+/// A new variable that hides `outer`.
+fn cover(outer: *Var) -> *Var {
+    if outer.temporary && !outer.unset {
+        return new(Var { value: Value.Scalar(scalar_of(outer)), exported: outer.exported })
+    }
+    new(Var { value: Value.Scalar(""), unset: true, exported: outer.exported })
+}

@@ -1,0 +1,34 @@
+status 0
+[2]
+unset
+[2]
+[unset]
+1
+[2][3]
+[2]
+[3]
+2
+[5]
+[3]
+3 [given]
+2 [3]
+1 [unset]
+1 1
+2 2
+3 3
+declare -ix value="2"
+7
+declare -i value="7"
+25
+declare -ax value=()
+declare -Ax other=()
+2
+1
+2
+2
+<a><b c>
+2
+declare -x value="4"
+4
+5
+1

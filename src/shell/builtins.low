@@ -1299,14 +1299,15 @@ pub fn print_options(shell: *Shell, enabled: bool) -> i64 {
 }
 
 fn print_variables(shell: *Shell) -> i64 {
+    let seen = shell.visible_vars()
     var names: str[] = []
-    for name in shell.globals {
+    for name in seen {
         names.push(name)
     }
     names.sort_strs()
     var listing = ""
     for name in names {
-        let variable = shell.globals[name] ?? continue
+        let variable = seen[name] ?? continue
         if variable.unset {
             continue
         }

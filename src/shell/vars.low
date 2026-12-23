@@ -9,16 +9,11 @@ import std/time
 import std/time/duration
 import syntax
 
-/// Performs an assignment word. `local` puts it in the innermost function scope.
-pub fn assign(shell: *Shell, assignment: syntax.Assign, local: bool) ! Fault {
-    let target = shell.local(assignment.name) when local else shell.var_for(assignment.name)
-    shell.assign_into(target, assignment)?
+/// Performs an assignment word.
+pub fn assign(shell: *Shell, assignment: syntax.Assign) ! Fault {
+    shell.assign_into(shell.var_for(assignment.name), assignment)?
     if shell.hash.len > 0 || !shell.scan.moved {
         shell.note_change(shell.resolve(assignment.name))
-    }
-    if local && shell.frames.len == 0 {
-        shell.globals[assignment.name] = target
-        shell.recalled = recent()
     }
 }
 
@@ -53,16 +48,10 @@ fn assign_into(shell: *Shell, target: *Var, assignment: syntax.Assign) ! Fault {
     }
     let raw = shell.expand_value(assignment.value)?
     var value = raw
-    if target.integer {
-        let evaluated = shell.arith(raw)?
-        if assignment.append {
-            let old = shell.arith(scalar_of(target))?
-            value = "{old +% evaluated}"
-        } else {
-            value = "{evaluated}"
-        }
-    } else if assignment.append {
-        value = scalar_of(target) + raw
+    if assignment.append {
+        value = shell.appended(target, raw)?
+    } else if target.integer {
+        value = "{shell.arith(raw)?}"
     }
     value = shell.shape(target, value)
     match target.value {
@@ -383,6 +372,7 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
         }
         return 0
     }
+    let keeps = !in_function && !has('g') && (has('x') || has('r'))
     var status = 0
     var assigns: syntax.Assign[] = []
     for assignment in decls {
@@ -403,14 +393,35 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
             status = 1
             continue
         }
-        let variable = shell.declared_var(name, in_function, has('g'), has('n'))
+        if keeps {
+            shell.settle_given(name)
+        }
+        let emptied = in_function && (has('a') || has('A')) && shell.is_given(name)
+        let variable = shell.declared_var(name, in_function, has('g'), has('n')) ?? {
+            shell.error("{command}: {name}: readonly variable")
+            status = 1
+            continue
+        }
+        if emptied {
+            variable.unset = true
+        }
         variable.apply_attributes(enabled, disabled)
+        if emptied {
+            variable.unset = false
+        }
         if !has('n') && syntax.one_of(command, ["declare", "typeset", "local"]) {
             shell.note_change(shell.resolve(name))
         }
     }
     for assignment in assigns {
-        let variable = shell.declared_var(assignment.name, in_function, has('g'), has('n'))
+        if keeps {
+            shell.settle_given(assignment.name)
+        }
+        let variable = shell.declared_var(assignment.name, in_function, has('g'), has('n')) ?? {
+            shell.error("{command}: {assignment.name}: readonly variable")
+            status = 1
+            continue
+        }
         let readonly = variable.readonly
         variable.readonly = false
         variable.apply_attributes(text.replace(enabled, "r", ""), disabled)
@@ -433,7 +444,21 @@ pub fn declare(shell: *Shell, argv: str[], decls: syntax.Assign[]) -> i64 {
     status
 }
 
-fn declared_var(shell: *Shell, name: str, in_function: bool, global: bool, reference: bool) -> *Var {
+/// Whether `name` has a scalar value that a command around was given.
+fn is_given(shell: *Shell, name: str) -> bool {
+    let variable = shell.find_var(name) ?? return false
+    if !variable.temporary {
+        return false
+    }
+    match variable.value {
+        Indexed(_) => false
+        Assoc(_) => false
+        _ => true
+    }
+}
+
+/// The variable that a declaration of `name` is about, made when there is none, or none when a local would hide a read-only global.
+fn declared_var(shell: *Shell, name: str, in_function: bool, global: bool, reference: bool) -> *Var? {
     if in_function {
         return shell.local(name)
     }
@@ -686,8 +711,9 @@ fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -
         let _ = shell.out(output)
         return status
     }
+    let seen = shell.visible_vars()
     var all: str[] = []
-    for name in shell.globals {
+    for name in seen {
         all.push(name)
     }
     all.sort_strs()
@@ -695,7 +721,7 @@ fn print_declarations(shell: *Shell, names: str[], enabled: str, command: str) -
     let exported_only = command == "export" || text.index_byte(enabled, 'x') >= 0
     let readonly_only = command == "readonly" || text.index_byte(enabled, 'r') >= 0
     for name in all {
-        let variable = shell.globals[name] ?? continue
+        let variable = seen[name] ?? continue
         if exported_only && !variable.exported {
             continue
         }
@@ -745,12 +771,7 @@ pub fn is_computed(shell: *Shell, name: str) -> bool {
     if !can_be_ordinary(name) || shell.ordinary[name] != none || shell.globals[name] != none {
         return false
     }
-    for frame in shell.frames {
-        if frame.vars[name] != none {
-            return false
-        }
-    }
-    true
+    shell.holder(name) == none
 }
 
 /// Unsets `name` for `unset` or `wait -p`, and returns why it cannot be unset, or none. A name the shell computes becomes an ordinary variable.

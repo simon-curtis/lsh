@@ -1477,7 +1477,7 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
     if argv.len == 0 {
         for assignment in simple.assigns {
             let before = shell.get(assignment.name) ?? "" when shell.opts.xtrace else ""
-            shell.assign(assignment, false) catch {
+            shell.assign(assignment) catch {
                 failure => return shell.fault_status(shell.abandoning(failure))
             }
             if shell.opts.xtrace {
@@ -1502,16 +1502,19 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
         shell.status = 0
         return 0
     }
-    var temps: Temp[] = []
     let extra: [str: str] = [:]
-    for assignment in simple.assigns {
-        let value = shell.expand_value(assignment.value) catch {
-            failure => return shell.fault_status(failure)
+    let given = simple.assigns.len > 0
+    let mark = shell.scopes.len
+    if given {
+        shell.give_all(simple.assigns, extra, name) catch {
+            failure => {
+                shell.close_scopes(mark, extra)
+                return shell.fault_status(failure)
+            }
         }
-        extra[assignment.name] = value
-        temps.push(shell.set_temporary(assignment.name, value))
-        if shell.opts.xtrace {
-            shell.trace_line("{assignment.name}={trace_word(value)}")
+        if shell.flow != Flow.Normal {
+            shell.close_scopes(mark, extra)
+            return shell.status
         }
     }
     if shell.opts.xtrace {
@@ -1520,17 +1523,19 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
     let forks = simple.redirs.len > 0 && !shell.runs_inside(argv[0])
     let saved = shell.redirect_command(simple.redirs, forks) catch {
         failure => {
-            shell.drop_temporaries(temps)
+            shell.close_scopes(mark, extra)
             return shell.child_fault(failure) when forks else shell.fault_status(failure)
         }
     }
     if forks {
         shell.trapping.redirected = some(saved)
     }
-    let status = shell.dispatch_with(argv, extra, simple.decls)
+    let status = shell.dispatch_with(argv, extra, simple.decls, given)
     shell.trapping.redirected = none
     shell.restore(saved)
-    shell.drop_temporaries(temps)
+    if given {
+        shell.close_scopes(mark, extra)
+    }
     shell.last_arg = argv[argv.len - 1]
     shell.status = status
     status
@@ -1613,50 +1618,13 @@ fn trace_word(word: str) -> str {
     word when word.len > 0 else "''"
 }
 
-struct Temp {
-    name: str
-    old: *Var?
-}
-
-fn set_temporary(shell: *Shell, name: str, value: str) -> Temp {
-    shell.note_change(name)
-    let computed = shell.is_computed(name)
-    let old: *Var? = none when computed else shell.lookup(name)
-    let saved: *Var? = match old {
-        some(variable) => new(*variable)
-        none => none
-    }
-    let variable = shell.global_var(name) when computed && !syntax.one_of(name, ["GROUPS", "FUNCNAME"]) else shell.var_for(name)
-    variable.value = Value.Scalar(value)
-    variable.unset = false
-    variable.exported = true
-    Temp { name, old: saved }
-}
-
-fn drop_temporaries(shell: *Shell, temps: Temp[]) {
-    var index = temps.len - 1
-    for index >= 0 {
-        let temp = temps[index]
-        shell.note_change(temp.name)
-        match temp.old {
-            some(original) => {
-                let variable = shell.var_for(temp.name)
-                *variable = *original
-            }
-            none => {
-                shell.unset(temp.name)
-            }
-        }
-        index -= 1
-    }
-}
-
 /// Runs a command from its words: a function, a builtin, an in-process utility or a program.
 pub fn dispatch(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
-    shell.dispatch_with(argv, extra, [])
+    shell.dispatch_with(argv, extra, [], false)
 }
 
-fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[]) -> i64 {
+/// Runs a command as `dispatch` does. With `given`, the innermost scope is the command's own, and a function takes it for its frame.
+fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.Assign[], given: bool) -> i64 {
     let name = argv[0]
     let last = shell.tasks.last_in_job
     shell.tasks.last_in_job = false
@@ -1671,7 +1639,13 @@ fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.As
         return shell.declare(argv, decls)
     }
     match shell.functions[name] {
-        some(definition) => return shell.call_function(definition, argv)
+        some(definition) => {
+            let vars: [str: *Var] = shell.scopes[shell.scopes.len - 1].vars when given else [:]
+            if given {
+                shell.scopes.truncate(shell.scopes.len - 1)
+            }
+            return shell.call_function(definition, argv, vars)
+        }
         none => {}
     }
     if shell.disabled[name] == none {
@@ -1841,13 +1815,14 @@ fn converts_surely(shell: *Shell, argument: str) -> bool {
     true
 }
 
-pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[]) -> i64 {
+/// Calls a function, whose scope starts with the variables `vars` given to it.
+pub fn call_function(shell: *Shell, definition: *syntax.Function, argv: str[], vars: [str: *Var]) -> i64 {
     if shell.frames.len > 1000 {
         shell.error("{definition.name}: maximum function nesting level exceeded (1000)")
         shell.flow = Flow.Exit
         return 1
     }
-    shell.frames.push(Frame { vars: [:], positional: argv[1..], name: definition.name, line: shell.lineno, file: definition.file })
+    shell.frames.push(Frame { vars, positional: argv[1..], name: definition.name, line: shell.lineno, file: definition.file })
     let loops = shell.loops
     let scan = shell.scan
     shell.loops = 0
@@ -1888,17 +1863,18 @@ pub fn run_argv(shell: *Shell, context: host.Io, argv: str[]) -> i64 {
     child.drive = context.drive
     for key, _ in child.environment() {
         if context.env[key] == none {
-            let _ = child.unset(key)
+            child.forget(key)
         }
     }
     if context.env["PATH"] == none {
         let _ = child.set("PATH", default_path())
     }
     let extra: [str: str] = [:]
+    child.scopes.push(Scope { vars: [:], depth: child.frames.len })
     for key, value in context.env {
         if child.get(key) != some(value) {
             extra[key] = value
-            child.set_temporary(key, value)
+            child.give(key, value)
         }
     }
     child.dispatch(argv, extra)
