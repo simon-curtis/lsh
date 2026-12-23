@@ -1,0 +1,10 @@
+status 0
+abc 1
+x abc 1
+*(a 0
+x *(a 1
+x(a 1
+x x(a 1
+xa 1
+x xa 1
+xa
