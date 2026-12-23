@@ -1,0 +1,15 @@
+status 0
+other
+other
+-other
+login_shell         	on
+plain
+given=1
+exec: missing-command: not found
+exec: -a: option requires an argument
+exec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]
+exec: -x: invalid option
+exec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]
+exec: missing-command: not found
+script one
+absolute

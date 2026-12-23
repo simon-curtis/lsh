@@ -452,6 +452,10 @@ pub struct Tasks {
     pub runs_simple: bool = false
     /// Set while the command that a program takes over from runs, for `start_program` to hand the job to the program once it has started.
     pub becomes_program: bool = false
+    /// The name `exec -a` or `exec -l` gives the program that takes over, or empty.
+    pub shown_name: str = ""
+    /// The copy of the shell runs one command for a tool such as `env` or `xargs`.
+    pub for_tool: bool = false
     /// A script running inside another shell's process, so a signal that ends it must leave the process running.
     pub inline: bool = false
     /// The terminal and process groups under job control, shared with subshells.

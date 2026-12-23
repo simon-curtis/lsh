@@ -2039,6 +2039,7 @@ pub fn run_argv(shell: *Shell, context: host.Io, argv: str[]) -> i64 {
 fn fork_for(shell: *Shell, context: host.Io) -> *Shell {
     let child = shell.fork_state()
     child.tasks.last_in_job = shell.tasks.becomes_program
+    child.tasks.for_tool = true
     child.fds[0] = context.stdin
     child.fds[1] = context.stdout
     child.fds[2] = context.stderr
@@ -2220,8 +2221,18 @@ fn run_external(shell: *Shell, argv: str[], extra: [str: str]) -> i64 {
         }
     }
     let path = shell.find_program(name) ?? {
-        shell.error("{name}: No such file or directory" when is_path else "{name}: command not found")
-        return 127
+        if is_path {
+            shell.error("{name}: No such file or directory")
+            return 127
+        }
+        match shell.unrunnable_program(name) {
+            some(refused) => {
+                shell.error("{refused}: Permission denied")
+                return 126
+            }
+            none => {}
+        }
+        return shell.run_missing(argv)
     }
     shell.run_found(argv, extra, path)
 }
@@ -2361,8 +2372,9 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     for slot, descriptor in shell.fds {
         child.fds[slot] = descriptor
     }
-    child.invocation.arg0 = argv[0]
-    child.files = [argv[0]]
+    let name = argv[0] when text.index_byte(argv[0], '/') >= 0 else host.shell_path(path, shell.invocation.mounts)
+    child.invocation.arg0 = name
+    child.files = [name]
     child.top_positional = argv[1..]
     child.invocation.pid = shell.invocation.pid
     child.tasks.inline = true
@@ -2479,7 +2491,7 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
         env = native_temp_dirs(env, shell.invocation.mounts, shell.drive)
     }
     var cmd = process.command(program, args)
-    cmd.arg0 = argv[0]
+    cmd.arg0 = shell.tasks.shown_name when shell.tasks.shown_name.len > 0 else argv[0]
     cmd.env = some(env)
     cmd.dir = host.native(shell.io_quick(), shell.cwd) when host.windows else shell.cwd
     cmd.stdin = stdio(shell.fd(0))
@@ -2495,6 +2507,13 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
     }
     let child = process.start_handle(cmd) catch {
         failure => {
+            match missing_interpreter(program) {
+                some(interpreter) => {
+                    host.complain(shell.io_quick(), shell.error_name(), "{argv[0]}: {interpreter}: bad interpreter: No such file or directory")
+                    return 126
+                }
+                none => {}
+            }
             shell.error("{argv[0]}: {host.reason(failure)}")
             return start_failure(failure)
         }
