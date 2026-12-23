@@ -1,0 +1,35 @@
+status 0
+joins
+1
+1
+on
+leads
+143
+[1]+  Stopped                    /usr/bin/sleep 5
+[1]+ /usr/bin/sleep 5 &
+[1]+  Running                    /usr/bin/sleep 5 &
+143
+stopped 147
+[1]+  Stopped                    "$BASH" -c 'kill -STOP $$; echo resumed; exit 3'
+resumed
+fg 3
+fg 4
+group 143
+1 147
+2 147
+4
+4
+INT 130
+1
+joins
+1
+Ctrl+C
+130
+130
+in 130
+0
+0
+0 in 130
+0
+next 130
+0

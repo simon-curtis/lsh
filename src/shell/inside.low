@@ -50,6 +50,9 @@ fn run_inside(child: *Shell, job: *Job) {
     for name, _ in child.trapping.traps {
         child.note_trap(name, true)
     }
+    for name in child.trapping.unheeded {
+        child.note_trap(name, true)
+    }
 }
 
 /// Runs the EXIT trap of the job this shell runs, closes what the job holds and reports its status.
@@ -198,7 +201,7 @@ fn send_exit(child: *process.ChildHandle, exits: chan[process.Exit]) {
 
 /// Sends `signal` to the program the job became, or else to the shell that runs it: to its trap, or to end it.
 fn receive(inside: *Inside, signal: i64) {
-    if signal == 0 || signal == 23 || signal == 28 {
+    if signal == 0 || signal == 23 || signal == 28 || inside.shell.trapping.ignores(signal) {
         return
     }
     sync.lock(inside.lock)

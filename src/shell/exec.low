@@ -75,7 +75,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     }
     child.opts.interactive = false
     var group: *Group? = none
-    if shell.tasks.runs_jobs && shell.opts.monitor && shell.tasks.control != none {
+    if shell.manages_jobs() {
         group = some(new_group(false))
         child.tasks.job = group
     }
@@ -84,6 +84,7 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     }
     let job = shell.add_job(and_or_text(command), group, child.tasks.process_id)
     shell.tasks.last_job = job.process_id
+    child.ignore_keys_of(shell)
     child.run_inside(job)
     child.tasks.held = child.hold_fds()
     let lone = lone_command(body)
@@ -94,9 +95,9 @@ fn background(shell: *Shell, command: syntax.AndOr) {
     child.enter_subshell(lone_command(command))
     spawn child.run_background(body, job.done)
     if group != none || lone {
-        shell.await_start(job)
+        shell.await_start(job, lone)
     }
-    if shell.tasks.runs_jobs && shell.sources == 0 && !shell.trapping.in_trap {
+    if shell.tasks.runs_jobs && shell.opts.interactive && shell.sources == 0 && !shell.trapping.in_trap {
         shell.tell(shell.fd(2), "[{job.number}] {job.process_id}\n")
     }
     shell.status = 0
@@ -1008,6 +1009,7 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     child.tasks.owned = [input.first, output.second]
     let job = shell.add_job("coproc {name}", none, child.tasks.process_id)
     shell.tasks.last_job = job.process_id
+    child.ignore_keys_of(shell)
     child.run_inside(job)
     let identifier = job.process_id
     spawn child.run_coproc(*body, job.done)
@@ -1719,6 +1721,7 @@ fn start_substitution(shell: *Shell, body: *syntax.List, output: bool) -> i64 ! 
         failure => fail fault("pipe: {host.reason(failure)}")
     }
     let child = shell.fork_state()
+    child.ignore_keys_of(shell)
     let mine = pair.first when !output else pair.second
     let theirs = pair.second when !output else pair.first
     child.fds[1 when !output else 0] = theirs
@@ -1808,6 +1811,7 @@ fn fresh_temp_file(shell: *Shell, dir: str) -> TempFile ! Fault {
 fn run_substitution(shell: *Shell, body: *syntax.List, slot: i64, descriptor: i64, counted: atomic.Int) {
     let child = shell.fork_state()
     child.trapping.children.parent = counted
+    child.ignore_keys_of(shell)
     child.fds[slot] = descriptor
     if slot == 0 {
         child.own_standard_input()
@@ -2711,6 +2715,13 @@ fn run_commands(shell: *Shell, parser: *syntax.Parser, feed: *Feed?) -> bool {
             shell.run_between(list, feed)
         }
         shell.end_abandon()
+        if shell.flow == Flow.Interrupt && shell.sources == 0 && !shell.opts.interactive {
+            shell.flow = Flow.Normal
+            if shell.invocation.reading == 'c' {
+                shell.status = 1
+                shell.flow = Flow.Exit
+            }
+        }
         if shell.flow == Flow.Discard && shell.sources == 0 {
             shell.status = 2
             shell.flow = Flow.Normal
@@ -2769,6 +2780,7 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
     cmd.stdin = stdio(shell.fd(0))
     cmd.stdout = stdio(shell.fd(1))
     cmd.stderr = stdio(shell.fd(2))
+    cmd.ignored = shell.trapping.ignored_signals()
     if shell.job_signal() != 0 {
         shell.flow = Flow.Exit
         return 128 + shell.job_signal()

@@ -1,0 +1,11 @@
+status 0
+
+
+stopped 148
+line 1: warning: wait_for_job: job 1 is stopped
+read 142
+
+word
+got word
+
+slept 0

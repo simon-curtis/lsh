@@ -213,7 +213,7 @@ fn is_in_front(input: *Input) -> bool {
 /// Whether the shell runs in the job at the prompt, or in none.
 fn has_prompt(shell: *Shell) -> bool {
     let control = shell.tasks.control ?? return true
-    shell.tasks.job == none || control.front == shell.tasks.job
+    shell.tasks.job == none || atomic.load_value(control.front) == shell.tasks.job
 }
 
 fn time_left(input: *Input) -> i64 {

@@ -51,7 +51,7 @@ fn process_shell(shell: *Shell) -> *Shell {
 /// Whether the job of `grip` is the one at the prompt.
 fn in_front(grip: *Grip) -> bool {
     let control = grip.control ?? return true
-    grip.job == none || control.front == grip.job
+    grip.job == none || atomic.load_value(control.front) == grip.job
 }
 
 /// Gives `settings` to the terminal of `grip`. Only the foreground process group may do that, so the shell takes the place of a job that holds the terminal meanwhile.

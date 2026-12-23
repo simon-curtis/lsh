@@ -1146,6 +1146,7 @@ pub fn set_option(shell: *Shell, name: str, enabled: bool) -> bool {
         }
         "monitor" => {
             shell.opts.monitor = enabled
+            shell.control_jobs(enabled)
         }
         "braceexpand" => {
             shell.opts.braceexpand = enabled
@@ -2879,10 +2880,10 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
     shell.status when shell.flow == Flow.Exit else status
 }
 
-/// Sends `sig` to the shell `$$` names. A trapped or harmless signal goes to that shell's traps. A signal ignored when the shell started has no effect. An interactive shell ignores TERM and QUIT, and INT abandons the line it runs, unless a subshell sent it, as bash goes on when the program it waits for survives INT. Any other signal ends that shell as it would end bash, after the EXIT trap except for KILL, which no trap sees: the process at once, after an interactive shell's teardown, or only the script when the shell is a script running inside another's process.
+/// Sends `sig` to the shell `$$` names. A trapped or harmless signal goes to that shell's traps. A signal ignored when the shell started has no effect. An interactive shell ignores TERM and QUIT, and INT abandons the line it runs, unless a subshell sent it, as bash goes on when the program it waits for survives INT. A signal that stops a program stops the process. Any other signal ends that shell as it would end bash, after the EXIT trap except for KILL, which no trap sees: the process at once, after an interactive shell's teardown, or only the script when the shell is a script running inside another's process.
 fn signal_self(shell: *Shell, sig: str) {
     let root = shell.root ?? shell
-    if root.trapping.traps[sig] != none || sig == "CHLD" || sig == "WINCH" || sig == "CONT" {
+    if root.trapping.traps[sig] != none || sig == "CHLD" || sig == "WINCH" || sig == "CONT" || sig == "URG" {
         root.deliver(sig)
         return
     }
@@ -2896,7 +2897,12 @@ fn signal_self(shell: *Shell, sig: str) {
         }
         return
     }
-    let status = 128 + signal_number(sig)
+    let number = signal_number(sig)
+    if !host.windows && number >= 19 && number <= 22 {
+        sys.kill(sys.pid(), number) or {}
+        return
+    }
+    let status = 128 + number
     if root.tasks.inline {
         if sig == "KILL" {
             root.trapping.traps.delete("EXIT")
@@ -2909,8 +2915,8 @@ fn signal_self(shell: *Shell, sig: str) {
     }
     if shell.root == none {
         shell.claim_end()
-    } else if !root.claim_from_subshell(signal_number(sig)) {
-        shell.quit(status)
+    } else if !root.claim_from_subshell(number) {
+        shell.quit_by(number)
     }
     shell.tasks.terminals.put_back(false)
     if sig == "KILL" {
@@ -2922,14 +2928,24 @@ fn signal_self(shell: *Shell, sig: str) {
     } else {
         root.run_exit_trap()
     }
-    shell.quit(status)
+    shell.quit_by(number)
 }
 
 /// Ends the process with `status`, leaving the terminals and the temporary directory as they were found.
 pub fn quit(shell: *Shell, status: i64) {
+    shell.leave_tidy()
+    os.exit(status)
+}
+
+/// Ends the process by the signal `number`, as `quit` does with a status.
+fn quit_by(shell: *Shell, number: i64) {
+    shell.leave_tidy()
+    die_of(number)
+}
+
+fn leave_tidy(shell: *Shell) {
     shell.tasks.terminals.put_back(true)
     host.clear_temp()
-    os.exit(status)
 }
 
 fn command(shell: *Shell, argv: str[]) -> i64 {

@@ -1,0 +1,38 @@
+status 0
+trap -- '' SIGINT
+trap -- '' SIGUSR1
+trap -- '' SIGINT
+trap -- '' SIGUSR1
+trap -- '' SIGINT
+trap -- '' SIGUSR1
+trap -- '' SIGINT
+trap -- '' SIGUSR1
+trap -- '' SIGUSR1
+none
+trap -- '' SIGTERM
+background
+trap -- '' SIGINT
+trap -- '' SIGQUIT
+trap -- 'echo own' SIGINT
+trap -- '' SIGQUIT
+own
+on
+trap -- '' SIGQUIT
+trap -- '' SIGINT
+trap -- '' SIGQUIT
+/usr/bin/sleep 0.4 INT 0
+/usr/bin/sleep 0.4 QUIT 0
+/usr/bin/sleep 0.4 TERM 143
+sleep 0.4 INT 0
+sleep 0.4 QUIT 0
+sleep 0.4 TERM 143
+alive
+sleep 0.4; echo alive INT 0
+alive
+sleep 0.4; echo alive QUIT 0
+sleep 0.4; echo alive TERM 143
+alive
+/usr/bin/sleep 0.4; echo alive INT 0
+alive
+/usr/bin/sleep 0.4; echo alive QUIT 0
+/usr/bin/sleep 0.4; echo alive TERM 143

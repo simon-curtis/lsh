@@ -19,7 +19,7 @@ pub struct Control {
     /// The process group that held the terminal before the shell took it, given it back when the shell ends.
     pub original: i64
     /// The terminal settings the shell restores after a job stops or a signal ends it.
-    pub modes: sys.Termios
+    pub modes: sys.Termios?
     lock: sync.Mutex
     procs: *Proc[]
     /// Counts stops, so the job that stopped last is the current one.
@@ -27,7 +27,7 @@ pub struct Control {
     /// The job's process group that `read_input` took the terminal from.
     lent: i64 = 0
     /// The job that runs at the prompt, which Ctrl+Z stops on a Windows console.
-    front: *Group? = none
+    front: atomic.Value[*Group?]
 }
 
 /// A job's process group and the programs started in it.
@@ -36,7 +36,9 @@ pub struct Group {
     /// The shell waits for the job at the prompt, so a stop hands the prompt back.
     pub inline: bool
     /// Ctrl+C has ended a program of the group, so a job at the prompt starts no more of them.
-    interrupted: bool = false
+    interrupted: atomic.Flag
+    /// Ctrl+C has ended a program that a script runs as this job or as a stage of it, which ends the script too.
+    cut: bool = false
     procs: *Proc[] = []
     spawning: sync.Mutex
     /// Receives a value when a program of the group changes state.
@@ -50,14 +52,61 @@ pub struct Group {
 /// A program the shell started in a job, with the state it last reported.
 pub struct Proc {
     handle: *process.ChildHandle
-    exit: process.Exit? = none
-    stopped: signals.Signal? = none
+    /// `running_state`, or one of `stopped_state`, `exited_state` and `signaled_state` with the number of the signal or the exit code. The task that watches the programs writes it while others read it.
+    state: atomic.Int
     changed: chan[bool]
     group: *Group
 }
 
+const running_state = 0
+const stopped_state = 1 << 40
+const exited_state = 2 << 40
+const signaled_state = 3 << 40
+const state_value = (1 << 40) - 1
+
+/// How the program ended, or none while it has not.
+fn ending(program: *Proc) -> process.Exit? {
+    let state = atomic.load_int(program.state)
+    let value = state & state_value
+    match state - value {
+        exited_state => some(process.Exit.Exited(value))
+        signaled_state => some(process.Exit.Signaled(signals.from_number(value) ?? signals.Signal.Kill))
+        _ => none
+    }
+}
+
+/// The signal that stopped the program, or none while it is not stopped.
+fn stop(program: *Proc) -> signals.Signal? {
+    let state = atomic.load_int(program.state)
+    signals.from_number(state & state_value) when state & ~state_value == stopped_state else none
+}
+
+fn note_end(program: *Proc, exit: process.Exit) {
+    atomic.store_int(program.state, match exit {
+        Exited(code) => exited_state | code & state_value
+        Signaled(signal) => signaled_state | signals.number(signal)
+    })
+    program.notify_change()
+}
+
+fn note_stop(program: *Proc, signal: signals.Signal) {
+    let _ = atomic.compare_and_swap_int(program.state, running_state, stopped_state | signals.number(signal))
+    program.notify_change()
+}
+
+fn note_resume(program: *Proc) {
+    let state = atomic.load_int(program.state)
+    if state & ~state_value == stopped_state {
+        let _ = atomic.compare_and_swap_int(program.state, state, running_state)
+    }
+}
+
+fn no_group() -> *Group? {
+    none
+}
+
 pub fn new_group(inline: bool) -> *Group {
-    new(Group { inline, spawning: sync.mutex(), changed: chan[bool](1), started: chan[bool](1), asks: atomic.int(0) })
+    new(Group { inline, interrupted: atomic.flag(), spawning: sync.mutex(), changed: chan[bool](1), started: chan[bool](1), asks: atomic.int(0) })
 }
 
 /// Takes the terminal for job control, as an interactive bash does: waits until the shell is in the foreground, moves it into a process group of its own and watches its children. Returns none without a terminal on standard input.
@@ -86,7 +135,7 @@ pub fn start_control() -> *Control? {
     sys.set_foreground_group(tty, group) or return none
     let modes = sys.termios(tty) or return none
     let children = signals.notify_handle([signals.Signal.Child]) or return none
-    let control = new(Control { tty, group, original, modes, lock: sync.mutex(), procs: [] })
+    let control = new(Control { tty, group, original, modes: some(modes), front: atomic.value(no_group()), lock: sync.mutex(), procs: [] })
     spawn control.dispatch_children(children)
     some(control)
 }
@@ -95,14 +144,49 @@ pub fn start_control() -> *Control? {
 fn console_control() -> *Control? {
     let modes = sys.termios(0) or return none
     let group = sys.pid()
-    let control = new(Control { tty: 0, group, original: group, modes, lock: sync.mutex(), procs: [] })
+    let control = new(Control { tty: 0, group, original: group, modes: some(modes), front: atomic.value(no_group()), lock: sync.mutex(), procs: [] })
     spawn watch_suspend_key(control)
+    some(control)
+}
+
+/// Turns job control on or off for a shell that is not interactive, as `set -m` and `set +m` do. An interactive one has it from its start, and what a job runs stays in the group of that job.
+fn control_jobs(shell: *Shell, enabled: bool) {
+    if shell.opts.interactive || shell.tasks.job != none {
+        return
+    }
+    shell.tasks.runs_jobs = enabled
+    if enabled && shell.tasks.control == none {
+        shell.tasks.control = script_control()
+    }
+}
+
+/// Whether the shell gives each job a process group of its own.
+fn manages_jobs(shell: *Shell) -> bool {
+    shell.tasks.runs_jobs && shell.opts.monitor && shell.tasks.control != none
+}
+
+/// Makes the background job `child` ignore Ctrl+C and Ctrl+\, which reach it along with `shell` when jobs have no process group of their own.
+fn ignore_keys_of(child: *Shell, shell: *Shell) {
+    if !shell.manages_jobs() {
+        child.trapping.unheeded = ["INT", "QUIT"]
+    }
+}
+
+/// The job control of a script, which stays in the process group it was started in. It passes the terminal on to its jobs only if that group holds it.
+fn script_control() -> *Control? {
+    let group = sys.process_group()
+    let holder = sys.foreground_group(2) or -1
+    let control = new(Control { tty: 2 when holder == group else -1, group, original: group, modes: none, front: atomic.value(no_group()), lock: sync.mutex(), procs: [] })
+    if !host.windows {
+        let children = signals.notify_handle([signals.Signal.Child]) or return none
+        spawn control.dispatch_children(children)
+    }
     some(control)
 }
 
 fn watch_suspend_key(control: *Control) {
     for {
-        match control.front {
+        match atomic.load_value(control.front) {
             some(group) => {
                 host.on_suspend_key(fn() { group.pause(signals.Signal.TerminalStop) })
                 time.sleep_for(duration.milliseconds(20))
@@ -115,9 +199,8 @@ fn watch_suspend_key(control: *Control) {
 /// Stops every running program of the group with `signal` and records the stop, which Windows does not report.
 fn pause(group: *Group, signal: signals.Signal) {
     for program in group.members() {
-        if program.exit == none && program.stopped == none && program.signal_proc(signal) {
-            program.stopped = some(signal)
-            program.notify_change()
+        if atomic.load_int(program.state) == running_state && program.signal_proc(signal) {
+            program.note_stop(signal)
         }
     }
 }
@@ -129,10 +212,7 @@ fn signal_proc(program: *Proc, signal: signals.Signal) -> bool {
 
 /// Waits for `program` to end, since Windows sends no `SIGCHLD`.
 fn await_end(program: *Proc) {
-    let exit = process.wait_on(program.handle) or process.Exit.Exited(127)
-    program.exit = some(exit)
-    program.stopped = none
-    program.notify_change()
+    program.note_end(process.wait_on(program.handle) or process.Exit.Exited(127))
 }
 
 fn swallow(watch: signals.WatchHandle) {
@@ -149,6 +229,14 @@ fn dispatch_children(control: *Control, watch: signals.WatchHandle) {
 pub fn stop_control(control: *Control) {
     if control.original != control.group {
         sys.set_foreground_group(control.tty, control.original) or {}
+    }
+}
+
+/// Reads the state changes that the task that waits for them has not come to yet.
+fn poll_jobs(shell: *Shell) {
+    let control = shell.tasks.control ?? return
+    if !host.windows {
+        control.poll_children()
     }
 }
 
@@ -170,8 +258,7 @@ fn poll_proc(program: *Proc) -> bool {
     for {
         let got = process.poll_on(program.handle) catch {
             _ => {
-                program.exit = some(process.Exit.Exited(127))
-                program.notify_change()
+                program.note_end(process.Exit.Exited(127))
                 return false
             }
         }
@@ -179,21 +266,19 @@ fn poll_proc(program: *Proc) -> bool {
         match event {
             Ended(exit) => {
                 if exit == process.Exit.Signaled(signals.Signal.Interrupt) {
-                    program.group.interrupted = true
+                    let _ = atomic.set(program.group.interrupted)
                 }
-                program.exit = some(exit)
-                program.stopped = none
-                program.notify_change()
+                program.note_end(exit)
                 return false
             }
             Stopped(signal) => {
-                program.stopped = some(signal)
+                program.note_stop(signal)
             }
             Continued => {
-                program.stopped = none
+                program.note_resume()
+                program.notify_change()
             }
         }
-        program.notify_change()
     }
 }
 
@@ -209,7 +294,7 @@ fn notify_change(program: *Proc) {
 /// Starts `cmd` in the process group of `group`, or as the leader of a new group when `group` has none or every member has ended, and watches it.
 fn launch_in(control: *Control, group: *Group, cmd: process.Command, mask: host.Mask) -> *Proc ! io.Error {
     var command = cmd
-    if group.inline || control.front == some(group) {
+    if group.inline || atomic.load_value(control.front) == some(group) {
         command.foreground = control.tty
     }
     sync.lock(group.spawning)
@@ -219,7 +304,7 @@ fn launch_in(control: *Control, group: *Group, cmd: process.Command, mask: host.
             fail failure
         }
     }
-    let program = new(Proc { handle, changed: chan[bool](1), group })
+    let program = new(Proc { handle, state: atomic.int(running_state), changed: chan[bool](1), group })
     group.procs.push(program)
     sync.unlock(group.spawning)
     if host.windows {
@@ -279,7 +364,7 @@ pub fn run_in_job(shell: *Shell, group: *Group, cmd: process.Command, name: str)
     }
     shell.hand_over_held()
     for {
-        match program.exit {
+        match program.ending() {
             some(exit) => {
                 control.reclaim_terminal(group)
                 if control.ends(group) {
@@ -289,7 +374,7 @@ pub fn run_in_job(shell: *Shell, group: *Group, cmd: process.Command, name: str)
             }
             none => {}
         }
-        match program.stopped {
+        match program.stop() {
             some(signal) => {
                 if group.inline {
                     return 128 + signals.number(signal)
@@ -308,12 +393,12 @@ pub fn run_in_job(shell: *Shell, group: *Group, cmd: process.Command, name: str)
 
 /// Whether Ctrl+C ends the job that `fg` runs in `group`, not only the program it reached.
 fn ends(control: *Control, group: *Group) -> bool {
-    group.interrupted && !group.inline && control.front == some(group)
+    atomic.is_set(group.interrupted) && !group.inline && atomic.load_value(control.front) == some(group)
 }
 
 /// Takes the terminal back from the job at the prompt when none of its programs runs, so Ctrl+C reaches the shell that runs the rest of the job.
 fn reclaim_terminal(control: *Control, group: *Group) {
-    if control.front != some(group) {
+    if atomic.load_value(control.front) != some(group) {
         return
     }
     sync.lock(group.spawning)
@@ -329,7 +414,11 @@ fn job_status(shell: *Shell, group: *Group, exit: process.Exit) -> i64 {
         Exited(code) => code
         Signaled(signal) => {
             if group.inline && signal == signals.Signal.Interrupt {
-                shell.trapping.note_arrival("INT")
+                if shell.opts.interactive {
+                    shell.trapping.note_arrival("INT")
+                } else if shell.tasks.runs_jobs || shell.tasks.runs_simple {
+                    group.cut = true
+                }
             }
             128 + signals.number(signal)
         }
@@ -340,33 +429,36 @@ fn job_status(shell: *Shell, group: *Group, exit: process.Exit) -> i64 {
 pub fn run_job(shell: *Shell, control: *Control, pipeline: syntax.Pipeline) -> i64 {
     let group = new_group(true)
     let outer = shell.tasks.job
-    let outer_front = control.front
+    let outer_front = atomic.load_value(control.front)
     shell.tasks.job = some(group)
-    control.front = some(group)
+    atomic.store_value(control.front, some(group))
     let status = shell.run_timed(pipeline)
     shell.tasks.job = outer
-    control.front = outer_front
+    atomic.store_value(control.front, outer_front)
     shell.tasks.terminals.loosen_job(some(group))
     if group.pgid == 0 {
         return status
     }
     sys.set_foreground_group(control.tty, control.group) or {}
     if group.stopped() {
-        if shell.loops > 0 {
+        if shell.loops > 0 && shell.opts.interactive {
             shell.flow = Flow.Break(shell.loops)
         }
         let job = shell.add_job(pipeline_text(pipeline), some(group), group.pgid)
         control.stops += 1
         job.stopped_at = control.stops
         job.told = true
-        sys.set_termios(control.tty, control.modes, false) or {}
-        shell.tell(shell.fd(2), "\n" + shell.job_line(job, false) + "\n")
+        control.restore_modes()
+        shell.tell_stop(job)
         return status
     }
     if group.signaled() {
-        sys.set_termios(control.tty, control.modes, false) or {}
+        control.restore_modes()
     } else {
         control.note_modes(shell.tasks.terminals)
+    }
+    if group.cut {
+        shell.share_interrupt()
     }
     status
 }
@@ -374,8 +466,29 @@ pub fn run_job(shell: *Shell, control: *Control, pipeline: syntax.Pipeline) -> i
 /// Keeps the terminal settings that a job at the prompt left, which are the ones to restore from now on.
 fn note_modes(control: *Control, terminals: *Terminals) {
     if terminals.is_untouched() {
-        control.modes = sys.termios(control.tty) or control.modes
+        control.modes = some(sys.termios(control.tty) or return)
     }
+}
+
+fn restore_modes(control: *Control) {
+    sys.set_termios(control.tty, control.modes ?? return, false) or {}
+}
+
+/// Says at the prompt that `job` has stopped.
+fn tell_stop(shell: *Shell, job: *Job) {
+    if shell.opts.interactive {
+        shell.tell(shell.fd(2), "\n" + shell.job_line(job, false) + "\n")
+    }
+}
+
+/// What Ctrl+C does to the shell when it ended the job in the foreground. In a script it gives up the command line, as in bash, or ends a script that has no trap for it.
+fn share_interrupt(shell: *Shell) {
+    if shell.opts.interactive {
+        shell.trapping.note_arrival("INT")
+        return
+    }
+    shell.status = 130
+    shell.flow = Flow.Exit when shell.trapping.traps["INT"] == none else Flow.Interrupt
 }
 
 fn pipeline_text(pipeline: syntax.Pipeline) -> str {
@@ -400,8 +513,8 @@ fn stopped(group: *Group) -> bool {
 
 fn stop_signal(group: *Group) -> signals.Signal? {
     for program in group.members() {
-        if program.exit == none && program.stopped != none {
-            return program.stopped
+        if program.ending() == none && program.stop() != none {
+            return program.stop()
         }
     }
     none
@@ -409,7 +522,7 @@ fn stop_signal(group: *Group) -> signals.Signal? {
 
 fn signaled(group: *Group) -> bool {
     for program in group.members() {
-        match program.exit {
+        match program.ending() {
             some(exit) => {
                 match exit {
                     Signaled(_) => return true
@@ -428,7 +541,7 @@ fn running(group: *Group) -> bool {
 
 fn any_running(programs: *Proc[]) -> bool {
     for program in programs {
-        if program.exit == none {
+        if program.ending() == none {
             return true
         }
     }
@@ -441,7 +554,7 @@ fn end_signal(group: *Group) -> signals.Signal? {
     if all.len == 0 {
         return none
     }
-    match all[all.len - 1].exit {
+    match all[all.len - 1].ending() {
         some(exit) => {
             match exit {
                 Signaled(signal) => return some(signal)
@@ -458,7 +571,7 @@ fn last_exit(group: *Group) -> i64 {
     if all.len == 0 {
         return 0
     }
-    match all[all.len - 1].exit {
+    match all[all.len - 1].ending() {
         some(exit) => {
             match exit {
                 Exited(code) => code
@@ -472,10 +585,10 @@ fn last_exit(group: *Group) -> i64 {
 /// Clears the stops the group reported, before it is continued. On Windows it resumes each stopped program, since a resume undoes one suspension.
 fn resume(group: *Group) {
     for program in group.members() {
-        if host.windows && program.exit == none && program.stopped != none {
+        if host.windows && program.ending() == none && program.stop() != none {
             let _ = program.signal_proc(signals.Signal.Continue)
         }
-        program.stopped = none
+        program.note_resume()
     }
     if !host.windows && group.pgid > 0 {
         sys.kill(-group.pgid, 18) or {}
@@ -785,18 +898,20 @@ fn job_or_error(shell: *Shell, name: str, argv: str[]) -> *Job? {
 
 /// `fg`: continues a job with the terminal and waits for it to end or stop again.
 pub fn fg(shell: *Shell, argv: str[]) -> i64 {
-    let control = shell.tasks.control ?? {
+    if !shell.manages_jobs() {
         shell.error("fg: no job control")
         return 1
     }
+    shell.poll_jobs()
+    let control = shell.tasks.control ?? return 1
     let job = shell.job_or_error("fg", argv) ?? return 1
     job.settle()
     shell.tell(shell.fd(1), job.command + "\n")
     match job.group {
         some(group) => {
-            group.interrupted = false
+            let _ = atomic.clear(group.interrupted)
             if group.running() {
-                sys.set_termios(control.tty, control.modes, false) or {}
+                control.restore_modes()
                 sys.set_foreground_group(control.tty, group.pgid) or {}
             }
             group.resume()
@@ -808,7 +923,7 @@ pub fn fg(shell: *Shell, argv: str[]) -> i64 {
         control.stops += 1
         job.stopped_at = control.stops
         job.told = true
-        shell.tell(shell.fd(2), "\n" + shell.job_line(job, false) + "\n")
+        shell.tell_stop(job)
         return status
     }
     shell.drop_job(job)
@@ -827,8 +942,8 @@ fn g_stopped(job: *Job) -> bool {
 
 /// Waits for a job continued with the terminal until it ends or stops, then takes the terminal back. Ctrl+C ends the part of the job that runs inside the shell as well as its programs.
 fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
-    let outer_front = control.front
-    control.front = job.group
+    let outer_front = atomic.load_value(control.front)
+    atomic.store_value(control.front, job.group)
     let changed = job_changes(job)
     let interrupted = atomic.load_int(shell.interrupts)
     var status = 0
@@ -855,16 +970,16 @@ fn wait_in_foreground(shell: *Shell, control: *Control, job: *Job) -> i64 {
             after(20) => control.poll_children()
         }
     }
-    control.front = outer_front
+    atomic.store_value(control.front, outer_front)
     shell.tasks.terminals.loosen_job(job.group)
     sys.set_foreground_group(control.tty, control.group) or {}
     match job.group {
         some(group) => {
             if group.end_signal() == some(signals.Signal.Interrupt) {
-                shell.trapping.note_arrival("INT")
+                shell.share_interrupt()
             }
             if group.stopped() || group.signaled() {
-                sys.set_termios(control.tty, control.modes, false) or {}
+                control.restore_modes()
             } else {
                 control.note_modes(shell.tasks.terminals)
             }
@@ -883,17 +998,18 @@ fn job_changes(job: *Job) -> chan[bool] {
 
 fn interrupted_group(job: *Job) -> bool {
     match job.group {
-        some(group) => group.interrupted
+        some(group) => atomic.is_set(group.interrupted)
         none => false
     }
 }
 
 /// `bg`: continues each stopped job in the background.
 pub fn bg(shell: *Shell, argv: str[]) -> i64 {
-    if shell.tasks.control == none {
+    if !shell.manages_jobs() {
         shell.error("bg: no job control")
         return 1
     }
+    shell.poll_jobs()
     let specs = argv[1..] when argv.len > 1 else ["%+"]
     var status = 0
     for spec in specs {
@@ -925,6 +1041,7 @@ pub fn bg(shell: *Shell, argv: str[]) -> i64 {
 
 /// `jobs`: lists the jobs, or with `-p` their process ids, `-l` adding the ids to each line, `-r` only running ones and `-s` only stopped ones.
 pub fn jobs(shell: *Shell, argv: str[]) -> i64 {
+    shell.poll_jobs()
     var ids = false
     var long = false
     var running = false
@@ -1001,8 +1118,13 @@ pub fn signal_job(job: *Job, signal: i64) -> bool {
     if host.windows {
         return job.signal_members(group, signal)
     }
+    if signal == 18 {
+        group.resume()
+        return true
+    }
     sys.kill(-group.pgid, signal) or {}
-    if signal != 18 && signal != 9 && signal != 0 && group.stopped() {
+    job.signal_rest(signal)
+    if signal != 9 && signal != 0 && !(signal >= 19 && signal <= 22) && group.stopped() {
         sys.kill(-group.pgid, 18) or {}
     }
     true
@@ -1024,7 +1146,7 @@ fn signal_members(job: *Job, group: *Group, signal: i64) -> bool {
     }
     job.killed_with = signal
     for program in group.members() {
-        if program.exit == none {
+        if program.ending() == none {
             let _ = program.signal_proc(sig)
         }
     }
@@ -1112,17 +1234,22 @@ pub fn disown(shell: *Shell, argv: str[]) -> i64 {
     status
 }
 
-/// Waits briefly for the first program of a background job to start, so the job is known by its process id, as `[n] pid` and `$!` show it in bash.
-pub fn await_start(shell: *Shell, job: *Job) {
+/// Waits for the program that a `lone` command starts, or briefly for the first one of any other background job, so the job is known by its process id, as `[n] pid` and `$!` show it in bash.
+pub fn await_start(shell: *Shell, job: *Job, lone: bool) {
     let group = job.group ?? {
         shell.await_program(job)
         return
     }
+    let inside = job.inside ?? return
+    let patience = 60000 when lone else 50
+    let stepped = shell.step_aside()
     let got: i64? = select {
         <-group.started => none
+        <-inside.started => none
         value = <-job.done => some(value ?? 0)
-        after(50) => none
+        after(patience) => none
     }
+    shell.step_back(stepped)
     if got != none {
         job.status = got
     }
@@ -1134,7 +1261,7 @@ pub fn await_start(shell: *Shell, job: *Job) {
 
 /// Whether an exit should wait because jobs are stopped. As in bash, the first attempt warns and the shell stays, and an attempt straight after the warning exits.
 pub fn keeps_stopped_jobs(shell: *Shell) -> bool {
-    if !shell.tasks.runs_jobs || shell.session.stop_warned_at == shell.session.lines_run - 1 {
+    if !shell.tasks.runs_jobs || !shell.opts.interactive || shell.session.stop_warned_at == shell.session.lines_run - 1 {
         return false
     }
     var stopped = false
@@ -1150,6 +1277,14 @@ pub fn keeps_stopped_jobs(shell: *Shell) -> bool {
     shell.session.stop_warned_at = shell.session.lines_run
     shell.tell(shell.fd(2), "There are stopped jobs.\n")
     true
+}
+
+/// Signals the part of the job that runs inside the shell, unless the job is a program alone.
+fn signal_rest(job: *Job, signal: i64) {
+    let inside = job.inside ?? return
+    if inside.program == none {
+        inside.receive(signal)
+    }
 }
 
 fn signal_inside(job: *Job, signal: i64) -> bool {

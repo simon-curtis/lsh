@@ -495,7 +495,7 @@ pub struct Tasks {
     pub control: *Control? = none
     /// The job whose process group the programs this shell starts join.
     pub job: *Group? = none
-    /// The interactive shell itself, not a copy of it, which runs each pipeline as a job and reports jobs.
+    /// The shell runs each pipeline as a job: an interactive shell itself, not a copy of it, or any other that ran `set -m`.
     pub runs_jobs: bool = false
 }
 
@@ -538,6 +538,8 @@ pub struct Trapping {
     pub leaving: i64? = none
     /// The signals that were ignored when the shell started, as a bit for each, once a script has asked. No trap changes them.
     pub ignored: i64? = none
+    /// The signals that a background job without job control ignores, until it sets or removes a trap for them.
+    pub unheeded: str[] = []
     /// The names of signals that arrived and whose traps have not run yet.
     pub pending: chan[str]
     /// Set after each signal joins `pending`, so a shell with none waiting need not lock the channel to know.
@@ -695,6 +697,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
 
 /// Sets the trap `name` in a new table, since a subshell may still read the one it was copied from.
 fn set_trap(trapping: *Trapping, name: str, action: str) {
+    trapping.heed(name)
     let traps = copy_pairs(trapping.traps)
     traps[name] = action
     trapping.traps = traps
@@ -702,6 +705,7 @@ fn set_trap(trapping: *Trapping, name: str, action: str) {
 
 /// Takes the trap `name` out, in a new table as `set_trap` does.
 fn clear_trap(trapping: *Trapping, name: str) {
+    trapping.heed(name)
     var traps = copy_pairs(trapping.traps)
     traps.delete(name)
     trapping.traps = traps

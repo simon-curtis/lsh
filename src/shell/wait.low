@@ -149,7 +149,7 @@ fn wait_for(shell: *Shell, name: str, force: bool) -> Waited {
             let status = shell.await_or_wake(job, force) ?? 0
             if job.status != none {
                 shell.drop_job(job)
-            } else if shell.trapping.waiting {
+            } else if shell.trapping.waiting && name[0] == '%' {
                 shell.error("warning: wait_for_job: job {job.number} is stopped")
             }
             return Waited { status, process_id: job.process_id }

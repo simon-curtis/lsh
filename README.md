@@ -23,7 +23,7 @@ Any other command runs as a normal program, found through `PATH` and `PATHEXT`. 
 
 ## Building
 
-lsh builds with the `low` compiler, v0.3.203 or later.
+lsh builds with the `low` compiler, v0.3.209 or later.
 
 ```
 low build src/lsh -o out/lsh
@@ -86,14 +86,16 @@ lsh aims to run what bash 5.3 runs, with the same output and error messages. Its
   - `path`, `label`, `unlabel`, `handoff` and `unhandoff` are builtins only while the shell is interactive; a script or `-c` command sees ordinary command names.
   - Completion on Tab. One match goes on the line, and several first extend the word as far as they agree. Pressed again, Tab lists them below the line, ten at a time, with the first chosen and a count of `paths`, `commands` or `completions`. Down and Up choose one, Tab puts it on the line, Enter puts it on the line and runs it, and any other key closes the list.
   - Programmable completion: `complete`, `compgen` and `compopt`, enough for Git's completion script.
-  - Job control. On Linux each pipeline at the prompt runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. On Windows each program of a job runs in a job object of its own: Ctrl+Z at the console suspends the job at the prompt, and a background job ignores Ctrl+C. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports jobs that ended or stopped before the prompt and warns once on `exit` while jobs are stopped. On Linux, commands that lsh runs in process start their real programs at the prompt, so they can be stopped too. On Windows they stay in process for speed, so Ctrl+Z does not stop them.
+  - Job control. On Linux each pipeline at the prompt, or in a script after `set -m`, runs in its own process group with the terminal, so Ctrl+C and Ctrl+Z reach it. On Windows each program of a job runs in a job object of its own: Ctrl+Z at the console suspends the job at the prompt, and a background job ignores Ctrl+C. `jobs`, `fg`, `bg`, `kill %n`, `wait %n`, `disown` and `suspend` work as in bash, and the shell reports jobs that ended or stopped before the prompt and warns once on `exit` while jobs are stopped. On Linux, commands that lsh runs in process start their real programs at the prompt, so they can be stopped too. On Windows they stay in process for speed, so Ctrl+Z does not stop them.
 
 ## Differences from bash
 
 - lsh refuses the startup options `-r`, `--restricted`, `-D`, `--dump-strings`, `--dump-po-strings` and `--pretty-print` with status 2, since it has no restricted shell and cannot print a script in place of running it. It accepts `--debugger` and `--noediting`, which do nothing.
 - lsh keeps and reports the `set` options `emacs`, `interactive-comments`, `keyword`, `nolog`, `notify`, `privileged` and `vi`, but does not act on them.
 - `set -o posix` makes `.` search only `PATH` for a name without a slash and end a script when the file is missing, keeps `set -e` on in command substitutions, expands aliases in scripts and makes `shift` report a count out of range. The other changes of bash's POSIX mode are not made.
-- A program started after `trap '' SIGNAL` does not ignore that signal.
+- `kill -STOP $$` in a script also stops its background jobs that run inside the shell, so none of them can continue it.
+- For a signal that dumps core, such as `ABRT`, `kill -ABRT $$` ends lsh with status 134 and not by the signal, since a core dump of a program built with Low takes many seconds.
+- A script does not report a program that a signal ended, where bash prints a line such as `Terminated`.
 - `rm -r` refuses the root directory under any name, with `--no-preserve-root` too.
 - On Windows, file modes are what Windows reports, so `chmod` and `-x` tests do not follow POSIX permission bits. `umask` keeps and prints a mask, which starts as `0022`, and new files and the programs lsh starts do not follow it.
 - On Windows, making a symbolic link needs developer mode or the right to create symbolic links. Where Windows refuses one, `ln -s`, `cp -s`, and `cp` and `mv` of a tree that holds links report an error, and a file already at that name stays.

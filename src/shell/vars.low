@@ -1708,6 +1708,30 @@ fn forward_system(shell: *Shell, watch: signals.WatchHandle) {
     shell.forward(watch.signals)
 }
 
+/// Lets the signal `name`, which a background job ignored, have its effect.
+fn heed(trapping: *Trapping, name: str) {
+    if trapping.unheeded.contains(name) {
+        trapping.unheeded = slices.filter(trapping.unheeded, fn(other) other != name)
+    }
+}
+
+/// Whether the signal `number` has no effect, because of `trap ''` or in a background job.
+fn ignores(trapping: *Trapping, number: i64) -> bool {
+    let name = signal_of_number(number)
+    number != 9 && number != 19 && (trapping.traps[name] == some("") || trapping.unheeded.contains(name))
+}
+
+/// The signals that a program the shell starts ignores.
+fn ignored_signals(trapping: *Trapping) -> signals.Signal[] {
+    var out: signals.Signal[] = []
+    for number in 1..32 {
+        if trapping.ignores(number) {
+            out.push(signals.from_number(number) ?? continue)
+        }
+    }
+    out
+}
+
 /// Hands each signal to the shell that runs its trap, or ends the shell when nothing handles it. A signal that finds the shell ending already kills the process, except for the hang-up that follows a closed terminal.
 fn forward(shell: *Shell, arrivals: chan[signals.Signal]) {
     var ending = false
@@ -1887,7 +1911,7 @@ fn finish_for_signal(shell: *Shell, number: i64) {
     }
     if shell.opts.interactive {
         match shell.tasks.control {
-            some(control) => sys.set_termios(control.tty, control.modes, false) or {}
+            some(control) => control.restore_modes()
             none => {}
         }
         shell.end_interactive()
@@ -1907,12 +1931,12 @@ pub fn tell(shell: *Shell, descriptor: i64, content: str) {
     shell.step_back(stepped)
 }
 
-/// Ends the process by the signal `number`, so its parent sees what ended it. Windows ends a process for any signal with status 1, so there the process exits with the status that names the signal.
+/// Ends the process by the signal `number`, so its parent sees what ended it. Windows ends a process for any signal with status 1, so there the process exits with the status that names the signal. So it does for a signal that dumps core, since the system takes many seconds to go through the address space that Low reserves.
 fn die_of(number: i64) {
-    if host.windows {
+    if host.windows || slices.contains([3, 4, 5, 6, 7, 8, 11, 24, 25, 31], number) {
         os.exit(128 + number)
     }
-    match signal_of(number) {
+    match signals.from_number(number) {
         some(which) => signals.reset([which]) or {}
         none => {}
     }
@@ -1969,7 +1993,7 @@ pub fn deliver(shell: *Shell, name: str) {
             }
         }
         none => {
-            if name == "WINCH" || name == "CONT" {
+            if name == "WINCH" || name == "CONT" || name == "URG" {
                 return
             }
             shell.status = 128 + signal_number(name)
