@@ -167,6 +167,7 @@ fn run() {
     session.startup(start)
     let _ = session.run_source(source)
     session.flow = shell.Flow.Normal
+    session.claim_end(-1)
     session.run_exit_trap()
     host.clear_temp()
     os.exit(session.status)

@@ -1,0 +1,5 @@
+status 0
+exit in a trap: 5
+removed: 143
+exit in a condition: 5
+exit in an until: 6

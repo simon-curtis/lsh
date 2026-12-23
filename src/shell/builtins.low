@@ -2118,7 +2118,7 @@ fn trap(shell: *Shell, argv: str[]) -> i64 {
         } else {
             shell.trapping.traps[name] = action
         }
-        shell.watch_signal(name)
+        shell.note_trap(name, action != "-")
     }
     status
 }
@@ -2243,9 +2243,15 @@ fn kill(shell: *Shell, argv: str[]) -> i64 {
             }
             continue
         }
+        if shell.subshell > 0 && pid == shell.process_id() {
+            if sig != "0" {
+                shell.signal_subshell(sig)
+            }
+            continue
+        }
         var found = false
         for job in shell.tasks.jobs {
-            if job.id == pid {
+            if job.id == pid && !job.is_over() {
                 found = true
                 let _ = job.signal_job(signal_number(sig))
             }
@@ -2312,6 +2318,7 @@ fn exec(shell: *Shell, argv: str[]) -> i64 {
         return 0
     }
     shell.trapping.traps.delete("EXIT")
+    shell.tasks.becomes_program = shell.tasks.becomes_program || shell.leads_job()
     let status = shell.run_program(args, [:])
     shell.status = status
     shell.flow = Flow.Exit

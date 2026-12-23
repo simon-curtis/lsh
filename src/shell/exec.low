@@ -1,5 +1,4 @@
 import host
-import std/atomic
 import std/file
 import std/io
 import std/os
@@ -20,8 +19,11 @@ pub fn run_list(shell: *Shell, list: *syntax.List) -> i64 {
         } else {
             shell.run_and_or(item.body)
         }
-        if shell.subshell == 0 {
+        if shell.subshell == 0 || shell.leads_job() {
             shell.poll_signals()
+        }
+        if shell.job_signal() != 0 {
+            shell.flow = Flow.Exit
         }
         if shell.flow != Flow.Normal {
             break
@@ -30,12 +32,10 @@ pub fn run_list(shell: *Shell, list: *syntax.List) -> i64 {
     shell.status
 }
 
-fn background(shell: *Shell, body: syntax.AndOr) {
+fn background(shell: *Shell, command: syntax.AndOr) {
+    let body = unwrapped(command)
     let child = shell.fork_state()
     child.opts.interactive = false
-    child.interrupts = atomic.int(0)
-    child.trapping.pending = chan[str](16)
-    child.trapping.arrived = atomic.flag()
     var group: *Group? = none
     if shell.tasks.runs_jobs && shell.opts.monitor && shell.tasks.control != none {
         group = some(new_group(false))
@@ -44,12 +44,16 @@ fn background(shell: *Shell, body: syntax.AndOr) {
     if group == none && shell.fds[0] == some(0) {
         child.quiet_stdin()
     }
-    let job = shell.add_job(and_or_text(body), group)
-    job.state = some(child)
+    let job = shell.add_job(and_or_text(command), group, child.tasks.id)
+    shell.tasks.last_job = job.id
+    child.run_inside(job)
     child.tasks.held = child.hold_fds()
-    child.tasks.last_in_job = lone_command(body)
+    let lone = lone_command(body)
+    child.tasks.last_in_job = lone
     spawn child.run_background(body, job.done)
-    shell.await_start(job)
+    if group != none || lone {
+        shell.await_start(job)
+    }
     if shell.tasks.runs_jobs {
         sys.write_all(shell.fd(2), bytes("[{job.number}] {job.id}\n")) or {}
     }
@@ -69,14 +73,7 @@ fn lone_command(body: syntax.AndOr) -> bool {
 
 fn run_background(shell: *Shell, body: syntax.AndOr, done: chan[i64]) {
     let _ = shell.run_and_or(body)
-    if shell.flow == Flow.Exit {
-        shell.flow = Flow.Normal
-    }
-    shell.run_exit_trap()
-    shell.release_fds(shell.tasks.held)
-    shell.tasks.held = []
-    shell.close_owned()
-    done <- shell.status
+    shell.finish_inside(done)
 }
 
 /// Whether `pipeline` is one command with no `!` or `time`.
@@ -676,6 +673,7 @@ fn run_while(shell: *Shell, cond: *syntax.List, body: *syntax.List, until: bool)
         shell.quiet_errexit -= 1
         if shell.flow != Flow.Normal {
             if shell.loop_flow() {
+                status = shell.status when shell.flow == Flow.Exit else status
                 break
             }
             continue
@@ -779,7 +777,9 @@ fn start_coproc(shell: *Shell, name: str, body: *syntax.Command) -> i64 {
     child.opts.interactive = false
     child.fds[0] = input.first
     child.fds[1] = output.second
-    let job = shell.add_job("coproc {name}", none)
+    let job = shell.add_job("coproc {name}", none, child.tasks.id)
+    shell.tasks.last_job = job.id
+    child.run_inside(job)
     let identifier = job.id
     spawn child.run_coproc(*body, job.done)
     let read_end = shell.free_fd(60)
@@ -796,10 +796,7 @@ fn run_coproc(shell: *Shell, body: syntax.Command, done: chan[i64]) {
     let _ = shell.run_command(body)
     shell.close_fd(shell.fds[0] ?? -1)
     shell.close_fd(shell.fds[1] ?? -1)
-    if shell.flow == Flow.Exit {
-        shell.flow = Flow.Normal
-    }
-    done <- shell.status
+    shell.finish_inside(done)
 }
 
 /// The highest unused shell descriptor at or below `from`, as bash picks the descriptors of a coprocess.
@@ -975,14 +972,19 @@ pub fn apply_permanent(shell: *Shell, redirs: syntax.Redir[]) ! Fault {
 }
 
 pub fn restore(shell: *Shell, saved: Saved) {
+    shell.undo(saved)
+    for descriptor in saved.opened {
+        shell.close_fd(descriptor)
+    }
+}
+
+/// Puts back what the descriptor table held before redirections, and closes nothing.
+fn undo(shell: *Shell, saved: Saved) {
     for slot, descriptor in saved.previous {
         shell.fds[slot] = descriptor
     }
     for slot in saved.absent {
         shell.fds.delete(slot)
-    }
-    for descriptor in saved.opened {
-        shell.close_fd(descriptor)
     }
 }
 
@@ -1029,6 +1031,9 @@ fn open_path(shell: *Shell, path: str, how: sys.Open) -> i64 ! Fault {
         }
     }
     let native = host.native(shell.io_quick(), path)
+    if shell.tasks.last_in_job && is_fifo(native) {
+        shell.may_block()
+    }
     let handle = sys.open(native, how, 0o666) catch {
         failure => fail fault("{path}: {host.reason(failure)}")
     }
@@ -1244,6 +1249,7 @@ pub fn capture(shell: *Shell, body: *syntax.List) -> str ! Fault {
         some(target) => return shell.read_redirect(target)
         none => {}
     }
+    shell.may_block()
     let pair = sys.pipe(false) catch {
         failure => fail fault("pipe: {host.reason(failure)}")
     }
@@ -1412,7 +1418,11 @@ fn run_simple(shell: *Shell, simple: *syntax.Simple) -> i64 {
             return shell.fault_status(failure)
         }
     }
+    if simple.redirs.len > 0 && !shell.runs_inside(argv[0]) {
+        shell.trapping.redirected = some(saved)
+    }
     let status = shell.dispatch_with(argv, extra, simple.decls)
+    shell.trapping.redirected = none
     shell.restore(saved)
     shell.drop_temporaries(temps)
     shell.last_arg = argv[argv.len - 1]
@@ -1545,6 +1555,10 @@ fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.As
     shell.tasks.last_in_job = false
     if last {
         shell.release_unmapped()
+        shell.tasks.becomes_program = syntax.one_of(name, ["exec", "command"]) || !shell.runs_inside(name)
+        if !shell.tasks.becomes_program {
+            shell.stay_inside()
+        }
     }
     if syntax.is_declaration(name) && shell.functions[name] == none {
         return shell.declare(argv, decls)
@@ -1562,10 +1576,14 @@ fn dispatch_with(shell: *Shell, argv: str[], extra: [str: str], decls: syntax.As
     if shell.hands_off() {
         return shell.run_handing_off(argv, extra)
     }
-    shell.tasks.release_at_start = last
     let status = shell.run_program(argv, extra)
-    shell.tasks.release_at_start = false
+    shell.tasks.becomes_program = false
     status
+}
+
+/// Whether `name` is a declaration, a function or a builtin, which runs without a program.
+fn runs_inside(shell: *Shell, name: str) -> bool {
+    syntax.is_declaration(name) || shell.functions[name] != none || (shell.disabled[name] == none && shell.builtin_for(name) != none)
 }
 
 /// Runs a program or in-process utility, skipping functions and builtins, as `command` does.
@@ -1651,6 +1669,9 @@ fn run_util(shell: *Shell, utility: fn(host.Io, str[]) -> i64, argv: str[], extr
     if !host.windows && shell.tasks.job != none && shell.find_program(argv[0]) != none {
         return shell.run_external(argv, extra)
     }
+    if shell.tasks.becomes_program && argv[0] != "env" {
+        shell.stay_inside()
+    }
     var context = shell.io()
     context.may_pass = true
     let status = utility(context, argv)
@@ -1702,6 +1723,7 @@ pub fn run_argv(shell: *Shell, context: host.Io, argv: str[]) -> i64 {
         return 0
     }
     let child = shell.fork_state()
+    child.tasks.last_in_job = shell.tasks.becomes_program
     child.fds[0] = context.stdin
     child.fds[1] = context.stdout
     child.fds[2] = context.stderr
@@ -1833,6 +1855,11 @@ fn windows_with_extension(base: str, pathext: str) -> str? {
     none
 }
 
+fn is_fifo(path: str) -> bool {
+    let info = sys.stat(path, true) or return false
+    info.kind == sys.Kind.Fifo
+}
+
 fn is_file(path: str) -> bool {
     let info = sys.stat(path, true) or return false
     info.kind != sys.Kind.Dir
@@ -1883,7 +1910,7 @@ fn run_found(shell: *Shell, argv: str[], extra: [str: str], path: str) -> i64 {
             }
         }
         Script(interpreter) => {
-            if interpreter.inline && !host.windows && shell.tasks.job != none {
+            if interpreter.inline && !host.windows && (shell.tasks.job != none || shell.tasks.becomes_program) {
                 var whole: str[] = [argv[0], path]
                 for argument in argv[1..] {
                     whole.push(argument)
@@ -1891,6 +1918,7 @@ fn run_found(shell: *Shell, argv: str[], extra: [str: str], path: str) -> i64 {
                 return shell.start_program(shell.invocation.self_path, whole, extra)
             }
             if interpreter.inline {
+                shell.stay_inside()
                 return shell.run_script_inline(path, argv)
             }
             var full: str[] = [interpreter.program]
@@ -2012,6 +2040,8 @@ pub fn run_script_inline(shell: *Shell, path: str, argv: str[]) -> i64 {
     child.top_positional = argv[1..]
     child.invocation.pid = shell.invocation.pid
     child.tasks.inline = true
+    child.tasks.inside = shell.tasks.inside
+    child.interrupts = shell.interrupts
     let _ = child.run_source(src)
     if child.flow == Flow.Exit {
         child.flow = Flow.Normal
@@ -2091,19 +2121,23 @@ fn start_program(shell: *Shell, program: str, argv: str[], extra: [str: str]) ->
     cmd.stdin = stdio(shell.fd(0))
     cmd.stdout = stdio(shell.fd(1))
     cmd.stderr = stdio(shell.fd(2))
+    if shell.job_signal() != 0 {
+        shell.flow = Flow.Exit
+        return 128 + shell.job_signal()
+    }
     match shell.tasks.job {
         some(group) => return shell.run_in_job(group, cmd, argv[0])
         none => {}
     }
-    using child = process.start(cmd) catch {
+    let child = process.start_handle(cmd) catch {
         failure => {
             shell.error("{argv[0]}: {host.reason(failure)}")
             return start_failure(failure)
         }
     }
-    shell.hand_over_held()
-    let exit = process.wait(child) catch {
-        _ => return 1
+    let exit = shell.see_through(child) ?? {
+        shell.flow = Flow.Exit
+        return 128 + shell.job_signal()
     }
     match exit {
         Exited(code) => code

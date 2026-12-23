@@ -1,0 +1,265 @@
+import std/atomic
+import std/process
+import signals = std/os/signal
+import std/slices
+import std/sync
+import syntax
+
+/// A background job that runs inside the shell, shared by every copy of the job and every subshell in it.
+pub struct Inside {
+    /// The copy of the shell that runs the job.
+    shell: *Shell
+    lock: sync.Mutex
+    /// The program the job became, as its only command or by `exec`. It receives the job's signals.
+    program: *process.ChildHandle? = none
+    /// The signal that ended the job, or 0.
+    signal: atomic.Int
+    /// Closed when a signal ends the job.
+    ended: chan[bool]
+    /// Receives the program's process id, or 0 when the job's only command runs inside the shell.
+    started: chan[i64]
+    /// Set once the job runs nothing more but its EXIT trap.
+    leaving: atomic.Flag
+    finished: atomic.Flag
+}
+
+/// Makes `child` the copy of the shell that runs `job`, with signals of its own.
+fn run_inside(child: *Shell, job: *Job) {
+    let inside = new(Inside { shell: child, lock: sync.mutex(), signal: atomic.int(0), ended: chan[bool](1), started: chan[i64](1), leaving: atomic.flag(), finished: atomic.flag() })
+    job.inside = some(inside)
+    child.tasks.inside = some(inside)
+    child.interrupts = atomic.int(0)
+    child.trapping.pending = chan[str](16)
+    child.trapping.arrived = atomic.flag()
+    child.trapping.fatal = atomic.int(0)
+    child.trapping.trapped = atomic.int(0)
+    for name, _ in child.trapping.traps {
+        child.note_trap(name, true)
+    }
+}
+
+/// Runs the EXIT trap of the job this shell runs, closes what the job holds and reports its status.
+fn finish_inside(shell: *Shell, done: chan[i64]) {
+    if shell.flow == Flow.Exit {
+        shell.flow = Flow.Normal
+    }
+    let killed = shell.job_signal() == 9
+    let inside = shell.tasks.inside
+    shell.tasks.inside = none
+    match inside {
+        some(job) => {
+            let _ = atomic.set(job.leaving)
+            job.announce(0)
+        }
+        none => {}
+    }
+    if !killed {
+        shell.run_exit_trap()
+    }
+    shell.release_fds(shell.tasks.held)
+    shell.tasks.held = []
+    shell.close_owned()
+    match inside {
+        some(job) => {
+            let _ = atomic.set(job.finished)
+        }
+        none => {}
+    }
+    done <- shell.status
+}
+
+/// Whether this shell runs a whole background job, not a subshell of one.
+fn leads_job(shell: *Shell) -> bool {
+    match shell.tasks.inside {
+        some(inside) => inside.shell == shell
+        none => false
+    }
+}
+
+/// The signal that has ended the background job this shell runs in, or 0.
+fn job_signal(shell: *Shell) -> i64 {
+    match shell.tasks.inside {
+        some(inside) => atomic.load_int(inside.signal)
+        none => 0
+    }
+}
+
+/// The status the job reports. A job that a signal ended while it waits for input inside the shell is not waited for.
+fn await_done(inside: *Inside, done: chan[i64]) -> i64 {
+    let status: i64? = select {
+        value = <-done => some(value ?? 0)
+        <-inside.ended => none
+    }
+    match status {
+        some(value) => return value
+        none => {}
+    }
+    for {
+        let late: i64? = select {
+            value = <-done => some(value ?? 0)
+            after(100) => none
+        }
+        if late != none || !atomic.is_set(inside.leaving) {
+            return late ?? 0
+        }
+    }
+}
+
+/// Tells the shell that started the job which process it became, or 0 for one that stays inside.
+fn announce(inside: *Inside, pid: i64) {
+    select {
+        inside.started <- pid => {}
+        else => {}
+    }
+}
+
+/// Makes `child` the program the job became. A signal that came first goes to it now.
+fn become_program(inside: *Inside, child: *process.ChildHandle) {
+    sync.lock(inside.lock)
+    inside.program = some(child)
+    let early = atomic.load_int(inside.signal)
+    sync.unlock(inside.lock)
+    match signals.from_number(early) {
+        some(signal) => process.kill_on(child, signal) or {}
+        none => {}
+    }
+    inside.announce(child.pid)
+}
+
+/// Notes that the program the job became ended as `exit` says.
+fn note_exit(inside: *Inside, exit: process.Exit) {
+    match exit {
+        Signaled(signal) => {
+            let _ = atomic.compare_and_swap_int(inside.signal, 0, signals.number(signal))
+        }
+        Exited(_) => {}
+    }
+}
+
+/// Waits for `child`, or returns none once a signal ends the job, which leaves the program running as bash does.
+fn await_child(inside: *Inside, child: *process.ChildHandle) -> process.Exit? {
+    let exits = chan[process.Exit](1)
+    spawn child.send_exit(exits)
+    select {
+        exit = <-exits => exit
+        <-inside.ended => none
+    }
+}
+
+fn send_exit(child: *process.ChildHandle, exits: chan[process.Exit]) {
+    exits <- process.wait_on(child) or process.Exit.Exited(1)
+}
+
+/// Sends `signal` to the program the job became, or else to the shell that runs it: to its trap, or to end it.
+fn receive(inside: *Inside, signal: i64) {
+    if signal == 0 || signal == 23 || signal == 28 {
+        return
+    }
+    sync.lock(inside.lock)
+    let program = inside.program
+    let ends = program == none && !inside.traps(signal) && !(signal >= 17 && signal <= 22)
+    let first = ends && atomic.compare_and_swap_int(inside.signal, 0, signal)
+    sync.unlock(inside.lock)
+    match program {
+        some(child) => {
+            match signals.from_number(signal) {
+                some(which) => process.kill_on(child, which) or {}
+                none => {}
+            }
+            return
+        }
+        none => {}
+    }
+    if first {
+        close(inside.ended)
+        let _ = atomic.add_int(inside.shell.interrupts, 1)
+        return
+    }
+    if !ends && inside.traps(signal) {
+        let trapping = inside.shell.trapping
+        select {
+            trapping.pending <- signal_of_number(signal) => {}
+            else => {}
+        }
+        let _ = atomic.set(trapping.arrived)
+    }
+}
+
+fn traps(inside: *Inside, signal: i64) -> bool {
+    signal != 9 && (atomic.load_int(inside.shell.trapping.trapped) >> signal) & 1 == 1
+}
+
+/// `body` without the `( ... )` around all of it, since the job is itself a subshell.
+fn unwrapped(body: syntax.AndOr) -> syntax.AndOr {
+    if body.rest.len != 0 || !body.first.is_lone() {
+        return body
+    }
+    match body.first.commands[0] {
+        Compound(compound, redirs) => {
+            match *compound {
+                Subshell(list) => list.inner(redirs)
+                _ => body
+            }
+        }
+        _ => body
+    }
+}
+
+/// What a subshell of `list` with the redirections `redirs` runs.
+fn inner(list: *syntax.List, redirs: syntax.Redir[]) -> syntax.AndOr {
+    if list.items.len == 1 && !list.items[0].background {
+        let only = unwrapped(list.items[0].body)
+        if redirs.len == 0 {
+            return only
+        }
+        if only.lone_command() {
+            match only.first.commands[0] {
+                Simple(simple) => {
+                    let redirected = new(*simple)
+                    redirected.redirs = slices.concat(redirs, simple.redirs)
+                    return only_command(syntax.Command.Simple(redirected))
+                }
+                _ => {}
+            }
+        }
+    }
+    only_command(syntax.Command.Compound(new(syntax.Compound.Brace(list)), redirs))
+}
+
+fn only_command(command: syntax.Command) -> syntax.AndOr {
+    syntax.AndOr { first: syntax.Pipeline { negate: false, timed: false, commands: [command], both: [] }, ops: [], rest: [] }
+}
+
+/// Tells the shell that waits for the process id of the job's only command to go on, since what comes before the program may block.
+fn may_block(shell: *Shell) {
+    if !shell.tasks.last_in_job {
+        return
+    }
+    match shell.tasks.inside {
+        some(inside) => inside.announce(0)
+        none => {}
+    }
+}
+
+/// Notes that the job's only command runs inside the shell.
+fn stay_inside(shell: *Shell) {
+    shell.tasks.becomes_program = false
+    match shell.tasks.inside {
+        some(inside) => inside.announce(0)
+        none => {}
+    }
+}
+
+/// Waits for the program `child`, handing the job over to it first when it is all that is left of the job. Returns none when a signal ends the job meanwhile.
+fn see_through(shell: *Shell, child: *process.ChildHandle) -> process.Exit? {
+    let taken = shell.tasks.becomes_program
+    shell.hand_over_held()
+    let inside = shell.tasks.inside ?? return some(process.wait_on(child) or process.Exit.Exited(1))
+    if !taken {
+        return inside.await_child(child)
+    }
+    inside.become_program(child)
+    let exit = process.wait_on(child) or process.Exit.Exited(1)
+    inside.note_exit(exit)
+    some(exit)
+}

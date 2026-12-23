@@ -1,0 +1,16 @@
+status 0
+program: 143
+from a subshell: 143
+through env: 143
+exec: 143
+handled
+program with a trap: 4
+handled
+job with a trap: 5
+one
+two
+job with an exit trap: 143
+survived
+job that ignores it: 0
+process id: 0
+ended

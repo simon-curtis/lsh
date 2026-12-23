@@ -1,0 +1,17 @@
+status 0
+bye
+HUP during a program: 129
+bye
+TERM during a program: 143
+bye
+USR1 during a program: 138
+bye
+USR2 during a program: 140
+bye
+ALRM during a program: 142
+bye
+HUP to itself: 129
+bye
+INT to itself: 130
+bye
+TERM to itself: 143

@@ -6,6 +6,7 @@ import std/sys
 import std/slices
 import std/text
 import std/time
+import std/time/duration
 import syntax
 
 /// Performs an assignment word. `local` puts it in the innermost function scope.
@@ -665,7 +666,7 @@ pub fn dynamic(shell: *Shell, name: str) -> *Var? {
         "SECONDS" => number("{time.now() - shell.invocation.started}")
         "EPOCHSECONDS" => scalar("{time.now()}")
         "EPOCHREALTIME" => scalar("{time.now_nanos() / 1000000000}.{(time.now_nanos() / 1000) % 1000000:d6}")
-        "BASHPID" => number("{shell.invocation.pid + shell.subshell}")
+        "BASHPID" => number("{shell.process_id()}")
         "SRANDOM" => {
             shell.seed = shell.seed * 6364136223846793005 + 1442695040888963407
             number("{(shell.seed >> 32) & 0xFFFFFFFF}")
@@ -773,9 +774,9 @@ pub fn new_shell(self_path: str, env: [str: str], cwd: str) -> *Shell {
         status: 0, flow: Flow.Normal, subshell: 0, quiet_errexit: 0, dirstack: [], hash: [:], loops: 0, optchar: 0, optind: 1,
         exiting: false, sources: 0, seed: time.now_nanos(), interrupts: atomic.int(0)
         invocation: new(Invocation { arg0: "lsh", self_path, pid: os.pid(), started: time.now() })
-        tasks: new(Tasks { jobs: [], last_job: 0, owned: [], holds: new_holds() })
+        tasks: new(Tasks { jobs: [], taken: atomic.int(0), owned: [], holds: new_holds() })
         session: new(Session {})
-        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), watched: [], killed: false })
+        trapping: new(Trapping { traps: [:], in_trap: false, pending: chan[str](16), arrived: atomic.flag(), watched: [], trapped: atomic.int(0), fatal: atomic.int(0), ending: atomic.int(0), killed: false })
         process_subs: new(ProcessSubs {})
     })
     shell.import_functions(inherited)
@@ -869,26 +870,127 @@ fn set_option_defaults(shell: *Shell) {
     }
 }
 
-/// Starts forwarding the operating system signal behind the trap `name` to the shell, once.
-pub fn watch_signal(shell: *Shell, name: str) {
-    let number = signal_number(name)
-    if number == 0 || number == 9 || number == 19 || shell.subshell > 0 || shell.trapping.watched.contains(name) {
+/// Records whether the trap `name` is set and starts receiving its signal, or for EXIT every signal that ends the shell.
+pub fn note_trap(shell: *Shell, name: str, set: bool) {
+    let leads = shell.leads_job()
+    if shell.subshell > 0 && !leads {
         return
     }
-    let which = signal_of(number) ?? return
-    let watch = signals.notify_handle([which]) or return
-    shell.trapping.watched.push(name)
-    spawn forward(watch, name, shell.trapping.pending, shell.trapping.arrived, shell.interrupts)
+    let number = signal_number(name)
+    if number > 0 && number < 63 {
+        let bit = 1 << number
+        let _ = atomic.update_int(shell.trapping.trapped, fn(mask: i64) mask | bit when set else mask & ~bit)
+    }
+    if set && !leads {
+        shell.watch_signals(["HUP", "INT", "USR1", "USR2", "ALRM", "TERM"] when name == "EXIT" else [name])
+    }
 }
 
-fn forward(watch: signals.WatchHandle, name: str, pending: chan[str], arrived: atomic.Flag, interrupts: atomic.Int) {
-    for _ in watch.signals {
-        if name == "INT" {
-            let _ = atomic.add_int(interrupts, 1)
+/// Starts forwarding the operating system signals behind the traps `names` to the shell, each one once. A script leaves alone the signals it was started with ignored, as `nohup` does with HUP.
+pub fn watch_signals(shell: *Shell, names: str[]) {
+    var fresh: signals.Signal[] = []
+    for name in names {
+        if !shell.trapping.watched.contains(name) {
+            match signal_of(signal_number(name)) {
+                some(which) => fresh.push(which)
+                none => {}
+            }
         }
-        pending <- name
-        let _ = atomic.set(arrived)
     }
+    let ignored = 0 when fresh.len == 0 || shell.opts.interactive else host.ignored_signals()
+    var chosen: signals.Signal[] = []
+    for which in fresh {
+        if (ignored >> (signals.number(which) - 1)) & 1 == 0 {
+            chosen.push(which)
+        }
+    }
+    let watch = signals.notify_handle(chosen) or return
+    for which in chosen {
+        shell.trapping.watched.push(trap_name(which))
+    }
+    spawn shell.forward(watch)
+}
+
+fn trap_name(which: signals.Signal) -> str {
+    text.trim_prefix(signals.name(which), "SIG")
+}
+
+/// Hands each signal to the shell that runs its trap, or ends the shell when nothing handles it. A signal that finds the shell ending already kills the process, except for the hang-up that follows a closed terminal.
+fn forward(shell: *Shell, watch: signals.WatchHandle) {
+    var ending = false
+    for which in watch.signals {
+        let number = signals.number(which)
+        if which == signals.Signal.Interrupt {
+            let _ = atomic.add_int(shell.interrupts, 1)
+        }
+        if shell.outlives(number) {
+            shell.trapping.pending <- trap_name(which)
+            let _ = atomic.set(shell.trapping.arrived)
+            continue
+        }
+        if ending || (atomic.load_int(shell.trapping.ending) == -1 && which != signals.Signal.Hangup) {
+            die_of(number)
+        }
+        ending = true
+        spawn shell.end_soon(number)
+    }
+}
+
+/// Whether the shell goes on after the signal `number`: it has a trap, or bash ignores it.
+fn outlives(shell: *Shell, number: i64) -> bool {
+    let trapped = (atomic.load_int(shell.trapping.trapped) >> number) & 1 == 1
+    trapped || number == 3 || (shell.opts.interactive && (number == 2 || number == 15))
+}
+
+/// Ends the shell for the signal `number`. The shell does so itself between two commands. One that waits for a program or for input ends from here, as bash does not let either finish.
+fn end_soon(shell: *Shell, number: i64) {
+    atomic.store_int(shell.trapping.fatal, number)
+    let _ = atomic.set(shell.trapping.arrived)
+    for _ in 0..10 {
+        if atomic.load_int(shell.trapping.ending) != 0 {
+            return
+        }
+        time.sleep_for(duration.milliseconds(5))
+    }
+    if atomic.compare_and_swap_int(shell.trapping.ending, 0, number) {
+        shell.end_by_signal(number)
+    }
+}
+
+/// Makes the caller the one that ends the shell, for `reason`. When another task ends it already, this waits for the process to end.
+pub fn claim_end(shell: *Shell, reason: i64) {
+    for !atomic.compare_and_swap_int(shell.trapping.ending, 0, reason) {
+        time.sleep_for(duration.seconds(1))
+    }
+}
+
+fn end_by_signal(shell: *Shell, number: i64) {
+    if shell.opts.interactive {
+        match shell.tasks.control {
+            some(control) => sys.set_termios(control.tty, control.modes, false) or {}
+            none => {}
+        }
+        shell.end_interactive()
+    } else {
+        match shell.trapping.redirected {
+            some(saved) => shell.undo(saved)
+            none => {}
+        }
+        shell.run_exit_trap()
+    }
+    host.clear_temp()
+    die_of(number)
+}
+
+/// Ends the process by the signal `number`, so its parent sees what ended it.
+fn die_of(number: i64) {
+    match signal_of(number) {
+        some(which) => signals.reset([which]) or {}
+        none => {}
+    }
+    sys.kill(sys.pid(), number) or {}
+    time.sleep_for(duration.seconds(1))
+    os.exit(128 + number)
 }
 
 fn signal_of(number: i64) -> signals.Signal? {
@@ -901,6 +1003,25 @@ fn signal_of(number: i64) -> signals.Signal? {
         14 => signals.Signal.Alarm
         15 => signals.Signal.Terminate
         _ => none
+    }
+}
+
+/// The process id of this shell, or the number that stands for it in a subshell.
+pub fn process_id(shell: *Shell) -> i64 {
+    shell.invocation.pid when shell.subshell == 0 else shell.tasks.id
+}
+
+/// Handles the signal `name` that a subshell sends itself: its trap runs, or the subshell ends.
+pub fn signal_subshell(shell: *Shell, name: str) {
+    if name == "KILL" {
+        shell.trapping.traps.delete("EXIT")
+    }
+    let action = shell.trapping.traps[name] ?? {
+        shell.deliver(name)
+        return
+    }
+    if action.len > 0 {
+        shell.run_trap(action, "trap")
     }
 }
 
@@ -930,6 +1051,11 @@ pub fn poll_signals(shell: *Shell) {
         return
     }
     let _ = atomic.clear(shell.trapping.arrived)
+    let fatal = atomic.load_int(shell.trapping.fatal)
+    if fatal != 0 {
+        shell.claim_end(fatal)
+        shell.end_by_signal(fatal)
+    }
     for {
         let name = select {
             arrived = <-shell.trapping.pending => arrived ?? ""

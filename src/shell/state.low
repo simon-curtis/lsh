@@ -199,9 +199,9 @@ pub struct Job {
     pub group: *Group? = none
     /// When the job last stopped, so the job that stopped last is the current one.
     pub stopped_at: i64 = 0
-    /// The shell copy that runs a background job inside the shell, which `kill` stops.
-    pub state: *Shell? = none
-    /// The signal `kill` ended a job that runs inside the shell with.
+    /// What runs a background job inside the shell.
+    pub inside: *Inside? = none
+    /// The signal `kill` ended the programs of a job on Windows with.
     pub killed_with: i64 = 0
     /// A job of the shell this subshell copies, which `jobs` lists but `wait` cannot wait for.
     pub inherited: bool = false
@@ -347,17 +347,27 @@ pub struct Invocation {
 }
 
 /// The background jobs and what they share with the shell.
+/// The highest process id Linux gives, above which the shell numbers what runs without a process, so that no `kill` meant for it reaches another process.
+const highest_pid = 4194304
+
 pub struct Tasks {
     pub jobs: *Job[]
-    pub last_job: i64
+    /// The process id of the last background job, which `$!` gives, or 0.
+    pub last_job: i64 = 0
+    /// The number that stands for this subshell's process id.
+    pub id: i64 = 0
+    /// How many such numbers are taken, counted for the whole process.
+    pub taken: atomic.Int
     pub owned: i64[]
     pub holds: *Holds
     /// The descriptors this background job holds open, as `hold_fds` gave them.
     pub held: i64[] = []
-    /// The job runs one command and nothing after it, so a program that command starts takes over the job's descriptors, as bash's last command does by `exec`.
+    /// The background job this shell runs in.
+    pub inside: *Inside? = none
+    /// The job runs one command and nothing after it, so a program that command starts takes over the job's descriptors and signals, as bash's last command does by `exec`.
     pub last_in_job: bool = false
-    /// Set while that command runs a program, for `start_program` to end the job's holds once the program has started.
-    pub release_at_start: bool = false
+    /// Set while the command that a program takes over from runs, for `start_program` to hand the job to the program once it has started.
+    pub becomes_program: bool = false
     /// A script running inside another shell's process, so a signal that ends it must leave the process running.
     pub inline: bool = false
     /// The terminal and process groups under job control, shared with subshells.
@@ -393,6 +403,14 @@ pub struct Trapping {
     /// Set after each signal joins `pending`, so a shell with none waiting need not lock the channel to know.
     pub arrived: atomic.Flag
     pub watched: str[]
+    /// The signals that have a trap, one bit each, for the task that receives them.
+    pub trapped: atomic.Int
+    /// A signal that waits to end the shell, or 0.
+    pub fatal: atomic.Int
+    /// What ends the shell: 0 while it runs, a signal's number, or -1 once it ends by itself.
+    pub ending: atomic.Int
+    /// What the redirections of the program that runs now replaced, which a trap must not write through.
+    pub redirected: Saved? = none
     /// The shell ends because a signal without a trap killed it.
     pub killed: bool
 }
@@ -461,6 +479,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.opts = new(*shell.opts)
     child.invocation = new(*shell.invocation)
     child.tasks = new(*shell.tasks)
+    child.tasks.id = highest_pid + 1 + atomic.add_int(shell.tasks.taken, 1)
     child.session = new(*shell.session)
     child.trapping = new(*shell.trapping)
     child.process_subs = new(*shell.process_subs)
@@ -494,7 +513,7 @@ pub fn fork_state(shell: *Shell) -> *Shell {
     child.tasks.owned = []
     child.tasks.held = []
     child.tasks.last_in_job = false
-    child.tasks.release_at_start = false
+    child.tasks.becomes_program = false
     child.root = some(shell.root ?? shell)
     child.process_subs.substituted = []
     child.process_subs.deferred = []

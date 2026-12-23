@@ -31,6 +31,17 @@ pub fn groups() -> str[] {
     out
 }
 
+/// The signals this process ignores, where bit `n - 1` stands for signal `n`.
+pub fn ignored_signals() -> i64 {
+    let status = file.read_text("/proc/self/status") or return 0
+    for line in text.split(status, '\n') {
+        if text.starts_with(line, "SigIgn:") {
+            return i64(text.parse_u64(text.trim(line[7..]), 16) or 0)
+        }
+    }
+    0
+}
+
 /// The user and system CPU seconds of this process and the children it has waited for, from `/proc/self/stat`.
 pub fn cpu_seconds() -> f64[] {
     let stat = file.read_text("/proc/self/stat") or return [0.0, 0.0]
