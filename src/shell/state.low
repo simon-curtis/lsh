@@ -3,7 +3,6 @@ import host
 import regexp
 import std/atomic
 import std/text
-import std/unicode
 import syntax
 
 pub enum Value {
@@ -958,11 +957,11 @@ pub fn encoding_of_text(shell: *Shell, content: str) -> chars.Encoding {
     chars.Encoding.Bytes when is_short_ascii(content) else shell.encoding()
 }
 
-/// How this shell matches `pattern` against `subject`: by byte when `pattern` holds bytes that are not characters.
+/// How this shell matches `pattern` against `subject`.
 pub fn matching(shell: *Shell, pattern: str, subject: str, extglob: bool, nocase: bool) -> Matching {
     let encoding = shell.encoding_of_text(pattern) when is_short_ascii(subject) else shell.encoding()
-    let whole = encoding == Bytes || unicode.utf8_valid(pattern)
-    Matching { encoding: encoding when whole else chars.Encoding.Bytes, extglob, nocase }
+    let reading = encoding.for_glob(pattern, subject)
+    Matching { encoding: reading, extglob, nocase, stray: reading != encoding }
 }
 
 /// Whether `first` sorts before `second` in this shell's locale.

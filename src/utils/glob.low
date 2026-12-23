@@ -6,7 +6,8 @@ fn sort_names(mut names: str[]) {
 }
 
 /// Whether `name` matches the shell pattern `pattern`, as fnmatch does without flags; `fold` ignores case.
-fn glob_match(encoding: chars.Encoding, pattern: str, name: str, fold: bool) -> bool {
+fn glob_match(locale: chars.Encoding, pattern: str, name: str, fold: bool) -> bool {
+    let encoding = locale.for_glob(pattern, name)
     var pattern_index = 0
     var name_index = 0
     var star_pattern = -1

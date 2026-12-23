@@ -1018,7 +1018,7 @@ fn trim_prefix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     if longest {
         var cut = value.len
         for cut >= 0 {
-            if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[..cut]) {
+            if rules.encoding.is_boundary(value, cut) && rules.matches_part(pat, value[..cut]) {
                 return value[cut..]
             }
             cut -= 1
@@ -1026,7 +1026,7 @@ fn trim_prefix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
         return value
     }
     for cut in 0..value.len + 1 {
-        if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[..cut]) {
+        if rules.encoding.is_boundary(value, cut) && rules.matches_part(pat, value[..cut]) {
             return value[cut..]
         }
     }
@@ -1040,7 +1040,7 @@ fn trim_suffix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     let rules = shell.pattern_matching(pat, value)
     if longest {
         for cut in 0..value.len + 1 {
-            if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[cut..]) {
+            if rules.encoding.is_boundary(value, cut) && rules.matches_part(pat, value[cut..]) {
                 return value[..cut]
             }
         }
@@ -1048,7 +1048,7 @@ fn trim_suffix(shell: *Shell, value: str, pat: str, longest: bool) -> str {
     }
     var cut = value.len
     for cut >= 0 {
-        if rules.encoding.is_boundary(value, cut) && rules.matches(pat, value[cut..]) {
+        if rules.encoding.is_boundary(value, cut) && rules.matches_part(pat, value[cut..]) {
             return value[..cut]
         }
         cut -= 1

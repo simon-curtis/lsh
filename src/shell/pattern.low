@@ -8,6 +8,16 @@ pub struct Matching {
     pub encoding: chars.Encoding
     pub extglob: bool
     pub nocase: bool
+    /// Whether the text or the pattern holds stray bytes, so that only the parts without any are read by character.
+    pub stray: bool = false
+}
+
+/// Whether the glob `pattern` matches all of `part`, a part of the text these rules are for.
+pub fn matches_part(rules: Matching, pattern: str, part: str) -> bool {
+    if !rules.stray {
+        return rules.matches(pattern, part)
+    }
+    Matching { encoding: chars.Encoding.Utf8.for_glob(pattern, part), extglob: rules.extglob, nocase: rules.nocase }.matches(pattern, part)
 }
 
 /// Whether the glob `pattern` matches all of `subject`. A backslash in `pattern` quotes the next character.
@@ -276,7 +286,6 @@ pub fn expand_paths(context: host.Io, pattern: str, options: GlobOptions) -> str
     if pattern.len > 0 && pattern[0] == '/' {
         bases = ["/"]
     }
-    let rules = Matching { encoding: options.encoding, extglob: options.extglob, nocase: options.nocase }
     let trailing = pattern.len > 0 && pattern[pattern.len - 1] == '/'
     for index, part in parts {
         let last = index == parts.len - 1 && !trailing
@@ -316,6 +325,7 @@ pub fn expand_paths(context: host.Io, pattern: str, options: GlobOptions) -> str
                     if name[0] == '.' && !options.dotglob && part[0] != '.' && !(part.len > 1 && part[0] == '\\' && part[1] == '.') {
                         continue
                     }
+                    let rules = Matching { encoding: options.encoding.for_glob(part, name), extglob: options.extglob, nocase: options.nocase }
                     if !rules.matches(part, name) {
                         continue
                     }
