@@ -23,14 +23,14 @@ Any other command runs as a normal program, found through `PATH` and `PATHEXT`. 
 
 ## Building
 
-lsh builds with the `low` compiler, v0.3.209 or later.
+lsh builds with the `low` compiler, v0.3.211 or later.
 
 ```
 low build src/lsh -o out/lsh
 low build --target windows/amd64 src/lsh -o out/lsh.exe
 ```
 
-`low install` at the repository root installs `lsh`, `lshtest` and `utilcheck`.
+`low install` at the repository root installs `lsh`, `lshtest` and `utilcheck`. On Windows it also places `bash.exe` beside `lsh.exe`, as a hard link to it, and `low upgrade` keeps the two the same.
 
 ## Using lsh on Windows
 
@@ -42,6 +42,7 @@ lsh --login -i
 
 - **Windows Terminal:** add a profile whose command line is `C:\path\to\lsh.exe --login -i`.
 - **VS Code:** add a `terminal.integrated.profiles.windows` entry with `"path": "C:\\path\\to\\lsh.exe"` and `"args": ["--login", "-i"]`.
+- **A program that asks for the path of `bash.exe`:** give it the `bash.exe` that `low install` places, `%USERPROFILE%\.low\bin\bash.exe` unless `LOW_BIN` or `LOW_HOME` is set.
 
 lsh spells Windows paths in shell form:
 
