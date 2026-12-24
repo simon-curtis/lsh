@@ -1,4 +1,5 @@
 import std/io
+import std/process
 import std/sys
 
 extern "kernel32" {
@@ -128,6 +129,18 @@ fn is_modifier(key: i64) -> bool {
         0x91 => true
         _ => key >= 0xA0 && key <= 0xA5
     }
+}
+
+/// `command` as it starts without opening a window. A program shares the console of this process, and Windows gives it a new one, in a window, when this process has none.
+fn without_new_window(command: process.Command) -> process.Command {
+    var quiet = command
+    quiet.windowless = command.windowless || !has_console()
+    quiet
+}
+
+/// Whether this process is attached to a console, with a window or without one. Every console has an input code page.
+fn has_console() -> bool {
+    GetConsoleCP() != 0
 }
 
 /// Sets the console to UTF-8, the encoding lsh reads and writes, and returns the code pages it had.

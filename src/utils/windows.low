@@ -375,7 +375,7 @@ fn start_command(utility: *Tool, argv: str[]) -> *process.ChildHandle? {
     cmd.stdout = process.Stdio.Descriptor(utility.context.stdout)
     cmd.stderr = process.Stdio.Descriptor(utility.context.stderr)
     cmd.group = true
-    let child = process.start_handle(cmd) catch {
+    let child = utility.context.mask.start(cmd) catch {
         failure => {
             utility.warn("failed to run command {shell_quote_always(argv[0])}: {host.reason(failure)}")
             return none

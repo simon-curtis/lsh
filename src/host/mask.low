@@ -127,7 +127,7 @@ pub fn make_dir(mask: Mask, path: str, mode: i64) ! io.Error {
 /// Starts a program that has `mask` as its own.
 pub fn start(mask: Mask, command: process.Command) -> *process.ChildHandle ! io.Error {
     if windows {
-        return process.start_handle(command)?
+        return process.start_handle(without_new_window(command))?
     }
     let ticket = mask.hold("")
     defer mask.release(ticket)

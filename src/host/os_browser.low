@@ -1,5 +1,6 @@
 import signals = std/os/signal
 import std/io
+import std/process
 import std/sys
 
 pub const windows = false
@@ -95,6 +96,11 @@ pub fn file_attributes(path: str) -> u32 {
 
 pub fn key_waiting() -> bool {
     false
+}
+
+/// `command` as it is, since only Windows opens a window for a program.
+fn without_new_window(command: process.Command) -> process.Command {
+    command
 }
 
 /// Sets nothing, since this system's terminals take UTF-8 as they are.

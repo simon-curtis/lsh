@@ -1,0 +1,38 @@
+import std/io
+import std/os
+import std/process
+import std/testing
+
+extern "kernel32" {
+    fn FreeConsole() -> i32
+    fn GetConsoleWindow() -> ptr
+}
+
+const reporting = "LSH_TEST_REPORTS_CONSOLE"
+
+fn console_state() -> str {
+    "console {has_console()} window {GetConsoleWindow() != null}"
+}
+
+/// What the program started for this test, which is the test itself, says of its console.
+fn state_of_child() -> str ! io.Error {
+    let env = os.environment()
+    env[reporting] = "1"
+    var command = process.command(os.executable()?, os.args()[1..])
+    command.env = some(env)
+    command.stdout = process.Stdio.Piped
+    let child = starting_mask().start(command)?
+    let output = io.read_all(child.stdout ?? fail Invalid)?
+    let _ = process.wait_on(child)?
+    str(output)
+}
+
+fn test_a_program_started_without_a_console_gets_no_window(test: *testing.T) {
+    if os.env(reporting) != none {
+        print(console_state())
+        return
+    }
+    let _ = FreeConsole()
+    test.is_false(has_console())
+    test.contains(state_of_child() or "not started", "console true window false")
+}
