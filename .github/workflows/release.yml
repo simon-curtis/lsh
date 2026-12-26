@@ -111,14 +111,27 @@ jobs:
       - name: Run the unit tests
         run: low/low${{ matrix.exe }} test src/host src/shell src/lshtest
 
-      # The runner starts steps with SIGPIPE ignored, which the shell under test would inherit.
+      # The expected output holds what the programs of Arch Linux print for the tools lsh leaves to
+      # them, such as stat and od. Ubuntu has other versions of them. The tests run as an ordinary
+      # user, and with the default signal actions, which a runner does not give its steps.
       - name: Run the scripts on Linux
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: env --default-signal tools/lshtest --shell out/lsh -v tests/cases tests/holdout tests/lsh tests/utils
+        run: |
+          docker run --rm --tmpfs /tmp:exec,mode=1777 -v "$PWD:/lsh:ro" -w /lsh "$ARCH_IMAGE" bash -c '
+            useradd -m tester
+            setpriv --reuid=tester --regid=tester --init-groups env --default-signal \
+              tools/lshtest --shell out/lsh -v tests/cases tests/holdout tests/lsh tests/utils
+            exit $?'
+        env:
+          ARCH_IMAGE: archlinux:base-devel-20261220.0.641360
 
+      # TEMP of the runner is a short 8.3 name, which is not the path that pwd -P gives.
       - name: Run the scripts on Windows
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: tools/lshtest.exe --shell out/lsh.exe -v tests/cases tests/holdout tests/lsh tests/utils
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
