@@ -114,11 +114,11 @@ jobs:
       # The runner starts steps with SIGPIPE ignored, which the shell under test would inherit.
       - name: Run the scripts on Linux
         if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: env --default-signal tools/lshtest --shell out/lsh tests/cases tests/holdout tests/lsh tests/utils
+        run: env --default-signal tools/lshtest --shell out/lsh -v tests/cases tests/holdout tests/lsh tests/utils
 
       - name: Run the scripts on Windows
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: tools/lshtest.exe --shell out/lsh.exe tests/cases tests/holdout tests/lsh tests/utils
+        run: tools/lshtest.exe --shell out/lsh.exe -v tests/cases tests/holdout tests/lsh tests/utils
 
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
