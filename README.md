@@ -21,6 +21,18 @@ lsh is a bash-compatible shell written in [Low](https://github.com/simon-curtis/
 
 Any other command runs as a normal program, found through `PATH` and `PATHEXT`. An in-process tool given an option it lacks, such as `--help`, or asked for colour on a terminal, hands the command to the real program of that name. On Windows that program is an `.exe` or `.com` file on `PATH`, never one in the Windows directory, such as `sort.exe` or `find.exe`, which do something else. The tool also keeps a command there when an argument such as `/x/` could be a pattern or a path, since a Windows program gets paths in Windows form. Windows also has `expand`, `whoami`, `more`, `convert` and `tar` in its directory, so a script that runs those on Windows gets the Windows programs.
 
+## Downloading
+
+Each push to `main` that passes the tests on Linux and Windows is published as a [release](https://github.com/simon-curtis/lsh/releases). These links always give the newest one:
+
+- [lsh-linux-amd64](https://github.com/simon-curtis/lsh/releases/latest/download/lsh-linux-amd64)
+- [lsh-windows-amd64.exe](https://github.com/simon-curtis/lsh/releases/latest/download/lsh-windows-amd64.exe)
+- [SHA256SUMS](https://github.com/simon-curtis/lsh/releases/latest/download/SHA256SUMS)
+
+On Linux, make the file executable with `chmod +x`. Rename the file to `lsh`, or `lsh.exe` on Windows.
+
+A release is tagged `v<major>.<minor>.<patch>`. The major and minor numbers come from `build.version` in `build.low`, and the workflow counts the patch number up. To start a new series, change `build.version` and the version in `src/lsh/main.low` and `tests/lsh/024-startup-refused.expect` together.
+
 ## Building
 
 lsh builds with the `low` compiler, v0.3.211 or later.

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Prints the version the checked-out commit is released as: the major and minor of build.low
+# with the patch after the newest tag of that series, or the version of build.low when it has none.
+set -euo pipefail
+
+declared=$(sed -n 's/^build\.version("\(.*\)")$/\1/p' build.low)
+if [[ ! $declared =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "build.low declares no version of three numbers" >&2
+    exit 1
+fi
+series=${declared%.*}
+newest=$(git tag --list "v$series.*" --sort=-v:refname | sed -n 1p)
+if [ -z "$newest" ]; then
+    echo "$declared"
+else
+    echo "$series.$((${newest##*.} + 1))"
+fi

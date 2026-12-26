@@ -5,8 +5,8 @@ vshown () { return 1; }
 declare | sed -n '/^v/,$p'
 set | grep -A3 '^vshown'
 declare -i | grep ' v'
-declare -ix | grep ' v'
-declare -u; declare -xp | grep ' v'
+declare -ix | grep '^declare -[a-z]* v'
+declare -u; declare -xp | grep '^declare -[a-z]* v'
 declare -a | grep ' v'
 declare -A keys=(["a b"]=1); declare -p keys
 declare -A keys=([a/b]=1); declare -p keys

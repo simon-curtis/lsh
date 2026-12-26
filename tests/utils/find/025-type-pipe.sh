@@ -1,5 +1,5 @@
-# Where there is no mkfifo, the letters stand in for what find prints.
-if mkfifo p 2>/dev/null; then
+# Windows keeps no pipes among its files, whatever mkfifo is on PATH, so there the letters stand in for what find prints.
+if [ "$OSTYPE" != windows ] && mkfifo p; then
     for type in p s b c f,p; do
         echo "$type: $(find p -type $type)"
         echo "$type: $(find p -xtype $type)"

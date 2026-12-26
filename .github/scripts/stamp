@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Writes a version over the one build.low declares, in every file that states it.
+set -euo pipefail
+
+version=$1
+declared=$(sed -n 's/^build\.version("\(.*\)")$/\1/p' build.low)
+pattern=${declared//./\\.}
+sed -i "s/^build\.version(\"$pattern\")/build.version(\"$version\")/" build.low
+sed -i "s/lsh $pattern (GNU bash/lsh $version (GNU bash/" src/lsh/main.low tests/lsh/024-startup-refused.expect
+for file in src/lsh/main.low tests/lsh/024-startup-refused.expect; do
+    grep -qF "lsh $version (GNU bash" "$file" || { echo "$file does not state version $declared" >&2; exit 1; }
+done

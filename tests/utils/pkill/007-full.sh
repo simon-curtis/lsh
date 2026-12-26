@@ -21,6 +21,8 @@ start 300
 start 301
 pkill -P $$ -f -- "$second"
 echo "full: $?"
+# A process that was killed takes a moment to go, and on Linux its command line is its name until then.
+until [ "$(alive)" -lt 2 ]; do sleep 0.01; done
 pkill -P $$ -x -f "$name"
 echo "exact full: $?"
 pkill -0 -c -P $$ "$name"
