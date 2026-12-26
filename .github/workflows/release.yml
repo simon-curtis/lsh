@@ -44,7 +44,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download -R simon-curtis/lowlang -D low
+          gh release download -R simon-curtis/lowlang -D low --pattern 'low-*-amd64*'
           mv low/low-linux-amd64 low/low
           mv low/low-windows-amd64.exe low/low.exe
           chmod +x low/low
