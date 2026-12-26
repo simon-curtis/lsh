@@ -23,6 +23,8 @@ pkill -P $$ -f -- "$second"
 echo "full: $?"
 pkill -P $$ -x -f "$name"
 echo "exact full: $?"
+# A process that was killed takes a moment to go.
+until [ "$(alive)" -lt 2 ]; do sleep 0.01; done
 pkill -0 -c -P $$ "$name"
 pkill -P $$ "$name"
 wait
